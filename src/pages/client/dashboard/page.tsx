@@ -9,6 +9,7 @@ import ClosetTab from './components/ClosetTab';
 import OutfitBuilderTab from './components/OutfitBuilderTab';
 import ClientChatTab from './components/ClientChatTab';
 import LookDuJour from './components/LookDuJour';
+import CreditRemindersBanner from '@/components/feature/CreditRemindersBanner';
 
 function formatDate(dateStr: string): string {
   if (!dateStr) return '';
@@ -121,6 +122,7 @@ export default function ClientDashboardPage() {
       />
 
       <main className="flex-1 pt-16">
+        <CreditRemindersBanner />
         <div className="flex flex-col lg:flex-row min-h-[calc(100vh-4rem)]">
           {/* Mobile menu — fashion edition */}
           {mobileMenuOpen && (

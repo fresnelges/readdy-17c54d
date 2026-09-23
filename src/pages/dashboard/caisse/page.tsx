@@ -1,7 +1,9 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
+import { enqueueOp, isOffline, isNetworkError, type SalePayload } from '@/lib/offlineQueue';
 
 interface ProductItem {
   id: number;
@@ -54,6 +56,7 @@ function getProductImage(product: ProductItem): string {
 export default function CaissePage() {
   const { user } = useAuth();
   const navigate = useNavigate();
+  const { t } = useTranslation();
   const [accessChecked, setAccessChecked] = useState(false);
 
   // Check if app is installed
@@ -151,6 +154,13 @@ export default function CaissePage() {
     fetchCategories();
   }, [fetchProducts, fetchCategories]);
 
+  // Recharge le catalogue après une synchronisation hors-ligne réussie.
+  useEffect(() => {
+    const handler = () => fetchProducts();
+    window.addEventListener('zifek-synced', handler);
+    return () => window.removeEventListener('zifek-synced', handler);
+  }, [fetchProducts]);
+
   // Filtered products by search
   const filteredProducts = products.filter((p) =>
     p.name.toLowerCase().includes(search.toLowerCase())
@@ -235,8 +245,52 @@ export default function CaissePage() {
     setProcessing(true);
     setSaleMessage(null);
 
+    const currency = cart[0]?.product.currency || 'MAD';
+    const saleItems = cart.map((item) => {
+      const unitPrice = item.product.discount_enabled && item.product.discount_price
+        ? item.product.discount_price
+        : item.product.price;
+      return { productId: item.product.id, name: item.product.name, quantity: item.quantity, unitPrice, currency };
+    });
+    const salePayload: SalePayload = { items: saleItems, subtotal, tax, total, paymentMethod, currency };
+
+    // Finalise localement (reçu + décrément du stock) — partagé en ligne / hors-ligne.
+    const finishLocally = (orderId: number) => {
+      const change = paymentMethod === 'cash' ? finalAmountReceived - total : 0;
+      setReceiptData({
+        orderId,
+        items: [...cart],
+        subtotal,
+        tax,
+        total,
+        paymentMethod,
+        amountReceived: finalAmountReceived,
+        change,
+      });
+      setProducts((prev) =>
+        prev.map((p) => {
+          const it = cart.find((c) => c.product.id === p.id);
+          if (!it) return p;
+          return { ...p, stock: Math.max(0, p.stock - it.quantity) };
+        })
+      );
+      setStep('receipt');
+    };
+
+    // Hors ligne : on enregistre la vente et on la synchronisera au retour du réseau.
+    if (isOffline()) {
+      try {
+        await enqueueOp('sale', salePayload);
+        finishLocally(Date.now());
+      } catch (err: unknown) {
+        setSaleMessage(err instanceof Error ? err.message : 'Impossible d\u2019enregistrer la vente hors ligne');
+      } finally {
+        setProcessing(false);
+      }
+      return;
+    }
+
     try {
-      const currency = cart[0]?.product.currency || 'MAD';
       const now = new Date().toISOString();
 
       // Create order header
@@ -296,21 +350,19 @@ export default function CaissePage() {
         )
       );
 
-      // Set receipt data
-      const change = paymentMethod === 'cash' ? finalAmountReceived - total : 0;
-      setReceiptData({
-        orderId,
-        items: [...cart],
-        subtotal,
-        tax,
-        total,
-        paymentMethod,
-        amountReceived: finalAmountReceived,
-        change,
-      });
-
-      setStep('receipt');
+      finishLocally(orderId);
     } catch (err: unknown) {
+      // Coupure réseau en plein encaissement : on bascule en file hors-ligne.
+      if (isNetworkError(err)) {
+        try {
+          await enqueueOp('sale', salePayload);
+          finishLocally(Date.now());
+          return;
+        } catch (queueErr: unknown) {
+          setSaleMessage(queueErr instanceof Error ? queueErr.message : 'Échec de l\'encaissement');
+          return;
+        }
+      }
       const msg = err instanceof Error ? err.message : 'Erreur lors de l\'encaissement';
       setSaleMessage(msg);
     } finally {
@@ -355,9 +407,9 @@ export default function CaissePage() {
             <div>
               <h2 className="text-lg md:text-xl font-bold font-heading text-foreground-950">
                 <i className="ri-shopping-cart-2-line mr-2 text-primary-500"></i>
-                Ma caisse
+                {t('caisse.title', { defaultValue: 'Ma caisse' })}
               </h2>
-              <p className="text-xs text-foreground-500 mt-0.5">Caisse enregistreuse</p>
+              <p className="text-xs text-foreground-500 mt-0.5">{t('caisse.subtitle', { defaultValue: 'Caisse enregistreuse' })}</p>
             </div>
             {cart.length > 0 && (
               <div className="flex items-center gap-2 lg:hidden">
@@ -372,7 +424,7 @@ export default function CaissePage() {
             <i className="ri-search-line absolute left-3 top-1/2 -translate-y-1/2 text-foreground-400 text-sm"></i>
             <input
               type="text"
-              placeholder="Rechercher un produit..."
+              placeholder={t('caisse.search', { defaultValue: 'Rechercher un produit...' })}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               className="w-full pl-10 pr-4 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300 transition-colors"
@@ -541,7 +593,7 @@ export default function CaissePage() {
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-bold font-heading text-foreground-950 flex items-center gap-2">
               <i className="ri-shopping-basket-2-line text-primary-500"></i>
-              Panier
+              {t('caisse.cart', { defaultValue: 'Panier' })}
               {cartItemCount > 0 && (
                 <span className="px-2 py-0.5 bg-primary-50 text-primary-700 rounded-full text-xs font-semibold">
                   {cartItemCount}
@@ -567,7 +619,7 @@ export default function CaissePage() {
               <div className="w-14 h-14 rounded-full bg-background-100 flex items-center justify-center mb-3">
                 <i className="ri-shopping-basket-2-line text-2xl text-foreground-300"></i>
               </div>
-              <p className="text-sm text-foreground-500 mb-1">Panier vide</p>
+              <p className="text-sm text-foreground-500 mb-1">{t('caisse.empty', { defaultValue: 'Panier vide' })}</p>
               <p className="text-xs text-foreground-400 text-center">
                 Cliquez sur un produit pour l'ajouter au panier
               </p>
@@ -693,7 +745,7 @@ export default function CaissePage() {
                     }`}
                   >
                     <i className="ri-money-dollar-circle-line"></i>
-                    Espèces
+                    {t('caisse.cash', { defaultValue: 'Espèces' })}
                   </button>
                   <button
                     onClick={() => setPaymentMethod('card')}
@@ -704,7 +756,7 @@ export default function CaissePage() {
                     }`}
                   >
                     <i className="ri-bank-card-line"></i>
-                    Carte
+                    {t('caisse.card', { defaultValue: 'Carte' })}
                   </button>
                 </div>
 
@@ -714,7 +766,7 @@ export default function CaissePage() {
                   className="w-full py-3 bg-primary-500 text-background-50 rounded-full text-sm font-bold whitespace-nowrap hover:bg-primary-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer flex items-center justify-center gap-2"
                 >
                   <i className={`text-lg ${paymentMethod === 'cash' ? 'ri-money-dollar-circle-line' : 'ri-bank-card-line'}`}></i>
-                  Encaisser · {total.toLocaleString('fr-FR', { minimumFractionDigits: 2 })} {cart[0]?.product.currency}
+                  {t('caisse.checkout', { defaultValue: 'Encaisser' })} · {total.toLocaleString('fr-FR', { minimumFractionDigits: 2 })} {cart[0]?.product.currency}
                 </button>
               </div>
             )}
@@ -1003,7 +1055,7 @@ export default function CaissePage() {
                 className="w-full py-3 bg-primary-500 text-background-50 rounded-full text-sm font-bold whitespace-nowrap hover:bg-primary-600 transition-colors cursor-pointer flex items-center justify-center gap-2"
               >
                 <i className="ri-add-line text-lg"></i>
-                Nouvelle vente
+                {t('caisse.new_sale', { defaultValue: 'Nouvelle vente' })}
               </button>
             </div>
           </div>

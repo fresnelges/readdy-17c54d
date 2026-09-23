@@ -265,3 +265,19 @@ export interface CreditCredentials {
   username: string;
   password: string;
 }
+
+/** Lot d'import de dettes (reprise d'un cahier papier, par photo). */
+export interface CreditImportBatch {
+  id: number;
+  merchant_id: number;
+  source: string;
+  photo_count: number;
+  item_count: number;
+  total_amount: number;
+  items: { name: string; amount: number; description?: string }[];
+  created_customer_ids: number[];
+  created_transaction_ids: number[];
+  status: string;
+  created_at: string;
+  reverted_at: string | null;
+}

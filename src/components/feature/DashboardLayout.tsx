@@ -6,8 +6,10 @@ import { useBrand } from '@/hooks/useBrand';
 import { supabase } from '@/lib/supabase';
 import { buildSubdomain } from '@/lib/domain';
 import LanguageSwitcher from '@/components/feature/LanguageSwitcher';
+import CurrencySwitcher from '@/components/feature/CurrencySwitcher';
 import AccountQrModal from '@/components/feature/AccountQrModal';
 import { buildAccountQrData } from '@/lib/accountQr';
+import { usePwa } from '@/components/feature/PwaProvider';
 
 interface AppLink {
   nompage: string;
@@ -127,6 +129,8 @@ export default function DashboardLayout() {
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const accountMenuRef = useRef<HTMLDivElement>(null);
   const [accountQrOpen, setAccountQrOpen] = useState(false);
+  const [installInfoOpen, setInstallInfoOpen] = useState(false);
+  const { installed: pwaInstalled, canInstall: pwaCanInstall, install: pwaInstall } = usePwa();
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [notificationsLoading, setNotificationsLoading] = useState(false);
@@ -497,6 +501,19 @@ export default function DashboardLayout() {
                         <i className="ri-qr-code-line text-base w-5 h-5 flex items-center justify-center"></i>
                         <span>Mon QR Zifek</span>
                       </button>
+                      {!pwaInstalled && (
+                        <button
+                          onClick={() => {
+                            setAccountMenuOpen(false);
+                            if (pwaCanInstall) pwaInstall();
+                            else setInstallInfoOpen(true);
+                          }}
+                          className="w-full flex items-center gap-2.5 px-3 py-2 rounded-md text-sm text-primary-700 hover:bg-primary-50 transition-colors cursor-pointer"
+                        >
+                          <i className="ri-smartphone-line text-base w-5 h-5 flex items-center justify-center"></i>
+                          <span>Installer l&apos;app</span>
+                        </button>
+                      )}
                     </div>
                     <div className="border-t border-background-200/70 p-1">
                       <button
@@ -597,6 +614,7 @@ export default function DashboardLayout() {
                 )}
               </div>
               <LanguageSwitcher className="mr-1" />
+              <CurrencySwitcher nativeCurrency="MAD" className="mr-1" />
               <button
                 onClick={() => setPreviewOpen(!previewOpen)}
                 className={`flex items-center gap-1.5 px-2 py-1.5 md:px-3 rounded-full text-sm whitespace-nowrap transition-colors cursor-pointer ${
@@ -736,6 +754,40 @@ export default function DashboardLayout() {
           data={buildAccountQrData(user.type === 'Client' ? 'client' : 'merchant', user.id)}
           onClose={() => setAccountQrOpen(false)}
         />
+      )}
+
+      {/* Instructions d'installation (quand le prompt natif n'est pas dispo) */}
+      {installInfoOpen && (
+        <>
+          <div className="fixed inset-0 bg-black/40 z-[60]" onClick={() => setInstallInfoOpen(false)} />
+          <div className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-[60] w-full max-w-sm bg-background-50 rounded-2xl border border-background-200/70 p-6">
+            <div className="flex items-center gap-3 mb-4">
+              <div className="w-11 h-11 rounded-xl bg-primary-100 text-primary-600 flex items-center justify-center flex-shrink-0">
+                <i className="ri-smartphone-line text-xl"></i>
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-foreground-950">Installer l&apos;application</h3>
+                <p className="text-xs text-foreground-500 mt-0.5">Utilisez le dashboard même sans internet.</p>
+              </div>
+            </div>
+            <div className="space-y-3 text-sm text-foreground-700">
+              <div className="flex items-start gap-2.5">
+                <i className="ri-android-line text-lg text-accent-600 mt-0.5"></i>
+                <p><strong>Android :</strong> ouvrez le menu du navigateur (⋮) puis <strong>« Installer l&apos;application »</strong> / <strong>« Ajouter à l&apos;écran d&apos;accueil »</strong>.</p>
+              </div>
+              <div className="flex items-start gap-2.5">
+                <i className="ri-apple-line text-lg text-accent-600 mt-0.5"></i>
+                <p><strong>iPhone (Safari) :</strong> appuyez sur <strong>Partager</strong> puis <strong>« Sur l&apos;écran d&apos;accueil »</strong>.</p>
+              </div>
+            </div>
+            <button
+              onClick={() => setInstallInfoOpen(false)}
+              className="mt-5 w-full h-11 rounded-full bg-primary-500 text-background-50 text-sm font-semibold whitespace-nowrap hover:bg-primary-600 transition-colors cursor-pointer"
+            >
+              Compris
+            </button>
+          </div>
+        </>
       )}
     </div>
   );

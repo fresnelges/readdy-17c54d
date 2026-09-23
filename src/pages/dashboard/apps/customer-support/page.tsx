@@ -6,8 +6,10 @@ import type { SupportTicket, TicketMessage } from './types';
 import TicketList from './components/TicketList';
 import Conversation from './components/Conversation';
 import NewTicketForm from './components/NewTicketForm';
+import ZifekSupportPanel from './components/ZifekSupportPanel';
 
 type Filter = 'all' | 'open' | 'closed';
+type View = 'clients' | 'zifek';
 
 export default function CustomerSupportPage() {
   const { user } = useAuth();
@@ -19,6 +21,7 @@ export default function CustomerSupportPage() {
   const [error, setError] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
   const [filter, setFilter] = useState<Filter>('all');
+  const [view, setView] = useState<View>('clients');
 
   const fetchData = useCallback(async () => {
     if (!user) return;
@@ -182,6 +185,27 @@ export default function CustomerSupportPage() {
         </div>
       </div>
 
+      {/* Tabs : support de mes clients vs équipe Zifek */}
+      <div className="flex items-center gap-1 bg-background-100 rounded-full p-1 w-fit mb-6 overflow-x-auto max-w-full">
+        <button
+          onClick={() => setView('clients')}
+          className={`flex items-center gap-1.5 px-4 py-1.5 rounded-full text-sm font-medium whitespace-nowrap transition-colors cursor-pointer ${view === 'clients' ? 'bg-background-50 text-foreground-900 shadow-sm' : 'text-foreground-500 hover:text-foreground-700'}`}
+        >
+          <i className="ri-store-2-line"></i>Mes clients
+        </button>
+        <button
+          onClick={() => setView('zifek')}
+          className={`flex items-center gap-1.5 px-4 py-1.5 rounded-full text-sm font-medium whitespace-nowrap transition-colors cursor-pointer ${view === 'zifek' ? 'bg-background-50 text-foreground-900 shadow-sm' : 'text-foreground-500 hover:text-foreground-700'}`}
+        >
+          <i className="ri-customer-service-2-line"></i>Assistance Zifek
+        </button>
+      </div>
+
+      {view === 'zifek' ? (
+        <ZifekSupportPanel />
+      ) : (
+        <>
+
       {error && (
         <div className="mb-6 p-4 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700 flex items-center gap-2">
           <i className="ri-error-warning-line"></i>
@@ -256,6 +280,9 @@ export default function CustomerSupportPage() {
             )}
           </div>
         </div>
+      )}
+
+        </>
       )}
     </div>
   );

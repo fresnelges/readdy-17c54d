@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { supabase } from '@/lib/supabase';
 import { useAuth, isSuperAdmin } from '@/hooks/useAuth';
 import { getCommerceId } from '@/lib/ownership';
@@ -61,6 +62,7 @@ interface ProductCategory {
 export default function ProductsPage() {
   const { user } = useAuth();
   const navigate = useNavigate();
+  const { t } = useTranslation();
   const [products, setProducts] = useState<ProductItem[]>([]);
   const [categories, setCategories] = useState<ProductCategory[]>([]);
   const [loading, setLoading] = useState(true);
@@ -442,8 +444,8 @@ export default function ProductsPage() {
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
         <div>
-          <h2 className="text-xl md:text-2xl font-bold font-heading text-foreground-950">Produits</h2>
-          <p className="text-sm text-foreground-500 mt-1">Gérez votre catalogue de produits</p>
+          <h2 className="text-xl md:text-2xl font-bold font-heading text-foreground-950">{t('products.title', { defaultValue: 'Produits' })}</h2>
+          <p className="text-sm text-foreground-500 mt-1">{t('products.subtitle', { defaultValue: 'Gérez votre catalogue de produits' })}</p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
           <button
@@ -451,7 +453,7 @@ export default function ProductsPage() {
             className="flex items-center gap-2 px-4 py-2.5 bg-background-50 border border-background-200/70 text-foreground-700 rounded-full text-sm font-medium whitespace-nowrap hover:bg-background-100 transition-colors cursor-pointer"
           >
             <i className="ri-folder-line"></i>
-            Catégories
+            {t('products.categories', { defaultValue: 'Catégories' })}
           </button>
           <button
             onClick={() => navigate('/dashboard/products/new')}
@@ -470,14 +472,14 @@ export default function ProductsPage() {
           className="px-4 py-2 rounded-full text-sm font-medium whitespace-nowrap cursor-pointer transition-colors bg-primary-50 text-primary-700"
         >
           <i className="ri-shopping-bag-3-line mr-1"></i>
-          Catalogue
+          {t('products.catalog', { defaultValue: 'Catalogue' })}
         </button>
         <button
           onClick={() => navigate('/dashboard/products/stock')}
           className="px-4 py-2 rounded-full text-sm font-medium whitespace-nowrap cursor-pointer transition-colors bg-background-50 border border-background-200/70 text-foreground-600 hover:bg-background-100"
         >
           <i className="ri-archive-line mr-1"></i>
-          Gestion de stock
+          {t('products.stock_mgmt', { defaultValue: 'Gestion de stock' })}
         </button>
       </div>
 
@@ -487,7 +489,7 @@ export default function ProductsPage() {
           <i className="ri-search-line absolute left-3 top-1/2 -translate-y-1/2 text-foreground-400 text-sm"></i>
           <input
             type="text"
-            placeholder="Rechercher un produit..."
+            placeholder={t('products.search', { defaultValue: 'Rechercher un produit...' })}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className="w-full pl-10 pr-4 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300 transition-colors"

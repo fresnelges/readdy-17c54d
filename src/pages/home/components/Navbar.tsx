@@ -1,8 +1,17 @@
 import { useState, useEffect, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { useAuth } from '@/hooks/useAuth';
 import { useBrand } from '@/hooks/useBrand';
 import LanguageSwitcher from '@/components/feature/LanguageSwitcher';
+import CurrencySwitcher from '@/components/feature/CurrencySwitcher';
+
+const NAV_LINKS = [
+  { tkey: 'home.nav_features', label: 'Fonctionnalités', id: 'features' },
+  { tkey: 'home.nav_how', label: 'Comment ça marche', id: 'how-it-works' },
+  { tkey: 'home.nav_pricing', label: 'Tarifs', id: 'pricing' },
+  { tkey: 'home.nav_faq', label: 'FAQ', id: 'faq' },
+];
 
 interface NavbarProps {
   forceScrolled?: boolean;
@@ -16,10 +25,13 @@ export default function Navbar({ forceScrolled = false }: NavbarProps) {
   const navigate = useNavigate();
   const { user, logout } = useAuth();
   const { brand } = useBrand();
+  const { t } = useTranslation();
   const brandName = brand.name;
   const brandLogo = brand.logo;
 
   const isScrolled = forceScrolled || scrolled;
+
+  const navItems = NAV_LINKS;
 
   // Close dropdown on outside click
   useEffect(() => {
@@ -52,13 +64,6 @@ export default function Navbar({ forceScrolled = false }: NavbarProps) {
     logout();
     navigate('/');
   };
-
-  const navItems = [
-    { label: 'Fonctionnalités', id: 'features' },
-    { label: 'Comment ça marche', id: 'how-it-works' },
-    { label: 'Tarifs', id: 'pricing' },
-    { label: 'FAQ', id: 'faq' },
-  ];
 
   const textColor = isScrolled ? 'text-foreground-700 hover:text-foreground-950' : 'text-white/60 hover:text-white/90';
   const iconColor = isScrolled ? 'text-foreground-600' : 'text-white/50';
@@ -97,7 +102,7 @@ export default function Navbar({ forceScrolled = false }: NavbarProps) {
                   onClick={() => scrollToSection(item.id)}
                   className={`px-4 py-2 rounded-full text-sm font-medium whitespace-nowrap transition-colors cursor-pointer ${textColor}`}
                 >
-                  {item.label}
+                  {t(item.tkey, { defaultValue: item.label })}
                 </button>
               ))}
             </nav>
@@ -140,7 +145,7 @@ export default function Navbar({ forceScrolled = false }: NavbarProps) {
                       }`}
                     >
                       <i className="ri-user-line text-sm"></i>
-                      Connexion
+                      {t('auth.login', { defaultValue: 'Connexion' })}
                       <i className={`ri-arrow-down-s-line text-sm transition-transform duration-200 ${loginDropdownOpen ? 'rotate-180' : ''}`}></i>
                     </button>
 
@@ -165,8 +170,8 @@ export default function Navbar({ forceScrolled = false }: NavbarProps) {
                               <i className={`ri-user-smile-line text-sm ${isScrolled ? 'text-accent-600' : 'text-accent-300'}`}></i>
                             </div>
                             <div>
-                              <div className="text-sm font-semibold">Espace client</div>
-                              <div className={`text-xs font-normal ${isScrolled ? 'text-foreground-400' : 'text-white/40'}`}>Mes achats, mes fichiers</div>
+                              <div className="text-sm font-semibold">{t('auth.client_space', { defaultValue: 'Espace client' })}</div>
+                              <div className={`text-xs font-normal ${isScrolled ? 'text-foreground-400' : 'text-white/40'}`}>{t('auth.client_space_desc', { defaultValue: 'Mes achats, mes fichiers' })}</div>
                             </div>
                           </button>
                           <button
@@ -183,8 +188,8 @@ export default function Navbar({ forceScrolled = false }: NavbarProps) {
                               <i className={`ri-store-2-line text-sm ${isScrolled ? 'text-primary-600' : 'text-primary-300'}`}></i>
                             </div>
                             <div>
-                              <div className="text-sm font-semibold">Espace professionnel</div>
-                              <div className={`text-xs font-normal ${isScrolled ? 'text-foreground-400' : 'text-white/40'}`}>Gérer ma boutique</div>
+                              <div className="text-sm font-semibold">{t('auth.pro_space', { defaultValue: 'Espace professionnel' })}</div>
+                              <div className={`text-xs font-normal ${isScrolled ? 'text-foreground-400' : 'text-white/40'}`}>{t('auth.pro_space_desc', { defaultValue: 'Gérer ma boutique' })}</div>
                             </div>
                           </button>
                         </div>
@@ -200,13 +205,14 @@ export default function Navbar({ forceScrolled = false }: NavbarProps) {
                         : 'bg-white/12 backdrop-blur-sm text-white border border-white/20 hover:bg-white/20 hover:border-white/30'
                     }`}
                   >
-                    Créer mon site
+                    {t('home.create_site', { defaultValue: 'Créer mon site' })}
                     <i className="ri-arrow-right-line text-sm"></i>
                   </button>
                 </>
               )}
 
               <LanguageSwitcher compact dark={!isScrolled} />
+              <CurrencySwitcher compact dark={!isScrolled} nativeCurrency="MAD" />
               {/* Mobile hamburger - FIXED ICON */}
               <button
                 className="md:hidden w-10 h-10 flex items-center justify-center cursor-pointer"
@@ -249,7 +255,7 @@ export default function Navbar({ forceScrolled = false }: NavbarProps) {
               className="flex items-center gap-3 px-3 py-3 rounded-lg text-sm font-medium text-foreground-700 hover:bg-background-100 hover:text-foreground-950 transition-colors cursor-pointer text-left"
             >
               <i className="ri-arrow-right-s-line text-foreground-400"></i>
-              {item.label}
+              {t(item.tkey, { defaultValue: item.label })}
             </button>
           ))}
 

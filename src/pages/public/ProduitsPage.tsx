@@ -6,6 +6,7 @@ import { getProductImage } from '@/lib/productMedia';
 import { useSectionContent } from '@/hooks/useSectionContent';
 import { trackEvent, trackAddToCart } from '@/lib/facebookPixel';
 import { useCart } from '@/hooks/useCart';
+import { useDisplayCurrency } from '@/hooks/useDisplayCurrency';
 
 interface ProductItem {
   id: number;
@@ -61,6 +62,7 @@ export default function ProduitsPublic() {
   }, [isTenant, tenant]);
 
   const monaie = tenant?.monaie || 'MAD';
+  const { equivalence } = useDisplayCurrency(monaie);
 
   const handleAdd = (product: ProductItem) => {
     const price = Number(product.price || 0);
@@ -171,6 +173,11 @@ export default function ProduitsPublic() {
                           </span>
                         )}
                       </div>
+                      {price > 0 && equivalence(promo && product.discount_price != null ? Number(product.discount_price) : price) && (
+                        <span className="block mt-0.5 text-[11px] text-foreground-400">
+                          {equivalence(promo && product.discount_price != null ? Number(product.discount_price) : price)}
+                        </span>
+                      )}
 
                       {isTenant && (
                         <button

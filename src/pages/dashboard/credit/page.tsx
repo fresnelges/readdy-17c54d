@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { useCredit } from '@/hooks/useCredit';
 import AppGate from '@/components/feature/AppGate';
 import { useAuth } from '@/hooks/useAuth';
@@ -35,6 +36,7 @@ const TABS: { key: Tab; label: string; icon: string }[] = [
 function CreditPageInner() {
   const { user } = useAuth();
   const navigate = useNavigate();
+  const { t } = useTranslation();
   const credit = useCredit();
   const { currency, customers, transactions, loading, error, stats, reload } = credit;
 
@@ -111,28 +113,28 @@ function CreditPageInner() {
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-5">
         <div>
           <h2 className="text-xl md:text-2xl font-bold font-heading text-foreground-950 flex items-center gap-2">
-            <i className="ri-book-2-line text-primary-500"></i>Zifek Crédit
+            <i className="ri-book-2-line text-primary-500"></i>{t('credit.title', { defaultValue: 'Zifek Crédit' })}
           </h2>
           <p className="text-sm text-foreground-500 mt-1">
-            Votre carnet de crédit numérique — {user?.nomcommerce || 'Mon commerce'}
+            {t('credit.subtitle', { defaultValue: 'Votre carnet de crédit numérique' })} — {user?.nomcommerce || 'Mon commerce'}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button onClick={() => setImportOpen(true)}
             className="flex items-center gap-2 px-3.5 py-2.5 bg-background-100 border border-background-200/70 text-foreground-700 rounded-full text-sm font-medium whitespace-nowrap hover:bg-background-200/70 transition-colors cursor-pointer">
-            <i className="ri-camera-lens-line"></i>Photo dettes
+            <i className="ri-camera-lens-line"></i>{t('credit.photo_debts', { defaultValue: 'Photo dettes' })}
           </button>
           <button onClick={() => setScanner(true)}
             className="flex items-center gap-2 px-3.5 py-2.5 bg-background-100 border border-background-200/70 text-foreground-700 rounded-full text-sm font-medium whitespace-nowrap hover:bg-background-200/70 transition-colors cursor-pointer">
-            <i className="ri-scan-line"></i>Scanner
+            <i className="ri-scan-line"></i>{t('credit.scan', { defaultValue: 'Scanner' })}
           </button>
           <button onClick={() => setCustomerModal({})}
             className="flex items-center gap-2 px-3.5 py-2.5 bg-background-100 border border-background-200/70 text-foreground-700 rounded-full text-sm font-medium whitespace-nowrap hover:bg-background-200/70 transition-colors cursor-pointer">
-            <i className="ri-user-add-line"></i>Client
+            <i className="ri-user-add-line"></i>{t('credit.new_customer', { defaultValue: 'Client' })}
           </button>
           <button onClick={() => setPicker('credit')}
             className="flex items-center gap-2 px-4 py-2.5 bg-primary-500 text-background-50 rounded-full text-sm font-semibold whitespace-nowrap hover:bg-primary-600 transition-colors cursor-pointer">
-            <i className="ri-add-line"></i>Ajouter un crédit
+            <i className="ri-add-line"></i>{t('credit.add_credit_btn', { defaultValue: 'Ajouter un crédit' })}
           </button>
         </div>
       </div>
@@ -145,19 +147,19 @@ function CreditPageInner() {
       {/* Quick actions */}
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2.5 mb-5">
         {[
-          { label: 'Enregistrer un paiement', icon: 'ri-hand-coin-line', action: () => setPicker('payment') },
-          { label: 'Ajouter un client', icon: 'ri-user-add-line', action: () => setCustomerModal({}) },
-          { label: 'Importer par photo', icon: 'ri-camera-lens-line', action: () => setImportOpen(true) },
-          { label: 'Inviter un client', icon: 'ri-user-follow-line', action: () => setPicker('statement') },
-          { label: 'Générer un relevé', icon: 'ri-file-text-line', action: () => setPicker('statement') },
-          { label: 'Carnet complet', icon: 'ri-book-2-line', action: () => setTab('carnet') },
+          { label: 'Enregistrer un paiement', tkey: 'cr.qa_payment', icon: 'ri-hand-coin-line', action: () => setPicker('payment') },
+          { label: 'Ajouter un client', tkey: 'cr.qa_add_client', icon: 'ri-user-add-line', action: () => setCustomerModal({}) },
+          { label: 'Importer par photo', tkey: 'cr.qa_import_photo', icon: 'ri-camera-lens-line', action: () => setImportOpen(true) },
+          { label: 'Inviter un client', tkey: 'cr.qa_invite', icon: 'ri-user-follow-line', action: () => setPicker('statement') },
+          { label: 'Générer un relevé', tkey: 'cr.qa_statement', icon: 'ri-file-text-line', action: () => setPicker('statement') },
+          { label: 'Carnet complet', tkey: 'cr.qa_carnet', icon: 'ri-book-2-line', action: () => setTab('carnet') },
         ].map((a) => (
           <button key={a.label} onClick={a.action}
             className="flex items-center gap-2.5 px-3.5 py-3 bg-background-50 border border-background-200/70 rounded-lg text-left hover:border-primary-300 transition-colors cursor-pointer">
             <span className="w-9 h-9 rounded-lg bg-secondary-100 text-secondary-700 flex items-center justify-center flex-shrink-0">
               <i className={`${a.icon} text-base`}></i>
             </span>
-            <span className="text-xs font-medium text-foreground-700 leading-tight">{a.label}</span>
+            <span className="text-xs font-medium text-foreground-700 leading-tight">{t(a.tkey, { defaultValue: a.label })}</span>
           </button>
         ))}
       </div>
@@ -165,12 +167,12 @@ function CreditPageInner() {
       {/* Toolbar */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4">
         <div className="flex items-center gap-1 bg-background-100 rounded-full p-1 w-fit overflow-x-auto max-w-full">
-          {TABS.map((t) => (
-            <button key={t.key} onClick={() => setTab(t.key)}
+          {TABS.map((tabItem) => (
+            <button key={tabItem.key} onClick={() => setTab(tabItem.key)}
               className={`px-3.5 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition-colors cursor-pointer flex items-center gap-1.5 ${
-                tab === t.key ? 'bg-background-50 text-foreground-900 shadow-sm' : 'text-foreground-500 hover:text-foreground-700'
+                tab === tabItem.key ? 'bg-background-50 text-foreground-900 shadow-sm' : 'text-foreground-500 hover:text-foreground-700'
               }`}>
-              <i className={`${t.icon} text-sm`}></i>{t.label}
+              <i className={`${tabItem.icon} text-sm`}></i>{t(`credit.tab.${tabItem.key}`, { defaultValue: tabItem.label })}
             </button>
           ))}
         </div>
@@ -178,7 +180,7 @@ function CreditPageInner() {
           <div className="relative w-full sm:w-64">
             <i className="ri-search-line absolute left-3 top-1/2 -translate-y-1/2 text-foreground-400 text-sm pointer-events-none"></i>
             <input type="text" value={search} onChange={(e) => setSearch(e.target.value)}
-              placeholder="Rechercher un client..."
+              placeholder={t('credit.search_client', { defaultValue: 'Rechercher un client...' })}
               className="w-full pl-9 pr-3 py-2 rounded-full text-sm bg-background-50 border border-background-200/70 text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:ring-2 focus:ring-primary-300 focus:border-primary-300" />
           </div>
         )}
@@ -281,8 +283,11 @@ function CreditPageInner() {
         <ImportDebtsModal
           customers={customers}
           currency={currency}
+          importBatches={credit.importBatches}
           onCreateCustomer={credit.createCustomer}
           onAddCredit={(customerId, amount, description) => credit.addCredit(customerId, amount, description)}
+          onCreateBatch={credit.createImportBatch}
+          onRevertBatch={credit.revertImportBatch}
           onClose={() => setImportOpen(false)}
           onDone={(createdList) => {
             if (createdList.length > 0) {

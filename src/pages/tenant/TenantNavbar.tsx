@@ -9,6 +9,7 @@ import { resolveStoreName } from '@/lib/display';
 import { isMarketplaceTheme, TYPE_COMPTE_VENDEUR } from '@/lib/marketplace';
 import StoreSearchBar from '@/components/feature/StoreSearchBar';
 import LanguageSwitcher from '@/components/feature/LanguageSwitcher';
+import CurrencySwitcher from '@/components/feature/CurrencySwitcher';
 
 // ── Google Fonts URL builder ──────────────────────────────────
 function getGoogleFontUrl(fontFamily: string): string | null {
@@ -284,6 +285,9 @@ export default function TenantNavbar() {
 
               {/* ── Language switcher ── */}
               <LanguageSwitcher compact className="mr-1" />
+
+              {/* ── Currency switcher (équivalence dans la monnaie du visiteur) ── */}
+              <CurrencySwitcher compact nativeCurrency={tenant?.monaie || 'MAD'} className="mr-1" />
 
               {/* ── User account button (for Zifek client users) ── */}
               <div className="relative ml-2" ref={userMenuRef}>

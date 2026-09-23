@@ -1,24 +1,27 @@
 import { useState, useEffect } from 'react';
 import { Link, useNavigate, useLocation, Outlet } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { useAuth, isSuperAdmin } from '@/hooks/useAuth';
 import { useBrand } from '@/hooks/useBrand';
 import LanguageSwitcher from '@/components/feature/LanguageSwitcher';
 
 const NAV_ITEMS = [
-  { icon: 'ri-dashboard-line', label: 'Tableau de bord', path: '/superadmin' },
-  { icon: 'ri-user-line', label: 'Utilisateurs', path: '/superadmin/users' },
-  { icon: 'ri-palette-line', label: 'Theme Builder', path: '/superadmin/themes' },
-  { icon: 'ri-apps-2-line', label: 'App Builder', path: '/superadmin/apps' },
-  { icon: 'ri-home-8-line', label: "Page d'accueil", path: '/superadmin/homepage' },
-  { icon: 'ri-translate', label: 'Langues & Traductions', path: '/superadmin/translations' },
-  { icon: 'ri-terminal-line', label: 'Logs Système', path: '/superadmin/logs' },
-  { icon: 'ri-database-2-line', label: 'Stockage', path: '/superadmin/storage' },
-  { icon: 'ri-shield-keyhole-line', label: 'Paramètres IA', path: '/superadmin/settings' },
+  { icon: 'ri-dashboard-line', label: 'Tableau de bord', tkey: 'sa.dashboard', path: '/superadmin' },
+  { icon: 'ri-user-line', label: 'Utilisateurs', tkey: 'sa.users', path: '/superadmin/users' },
+  { icon: 'ri-palette-line', label: 'Theme Builder', tkey: 'sa.themes', path: '/superadmin/themes' },
+  { icon: 'ri-apps-2-line', label: 'App Builder', tkey: 'sa.apps', path: '/superadmin/apps' },
+  { icon: 'ri-home-8-line', label: "Page d'accueil", tkey: 'sa.homepage', path: '/superadmin/homepage' },
+  { icon: 'ri-translate', label: 'Langues & Traductions', tkey: 'sa.translations', path: '/superadmin/translations' },
+  { icon: 'ri-customer-service-2-line', label: 'Support client', tkey: 'sa.support', path: '/superadmin/support' },
+  { icon: 'ri-terminal-line', label: 'Logs Système', tkey: 'sa.logs', path: '/superadmin/logs' },
+  { icon: 'ri-database-2-line', label: 'Stockage', tkey: 'sa.storage', path: '/superadmin/storage' },
+  { icon: 'ri-shield-keyhole-line', label: 'Paramètres IA', tkey: 'sa.settings', path: '/superadmin/settings' },
 ];
 
 export default function SuperAdminLayout() {
   const { user, logout } = useAuth();
   const { brand } = useBrand();
+  const { t } = useTranslation();
   const navigate = useNavigate();
   const location = useLocation();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -109,7 +112,7 @@ export default function SuperAdminLayout() {
                   }`}
                 >
                   <i className={`${item.icon} text-lg w-5 h-5 flex items-center justify-center flex-shrink-0`}></i>
-                  <span className="leading-snug">{item.label}</span>
+                  <span className="leading-snug">{t(item.tkey, { defaultValue: item.label })}</span>
                 </Link>
               ))}
             </div>

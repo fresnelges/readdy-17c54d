@@ -1,25 +1,39 @@
 import { useRef, useState } from 'react';
 import { compressImageToDataUrl, runDebtImport, type ParsedDebt } from '@/lib/creditImport';
-import { formatMoney, type CreditCustomer } from '@/lib/credit';
+import {
+  formatMoney,
+  formatDateTime,
+  type CreditCustomer,
+  type CreditImportBatch,
+} from '@/lib/credit';
 
 interface Props {
   customers: CreditCustomer[];
   currency: string;
+  importBatches: CreditImportBatch[];
   onCreateCustomer: (data: Partial<CreditCustomer>) => Promise<CreditCustomer>;
-  onAddCredit: (customerId: number, amount: number, description?: string) => Promise<void>;
+  onAddCredit: (customerId: number, amount: number, description?: string) => Promise<{ id: number } | void>;
+  onCreateBatch: (input: {
+    photoCount: number;
+    items: { name: string; amount: number; description?: string }[];
+    createdCustomerIds: number[];
+    createdTransactionIds: number[];
+  }) => Promise<CreditImportBatch>;
+  onRevertBatch: (id: number) => Promise<void>;
   onClose: () => void;
   onDone: (created: CreditCustomer[]) => void;
 }
 
-type Step = 'upload' | 'review' | 'creating';
+type Step = 'upload' | 'review' | 'confirm' | 'creating';
 
 /**
  * ImportDebtsModal — le commerçant photographie les pages de son cahier de dettes.
  * L'IA (système du superadmin) lit les noms + montants, la liste est éditable,
  * puis un clic crée les clients et insère les dettes dans la base.
+ * Si un client existe déjà, une confirmation explicite est demandée.
  */
 export default function ImportDebtsModal({
-  customers, currency, onCreateCustomer, onAddCredit, onClose, onDone,
+  customers, currency, importBatches, onCreateCustomer, onAddCredit, onCreateBatch, onRevertBatch, onClose, onDone,
 }: Props) {
   const [step, setStep] = useState<Step>('upload');
   const [photos, setPhotos] = useState<{ id: string; file: File; preview: string }[]>([]);
@@ -27,6 +41,8 @@ export default function ImportDebtsModal({
   const [reading, setReading] = useState(false);
   const [error, setError] = useState('');
   const [created, setCreated] = useState(0);
+  const [revertTarget, setRevertTarget] = useState<CreditImportBatch | null>(null);
+  const [reverting, setReverting] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const addPhotos = (files: FileList | null) => {
@@ -82,30 +98,54 @@ export default function ImportDebtsModal({
     setDebts((prev) => [...prev, { name: '', amount: 0, description: '' }]);
   };
 
-  const totalImported = debts.reduce((sum, d) => sum + (Number(d.amount) || 0), 0);
+  const findExisting = (name: string): CreditCustomer | undefined =>
+    customers.find((c) => c.full_name.trim().toLowerCase() === name.trim().toLowerCase());
 
-  const confirm = async () => {
-    const valid = debts.filter((d) => d.name.trim() && Number(d.amount) > 0);
-    if (valid.length === 0) {
+  const validDebts = debts.filter((d) => d.name.trim() && Number(d.amount) > 0);
+  const matched = validDebts.filter((d) => findExisting(d.name));
+  const totalImported = validDebts.reduce((sum, d) => sum + (Number(d.amount) || 0), 0);
+
+  const startConfirm = () => {
+    if (validDebts.length === 0) {
       setError('Ajoutez au moins une dette avec un nom et un montant.');
       return;
     }
+    setError('');
+    if (matched.length > 0) {
+      setStep('confirm');
+      return;
+    }
+    void runImport();
+  };
+
+  const runImport = async () => {
     setStep('creating');
     setError('');
+    setCreated(0);
     const createdCustomers: CreditCustomer[] = [];
+    const createdCustomerIds: number[] = [];
+    const createdTransactionIds: number[] = [];
     try {
-      for (const debt of valid) {
-        const existing = customers.find(
-          (c) => c.full_name.trim().toLowerCase() === debt.name.trim().toLowerCase()
-        );
+      for (const debt of validDebts) {
+        const existing = findExisting(debt.name);
         let target = existing;
         if (!target) {
           target = await onCreateCustomer({ full_name: debt.name.trim() });
           createdCustomers.push(target);
+          createdCustomerIds.push(target.id);
         }
-        await onAddCredit(target.id, Number(debt.amount), debt.description || 'Dette reprise du carnet');
+        const res = await onAddCredit(target.id, Number(debt.amount), debt.description || 'Dette reprise du carnet');
+        if (res && typeof res.id === 'number' && res.id > 0) createdTransactionIds.push(res.id);
         setCreated((prev) => prev + 1);
       }
+
+      await onCreateBatch({
+        photoCount: photos.length,
+        items: validDebts.map((d) => ({ name: d.name.trim(), amount: Number(d.amount), description: d.description || '' })),
+        createdCustomerIds,
+        createdTransactionIds,
+      });
+
       onDone(createdCustomers);
       onClose();
     } catch (e) {
@@ -113,6 +153,22 @@ export default function ImportDebtsModal({
       setError(e instanceof Error ? e.message : "Échec de l'import");
     }
   };
+
+  const doRevert = async () => {
+    if (!revertTarget) return;
+    setReverting(true);
+    setError('');
+    try {
+      await onRevertBatch(revertTarget.id);
+      setRevertTarget(null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Échec de l'annulation");
+    } finally {
+      setReverting(false);
+    }
+  };
+
+  const activeBatches = importBatches.filter((b) => b.status !== 'reverted');
 
   return (
     <>
@@ -128,7 +184,7 @@ export default function ImportDebtsModal({
               <div className="min-w-0">
                 <h3 className="text-sm font-bold text-foreground-950">Importer les dettes par photo</h3>
                 <p className="text-[11px] text-foreground-500 truncate">
-                  {step === 'upload' ? 'Photographiez la page du cahier' : 'Vérifiez puis validez'}
+                  {step === 'upload' ? 'Photographiez la page du cahier' : step === 'confirm' ? 'Confirmation requise' : 'Vérifiez puis validez'}
                 </p>
               </div>
             </div>
@@ -185,6 +241,47 @@ export default function ImportDebtsModal({
                     ))}
                   </div>
                 )}
+
+                {/* Historique des imports */}
+                {importBatches.length > 0 && (
+                  <div className="pt-2 border-t border-background-200/70">
+                    <h4 className="text-xs font-semibold text-foreground-700 mb-2 flex items-center gap-1.5">
+                      <i className="ri-history-line"></i>Historique des imports
+                    </h4>
+                    <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+                      {importBatches.map((b) => {
+                        const isReverted = b.status === 'reverted';
+                        return (
+                          <div key={b.id} className="flex items-center justify-between gap-2 bg-background-100 rounded-lg px-3 py-2">
+                            <div className="min-w-0">
+                              <div className="text-xs font-medium text-foreground-800 truncate">
+                                {b.item_count} dette{b.item_count > 1 ? 's' : ''} · {formatMoney(Number(b.total_amount), currency)}
+                              </div>
+                              <div className="text-[11px] text-foreground-400 truncate">
+                                {formatDateTime(b.created_at)} · {b.photo_count} photo{b.photo_count > 1 ? 's' : ''}
+                              </div>
+                            </div>
+                            {isReverted ? (
+                              <span className="text-[11px] font-medium text-foreground-400 whitespace-nowrap px-2 py-1 bg-background-200/60 rounded-full">Annulé</span>
+                            ) : (
+                              <button
+                                onClick={() => setRevertTarget(b)}
+                                className="text-[11px] font-medium text-red-600 hover:text-red-700 whitespace-nowrap px-2.5 py-1 bg-red-50 hover:bg-red-100 rounded-full transition-colors cursor-pointer flex items-center gap-1"
+                              >
+                                <i className="ri-arrow-go-back-line"></i>Annuler
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                    {activeBatches.length > 0 && (
+                      <p className="text-[11px] text-foreground-400 mt-2">
+                        Annuler un import supprime les dettes créées (et les clients créés par cet import).
+                      </p>
+                    )}
+                  </div>
+                )}
               </div>
             )}
 
@@ -203,44 +300,53 @@ export default function ImportDebtsModal({
                 </div>
 
                 <div className="space-y-2">
-                  {debts.map((d, i) => (
-                    <div key={i} className="bg-background-100 rounded-lg p-3 space-y-2">
-                      <div className="flex items-center gap-2">
+                  {debts.map((d, i) => {
+                    const existing = findExisting(d.name);
+                    return (
+                      <div key={i} className="bg-background-100 rounded-lg p-3 space-y-2">
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="text"
+                            value={d.name}
+                            onChange={(e) => updateDebt(i, { name: e.target.value })}
+                            placeholder="Nom du client"
+                            className="flex-1 h-10 px-3 rounded-md border border-background-200/70 bg-background-50 text-sm text-foreground-950 focus:outline-none focus:border-primary-300"
+                          />
+                          <div className="relative w-32 flex-shrink-0">
+                            <input
+                              type="number"
+                              min="0"
+                              step="0.01"
+                              value={d.amount || ''}
+                              onChange={(e) => updateDebt(i, { amount: parseFloat(e.target.value) || 0 })}
+                              placeholder="0"
+                              className="w-full h-10 pl-3 pr-12 rounded-md border border-background-200/70 bg-background-50 text-sm font-semibold text-foreground-950 focus:outline-none focus:border-primary-300"
+                            />
+                            <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] text-foreground-400 font-medium">{currency}</span>
+                          </div>
+                          <button
+                            onClick={() => removeDebt(i)}
+                            className="w-9 h-9 rounded-md bg-red-50 text-red-500 flex items-center justify-center hover:bg-red-100 transition-colors cursor-pointer flex-shrink-0"
+                          >
+                            <i className="ri-delete-bin-line text-sm"></i>
+                          </button>
+                        </div>
                         <input
                           type="text"
-                          value={d.name}
-                          onChange={(e) => updateDebt(i, { name: e.target.value })}
-                          placeholder="Nom du client"
-                          className="flex-1 h-10 px-3 rounded-md border border-background-200/70 bg-background-50 text-sm text-foreground-950 focus:outline-none focus:border-primary-300"
+                          value={d.description}
+                          onChange={(e) => updateDebt(i, { description: e.target.value })}
+                          placeholder="Détail (ex : 2 sacs de farine, pain…)"
+                          className="w-full h-9 px-3 rounded-md border border-background-200/70 bg-background-50 text-xs text-foreground-800 focus:outline-none focus:border-primary-300"
                         />
-                        <div className="relative w-32 flex-shrink-0">
-                          <input
-                            type="number"
-                            min="0"
-                            step="0.01"
-                            value={d.amount || ''}
-                            onChange={(e) => updateDebt(i, { amount: parseFloat(e.target.value) || 0 })}
-                            placeholder="0"
-                            className="w-full h-10 pl-3 pr-12 rounded-md border border-background-200/70 bg-background-50 text-sm font-semibold text-foreground-950 focus:outline-none focus:border-primary-300"
-                          />
-                          <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] text-foreground-400 font-medium">{currency}</span>
-                        </div>
-                        <button
-                          onClick={() => removeDebt(i)}
-                          className="w-9 h-9 rounded-md bg-red-50 text-red-500 flex items-center justify-center hover:bg-red-100 transition-colors cursor-pointer flex-shrink-0"
-                        >
-                          <i className="ri-delete-bin-line text-sm"></i>
-                        </button>
+                        {existing && (
+                          <div className="flex items-center gap-1.5 text-[11px] text-accent-700 bg-accent-50 rounded-md px-2.5 py-1.5">
+                            <i className="ri-user-follow-line"></i>
+                            Client existant — la dette sera ajoutée à son compte
+                          </div>
+                        )}
                       </div>
-                      <input
-                        type="text"
-                        value={d.description}
-                        onChange={(e) => updateDebt(i, { description: e.target.value })}
-                        placeholder="Détail (ex : 2 sacs de farine, pain…)"
-                        className="w-full h-9 px-3 rounded-md border border-background-200/70 bg-background-50 text-xs text-foreground-800 focus:outline-none focus:border-primary-300"
-                      />
-                    </div>
-                  ))}
+                    );
+                  })}
                   {debts.length === 0 && (
                     <p className="text-center text-sm text-foreground-400 py-8">Aucune dette. Ajoutez une ligne manuellement.</p>
                   )}
@@ -248,10 +354,36 @@ export default function ImportDebtsModal({
               </div>
             )}
 
+            {step === 'confirm' && (
+              <div className="space-y-4">
+                <div className="flex items-start gap-3 bg-accent-50 border border-accent-200/70 rounded-xl p-4">
+                  <span className="w-10 h-10 rounded-full bg-accent-100 text-accent-700 flex items-center justify-center flex-shrink-0">
+                    <i className="ri-alert-line text-xl"></i>
+                  </span>
+                  <div className="min-w-0">
+                    <h4 className="text-sm font-semibold text-foreground-950">Client(s) déjà existant(s)</h4>
+                    <p className="text-xs text-foreground-600 mt-1 leading-relaxed">
+                      Ces noms existent déjà dans votre carnet. Confirmez-vous l&apos;ajout de ces dettes sur leurs comptes existants ?
+                    </p>
+                    <div className="mt-2.5 flex flex-wrap gap-1.5">
+                      {matched.map((d) => (
+                        <span key={d.name} className="px-2.5 py-1 rounded-full bg-background-50 border border-accent-200/70 text-xs font-medium text-accent-800">
+                          {d.name}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+                <p className="text-xs text-foreground-500">
+                  {validDebts.length - matched.length} nouveau{validDebts.length - matched.length > 1 ? 'x' : ''} client{validDebts.length - matched.length > 1 ? 's' : ''} seront aussi créés.
+                </p>
+              </div>
+            )}
+
             {step === 'creating' && (
               <div className="py-14 flex flex-col items-center gap-3">
                 <i className="ri-loader-4-line animate-spin text-2xl text-primary-500"></i>
-                <p className="text-sm text-foreground-600">Création des clients et des dettes... {created}/{debts.length}</p>
+                <p className="text-sm text-foreground-600">Création des clients et des dettes... {created}/{validDebts.length}</p>
               </div>
             )}
 
@@ -280,18 +412,62 @@ export default function ImportDebtsModal({
                   Retour
                 </button>
                 <button
-                  onClick={confirm}
-                  disabled={debts.length === 0}
+                  onClick={startConfirm}
+                  disabled={validDebts.length === 0}
                   className="flex-1 h-12 rounded-full bg-primary-500 text-background-50 text-sm font-semibold whitespace-nowrap hover:bg-primary-600 transition-colors cursor-pointer flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <i className="ri-check-line"></i>
-                  Valider et créer ({debts.filter((d) => d.name.trim() && Number(d.amount) > 0).length})
+                  Valider et créer ({validDebts.length})
+                </button>
+              </>
+            )}
+            {step === 'confirm' && (
+              <>
+                <button
+                  onClick={() => setStep('review')}
+                  className="w-full sm:w-auto h-12 px-5 rounded-full bg-background-100 border border-background-200/70 text-sm font-medium text-foreground-600 hover:bg-background-200/70 transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  Annuler
+                </button>
+                <button
+                  onClick={runImport}
+                  className="flex-1 h-12 rounded-full bg-primary-500 text-background-50 text-sm font-semibold whitespace-nowrap hover:bg-primary-600 transition-colors cursor-pointer flex items-center justify-center gap-2"
+                >
+                  <i className="ri-check-double-line"></i>
+                  Confirmer et ajouter aux comptes existants
                 </button>
               </>
             )}
           </div>
         </div>
       </div>
+
+      {/* Confirmation d'annulation d'import */}
+      {revertTarget && (
+        <>
+          <div className="fixed inset-0 bg-black/50 z-[60]" onClick={() => (reverting ? undefined : setRevertTarget(null))} />
+          <div className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-[60] w-full max-w-sm bg-background-50 rounded-2xl border border-background-200/70 p-6">
+            <div className="flex items-center gap-3 mb-4">
+              <div className="w-10 h-10 rounded-full bg-red-50 flex items-center justify-center flex-shrink-0">
+                <i className="ri-arrow-go-back-line text-red-500 text-lg"></i>
+              </div>
+              <div>
+                <h3 className="text-sm font-semibold text-foreground-950">Annuler cet import ?</h3>
+                <p className="text-xs text-foreground-500 mt-0.5">
+                  {revertTarget.item_count} dette{revertTarget.item_count > 1 ? 's' : ''} supprimée{revertTarget.item_count > 1 ? 's' : ''}
+                  {revertTarget.created_customer_ids?.length > 0 ? ` et ${revertTarget.created_customer_ids.length} client(s) créé(s) supprimé(s)` : ''}.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-3">
+              <button onClick={() => setRevertTarget(null)} disabled={reverting} className="px-4 py-2 rounded-full text-sm font-medium text-foreground-600 hover:text-foreground-800 transition-colors cursor-pointer whitespace-nowrap disabled:opacity-40">Annuler</button>
+              <button onClick={doRevert} disabled={reverting} className="px-5 py-2 rounded-full text-sm font-semibold bg-red-500 text-white whitespace-nowrap hover:bg-red-600 transition-colors cursor-pointer flex items-center gap-2 disabled:opacity-50">
+                {reverting ? <i className="ri-loader-4-line animate-spin"></i> : <i className="ri-check-line"></i>}Confirmer
+              </button>
+            </div>
+          </div>
+        </>
+      )}
     </>
   );
 }

@@ -18,6 +18,21 @@ const DB_VERSION = 1;
 
 export type OfflineOpKind = 'credit_tx' | 'sale';
 
+/** Vrai lorsque le navigateur signale l'absence de réseau. */
+export function isOffline(): boolean {
+  return typeof navigator !== 'undefined' && navigator.onLine === false;
+}
+
+/**
+ * Détecte une erreur réseau (et non une erreur métier/validation).
+ * Sert à décider s'il faut mettre l'opération en file plutôt que d'échouer.
+ */
+export function isNetworkError(err: unknown): boolean {
+  if (err instanceof TypeError) return true;
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  return /failed to fetch|networkerror|network request|load failed|timeout|aborted|fetch/i.test(msg);
+}
+
 export interface CreditTxPayload {
   customerId: number;
   type: 'credit' | 'payment' | 'adjustment';

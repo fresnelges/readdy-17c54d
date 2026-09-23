@@ -73,6 +73,7 @@ import SuperAdminSettings from "../pages/superadmin/settings/page";
 import SuperAdminHomepage from "../pages/superadmin/homepage/page";
 import SuperAdminStorage from "../pages/superadmin/storage/page";
 import TranslationsPage from "../pages/superadmin/translations/page";
+import SuperAdminSupport from "../pages/superadmin/support/page";
 import ProduitsPublic from "../pages/public/ProduitsPage";
 import DetailProduitPage from "../pages/public/DetailProduitPage";
 import DetailServicePage from "../pages/public/DetailServicePage";
@@ -286,6 +287,7 @@ const routes: RouteObject[] = [
       { path: "homepage", element: <SuperAdminHomepage /> },
       { path: "storage", element: <SuperAdminStorage /> },
       { path: "translations", element: <TranslationsPage /> },
+      { path: "support", element: <SuperAdminSupport /> },
     ],
   },
   {

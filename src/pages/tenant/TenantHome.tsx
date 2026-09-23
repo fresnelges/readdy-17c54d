@@ -5,6 +5,7 @@ import { supabase } from '@/lib/supabase';
 import { Link } from 'react-router-dom';
 import { getProductImage } from '@/lib/productMedia';
 import { htmlToText, resolveStoreName } from '@/lib/display';
+import { useDisplayCurrency } from '@/hooks/useDisplayCurrency';
 
 interface StatsData {
   productCount: number;
@@ -15,6 +16,7 @@ interface StatsData {
 
 export default function TenantHome() {
   const { tenant, theme } = useTenant();
+  const { equivalence } = useDisplayCurrency(tenant?.monaie || 'MAD');
   const produitsHeading = useSectionContent('home-produits');
   const servicesHeading = useSectionContent('home-services');
   const aproposHeading = useSectionContent('home-apropos');
@@ -188,6 +190,11 @@ export default function TenantHome() {
                           </span>
                         )}
                       </div>
+                      {price > 0 && equivalence(promo && product.discount_price != null ? Number(product.discount_price) : price) && (
+                        <span className="block mt-0.5 text-[11px] text-foreground-400">
+                          {equivalence(promo && product.discount_price != null ? Number(product.discount_price) : price)}
+                        </span>
+                      )}
                     </div>
                   </div>
                 );
@@ -221,6 +228,9 @@ export default function TenantHome() {
                     <span className="text-base font-bold text-primary-600">
                       {service.prix ? `${parseFloat(service.prix).toLocaleString()} ${tenant?.monaie || 'MAD'}` : ''}
                     </span>
+                    {service.prix && equivalence(parseFloat(service.prix)) && (
+                      <span className="text-[11px] text-foreground-400 ml-1">{equivalence(parseFloat(service.prix))}</span>
+                    )}
                     {service.tags && (
                       <span className="text-xs px-2 py-0.5 bg-secondary-50 text-secondary-700 rounded-full">
                         {service.tags.split(',')[0].trim()}

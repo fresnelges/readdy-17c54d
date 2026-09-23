@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
-import { enqueueOp } from '@/lib/offlineQueue';
+import { enqueueOp, isOffline, isNetworkError, type CreditTxPayload } from '@/lib/offlineQueue';
 import {
   computeBalance,
   groupByCustomer,
@@ -15,6 +15,7 @@ import {
   type CreditSettings,
   type CreditTransaction,
   type CreditTxType,
+  type CreditImportBatch,
 } from '@/lib/credit';
 
 export interface NewTransactionInput {
@@ -55,6 +56,7 @@ export function useCredit() {
   const [transactions, setTransactions] = useState<CreditTransaction[]>([]);
   const [settings, setSettings] = useState<CreditSettings | null>(null);
   const [reminders, setReminders] = useState<CreditReminder[]>([]);
+  const [importBatches, setImportBatches] = useState<CreditImportBatch[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -68,7 +70,7 @@ export function useCredit() {
     setLoading(true);
     setError(null);
     try {
-      const [customersRes, txRes, settingsRes, remindersRes] = await Promise.all([
+      const [customersRes, txRes, settingsRes, remindersRes, batchesRes] = await Promise.all([
         supabase
           .from('credit_customers')
           .select('*')
@@ -86,6 +88,12 @@ export function useCredit() {
           .eq('merchant_id', merchantId)
           .order('created_at', { ascending: false })
           .limit(30),
+        supabase
+          .from('credit_import_batches')
+          .select('*')
+          .eq('merchant_id', merchantId)
+          .order('created_at', { ascending: false })
+          .limit(50),
       ]);
 
       if (customersRes.error) throw customersRes.error;
@@ -95,6 +103,7 @@ export function useCredit() {
       setTransactions((txRes.data as CreditTransaction[]) || []);
       setSettings((settingsRes.data as CreditSettings) || null);
       setReminders((remindersRes.data as CreditReminder[]) || []);
+      setImportBatches((batchesRes.data as CreditImportBatch[]) || []);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erreur de chargement du carnet de crédit');
     } finally {
@@ -104,6 +113,13 @@ export function useCredit() {
 
   useEffect(() => {
     load();
+  }, [load]);
+
+  // Recharge le carnet après une synchronisation hors-ligne réussie.
+  useEffect(() => {
+    const handler = () => load();
+    window.addEventListener('zifek-synced', handler);
+    return () => window.removeEventListener('zifek-synced', handler);
   }, [load]);
 
   const byCustomer = useMemo(() => groupByCustomer(transactions), [transactions]);
@@ -227,46 +243,87 @@ export function useCredit() {
   const addTransaction = useCallback(
     async (input: NewTransactionInput): Promise<CreditTransaction> => {
       if (!merchantId) throw new Error('Non connecté');
-      const { data: inserted, error: insertError } = await supabase
-        .from('credit_transactions')
-        .insert({
-          merchant_id: merchantId,
-          customer_id: input.customerId,
-          type: input.type,
-          amount: input.amount,
-          description: input.description || null,
-          payment_method: input.paymentMethod || null,
-          created_by: merchantId,
-          reverses_transaction_id: input.reversesTransactionId ?? null,
-        })
-        .select('*')
-        .single();
-      if (insertError) throw insertError;
-      const tx = inserted as CreditTransaction;
-      setTransactions((prev) => [tx, ...prev]);
 
-      // Programme les rappels configurés (architecture extensible SMS/WhatsApp)
-      const prefs: CreditReminderPrefs = settings?.reminders || DEFAULT_REMINDER_PREFS;
-      const shouldRemind =
-        (input.type === 'credit' && prefs.new_credit) ||
-        (input.type === 'payment' && prefs.payment_confirmation);
-      if (shouldRemind) {
-        const type = input.type === 'credit' ? 'new_credit' : 'payment_confirmation';
-        supabase
-          .from('credit_reminders')
+      const payload: CreditTxPayload = {
+        customerId: input.customerId,
+        type: input.type,
+        amount: input.amount,
+        description: input.description || null,
+        paymentMethod: input.paymentMethod || null,
+        reversesTransactionId: input.reversesTransactionId ?? null,
+      };
+
+      // Transaction locale optimiste (id temporaire négatif) affichée
+      // immédiatement, remplacée par la vraie valeur après synchronisation.
+      const buildOptimistic = (): CreditTransaction => ({
+        id: -Date.now(),
+        merchant_id: merchantId,
+        customer_id: input.customerId,
+        type: input.type,
+        amount: input.amount,
+        description: input.description || null,
+        payment_method: input.paymentMethod || null,
+        created_by: merchantId,
+        reverses_transaction_id: input.reversesTransactionId ?? null,
+        created_at: new Date().toISOString(),
+      });
+
+      const queueOffline = async (): Promise<CreditTransaction> => {
+        await enqueueOp('credit_tx', payload);
+        const optimistic = buildOptimistic();
+        setTransactions((prev) => [optimistic, ...prev]);
+        return optimistic;
+      };
+
+      // Hors ligne : on met en file et on continue à travailler localement.
+      if (isOffline()) return queueOffline();
+
+      try {
+        const { data: inserted, error: insertError } = await supabase
+          .from('credit_transactions')
           .insert({
             merchant_id: merchantId,
             customer_id: input.customerId,
-            type,
-            channel: prefs.channel,
-            status: 'scheduled',
-            scheduled_for: new Date().toISOString(),
-            payload: { amount: input.amount, description: input.description || null },
+            type: input.type,
+            amount: input.amount,
+            description: input.description || null,
+            payment_method: input.paymentMethod || null,
+            created_by: merchantId,
+            reverses_transaction_id: input.reversesTransactionId ?? null,
           })
-          .then(() => load());
-      }
+          .select('*')
+          .single();
+        if (insertError) throw insertError;
+        const tx = inserted as CreditTransaction;
+        setTransactions((prev) => [tx, ...prev]);
 
-      return tx;
+        // Programme les rappels configurés (architecture extensible SMS/WhatsApp)
+        const prefs: CreditReminderPrefs = settings?.reminders || DEFAULT_REMINDER_PREFS;
+        const shouldRemind =
+          (input.type === 'credit' && prefs.new_credit) ||
+          (input.type === 'payment' && prefs.payment_confirmation);
+        if (shouldRemind) {
+          const type = input.type === 'credit' ? 'new_credit' : 'payment_confirmation';
+          supabase
+            .from('credit_reminders')
+            .insert({
+              merchant_id: merchantId,
+              customer_id: input.customerId,
+              type,
+              channel: prefs.channel,
+              status: 'scheduled',
+              scheduled_for: new Date().toISOString(),
+              payload: { amount: input.amount, description: input.description || null },
+            })
+            .then(() => load());
+        }
+
+        return tx;
+      } catch (err) {
+        // Échec réseau en cours de route : on bascule en file hors-ligne.
+        if (isNetworkError(err)) return queueOffline();
+        throw err;
+      }
     },
     [merchantId, settings, load]
   );
@@ -344,6 +401,77 @@ export function useCredit() {
     [merchantId]
   );
 
+  // ── Imports de dettes (photo) ──────────────────────────────
+  const createImportBatch = useCallback(
+    async (input: {
+      photoCount: number;
+      items: { name: string; amount: number; description?: string }[];
+      createdCustomerIds: number[];
+      createdTransactionIds: number[];
+    }): Promise<CreditImportBatch> => {
+      if (!merchantId) throw new Error('Non connecté');
+      const total = input.items.reduce((sum, it) => sum + (Number(it.amount) || 0), 0);
+      const { data: inserted, error: insErr } = await supabase
+        .from('credit_import_batches')
+        .insert({
+          merchant_id: merchantId,
+          source: 'photo',
+          photo_count: input.photoCount,
+          item_count: input.items.length,
+          total_amount: total,
+          items: input.items,
+          created_customer_ids: input.createdCustomerIds,
+          created_transaction_ids: input.createdTransactionIds,
+          status: 'active',
+        })
+        .select('*')
+        .single();
+      if (insErr) throw insErr;
+      const batch = inserted as CreditImportBatch;
+      setImportBatches((prev) => [batch, ...prev]);
+      return batch;
+    },
+    [merchantId]
+  );
+
+  // Annule un import : supprime les transactions créées et les clients créés
+  // par ce lot (les clients déjà existants, seulement crédités, sont conservés).
+  const revertImportBatch = useCallback(
+    async (batchId: number) => {
+      const batch = importBatches.find((b) => b.id === batchId);
+      if (!batch) return;
+      const txIds = batch.created_transaction_ids || [];
+      const customerIds = batch.created_customer_ids || [];
+
+      if (txIds.length > 0) {
+        const { error: txErr } = await supabase.from('credit_transactions').delete().in('id', txIds);
+        if (txErr) throw txErr;
+      }
+      if (customerIds.length > 0) {
+        // Supprime toute dette résiduelle des clients créés par ce lot, puis les clients.
+        await supabase.from('credit_transactions').delete().in('customer_id', customerIds);
+        const { error: cErr } = await supabase.from('credit_customers').delete().in('id', customerIds);
+        if (cErr) throw cErr;
+      }
+
+      const revertedAt = new Date().toISOString();
+      const { error: upErr } = await supabase
+        .from('credit_import_batches')
+        .update({ status: 'reverted', reverted_at: revertedAt })
+        .eq('id', batchId);
+      if (upErr) throw upErr;
+
+      setImportBatches((prev) =>
+        prev.map((b) => (b.id === batchId ? { ...b, status: 'reverted', reverted_at: revertedAt } : b))
+      );
+      setTransactions((prev) =>
+        prev.filter((tx) => !txIds.includes(tx.id) && !customerIds.includes(tx.customer_id))
+      );
+      setCustomers((prev) => prev.filter((c) => !customerIds.includes(c.id)));
+    },
+    [importBatches]
+  );
+
   return {
     merchantId,
     currency,
@@ -351,6 +479,7 @@ export function useCredit() {
     transactions,
     settings,
     reminders,
+    importBatches,
     loading,
     error,
     reload: load,
@@ -368,5 +497,7 @@ export function useCredit() {
     saveSettings,
     inviteCustomer,
     regenerateCredentials,
+    createImportBatch,
+    revertImportBatch,
   };
 }
