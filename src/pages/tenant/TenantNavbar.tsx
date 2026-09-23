@@ -4,18 +4,11 @@ import { useEffect, useState, useRef } from 'react';
 import { useAuth } from '@/hooks/useAuth';
 import { useCart } from '@/hooks/useCart';
 import { getMainSiteUrl } from '@/lib/domain';
+import { supabase } from '@/lib/supabase';
+import { resolveStoreName } from '@/lib/display';
+import { isMarketplaceTheme, TYPE_COMPTE_VENDEUR } from '@/lib/marketplace';
 import StoreSearchBar from '@/components/feature/StoreSearchBar';
-
-// ── Default page definitions ──────────────────────────────────
-const DEFAULT_PAGES = [
-  { key: 'accueil', path: '/', label: 'Accueil', icon: 'ri-home-line' },
-  { key: 'produits', path: '/products', label: 'Produits', icon: 'ri-shopping-bag-line' },
-  { key: 'services', path: '/services', label: 'Services', icon: 'ri-service-line' },
-  { key: 'portfolio', path: '/portfolio', label: 'Portfolio', icon: 'ri-briefcase-line' },
-  { key: 'partenaires', path: '/partners', label: 'Partenaires', icon: 'ri-team-line' },
-  { key: 'equipe', path: '/team', label: 'Équipe', icon: 'ri-user-star-line' },
-  { key: 'rendezvous', path: '/booking', label: 'Rendez-vous', icon: 'ri-calendar-check-line' },
-];
+import LanguageSwitcher from '@/components/feature/LanguageSwitcher';
 
 // ── Google Fonts URL builder ──────────────────────────────────
 function getGoogleFontUrl(fontFamily: string): string | null {
@@ -81,6 +74,7 @@ export default function TenantNavbar() {
   const { count: cartCount } = useCart();
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [navCounts, setNavCounts] = useState({ products: 0, services: 0 });
   const userMenuRef = useRef<HTMLDivElement>(null);
 
   // ── Close user menu on outside click ────────────────────────
@@ -135,45 +129,53 @@ export default function TenantNavbar() {
     };
   }, [theme?.fontFamily]);
 
+  // ── Determine what the store actually offers (to build the nav) ──
+  useEffect(() => {
+    if (!tenant) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const [prodRes, svcRes] = await Promise.all([
+          supabase.from('product_items').select('id', { count: 'exact', head: true }).eq('idcommerce', tenant.id).eq('status', 'active'),
+          supabase.from('nospartenairesservices').select('id', { count: 'exact', head: true }).eq('idcommerce', tenant.id),
+        ]);
+        if (!cancelled) setNavCounts({ products: prodRes.count || 0, services: svcRes.count || 0 });
+      } catch { /* silent */ }
+    })();
+    return () => { cancelled = true; };
+  }, [tenant]);
+
   if (!tenant) return null;
 
-  const storeName = theme?.navTitle || tenant.nomcommerce || tenant.name;
+  const storeName = resolveStoreName(tenant, theme);
   const storeLogo = theme?.navImage || tenant.image;
 
-  // ── Build the final nav links array ─────────────────────────
-  const visiblePagesSet = theme?.visiblePages
-    ? new Set(theme.visiblePages)
-    : new Set(DEFAULT_PAGES.map((p) => p.key));
+  // ── Navigation : logo + Accueil + Nos produits / Nos services ──
+  // Les liens s'adaptent automatiquement à ce que le commerce propose.
+  const allLinks: Array<{ key: string; path: string; label: string; icon: string; isExternal: boolean }> = [
+    { key: 'accueil', path: '/', label: 'Accueil', icon: 'ri-home-line', isExternal: false },
+  ];
 
-  const filteredDefaults = DEFAULT_PAGES.filter((p) => visiblePagesSet.has(p.key));
-
-  let orderedDefaults = filteredDefaults;
-  if (theme?.navOrder && theme.navOrder.length > 0) {
-    const orderMap = new Map(theme.navOrder.map((key, idx) => [key, idx]));
-    orderedDefaults = [...filteredDefaults].sort((a, b) => {
-      const oa = orderMap.get(a.key) ?? 999;
-      const ob = orderMap.get(b.key) ?? 999;
-      return oa - ob;
-    });
+  if (navCounts.products > 0) {
+    allLinks.push({ key: 'produits', path: '/products', label: 'Nos produits', icon: 'ri-shopping-bag-line', isExternal: false });
+  }
+  if (navCounts.services > 0) {
+    allLinks.push({ key: 'services', path: '/services', label: 'Nos services', icon: 'ri-service-line', isExternal: false });
+  }
+  // Sur une marketplace : catégories + vendeurs, et l'espace vendeur si connecté en tant que vendeur
+  if (isMarketplaceTheme(theme)) {
+    allLinks.push({ key: 'categories', path: '/categories', label: 'Catégories', icon: 'ri-apps-2-line', isExternal: false });
+    allLinks.push({ key: 'vendeurs', path: '/vendeurs', label: 'Nos vendeurs', icon: 'ri-store-2-line', isExternal: false });
+    if (user && (user.typecompte === TYPE_COMPTE_VENDEUR || user.type === 'Vendeur')) {
+      allLinks.push({ key: 'espace', path: '/vendeur/espace', label: 'Mon espace', icon: 'ri-dashboard-line', isExternal: false });
+    } else {
+      allLinks.push({ key: 'vendeur', path: '/vendeur/inscription', label: 'Vendre', icon: 'ri-star-line', isExternal: false });
+    }
   }
 
-  const defaultLinks = orderedDefaults.map((page) => ({
-    key: page.key,
-    path: page.path,
-    label: page.label,
-    icon: page.icon,
-    isExternal: false,
-  }));
-
-  const customLinks = (theme?.customPages || []).map((cp) => ({
-    key: cp.key,
-    path: cp.url,
-    label: cp.label,
-    icon: cp.icon,
-    isExternal: cp.isExternal,
-  }));
-
-  const allLinks = [...defaultLinks, ...customLinks];
+  // Les pages personnalisées du marchand ne sont plus affichées automatiquement
+  // dans la navbar principale. Le marchand pourra choisir de les ajouter depuis
+  // son tableau de bord. On garde l'ordre : Accueil → Nos produits → Nos services.
 
   const isActive = (path: string, isExternal: boolean) => {
     if (isExternal) return false;
@@ -241,7 +243,7 @@ export default function TenantNavbar() {
                 link.isExternal ? (
                   <a
                     key={link.key}
-                    href={link.url}
+                    href={link.path}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium cursor-pointer transition-colors whitespace-nowrap no-underline text-foreground-600 hover:text-foreground-900 hover:bg-background-100"
@@ -279,6 +281,9 @@ export default function TenantNavbar() {
                   </span>
                 )}
               </Link>
+
+              {/* ── Language switcher ── */}
+              <LanguageSwitcher compact className="mr-1" />
 
               {/* ── User account button (for Zifek client users) ── */}
               <div className="relative ml-2" ref={userMenuRef}>

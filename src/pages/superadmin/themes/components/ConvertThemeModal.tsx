@@ -166,6 +166,7 @@ export default function ConvertThemeModal({
         idauteur: authorIdInt,
         dossier: dossierSlug,
         imagecouverture: '',
+        is_imported: true,
       };
 
       if (userIdcommerce) {

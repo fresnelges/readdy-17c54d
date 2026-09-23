@@ -1,5 +1,6 @@
 import { type ReactNode } from 'react';
 import { useTenant } from '@/hooks/useTenant';
+import { htmlToText, resolveStoreName } from '@/lib/display';
 import ProductsTag from '@/components/feature/template-tags/ProductsTag';
 import ServicesTag from '@/components/feature/template-tags/ServicesTag';
 import BlogPostsTag from '@/components/feature/template-tags/BlogPostsTag';
@@ -83,13 +84,13 @@ export default function TemplateRenderer({ content }: TemplateRendererProps) {
   const { tenant, theme } = useTenant();
 
   const segments = parseSegments(content);
-  const storeName = theme?.navTitle || tenant?.nomcommerce || tenant?.name || '';
-  const storeDesc = tenant?.description || tenant?.aboutus || '';
+  const storeName = resolveStoreName(tenant, theme);
+  const storeDesc = htmlToText(tenant?.description || tenant?.aboutus);
   const storeLogo = theme?.navImage || tenant?.image;
   const storePhone = tenant?.telephone || '';
   const storeEmail = tenant?.email || '';
   const storeAddress = [tenant?.adresse, tenant?.Quartier, tenant?.Ville, tenant?.Pays].filter(Boolean).join(', ');
-  const storeAbout = tenant?.aboutus || storeDesc;
+  const storeAbout = htmlToText(tenant?.aboutus) || storeDesc;
   const currentYear = new Date().getFullYear();
 
   const renderTag = (tag: TagInfo, idx: number): ReactNode => {

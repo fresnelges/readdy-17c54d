@@ -4,6 +4,7 @@ import { useAuth } from '@/hooks/useAuth';
 
 export default function WhatsAppButtonPage() {
   const { user } = useAuth();
+  const commerceId = user?.id || 0;
   const [whatsappNumber, setWhatsappNumber] = useState('');
   const [welcomeMessage, setWelcomeMessage] = useState('Bonjour ! Je suis intéressé par vos produits.');
   const [position, setPosition] = useState<'right' | 'left'>('right');
@@ -12,11 +13,13 @@ export default function WhatsAppButtonPage() {
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
 
+  // ── Chargement de la config : priorité à la base (partagée avec le site public),
+  //    repli sur le cache local du navigateur. ──
   useEffect(() => {
-    const saved = localStorage.getItem('whatsapp_config');
-    if (saved) {
+    const localRaw = localStorage.getItem('whatsapp_config');
+    if (localRaw) {
       try {
-        const config = JSON.parse(saved);
+        const config = JSON.parse(localRaw);
         setWhatsappNumber(config.number || '');
         setWelcomeMessage(config.message || 'Bonjour ! Je suis intéressé par vos produits.');
         setPosition(config.position || 'right');
@@ -24,7 +27,30 @@ export default function WhatsAppButtonPage() {
         setShowOnDesktop(config.showOnDesktop ?? true);
       } catch { /* ignore */ }
     }
-  }, []);
+
+    if (!commerceId) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const { data } = await supabase
+          .from('appvendeur')
+          .select('contenu')
+          .eq('idcommerce', commerceId)
+          .eq('nompage', 'whatsapp-button')
+          .maybeSingle();
+        if (cancelled || !data?.contenu) return;
+        try {
+          const config = JSON.parse(data.contenu);
+          if (config.number) setWhatsappNumber(config.number);
+          if (config.message) setWelcomeMessage(config.message);
+          if (config.position) setPosition(config.position);
+          if (typeof config.showOnMobile === 'boolean') setShowOnMobile(config.showOnMobile);
+          if (typeof config.showOnDesktop === 'boolean') setShowOnDesktop(config.showOnDesktop);
+        } catch { /* contenu invalide */ }
+      } catch { /* silent */ }
+    })();
+    return () => { cancelled = true; };
+  }, [commerceId]);
 
   const handleSave = async () => {
     setSaving(true);
@@ -35,8 +61,41 @@ export default function WhatsAppButtonPage() {
       showOnMobile,
       showOnDesktop,
     };
+    // Cache local (affichage instantané dans le dashboard)
     localStorage.setItem('whatsapp_config', JSON.stringify(config));
-    await new Promise((r) => setTimeout(r, 600));
+
+    // Persistance en base pour que le site public puisse la lire
+    if (commerceId) {
+      try {
+        const { data: existing } = await supabase
+          .from('appvendeur')
+          .select('id, status')
+          .eq('idcommerce', commerceId)
+          .eq('nompage', 'whatsapp-button')
+          .maybeSingle();
+
+        if (existing?.id) {
+          await supabase
+            .from('appvendeur')
+            .update({ contenu: JSON.stringify(config), status: 1 })
+            .eq('id', existing.id);
+        } else {
+          await supabase
+            .from('appvendeur')
+            .insert({
+              idapp: 37,
+              nomapp: 'Bouton WhatsApp',
+              idcommerce: commerceId,
+              typeapp: 1,
+              prix: 0,
+              status: 1,
+              nompage: 'whatsapp-button',
+              contenu: JSON.stringify(config),
+            });
+        }
+      } catch { /* la sauvegarde locale reste valable */ }
+    }
+
     setSaving(false);
     setSaved(true);
     setTimeout(() => setSaved(false), 2500);

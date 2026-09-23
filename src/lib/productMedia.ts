@@ -27,3 +27,27 @@ export function getProductImage(media: unknown): string | null {
   const image = items.find((m) => m.type === 'image');
   return image?.url || items[0]?.url || null;
 }
+
+/**
+ * Extrait toutes les URLs d'images d'un produit (champ `media`).
+ * Utilisé pour la galerie de la page détail.
+ */
+export function getProductImages(media: unknown): string[] {
+  if (!media) return [];
+
+  let items: ProductMediaItem[] = [];
+  if (Array.isArray(media)) {
+    items = media as ProductMediaItem[];
+  } else if (typeof media === 'string') {
+    try {
+      const parsed = JSON.parse(media);
+      if (Array.isArray(parsed)) items = parsed;
+    } catch {
+      return [];
+    }
+  }
+
+  return items
+    .filter((m) => m && m.url && (m.type === 'image' || !m.type))
+    .map((m) => m.url);
+}

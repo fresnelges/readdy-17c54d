@@ -1,0 +1,297 @@
+import { useRef, useState } from 'react';
+import { compressImageToDataUrl, runDebtImport, type ParsedDebt } from '@/lib/creditImport';
+import { formatMoney, type CreditCustomer } from '@/lib/credit';
+
+interface Props {
+  customers: CreditCustomer[];
+  currency: string;
+  onCreateCustomer: (data: Partial<CreditCustomer>) => Promise<CreditCustomer>;
+  onAddCredit: (customerId: number, amount: number, description?: string) => Promise<void>;
+  onClose: () => void;
+  onDone: (created: CreditCustomer[]) => void;
+}
+
+type Step = 'upload' | 'review' | 'creating';
+
+/**
+ * ImportDebtsModal — le commerçant photographie les pages de son cahier de dettes.
+ * L'IA (système du superadmin) lit les noms + montants, la liste est éditable,
+ * puis un clic crée les clients et insère les dettes dans la base.
+ */
+export default function ImportDebtsModal({
+  customers, currency, onCreateCustomer, onAddCredit, onClose, onDone,
+}: Props) {
+  const [step, setStep] = useState<Step>('upload');
+  const [photos, setPhotos] = useState<{ id: string; file: File; preview: string }[]>([]);
+  const [debts, setDebts] = useState<ParsedDebt[]>([]);
+  const [reading, setReading] = useState(false);
+  const [error, setError] = useState('');
+  const [created, setCreated] = useState(0);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const addPhotos = (files: FileList | null) => {
+    if (!files) return;
+    const next = Array.from(files)
+      .filter((f) => f.type.startsWith('image/'))
+      .map((file) => ({
+        id: `${file.name}-${file.size}-${Math.random().toString(36).slice(2, 7)}`,
+        file,
+        preview: URL.createObjectURL(file),
+      }));
+    setPhotos((prev) => [...prev, ...next].slice(0, 8));
+    setError('');
+  };
+
+  const removePhoto = (id: string) => {
+    setPhotos((prev) => {
+      const target = prev.find((p) => p.id === id);
+      if (target) URL.revokeObjectURL(target.preview);
+      return prev.filter((p) => p.id !== id);
+    });
+  };
+
+  const analyse = async () => {
+    if (photos.length === 0) return;
+    setReading(true);
+    setError('');
+    try {
+      const images = await Promise.all(photos.map((p) => compressImageToDataUrl(p.file)));
+      const result = await runDebtImport(images);
+      if (result.length === 0) {
+        setError("L'IA n'a lu aucune dette sur ces photos. Essayez avec une photo plus nette et bien éclairée.");
+      } else {
+        setDebts(result);
+        setStep('review');
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Échec de l'analyse IA");
+    } finally {
+      setReading(false);
+    }
+  };
+
+  const updateDebt = (index: number, patch: Partial<ParsedDebt>) => {
+    setDebts((prev) => prev.map((d, i) => (i === index ? { ...d, ...patch } : d)));
+  };
+
+  const removeDebt = (index: number) => {
+    setDebts((prev) => prev.filter((_, i) => i !== index));
+  };
+
+  const addEmptyDebt = () => {
+    setDebts((prev) => [...prev, { name: '', amount: 0, description: '' }]);
+  };
+
+  const totalImported = debts.reduce((sum, d) => sum + (Number(d.amount) || 0), 0);
+
+  const confirm = async () => {
+    const valid = debts.filter((d) => d.name.trim() && Number(d.amount) > 0);
+    if (valid.length === 0) {
+      setError('Ajoutez au moins une dette avec un nom et un montant.');
+      return;
+    }
+    setStep('creating');
+    setError('');
+    const createdCustomers: CreditCustomer[] = [];
+    try {
+      for (const debt of valid) {
+        const existing = customers.find(
+          (c) => c.full_name.trim().toLowerCase() === debt.name.trim().toLowerCase()
+        );
+        let target = existing;
+        if (!target) {
+          target = await onCreateCustomer({ full_name: debt.name.trim() });
+          createdCustomers.push(target);
+        }
+        await onAddCredit(target.id, Number(debt.amount), debt.description || 'Dette reprise du carnet');
+        setCreated((prev) => prev + 1);
+      }
+      onDone(createdCustomers);
+      onClose();
+    } catch (e) {
+      setStep('review');
+      setError(e instanceof Error ? e.message : "Échec de l'import");
+    }
+  };
+
+  return (
+    <>
+      <div className="fixed inset-0 bg-black/40 z-50" onClick={step === 'creating' ? undefined : onClose} />
+      <div className="fixed z-50 inset-x-0 bottom-0 sm:inset-0 sm:flex sm:items-center sm:justify-center sm:p-4">
+        <div className="w-full sm:max-w-2xl bg-background-50 rounded-t-2xl sm:rounded-2xl border border-background-200/70 max-h-[94vh] flex flex-col">
+          {/* Header */}
+          <div className="flex items-center justify-between px-5 h-14 border-b border-background-200/70 flex-shrink-0">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-9 h-9 rounded-full bg-accent-100 text-accent-700 flex items-center justify-center flex-shrink-0">
+                <i className="ri-camera-lens-line text-lg"></i>
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-sm font-bold text-foreground-950">Importer les dettes par photo</h3>
+                <p className="text-[11px] text-foreground-500 truncate">
+                  {step === 'upload' ? 'Photographiez la page du cahier' : 'Vérifiez puis validez'}
+                </p>
+              </div>
+            </div>
+            <button
+              onClick={onClose}
+              disabled={step === 'creating'}
+              className="w-8 h-8 flex items-center justify-center rounded-md hover:bg-background-100 transition-colors cursor-pointer flex-shrink-0 disabled:opacity-40"
+            >
+              <i className="ri-close-line text-foreground-500"></i>
+            </button>
+          </div>
+
+          <div className="p-5 overflow-y-auto">
+            {step === 'upload' && (
+              <div className="space-y-4">
+                <p className="text-xs text-foreground-500 leading-relaxed">
+                  Prenez une ou plusieurs photos de la page du cahier (noms + montants). L&apos;IA lit ensuite
+                  les dettes et vous les présente pour validation. Rien n&apos;est enregistré avant votre confirmation.
+                </p>
+
+                <input
+                  ref={fileRef}
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  multiple
+                  className="hidden"
+                  onChange={(e) => { addPhotos(e.target.files); e.target.value = ''; }}
+                />
+
+                <button
+                  onClick={() => fileRef.current?.click()}
+                  className="w-full border-2 border-dashed border-background-300/60 rounded-xl py-8 flex flex-col items-center gap-2 hover:border-primary-300 hover:bg-primary-50/40 transition-colors cursor-pointer"
+                >
+                  <span className="w-12 h-12 rounded-full bg-primary-100 text-primary-600 flex items-center justify-center">
+                    <i className="ri-camera-line text-2xl"></i>
+                  </span>
+                  <span className="text-sm font-semibold text-foreground-800">Prendre / choisir des photos</span>
+                  <span className="text-[11px] text-foreground-400">Jusqu&apos;à 8 photos · JPG, PNG</span>
+                </button>
+
+                {photos.length > 0 && (
+                  <div className="grid grid-cols-3 sm:grid-cols-4 gap-2.5">
+                    {photos.map((p) => (
+                      <div key={p.id} className="relative rounded-lg overflow-hidden border border-background-200/70 aspect-square bg-background-100">
+                        <img src={p.preview} alt="Page du carnet" className="w-full h-full object-cover" />
+                        <button
+                          onClick={() => removePhoto(p.id)}
+                          className="absolute top-1 right-1 w-6 h-6 rounded-full bg-black/50 text-white flex items-center justify-center hover:bg-black/70 transition-colors cursor-pointer"
+                        >
+                          <i className="ri-close-line text-xs"></i>
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {step === 'review' && (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs text-foreground-500">
+                    {debts.length} dette{debts.length > 1 ? 's' : ''} détectée{debts.length > 1 ? 's' : ''} · total {formatMoney(totalImported, currency)}
+                  </p>
+                  <button
+                    onClick={addEmptyDebt}
+                    className="text-xs font-medium text-primary-600 hover:text-primary-700 transition-colors cursor-pointer flex items-center gap-1 whitespace-nowrap"
+                  >
+                    <i className="ri-add-line"></i>Ajouter une ligne
+                  </button>
+                </div>
+
+                <div className="space-y-2">
+                  {debts.map((d, i) => (
+                    <div key={i} className="bg-background-100 rounded-lg p-3 space-y-2">
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          value={d.name}
+                          onChange={(e) => updateDebt(i, { name: e.target.value })}
+                          placeholder="Nom du client"
+                          className="flex-1 h-10 px-3 rounded-md border border-background-200/70 bg-background-50 text-sm text-foreground-950 focus:outline-none focus:border-primary-300"
+                        />
+                        <div className="relative w-32 flex-shrink-0">
+                          <input
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            value={d.amount || ''}
+                            onChange={(e) => updateDebt(i, { amount: parseFloat(e.target.value) || 0 })}
+                            placeholder="0"
+                            className="w-full h-10 pl-3 pr-12 rounded-md border border-background-200/70 bg-background-50 text-sm font-semibold text-foreground-950 focus:outline-none focus:border-primary-300"
+                          />
+                          <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] text-foreground-400 font-medium">{currency}</span>
+                        </div>
+                        <button
+                          onClick={() => removeDebt(i)}
+                          className="w-9 h-9 rounded-md bg-red-50 text-red-500 flex items-center justify-center hover:bg-red-100 transition-colors cursor-pointer flex-shrink-0"
+                        >
+                          <i className="ri-delete-bin-line text-sm"></i>
+                        </button>
+                      </div>
+                      <input
+                        type="text"
+                        value={d.description}
+                        onChange={(e) => updateDebt(i, { description: e.target.value })}
+                        placeholder="Détail (ex : 2 sacs de farine, pain…)"
+                        className="w-full h-9 px-3 rounded-md border border-background-200/70 bg-background-50 text-xs text-foreground-800 focus:outline-none focus:border-primary-300"
+                      />
+                    </div>
+                  ))}
+                  {debts.length === 0 && (
+                    <p className="text-center text-sm text-foreground-400 py-8">Aucune dette. Ajoutez une ligne manuellement.</p>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {step === 'creating' && (
+              <div className="py-14 flex flex-col items-center gap-3">
+                <i className="ri-loader-4-line animate-spin text-2xl text-primary-500"></i>
+                <p className="text-sm text-foreground-600">Création des clients et des dettes... {created}/{debts.length}</p>
+              </div>
+            )}
+
+            {error && (
+              <p className="mt-3 text-xs text-red-600 bg-red-50 border border-red-100 rounded-lg px-3 py-2">{error}</p>
+            )}
+          </div>
+
+          {/* Footer */}
+          <div className="px-5 py-4 border-t border-background-200/70 flex flex-col sm:flex-row gap-2.5 flex-shrink-0">
+            {step === 'upload' && (
+              <button
+                onClick={analyse}
+                disabled={photos.length === 0 || reading}
+                className="w-full h-12 rounded-full bg-primary-500 text-background-50 text-sm font-semibold whitespace-nowrap hover:bg-primary-600 transition-colors cursor-pointer flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                {reading ? <><i className="ri-loader-4-line animate-spin"></i>Lecture par l&apos;IA...</> : <><i className="ri-sparkling-line"></i>Analyser avec l&apos;IA</>}
+              </button>
+            )}
+            {step === 'review' && (
+              <>
+                <button
+                  onClick={() => setStep('upload')}
+                  className="w-full sm:w-auto h-12 px-5 rounded-full bg-background-100 border border-background-200/70 text-sm font-medium text-foreground-600 hover:bg-background-200/70 transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  Retour
+                </button>
+                <button
+                  onClick={confirm}
+                  disabled={debts.length === 0}
+                  className="flex-1 h-12 rounded-full bg-primary-500 text-background-50 text-sm font-semibold whitespace-nowrap hover:bg-primary-600 transition-colors cursor-pointer flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  <i className="ri-check-line"></i>
+                  Valider et créer ({debts.filter((d) => d.name.trim() && Number(d.amount) > 0).length})
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}

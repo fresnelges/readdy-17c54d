@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { Link } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useTenant } from '@/hooks/useTenant';
 import { getProductImage } from '@/lib/productMedia';
@@ -132,7 +133,7 @@ export default function ProduitsPublic() {
                     className="bg-background-50 border border-background-200/70 rounded-lg overflow-hidden hover:border-background-300/60 transition-all duration-200 group"
                     data-product-shop="true"
                   >
-                    <div className="h-52 bg-background-100 overflow-hidden relative">
+                    <Link to={`/product/${product.id}`} className="block h-52 bg-background-100 overflow-hidden relative no-underline">
                       {imgSrc ? (
                         <img
                           src={imgSrc}
@@ -149,9 +150,11 @@ export default function ProduitsPublic() {
                           Promo
                         </span>
                       )}
-                    </div>
+                    </Link>
                     <div className="p-4">
-                      <h3 className="text-sm font-semibold text-foreground-900 mb-1 line-clamp-2">{product.name}</h3>
+                      <Link to={`/product/${product.id}`} className="no-underline">
+                        <h3 className="text-sm font-semibold text-foreground-900 mb-1 line-clamp-2 hover:text-primary-600 transition-colors">{product.name}</h3>
+                      </Link>
                       <div className="flex items-center gap-2">
                         {promo && product.discount_price != null ? (
                           <>

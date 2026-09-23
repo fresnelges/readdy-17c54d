@@ -1,0 +1,196 @@
+import { useState } from 'react';
+import { CREDIT_CURRENCIES, PAYMENT_METHODS, formatMoney, type CreditCustomer, type CreditTxType } from '@/lib/credit';
+
+interface Props {
+  mode: CreditTxType;
+  customer: CreditCustomer;
+  currency: string;
+  balance: number;
+  onClose: () => void;
+  onSubmit: (amount: number, description: string, paymentMethod?: string) => Promise<void>;
+}
+
+const MODE_META: Record<CreditTxType, { title: string; icon: string; accent: string; hint: string }> = {
+  credit: {
+    title: 'Ajouter un crédit',
+    icon: 'ri-arrow-down-line',
+    accent: 'bg-primary-500',
+    hint: 'Montant que le client vous doit en plus',
+  },
+  payment: {
+    title: 'Enregistrer un paiement',
+    icon: 'ri-arrow-up-line',
+    accent: 'bg-accent-500',
+    hint: 'Montant que le client vous rembourse',
+  },
+  adjustment: {
+    title: 'Ajustement',
+    icon: 'ri-equalizer-line',
+    accent: 'bg-secondary-500',
+    hint: 'Correction (montant négatif pour réduire la dette)',
+  },
+};
+
+export default function TransactionModal({ mode, customer, currency, balance, onClose, onSubmit }: Props) {
+  const [amount, setAmount] = useState('');
+  const [description, setDescription] = useState('');
+  const [paymentMethod, setPaymentMethod] = useState(mode === 'payment' ? PAYMENT_METHODS[0] : '');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  const meta = MODE_META[mode];
+  const numericAmount = parseFloat(amount.replace(',', '.'));
+  const valid = !Number.isNaN(numericAmount) && numericAmount !== 0 && (mode !== 'adjustment' ? numericAmount > 0 : true);
+  const available = currency && !CREDIT_CURRENCIES.includes(currency) ? 'MAD' : currency;
+
+  const quickAmounts = mode === 'payment' && balance > 0
+    ? [balance, Math.round(balance / 2), 100, 50].filter((v, i, arr) => v > 0 && arr.indexOf(v) === i)
+    : [50, 100, 200, 500];
+
+  const handleConfirm = async () => {
+    if (!valid) {
+      setError('Saisissez un montant valide.');
+      return;
+    }
+    setSaving(true);
+    setError('');
+    try {
+      await onSubmit(numericAmount, description.trim(), paymentMethod || undefined);
+      onClose();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Erreur lors de l\u2019enregistrement');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const newBalance =
+    mode === 'credit' ? balance + (numericAmount || 0)
+      : mode === 'payment' ? balance - (numericAmount || 0)
+        : balance + (numericAmount || 0);
+
+  return (
+    <>
+      <div className="fixed inset-0 bg-black/40 z-50" onClick={saving ? undefined : onClose} />
+      <div className="fixed z-50 inset-x-0 bottom-0 sm:inset-0 sm:flex sm:items-center sm:justify-center sm:p-4">
+        <div className="w-full sm:max-w-md bg-background-50 rounded-t-2xl sm:rounded-2xl border border-background-200/70 max-h-[92vh] overflow-y-auto">
+          {/* Header */}
+          <div className="flex items-center justify-between px-5 h-14 border-b border-background-200/70 sticky top-0 bg-background-50 z-10">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className={`w-9 h-9 rounded-full ${meta.accent} text-background-50 flex items-center justify-center flex-shrink-0`}>
+                <i className={`${meta.icon} text-lg`}></i>
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-sm font-bold text-foreground-950 truncate">{meta.title}</h3>
+                <p className="text-xs text-foreground-500 truncate">{customer.full_name}</p>
+              </div>
+            </div>
+            <button
+              onClick={onClose}
+              disabled={saving}
+              className="w-8 h-8 flex items-center justify-center rounded-md hover:bg-background-100 transition-colors cursor-pointer flex-shrink-0 disabled:opacity-40"
+            >
+              <i className="ri-close-line text-foreground-500"></i>
+            </button>
+          </div>
+
+          <div className="p-5 space-y-4">
+            <div className="flex items-center justify-between text-xs bg-background-100 rounded-lg px-3 py-2.5">
+              <span className="text-foreground-500">Solde actuel</span>
+              <span className="font-bold text-foreground-950">{formatMoney(balance, available)}</span>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-foreground-600 mb-1.5">Montant</label>
+              <div className="relative">
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  autoFocus
+                  value={amount}
+                  onChange={(e) => { setAmount(e.target.value); setError(''); }}
+                  placeholder="0"
+                  className="w-full h-14 px-4 pr-16 rounded-xl border border-background-200/70 bg-background-50 text-2xl font-bold text-foreground-950 focus:outline-none focus:border-primary-300 focus:ring-1 focus:ring-primary-300"
+                />
+                <span className="absolute right-4 top-1/2 -translate-y-1/2 text-sm font-semibold text-foreground-400">
+                  {available}
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-2 mt-2.5">
+                {quickAmounts.map((v) => (
+                  <button
+                    key={v}
+                    type="button"
+                    onClick={() => setAmount(String(v))}
+                    className="px-3 py-1.5 rounded-full bg-background-100 border border-background-200/70 text-xs font-medium text-foreground-700 hover:bg-background-200/70 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    {formatMoney(v, available)}
+                  </button>
+                ))}
+              </div>
+              <p className="text-[11px] text-foreground-400 mt-2">{meta.hint}</p>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-foreground-600 mb-1.5">Description</label>
+              <input
+                type="text"
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder={mode === 'credit' ? 'Ex : sac de riz, huile…' : 'Ex : paiement partiel'}
+                className="w-full h-11 px-3 rounded-lg border border-background-200/70 bg-background-50 text-sm text-foreground-950 focus:outline-none focus:border-primary-300 focus:ring-1 focus:ring-primary-300"
+              />
+            </div>
+
+            {mode === 'payment' && (
+              <div>
+                <label className="block text-xs font-semibold text-foreground-600 mb-1.5">Moyen de paiement</label>
+                <div className="flex flex-wrap gap-2">
+                  {PAYMENT_METHODS.map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => setPaymentMethod(m)}
+                      className={`px-3 py-1.5 rounded-full text-xs font-medium transition-colors cursor-pointer whitespace-nowrap border ${
+                        paymentMethod === m
+                          ? 'bg-accent-500 text-background-50 border-accent-500'
+                          : 'bg-background-50 border-background-200/70 text-foreground-600 hover:bg-background-100'
+                      }`}
+                    >
+                      {m}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {valid && (
+              <div className="flex items-center justify-between text-sm bg-primary-50 border border-primary-200/60 rounded-lg px-3 py-2.5">
+                <span className="text-primary-700 font-medium">Nouveau solde</span>
+                <span className="font-bold text-primary-800">{formatMoney(newBalance, available)}</span>
+              </div>
+            )}
+
+            {error && (
+              <p className="text-xs text-red-600 bg-red-50 border border-red-100 rounded-lg px-3 py-2">{error}</p>
+            )}
+          </div>
+
+          <div className="px-5 pb-5 pt-1 sticky bottom-0 bg-background-50">
+            <button
+              onClick={handleConfirm}
+              disabled={saving || !valid}
+              className={`w-full h-12 rounded-full text-sm font-semibold whitespace-nowrap transition-colors cursor-pointer flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed ${meta.accent} text-background-50`}
+            >
+              {saving ? (
+                <><i className="ri-loader-4-line animate-spin"></i>Enregistrement...</>
+              ) : (
+                <><i className="ri-check-line"></i>Confirmer</>
+              )}
+            </button>
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}

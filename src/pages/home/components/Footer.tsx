@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import { useState } from 'react';
 import { useAuth } from '@/hooks/useAuth';
+import { useBrand } from '@/hooks/useBrand';
 import { useHomepageContent } from '@/hooks/useHomepageContent';
 import type { FooterLink } from '@/lib/homepageContent';
 
@@ -9,6 +10,7 @@ export default function Footer() {
   const [submitted, setSubmitted] = useState(false);
   const [error, setError] = useState('');
   const { user } = useAuth();
+  const { brand } = useBrand();
   const { content } = useHomepageContent();
   const footer = content.footer;
 
@@ -71,11 +73,17 @@ export default function Footer() {
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-12 gap-10 lg:gap-8">
           <div className="lg:col-span-4">
             <Link to="/" className="flex items-center gap-2.5 mb-5 no-underline">
-              <div className="w-10 h-10 rounded-xl bg-primary-500 flex items-center justify-center">
-                <span className="text-background-50 text-xl font-bold font-heading">Z</span>
+              <div className="w-10 h-10 rounded-xl bg-primary-500 flex items-center justify-center overflow-hidden">
+                {brand.logo ? (
+                  <img src={brand.logo} alt={brand.name || 'ZIFEK'} className="w-full h-full object-contain p-0.5" />
+                ) : (
+                  <span className="text-background-50 text-xl font-bold font-heading">
+                    {(brand.name || 'Z').charAt(0)}
+                  </span>
+                )}
               </div>
               <span className="text-3xl font-bold font-heading text-background-50">
-                ZIFEK
+                {brand.name || 'ZIFEK'}
               </span>
             </Link>
             <p className="text-background-50/50 text-sm leading-relaxed max-w-sm mb-6">

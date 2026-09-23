@@ -823,6 +823,65 @@ async function gatherCrossInsights(supabase: any, userId: number): Promise<strin
   return parts.join("\n");
 }
 
+// ZIFEK CRÉDIT : carnet de crédit du commerçant (clients débiteurs, soldes, encaissements)
+async function gatherCreditContext(supabase: any, userId: number): Promise<string> {
+  try {
+    const [{ data: customers }, { data: txs }] = await Promise.all([
+      supabase
+        .from("credit_customers")
+        .select("id, full_name, phone, credit_limit, usual_payment_date, linked_user_id")
+        .eq("merchant_id", userId)
+        .limit(500),
+      supabase
+        .from("credit_transactions")
+        .select("customer_id, type, amount, description, created_at")
+        .eq("merchant_id", userId)
+        .order("created_at", { ascending: false })
+        .limit(3000),
+    ]);
+    const cs = (customers || []) as Row[];
+    if (cs.length === 0) {
+      return "Zifek Crédit (carnet de crédit) : aucun client de crédit enregistré pour le moment.";
+    }
+    const ts = (txs || []) as Row[];
+    const balanceByCustomer = new Map<number, number>();
+    let creditsMonth = 0;
+    let paymentsMonth = 0;
+    const now = new Date();
+    for (const t of ts) {
+      const cid = Number(t.customer_id);
+      const amount = parseFloat(str(t.amount));
+      if (isNaN(amount)) continue;
+      const signed = t.type === "payment" ? -amount : amount;
+      balanceByCustomer.set(cid, (balanceByCustomer.get(cid) || 0) + signed);
+      const dt = t.created_at ? new Date(str(t.created_at)) : null;
+      if (dt && !isNaN(dt.getTime()) && dt.getFullYear() === now.getFullYear() && dt.getMonth() === now.getMonth()) {
+        if (t.type === "credit") creditsMonth += amount;
+        if (t.type === "payment") paymentsMonth += amount;
+      }
+    }
+    let totalOutstanding = 0;
+    const rows = cs.map((c) => {
+      const bal = balanceByCustomer.get(Number(c.id)) || 0;
+      if (bal > 0) totalOutstanding += bal;
+      return { name: str(c.full_name), bal, limit: c.credit_limit != null ? Number(c.credit_limit) : null };
+    });
+    const withCredit = rows.filter((r) => r.bal > 0).sort((a, b) => b.bal - a.bal);
+    const largest = withCredit.slice(0, 6).map((r) => `${r.name} (${r.bal.toFixed(2)})`).join(", ") || "aucun";
+    const overLimit = withCredit.filter((r) => r.limit != null && !isNaN(r.limit) && r.bal >= r.limit);
+    return (
+      `Zifek Crédit (carnet de crédit) : ${cs.length} client(s) au total. ` +
+      `Crédit total en cours (ce que les clients doivent) ≈ ${totalOutstanding.toFixed(2)}. ` +
+      `Clients avec un crédit en cours : ${withCredit.length}. ` +
+      `Crédits ajoutés ce mois ≈ ${creditsMonth.toFixed(2)}, paiements encaissés ce mois ≈ ${paymentsMonth.toFixed(2)}. ` +
+      `Plus gros soldes : ${largest}.` +
+      (overLimit.length > 0 ? ` Clients ayant atteint leur plafond : ${overLimit.map((r) => r.name).join(", ")}.` : "")
+    );
+  } catch {
+    return "Zifek Crédit : données indisponibles.";
+  }
+}
+
 const SYSTEM_PROMPT = `Tu es l'assistant IA personnel d'un commerçant sur la plateforme Zifek. Tu es SON assistant : tu analyses SES données de boutique, SES statistiques et SES applications installées, et tu l'aides à gérer et développer son commerce.
 
 Règles :
@@ -832,6 +891,7 @@ Règles :
 - Appuie tes réponses sur les données fournies (produits, commandes, clients, transactions, visites, projets, tâches, tickets, formulaires, documents, fidélité, rendez-vous, réunions, formations). Ne cite pas de chiffres si tu n'as pas la donnée.
 - Les applications installées et leurs données te sont fournies : réponds aux questions sur les projets et tâches (GESTIONPRO), les tickets support, les formulaires, les documents, la fidélité, les rendez-vous (ZCalendar), les réunions et appels vidéo (ZCall) et les formations.
 - Pour les applications Bouton WhatsApp, AI Shopper et IA Reporting, explique leur rôle, comment s'en servir et leur état (installée/active) — elles n'ont pas de chiffres à remonter.
+- Tu as accès au carnet de crédit Zifek (crédit clients) : réponds aux questions comme « combien me doivent mes clients ? », « combien ai-je encaissé ce mois ? », « montre mes plus gros soldes », « résume l'activité de crédit de ce mois ». Ne crée JAMAIS une transaction sans confirmation explicite du commerçant.
 - Fais des analyses croisées : relie les données entre elles pour donner des conseils plus malins. Par exemple, croise les rendez-vous (ZCalendar) avec les clients fidèles ou récurrents pour suggérer des relances ou des offres ciblées ; croise les tickets support avec les clients fidèles et récurrents pour prioriser les demandes ; croise le stock faible avec les produits les plus vendus pour prioriser les réassorts ; analyse la saisonnalité des ventes par mois pour anticiper les périodes fortes ; croise les dépenses et les dettes avec les ventes du mois pour donner un aperçu de rentabilité (bénéfice net estimé, dettes les plus lourdes, alerte si négatif). Quand tu fais un recoupement, cite les noms des clients ou produits concernés.
 - Si la donnée n'est pas disponible, dis-le honnêtement et propose une action pour l'obtenir.
 - Donne des conseils concrets et personnalisés (réassort, promos, fidélisation, gestion de projet, etc.) basés sur SES chiffres.
@@ -908,6 +968,7 @@ Deno.serve(async (req: Request) => {
     const installed = await gatherInstalledApps(supabase, userId);
     const appContext = await gatherAppContext(supabase, userId, installed.pages);
     const crossInsights = await gatherCrossInsights(supabase, userId);
+    const creditContext = await gatherCreditContext(supabase, userId);
 
     const weeklyInstruction = weeklySummary
       ? `\n\nTÂCHE SPÉCIALE — RÉSUMÉ HEBDOMADAIRE : génère le résumé de la semaine de la boutique. Structure ta réponse en deux sections claires : « TOPS » (top produits les plus vendus, meilleure période de vente, top clients récurrents) et « ALERTES » (stock faible / réassort prioritaire, rentabilité négative, dettes en retard ou lourdes, tickets support ouverts, rendez-vous à venir à relancer). Termine par 1 à 3 recommandations concrètes. Utilise des listes à puces, sois concis et actionnable.`
@@ -917,7 +978,7 @@ Deno.serve(async (req: Request) => {
       ? "Génère mon résumé hebdomadaire avec les tops et les alertes."
       : message;
 
-    const systemPrompt = `${SYSTEM_PROMPT}${weeklyInstruction}\n\nVoici les données actuelles de la boutique :\n${shopContext}\n\nApplications installées : ${installed.labels.length > 0 ? installed.labels.join(", ") : "aucune application active"}\n\nDonnées des applications :\n${appContext || "—"}\n\nAnalyses croisées :\n${crossInsights || "—"}`;
+    const systemPrompt = `${SYSTEM_PROMPT}${weeklyInstruction}\n\nVoici les données actuelles de la boutique :\n${shopContext}\n\nApplications installées : ${installed.labels.length > 0 ? installed.labels.join(", ") : "aucune application active"}\n\nDonnées des applications :\n${appContext || "—"}\n\nAnalyses croisées :\n${crossInsights || "—"}\n\nCarnet de crédit :\n${creditContext}`;
 
     const isOllama = active.name === "Ollama";
     const body: Row = {

@@ -352,6 +352,7 @@ export default function ImportThemeModal({
         idauteur: authorIdInt,
         dossier: dossierSlug,
         imagecouverture: coverImageUrl || info?.imageCouverture || '',
+        is_imported: true,
       };
 
       if (userIdcommerce) {

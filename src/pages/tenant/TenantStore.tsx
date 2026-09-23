@@ -1,10 +1,14 @@
 import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import { useTenant } from '@/hooks/useTenant';
 import { getMainSiteUrl } from '@/lib/domain';
+import { resolveStoreName } from '@/lib/display';
+import { isMarketplaceTheme } from '@/lib/marketplace';
 import TenantNavbar from './TenantNavbar';
 import TenantFooter from './TenantFooter';
 import TenantHome from './TenantHome';
 import ProduitsPublic from '@/pages/public/ProduitsPage';
+import DetailProduitPage from '@/pages/public/DetailProduitPage';
+import DetailServicePage from '@/pages/public/DetailServicePage';
 import RecherchePublic from '@/pages/public/RecherchePage';
 import ServicesPublic from '@/pages/public/ServicesPage';
 import PartenairesPublic from '@/pages/public/PartenairesPage';
@@ -17,6 +21,10 @@ import PublicFormPage from '@/pages/public/FormPage';
 import ZCallRoomPage from '@/pages/public/ZCallRoomPage';
 import NotFound from '@/pages/NotFound';
 import TenantThemePage from './TenantThemePage';
+import VendeurRegisterPage from './VendeurRegisterPage';
+import VendeursPage from '@/pages/public/VendeursPage';
+import CategoriesPage from '@/pages/public/CategoriesPage';
+import VendeurEspacePage from './vendeur/page';
 import FacebookPixel from '@/components/feature/FacebookPixel';
 
 export default function TenantStore() {
@@ -50,7 +58,7 @@ export default function TenantStore() {
     );
   }
 
-  const storeName = theme?.navTitle || tenant.nomcommerce || tenant.name;
+  const storeName = resolveStoreName(tenant, theme);
 
   return (
     <BrowserRouter basename={__BASE_PATH__}>
@@ -78,18 +86,25 @@ export default function TenantStore() {
             <Route path="/" element={<TenantHome />} />
             <Route path="/search" element={<RecherchePublic />} />
             <Route path="/products" element={<ProduitsPublic />} />
+            <Route path="/product/:id" element={<DetailProduitPage />} />
             <Route path="/cart" element={<PanierPublic />} />
             <Route path="/checkout" element={<CommandePublic />} />
             <Route path="/services" element={<ServicesPublic />} />
+            <Route path="/service/:id" element={<DetailServicePage />} />
             <Route path="/partners" element={<PartenairesPublic />} />
             <Route path="/portfolio" element={<PortfolioPublic />} />
             <Route path="/team" element={<EquipePublic />} />
             <Route path="/booking" element={<BookingPage />} />
             <Route path="/booking/:serviceId" element={<BookingPage />} />
+            <Route path="/reservation" element={<BookingPage />} />
             <Route path="/forms/:id" element={<PublicFormPage />} />
             <Route path="/call/:roomId" element={<ZCallRoomPage />} />
             <Route path="/zcall/:slug" element={<ZCallRoomPage />} />
             <Route path="/page/:pageKey" element={<TenantThemePage />} />
+            <Route path="/vendeur/inscription" element={<VendeurRegisterPage />} />
+            <Route path="/vendeur/espace" element={<VendeurEspacePage />} />
+            {isMarketplaceTheme(theme) && <Route path="/vendeurs" element={<VendeursPage />} />}
+            {isMarketplaceTheme(theme) && <Route path="/categories" element={<CategoriesPage />} />}
             <Route path="*" element={<NotFound />} />
           </Routes>
         </main>

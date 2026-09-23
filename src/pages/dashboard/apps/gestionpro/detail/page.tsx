@@ -18,6 +18,7 @@ import {
   KANBAN_COLUMNS,
   PRIORITY_LABEL,
   PRIORITY_BADGE,
+  isTaskOverdue,
 } from './types';
 
 type Tab = 'liste' | 'kanban' | 'gantt' | 'utilisateurs' | 'fichiers';
@@ -49,6 +50,7 @@ export default function ProjectDetailPage({ initialTab = 'liste' }: { initialTab
   const [sortBy, setSortBy] = useState<'default' | 'priority' | 'due'>('default');
   const [sortOpen, setSortOpen] = useState(false);
   const [onlyMine, setOnlyMine] = useState(false);
+  const [overdueOnly, setOverdueOnly] = useState(false);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
 
   // Édition projet
@@ -61,6 +63,10 @@ export default function ProjectDetailPage({ initialTab = 'liste' }: { initialTab
 
   // Tâche sélectionnée (panneau latéral)
   const [selectedTask, setSelectedTask] = useState<Task | null>(null);
+
+  // Retrait d'un membre (confirmation)
+  const [removingUser, setRemovingUser] = useState<ProjectUser | null>(null);
+  const [unassignTasks, setUnassignTasks] = useState(false);
 
   // ── Fetch ──
   const fetchProject = useCallback(async () => {
@@ -183,8 +189,27 @@ export default function ProjectDetailPage({ initialTab = 'liste' }: { initialTab
     fetchProjectUsers();
   };
 
-  const handleRemoveUser = async (puId: number) => {
-    await supabase.from('projet_utilisateurs').delete().eq('id', puId);
+  const tasksForMember = (name?: string) => {
+    const n = (name || '').trim().toLowerCase();
+    if (!n) return [] as Task[];
+    return tasks.filter((t) => (t.assigner || '').trim().toLowerCase() === n);
+  };
+
+  const handleRemoveUser = (pu: ProjectUser) => {
+    setUnassignTasks(false);
+    setRemovingUser(pu);
+  };
+
+  const confirmRemoveUser = async () => {
+    if (!removingUser) return;
+    const name = removingUser.user_name_display || '';
+    const assigned = tasksForMember(name);
+    if (unassignTasks && assigned.length > 0) {
+      await Promise.all(assigned.map((t) => supabase.from('projettache').update({ assigner: '' }).eq('id', t.id)));
+      fetchTasks();
+    }
+    await supabase.from('projet_utilisateurs').delete().eq('id', removingUser.id);
+    setRemovingUser(null);
     fetchProjectUsers();
   };
 
@@ -201,6 +226,9 @@ export default function ProjectDetailPage({ initialTab = 'liste' }: { initialTab
   const myTasksCount = myName
     ? tasks.filter((t) => (t.assigner || '').trim().toLowerCase() === myName).length
     : 0;
+  const myOverdueCount = myName
+    ? tasks.filter((t) => (t.assigner || '').trim().toLowerCase() === myName && isTaskOverdue(t)).length
+    : 0;
 
   const totalTasks = tasks.length;
   const doneTasks = tasks.filter((t) => t.statut === 'termine').length;
@@ -215,11 +243,14 @@ export default function ProjectDetailPage({ initialTab = 'liste' }: { initialTab
     if (onlyMine && myName) {
       list = list.filter((t) => (t.assigner || '').trim().toLowerCase() === myName);
     }
+    if (overdueOnly && myName) {
+      list = list.filter((t) => (t.assigner || '').trim().toLowerCase() === myName && isTaskOverdue(t));
+    }
     const arr = [...list];
     if (sortBy === 'priority') arr.sort((a, b) => a.priorite - b.priorite);
     else if (sortBy === 'due') arr.sort((a, b) => (a.datedefin || '').localeCompare(b.datedefin || ''));
     return arr;
-  }, [tasks, searchQuery, sortBy, onlyMine, myName]);
+  }, [tasks, searchQuery, sortBy, onlyMine, overdueOnly, myName]);
 
   // ── Gantt ──
   const tasksWithDates = tasks.filter((t) => t.datedebut && t.datedefin);
@@ -379,6 +410,26 @@ export default function ProjectDetailPage({ initialTab = 'liste' }: { initialTab
               </span>
             </button>
 
+            {/* Filtre Mes retards */}
+            <button
+              onClick={() => setOverdueOnly((v) => !v)}
+              className={`flex items-center gap-1.5 px-3 py-2 rounded-full border text-xs font-medium cursor-pointer whitespace-nowrap transition-colors ${
+                overdueOnly
+                  ? 'bg-red-500 border-red-500 text-white'
+                  : 'border-background-200/70 bg-background-50 text-foreground-600 hover:bg-background-100'
+              }`}
+            >
+              <i className="ri-alarm-warning-line"></i>
+              En retard
+              <span
+                className={`text-[10px] px-1.5 py-0.5 rounded-full ${
+                  overdueOnly ? 'bg-white/20 text-white' : 'bg-background-100 text-foreground-500'
+                }`}
+              >
+                {myOverdueCount}
+              </span>
+            </button>
+
             {/* Tri */}
             <div className="relative">
               <button
@@ -428,9 +479,11 @@ export default function ProjectDetailPage({ initialTab = 'liste' }: { initialTab
                 <p className="text-sm text-foreground-500">
                   {tasks.length === 0
                     ? 'Aucune tâche pour le moment'
-                    : onlyMine
-                      ? 'Aucune tâche ne vous est assignée'
-                      : 'Aucun résultat'}
+                    : overdueOnly
+                      ? 'Aucune tâche en retard ne vous est assignée'
+                      : onlyMine
+                        ? 'Aucune tâche ne vous est assignée'
+                        : 'Aucun résultat'}
                 </p>
                 {tasks.length === 0 && (
                   <button onClick={() => setShowTaskForm(true)} className="mt-4 flex items-center gap-1.5 px-4 py-2 bg-primary-500 text-background-50 rounded-full text-sm cursor-pointer hover:bg-primary-600 whitespace-nowrap">
@@ -608,21 +661,31 @@ export default function ProjectDetailPage({ initialTab = 'liste' }: { initialTab
               </div>
             ) : (
               <div className="space-y-2">
-                {projectUsers.map((pu) => (
+                {projectUsers.map((pu) => {
+                  const memberTaskCount = tasksForMember(pu.user_name_display).length;
+                  return (
                   <div key={pu.id} className="flex items-center justify-between bg-background-50 border border-background-200/70 rounded-lg p-3 group">
                     <div className="flex items-center gap-3">
                       <MemberAvatar image={pu.image} name={pu.user_name_display || `Utilisateur #${pu.utilisateur_id}`} />
                       <div>
-                        <p className="text-sm font-medium text-foreground-900">{pu.user_name_display || `Utilisateur #${pu.utilisateur_id}`}</p>
+                        <div className="flex items-center gap-2">
+                          <p className="text-sm font-medium text-foreground-900">{pu.user_name_display || `Utilisateur #${pu.utilisateur_id}`}</p>
+                          {memberTaskCount > 0 && (
+                            <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-accent-100 text-accent-700 whitespace-nowrap">
+                              {memberTaskCount} tâche{memberTaskCount > 1 ? 's' : ''}
+                            </span>
+                          )}
+                        </div>
                         <p className="text-xs text-foreground-400">Accès au projet</p>
                       </div>
                     </div>
-                    <button onClick={() => handleRemoveUser(pu.id)}
+                    <button onClick={() => handleRemoveUser(pu)}
                       className="w-7 h-7 rounded-full flex items-center justify-center text-foreground-300 hover:text-red-500 cursor-pointer opacity-0 group-hover:opacity-100 transition-opacity">
                       <i className="ri-close-line text-xs"></i>
                     </button>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
@@ -766,6 +829,61 @@ export default function ProjectDetailPage({ initialTab = 'liste' }: { initialTab
           </div>
         </div>
       )}
+
+      {/* ── Modal retrait d'un membre ── */}
+      {removingUser && (() => {
+        const memberName = removingUser.user_name_display || `Utilisateur #${removingUser.utilisateur_id}`;
+        const assignedCount = tasksForMember(removingUser.user_name_display).length;
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={() => setRemovingUser(null)}>
+            <div className="bg-background-50 rounded-xl border border-background-200/70 p-6 w-full max-w-md mx-4" onClick={(e) => e.stopPropagation()}>
+              <div className="flex items-start gap-4">
+                <div className={`w-11 h-11 rounded-full flex items-center justify-center flex-shrink-0 ${assignedCount > 0 ? 'bg-amber-100 text-amber-600' : 'bg-background-100 text-foreground-400'}`}>
+                  <i className={`text-xl ${assignedCount > 0 ? 'ri-alert-line' : 'ri-user-unfollow-line'}`}></i>
+                </div>
+                <div className="flex-1 min-w-0">
+                  <h3 className="text-base font-semibold text-foreground-900 mb-1">Retirer ce membre ?</h3>
+                  <p className="text-sm text-foreground-600">
+                    <strong className="text-foreground-900">{memberName}</strong> ne fera plus partie du projet.
+                  </p>
+                  {assignedCount > 0 ? (
+                    <>
+                      <p className="text-sm text-foreground-600 mt-3">
+                        Cette personne a encore <strong className="text-amber-700">{assignedCount} tâche{assignedCount > 1 ? 's' : ''}</strong> assignée{assignedCount > 1 ? 's' : ''}. Ces tâches resteront assignées à son nom.
+                      </p>
+                      <label className="flex items-center gap-2.5 mt-3 px-3 py-2.5 rounded-lg bg-background-100 border border-background-200/70 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={unassignTasks}
+                          onChange={(e) => setUnassignTasks(e.target.checked)}
+                          className="w-4 h-4 accent-primary-500 cursor-pointer"
+                        />
+                        <span className="text-xs font-medium text-foreground-700">Désassigner aussi ses {assignedCount} tâche{assignedCount > 1 ? 's' : ''}</span>
+                      </label>
+                    </>
+                  ) : (
+                    <p className="text-sm text-foreground-500 mt-3">Aucune tâche ne lui est assignée actuellement.</p>
+                  )}
+                </div>
+              </div>
+              <div className="flex gap-3 mt-5 pt-4 border-t border-background-200/70">
+                <button
+                  onClick={confirmRemoveUser}
+                  className="flex-1 px-4 py-2.5 bg-red-500 text-white rounded-full text-sm font-medium cursor-pointer hover:bg-red-600 whitespace-nowrap transition-colors"
+                >
+                  Retirer le membre
+                </button>
+                <button
+                  onClick={() => setRemovingUser(null)}
+                  className="px-4 py-2.5 bg-background-100 text-foreground-600 rounded-full text-sm cursor-pointer hover:bg-background-200/70 whitespace-nowrap transition-colors"
+                >
+                  Annuler
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

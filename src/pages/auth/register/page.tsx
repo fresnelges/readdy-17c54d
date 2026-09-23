@@ -18,6 +18,7 @@ interface TypeCompte {
 interface PaysOption {
   id: number;
   nom_pays: string;
+  codepays: number;
 }
 
 interface VilleOption {
@@ -26,9 +27,22 @@ interface VilleOption {
   nom_ville: string;
 }
 
+// Supprime les doublons de villes (même nom) et trie par ordre alphabétique
+function dedupeVilles(villes: VilleOption[]): VilleOption[] {
+  const seen = new Set<string>();
+  return villes
+    .filter((v) => {
+      const key = (v.nom_ville || '').trim().toLowerCase();
+      if (!key || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .sort((a, b) => a.nom_ville.localeCompare(b.nom_ville, 'fr'));
+}
+
 const BENEFITS = [
   { icon: 'ri-rocket-line', text: 'Site professionnel en 5 minutes' },
-  { icon: 'ri-brain-line', text: 'Boosté à l&apos;IA générative' },
+  { icon: 'ri-brain-line', text: 'Boosté à l\'IA générative' },
   { icon: 'ri-smartphone-line', text: '100% responsive, mobile-first' },
   { icon: 'ri-shield-check-line', text: 'Hébergement sécurisé inclus' },
 ];
@@ -73,7 +87,7 @@ export default function RegisterPage() {
       try {
         const [tcRes, paysRes] = await Promise.all([
           supabase.from('typecompte').select('*').order('ordre'),
-          supabase.from('pays').select('id, nom_pays').order('nom_pays'),
+          supabase.from('pays').select('id, nom_pays, codepays').order('nom_pays'),
         ]);
 
         const tcData = (tcRes.data || []).filter((t: TypeCompte) => t.nom && t.statustypecompte === 0);
@@ -89,9 +103,9 @@ export default function RegisterPage() {
           const { data: villes } = await supabase
             .from('ville')
             .select('id, id_pays, nom_ville')
-            .eq('id_pays', 1)
+            .eq('id_pays', maroc.codepays)
             .order('nom_ville');
-          setVilleList((villes || []) as VilleOption[]);
+          setVilleList(dedupeVilles((villes || []) as VilleOption[]));
         }
       } catch { /* fail silently */ }
       finally { setFetching(false); }
@@ -105,12 +119,14 @@ export default function RegisterPage() {
     const pays = paysList.find((p) => p.nom_pays === paysNom);
     if (pays) {
       try {
+        // La table `ville` relie le pays par son indicatif (codepays),
+        // pas par l'id de la table `pays`.
         const { data: villes } = await supabase
           .from('ville')
           .select('id, id_pays, nom_ville')
-          .eq('id_pays', pays.id)
+          .eq('id_pays', pays.codepays)
           .order('nom_ville');
-        setVilleList((villes || []) as VilleOption[]);
+        setVilleList(dedupeVilles((villes || []) as VilleOption[]));
       } catch { setVilleList([]); }
     } else {
       setVilleList([]);
@@ -136,7 +152,7 @@ export default function RegisterPage() {
         return;
       }
       if (formData.password.length < 6) {
-        setError('Le mot de passe doit contenir au moins 6 caract&egrave;res.');
+        setError('Le mot de passe doit contenir au moins 6 caractères.');
         return;
       }
       if (formData.password !== formData.confirmPassword) {
@@ -190,7 +206,7 @@ export default function RegisterPage() {
     if (result.success) {
       navigate('/dashboard');
     } else {
-      setError(result.error || 'Erreur lors de l&apos;inscription.');
+      setError(result.error || 'Erreur lors de l\'inscription.');
     }
   };
 
@@ -576,7 +592,7 @@ export default function RegisterPage() {
                       {loading ? (
                         <>
                           <i className="ri-loader-4-line animate-spin"></i>
-                          Cr&eacute;ation...
+                          Création...
                         </>
                       ) : step === 1 ? (
                         <>
@@ -584,7 +600,7 @@ export default function RegisterPage() {
                           <i className="ri-arrow-right-line text-sm"></i>
                         </>
                       ) : (
-                        'Cr&eacute;er ma boutique'
+                        'Créer ma boutique'
                       )}
                     </button>
                   </div>

@@ -1,6 +1,7 @@
 import Navbar from './components/Navbar';
 import Hero from './components/Hero';
 import Stats from './components/Stats';
+import TrustMarquee from './components/TrustMarquee';
 import Features from './components/Features';
 import HowItWorks from './components/HowItWorks';
 import Testimonials from './components/Testimonials';
@@ -15,6 +16,7 @@ export default function Home() {
       <Navbar />
       <Hero />
       <Stats />
+      <TrustMarquee />
       <Features />
       <HowItWorks />
       <Testimonials />

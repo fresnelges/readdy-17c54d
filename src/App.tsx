@@ -7,7 +7,15 @@ import { TenantProvider, useTenant } from "./hooks/useTenant";
 import { CartProvider } from "./hooks/useCart";
 import { BrandProvider } from "./hooks/useBrand";
 import { HomepageContentProvider } from "./hooks/useHomepageContent";
+import { PlatformStatsProvider } from "./hooks/usePlatformStats";
+import { useTranslationSync } from "./hooks/useTranslationSync";
+import { PwaProvider } from "./components/feature/PwaProvider";
 import TenantStore from "./pages/tenant/TenantStore";
+
+// Chemins qui doivent toujours ouvrir l'application (dashboard marchand /
+// espace client), même lorsqu'on est sur le domaine personnalisé d'un marchand
+// (ex: https://nomdedomaine.com/admin ou https://nomdedomaine.com/client).
+const APP_PATH_RE = /^\/(admin|client)(\/|$)/;
 
 function AppShell() {
   const { isTenant, loading } = useTenant();
@@ -24,30 +32,39 @@ function AppShell() {
     );
   }
 
-  // Tenant store (subdomain or custom domain)
-  if (isTenant) {
+  const onAppPath =
+    typeof window !== "undefined" &&
+    APP_PATH_RE.test(window.location.pathname.replace(/\/+$/, "/"));
+
+  // Tenant store (subdomain or custom domain) — sauf si l'URL cible le dashboard
+  if (isTenant && !onAppPath) {
     return <TenantStore />;
   }
 
-  // Main Zifek site (zifek.fr)
+  // Main Zifek site (zifek.fr) ou accès dashboard via domaine personnalisé
   return (
     <HomepageContentProvider>
-      <BrandProvider>
-        <BrowserRouter basename={__BASE_PATH__}>
-          <AppRoutes />
-        </BrowserRouter>
-      </BrandProvider>
+      <PlatformStatsProvider>
+        <BrandProvider>
+          <BrowserRouter basename={__BASE_PATH__}>
+            <AppRoutes />
+          </BrowserRouter>
+        </BrandProvider>
+      </PlatformStatsProvider>
     </HomepageContentProvider>
   );
 }
 
 function App() {
+  useTranslationSync();
   return (
     <I18nextProvider i18n={i18n}>
       <AuthProvider>
         <TenantProvider>
           <CartProvider>
-            <AppShell />
+            <PwaProvider>
+              <AppShell />
+            </PwaProvider>
           </CartProvider>
         </TenantProvider>
       </AuthProvider>

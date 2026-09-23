@@ -247,3 +247,28 @@ Tables concernées : `product_items`, `nospartenairesservices`, `equipe`, `parte
   - `src/pages/superadmin/apps/builder/components/DataPanel.tsx` : gestion des données
   - `src/pages/superadmin/apps/builder/components/SettingsPanel.tsx` : gestion des réglages
   - `src/pages/dashboard/app/dynamic/page.tsx` : rendu dynamique de l'app côté commerçant
+
+### Phase 11 : Zifek Crédit (Carnet de crédit numérique) ✅
+- **Objectif** : Remplacer le carnet de crédit papier des commerces de proximité (hanout / épicerie) par un carnet numérique simple et mobile-first, tout en offrant au client un portail privé pour suivre son solde.
+- **Livrables** :
+  - [x] Module marchand `/dashboard/credit` (Tableau de bord, Carnet, Clients, Rapports, Réglages)
+  - [x] Clients créés sans compte Zifek, puis invitables / rattachables
+  - [x] Profil client `/dashboard/credit/customer/:id` (solde, plafond, dispo, échéance, historique complet)
+  - [x] Transactions immuables : CREDIT / PAYMENT / ADJUSTMENT (jamais de réécriture ; correction = écriture d'un ajustement référençant l'opération)
+  - [x] Paiements partiels, plafond de crédit, date de paiement habituelle
+  - [x] Portail client privé `/credit` (un client ne voit que ses propres comptes) et rattachement `/credit/join`
+  - [x] QR codes : QR client (ouvre le profil côté marchand) + QR d'invitation marchand
+  - [x] Rappels configurables (nouveau crédit, confirmation de paiement, solde, échéance, relevé mensuel) avec architecture de canal extensible (in-app aujourd'hui, SMS/WhatsApp demain — aucun fournisseur codé en dur)
+  - [x] Rapports : crédit en cours, crédits vs paiements, évolution mensuelle, soldes clients, historique des paiements, filtres de dates
+  - [x] Relevé de compte générable et téléchargeable
+  - [x] Intégration assistant IA (edge function `mon-assistant`) : questions sur le crédit ; jamais de création de transaction sans confirmation
+  - [x] Sécurité : tout est scopé par `merchant_id`, RLS activée, journalisation de l'auteur de chaque opération
+- **Tables créées** : `credit_customers`, `credit_transactions`, `credit_invitations`, `credit_reminders`, `credit_settings`
+- **Architecture** :
+  - `src/lib/credit.ts` : types, calculs de solde, formats, relevé, tokens & QR
+  - `src/hooks/useCredit.tsx` : données et mutations du marchand (scopées par `merchant_id`)
+  - `src/pages/dashboard/credit/page.tsx` : dashboard marchand + carnet + clients + rapports + réglages
+  - `src/pages/dashboard/credit/customer/page.tsx` : profil de crédit du client
+  - `src/pages/credit/page.tsx` : portail client (données personnelles uniquement)
+  - `src/pages/credit/join/page.tsx` : rattachement via QR / invitation
+  - `supabase/functions/mon-assistant/index.ts` : contexte carnet de crédit pour l'IA

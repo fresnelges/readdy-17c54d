@@ -4,6 +4,7 @@ import { useSectionContent } from '@/hooks/useSectionContent';
 import { supabase } from '@/lib/supabase';
 import { Link } from 'react-router-dom';
 import { getProductImage } from '@/lib/productMedia';
+import { htmlToText, resolveStoreName } from '@/lib/display';
 
 interface StatsData {
   productCount: number;
@@ -54,9 +55,10 @@ export default function TenantHome() {
     fetchData();
   }, [tenant]);
 
-  const storeName = theme?.navTitle || tenant?.nomcommerce || tenant?.name || 'Boutique';
-  const storeDescription = tenant?.description || tenant?.aboutus || '';
+  const storeName = resolveStoreName(tenant, theme);
+  const storeDescription = htmlToText(tenant?.description || tenant?.aboutus);
   const aboutTitle = aproposHeading.title.replace('{storeName}', storeName);
+  const aboutText = htmlToText(tenant?.aboutus || tenant?.description);
 
   // Hardcoded fallback image URL (product.image from DB takes priority)
   const FALLBACK_PRODUCT_IMG = 'https://readdy.ai/api/search-image?query=Professional%20product%20photography%20with%20clean%20minimalist%20studio%20background%20soft%20lighting%20ecommerce%20style%20modern%20aesthetic%20neutral%20tones&width=600&height=600&seq=tenant-home-prod-fallback&orientation=squarish';
@@ -151,7 +153,7 @@ export default function TenantHome() {
                 const promo = product.discount_enabled && product.discount_price != null;
                 return (
                   <div key={product.id} className="bg-background-50 border border-background-200/70 rounded-lg overflow-hidden hover:border-background-300/60 transition-all duration-200 group">
-                    <div className="h-48 bg-background-100 overflow-hidden relative">
+                    <Link to={`/product/${product.id}`} className="block h-48 bg-background-100 overflow-hidden relative no-underline">
                       <img
                         src={imgSrc}
                         alt={product.name}
@@ -165,9 +167,11 @@ export default function TenantHome() {
                           Promo
                         </span>
                       )}
-                    </div>
+                    </Link>
                     <div className="p-4">
-                      <h3 className="text-sm font-semibold text-foreground-900 mb-1 line-clamp-2">{product.name}</h3>
+                      <Link to={`/product/${product.id}`} className="no-underline">
+                        <h3 className="text-sm font-semibold text-foreground-900 mb-1 line-clamp-2 hover:text-primary-600 transition-colors">{product.name}</h3>
+                      </Link>
                       <div className="flex items-center gap-2">
                         {promo && product.discount_price != null ? (
                           <>
@@ -208,10 +212,12 @@ export default function TenantHome() {
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
               {services.map((service) => (
-                <div key={service.id} className="bg-background-50 border border-background-200/70 rounded-lg p-5 hover:border-background-300/60 transition-all duration-200">
-                  <h3 className="text-base font-semibold text-foreground-900 mb-2">{service.titre}</h3>
+                <div key={service.id} className="bg-background-50 border border-background-200/70 rounded-lg p-5 hover:border-background-300/60 transition-all duration-200 flex flex-col">
+                  <Link to={`/service/${service.id}`} className="no-underline">
+                    <h3 className="text-base font-semibold text-foreground-900 mb-2 hover:text-primary-600 transition-colors">{service.titre}</h3>
+                  </Link>
                   <p className="text-sm text-foreground-500 mb-3 line-clamp-2">{service.description}</p>
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between mt-auto">
                     <span className="text-base font-bold text-primary-600">
                       {service.prix ? `${parseFloat(service.prix).toLocaleString()} ${tenant?.monaie || 'MAD'}` : ''}
                     </span>
@@ -221,6 +227,13 @@ export default function TenantHome() {
                       </span>
                     )}
                   </div>
+                  <Link
+                    to={`/service/${service.id}`}
+                    className="mt-3 w-full flex items-center justify-center gap-1.5 py-2 rounded-full text-xs font-medium bg-background-100 text-foreground-700 hover:bg-background-200/70 transition-colors no-underline whitespace-nowrap"
+                  >
+                    <i className="ri-eye-line"></i>
+                    Voir le service
+                  </Link>
                 </div>
               ))}
             </div>
@@ -236,7 +249,7 @@ export default function TenantHome() {
               {aboutTitle}
             </h2>
             <p className="text-sm md:text-base text-foreground-500 leading-relaxed">
-              {tenant.aboutus || tenant.description}
+              {aboutText}
             </p>
             {tenant.adresse && (
               <div className="mt-6 flex items-center justify-center gap-2 text-sm text-foreground-500">

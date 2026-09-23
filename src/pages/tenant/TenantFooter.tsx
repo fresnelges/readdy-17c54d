@@ -1,12 +1,13 @@
 import { useTenant } from '@/hooks/useTenant';
 import { getMainSiteUrl } from '@/lib/domain';
+import { resolveStoreName } from '@/lib/display';
 
 export default function TenantFooter() {
   const { tenant, theme } = useTenant();
 
   if (!tenant) return null;
 
-  const storeName = theme?.navTitle || tenant.nomcommerce || tenant.name;
+  const storeName = resolveStoreName(tenant, theme);
   const year = new Date().getFullYear();
 
   return (

@@ -1,12 +1,23 @@
 import { useNavigate } from 'react-router-dom';
 import { useScrollReveal } from '@/hooks/useScrollReveal';
 import { useHomepageContent } from '@/hooks/useHomepageContent';
+import { usePlatformStats } from '@/hooks/usePlatformStats';
 
 export default function Hero() {
   const navigate = useNavigate();
   const { content } = useHomepageContent();
+  const { stats } = usePlatformStats();
   const hero = content.hero;
   const { ref: heroRef, isVisible } = useScrollReveal(0.05);
+  // Preuve sociale 100% réelle : uniquement le nombre de boutiques/sites créés.
+  // Aucun chiffre fictif : si la plateforme n'a aucun site, on n'affiche rien.
+  const hasRealProof = stats.sites > 0;
+  const socialProofValue = `+${stats.sites.toLocaleString('fr-FR')}`;
+  const realAvatars = stats.brands
+    .map((b) => b.logo)
+    .filter((l): l is string => !!l)
+    .slice(0, 4);
+  const avatars = realAvatars.length > 0 ? realAvatars : hero.avatars;
 
   return (
     <section
@@ -77,11 +88,12 @@ export default function Hero() {
             )}
           </div>
 
-          {/* Social proof */}
+          {/* Social proof — affiché uniquement si des sites réels existent */}
+          {hasRealProof && (
           <div className="flex items-center justify-center gap-3 md:gap-4">
-            {hero.avatars.length > 0 && (
+            {avatars.length > 0 && (
               <div className="flex -space-x-2">
-                {hero.avatars.map((src, i) => (
+                {avatars.map((src, i) => (
                   <div
                     key={i}
                     className="w-8 h-8 md:w-9 md:h-9 rounded-full border-2 border-white/30 overflow-hidden bg-background-200"
@@ -93,11 +105,12 @@ export default function Hero() {
             )}
             {hero.socialProofLabel && (
               <p className="text-white/50 text-xs md:text-sm">
-                <strong className="text-white font-semibold">{hero.socialProofValue}</strong>{' '}
+                <strong className="text-white font-semibold">{socialProofValue}</strong>{' '}
                 {hero.socialProofLabel}
               </p>
             )}
           </div>
+          )}
         </div>
       </div>
 

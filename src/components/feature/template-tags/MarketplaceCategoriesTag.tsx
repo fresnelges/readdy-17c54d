@@ -78,7 +78,7 @@ export default function MarketplaceCategoriesTag() {
       {categories.map((cat) => (
         <a
           key={cat.name}
-          href={`/marketplace?cat=${encodeURIComponent(cat.name)}`}
+          href={`/categories?cat=${encodeURIComponent(cat.name)}`}
           className="flex flex-col items-center gap-2 p-4 rounded-lg bg-background-50 border border-background-200/70 hover:border-background-300/60 hover:bg-background-100/50 transition-colors cursor-pointer no-underline group"
         >
           <div className="w-10 h-10 rounded-full bg-primary-100 flex items-center justify-center group-hover:bg-primary-200/70 transition-colors">

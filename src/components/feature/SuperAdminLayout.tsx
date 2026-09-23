@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { Link, useNavigate, useLocation, Outlet } from 'react-router-dom';
 import { useAuth, isSuperAdmin } from '@/hooks/useAuth';
 import { useBrand } from '@/hooks/useBrand';
+import LanguageSwitcher from '@/components/feature/LanguageSwitcher';
 
 const NAV_ITEMS = [
   { icon: 'ri-dashboard-line', label: 'Tableau de bord', path: '/superadmin' },
@@ -9,6 +10,7 @@ const NAV_ITEMS = [
   { icon: 'ri-palette-line', label: 'Theme Builder', path: '/superadmin/themes' },
   { icon: 'ri-apps-2-line', label: 'App Builder', path: '/superadmin/apps' },
   { icon: 'ri-home-8-line', label: "Page d'accueil", path: '/superadmin/homepage' },
+  { icon: 'ri-translate', label: 'Langues & Traductions', path: '/superadmin/translations' },
   { icon: 'ri-terminal-line', label: 'Logs Système', path: '/superadmin/logs' },
   { icon: 'ri-database-2-line', label: 'Stockage', path: '/superadmin/storage' },
   { icon: 'ri-shield-keyhole-line', label: 'Paramètres IA', path: '/superadmin/settings' },
@@ -158,6 +160,7 @@ export default function SuperAdminLayout() {
             </div>
 
             <div className="flex items-center gap-3">
+              <LanguageSwitcher compact />
               <Link
                 to="/dashboard"
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-sm text-foreground-500 hover:text-foreground-700 transition-colors cursor-pointer whitespace-nowrap"

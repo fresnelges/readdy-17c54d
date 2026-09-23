@@ -2,6 +2,8 @@ import { useState, useEffect } from 'react';
 import { supabase } from '@/lib/supabase';
 import { useBrand } from '@/hooks/useBrand';
 import { uploadMediaFile } from '@/hooks/useUpload';
+import PaymentProvidersSettings from './components/PaymentProvidersSettings';
+import BrandingColorsSettings from './components/BrandingColorsSettings';
 
 interface ApiKeys {
   xai: string;
@@ -381,6 +383,13 @@ export default function SuperAdminSettingsPage() {
             </button>
           </div>
         </div>
+
+        {/* Palette de couleurs de la marque */}
+        <h3 className="text-base font-semibold text-foreground-950 mt-8 mb-3 flex items-center gap-2">
+          <i className="ri-palette-line text-foreground-500"></i>
+          Couleurs &amp; Branding
+        </h3>
+        <BrandingColorsSettings initialColors={brand.colors} onSaved={refreshBrand} />
       </div>
 
       {/* API Cards */}
@@ -576,6 +585,11 @@ export default function SuperAdminSettingsPage() {
             </button>
           </div>
         </div>
+      </div>
+
+      {/* Payment providers */}
+      <div className="mt-8 max-w-3xl">
+        <PaymentProvidersSettings />
       </div>
     </div>
   );

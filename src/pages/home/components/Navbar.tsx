@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
 import { useBrand } from '@/hooks/useBrand';
+import LanguageSwitcher from '@/components/feature/LanguageSwitcher';
 
 interface NavbarProps {
   forceScrolled?: boolean;
@@ -14,7 +15,9 @@ export default function Navbar({ forceScrolled = false }: NavbarProps) {
   const loginDropdownRef = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
   const { user, logout } = useAuth();
-  const { brandName, brandLogo } = useBrand();
+  const { brand } = useBrand();
+  const brandName = brand.name;
+  const brandLogo = brand.logo;
 
   const isScrolled = forceScrolled || scrolled;
 
@@ -74,7 +77,7 @@ export default function Navbar({ forceScrolled = false }: NavbarProps) {
             <Link to="/" className="flex items-center gap-2.5 no-underline shrink-0">
               <div className={`w-9 h-9 rounded-xl flex items-center justify-center transition-colors overflow-hidden ${isScrolled ? 'bg-primary-500' : 'bg-white/12'}`}>
                 {brandLogo ? (
-                  <img src={brandLogo} alt={brandName || 'ZIFEK'} className="w-full h-full object-cover object-top" />
+                  <img src={brandLogo} alt={brandName || 'ZIFEK'} className="w-full h-full object-contain p-0.5" />
                 ) : (
                   <span className={`text-lg font-bold font-heading transition-colors ${isScrolled ? 'text-background-50' : 'text-white/85'}`}>
                     {(brandName || 'Z').charAt(0)}
@@ -203,6 +206,7 @@ export default function Navbar({ forceScrolled = false }: NavbarProps) {
                 </>
               )}
 
+              <LanguageSwitcher compact dark={!isScrolled} />
               {/* Mobile hamburger - FIXED ICON */}
               <button
                 className="md:hidden w-10 h-10 flex items-center justify-center cursor-pointer"

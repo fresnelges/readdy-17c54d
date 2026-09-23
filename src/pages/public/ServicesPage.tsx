@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import { Link } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useTenant } from '@/hooks/useTenant';
 import { useSectionContent } from '@/hooks/useSectionContent';
@@ -161,11 +162,18 @@ export default function ServicesPublic() {
                       {service.detailssup && (
                         <p className="text-xs text-foreground-400 mt-2 line-clamp-3">{service.detailssup}</p>
                       )}
-                      <div className="mt-3 pt-3 border-t border-background-200/70">
-                        <span className="text-xs text-foreground-400">
+                      <div className="mt-3 pt-3 border-t border-background-200/70 flex items-center justify-between gap-3">
+                        <span className="text-xs text-foreground-400 truncate">
                           <i className="ri-map-pin-line mr-1"></i>
-                          {service.ville && service.pays ? `${service.ville}, ${service.pays}` : service.ville || service.pays || 'Non sp&eacute;cifi&eacute;'}
+                          {service.ville && service.pays ? `${service.ville}, ${service.pays}` : service.ville || service.pays || 'Non spécifié'}
                         </span>
+                        <Link
+                          to={`/service/${service.id}`}
+                          className="flex-shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium bg-primary-500 text-background-50 hover:bg-primary-600 transition-colors no-underline whitespace-nowrap"
+                        >
+                          <i className="ri-eye-line"></i>
+                          Voir
+                        </Link>
                       </div>
                     </div>
                   </div>

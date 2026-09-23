@@ -1,0 +1,77 @@
+// ── Catalogue canonique des template tags Zifek ──────────────────────
+// Source unique de vérité utilisée par :
+//  • la page de documentation (ThemeTagsReference)
+//  • l'aperçu de l'éditeur (substitution des tags par un rendu d'exemple)
+//  • le prompt IA (via la liste ci-dessous)
+
+export type ThemeTagCategory = 'simple' | 'block' | 'marketplace';
+
+export interface ThemeTagDef {
+  /** Nom sans accolades, ex: "contact_form" */
+  name: string;
+  category: ThemeTagCategory;
+  /** Exemple d'utilisation affiché (avec accolades) */
+  usage: string;
+  /** Description courte de ce que le tag affiche */
+  description: string;
+  /** Valeur d'exemple pour les tags simples (substitution dans l'aperçu) */
+  sampleText?: string;
+  /** Peut recevoir l'attribut limit="N" */
+  supportsLimit?: boolean;
+  /** Attributs supplémentaires supportés */
+  extraAttrs?: string[];
+}
+
+export const THEME_TAGS: ThemeTagDef[] = [
+  // ── Balises simples (remplacement texte) ──
+  { name: 'site_name', category: 'simple', usage: '{{site_name}}', description: 'Nom du commerce / de la boutique', sampleText: 'Atelier Beldi' },
+  { name: 'site_description', category: 'simple', usage: '{{site_description}}', description: 'Description courte du site', sampleText: 'Artisanat marocain fait main, livré partout au Maroc.' },
+  { name: 'site_logo', category: 'simple', usage: '{{site_logo}}', description: 'Logo du commerce (image + nom)', sampleText: 'Atelier Beldi' },
+  { name: 'site_phone', category: 'simple', usage: '{{site_phone}}', description: 'Téléphone de contact', sampleText: '+212 6 12 34 56 78' },
+  { name: 'site_email', category: 'simple', usage: '{{site_email}}', description: 'Email de contact', sampleText: 'contact@atelierbeldi.ma' },
+  { name: 'site_address', category: 'simple', usage: '{{site_address}}', description: 'Adresse complète du commerce', sampleText: '12 rue des Artisans, Marrakech' },
+  { name: 'site_about', category: 'simple', usage: '{{site_about}}', description: 'Texte « À propos » de la boutique', sampleText: 'Depuis 2015, nous façonnons des pièces uniques en cuir et en laiton.' },
+  { name: 'year', category: 'simple', usage: '{{year}}', description: 'Année courante (copyright)', sampleText: '2026' },
+  { name: 'site_url', category: 'simple', usage: '{{site_url}}', description: 'URL publique du site (canonical)', sampleText: 'https://atelierbeldi.zifek.fr' },
+
+  // ── Balises de blocs (rendu complet) ──
+  { name: 'products', category: 'block', usage: '{{products}}', description: 'Grille des produits de la boutique (avec panier)', supportsLimit: true },
+  { name: 'featured_products', category: 'block', usage: '{{featured_products limit="6"}}', description: 'Sélection de produits mis en avant', supportsLimit: true },
+  { name: 'services', category: 'block', usage: '{{services}}', description: 'Liste des services proposés', supportsLimit: true },
+  { name: 'blog_posts', category: 'block', usage: '{{blog_posts}}', description: 'Derniers articles de blog', supportsLimit: true },
+  { name: 'partners', category: 'block', usage: '{{partners}}', description: 'Partenaires du commerce', supportsLimit: true },
+  { name: 'team', category: 'block', usage: '{{team}}', description: "Membres de l'équipe", supportsLimit: true },
+  { name: 'portfolio', category: 'block', usage: '{{portfolio}}', description: 'Projets / réalisations', supportsLimit: true },
+  { name: 'testimonials', category: 'block', usage: '{{testimonials}}', description: 'Témoignages clients', supportsLimit: true },
+  { name: 'stats', category: 'block', usage: '{{stats}}', description: 'Chiffres clés (produits, services…)', supportsLimit: true },
+  { name: 'contact_form', category: 'block', usage: '{{contact_form}}', description: 'Formulaire de contact relié à vos emails' },
+  { name: 'booking_form', category: 'block', usage: '{{booking_form}}', description: 'Formulaire de réservation de rendez-vous' },
+  { name: 'faq', category: 'block', usage: '{{faq}}', description: 'Foire aux questions dépliable', supportsLimit: true },
+  { name: 'gallery', category: 'block', usage: '{{gallery limit="12"}}', description: "Galerie d'images avec visionneuse", supportsLimit: true },
+
+  // ── Balises Marketplace ──
+  { name: 'marketplace_products', category: 'marketplace', usage: '{{marketplace_products}}', description: 'Toutes les annonces de la marketplace', supportsLimit: true },
+  { name: 'marketplace_sellers', category: 'marketplace', usage: '{{marketplace_sellers limit="8"}}', description: 'Vitrine des vendeurs de la marketplace', supportsLimit: true },
+  { name: 'marketplace_search', category: 'marketplace', usage: '{{marketplace_search placeholder="Rechercher..."}}', description: 'Barre de recherche marketplace', extraAttrs: ['placeholder'] },
+  { name: 'marketplace_categories', category: 'marketplace', usage: '{{marketplace_categories}}', description: 'Catégories de la marketplace' },
+];
+
+export const THEME_TAG_CATEGORY_LABELS: Record<ThemeTagCategory, string> = {
+  simple: 'Balises simples',
+  block: 'Balises de blocs',
+  marketplace: 'Balises Marketplace',
+};
+
+export const THEME_TAG_CATEGORY_HINTS: Record<ThemeTagCategory, string> = {
+  simple: 'Remplacées par du texte / une image issue des données du commerce.',
+  block: 'Remplacées par un composant complet (grille, formulaire, liste…) avec gestion du chargement et des états vides.',
+  marketplace: 'Remplacées par les composants propres aux thèmes de type marketplace (vendeurs, annonces).',
+};
+
+/** Table de correspondance nom → tag simple (pour la substitution d'aperçu). */
+export const SIMPLE_TAG_SAMPLES: Record<string, string> = THEME_TAGS
+  .filter((t) => t.category === 'simple')
+  .reduce<Record<string, string>>((acc, t) => {
+    acc[t.name] = t.sampleText || '';
+    return acc;
+  }, {});

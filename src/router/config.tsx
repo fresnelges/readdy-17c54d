@@ -1,4 +1,5 @@
 import type { RouteObject } from "react-router-dom";
+import { Navigate } from "react-router-dom";
 import NotFound from "../pages/NotFound";
 import Home from "../pages/home/page";
 import LoginPage from "../pages/auth/login/page";
@@ -71,7 +72,10 @@ import SuperAdminLogs from "../pages/superadmin/logs/page";
 import SuperAdminSettings from "../pages/superadmin/settings/page";
 import SuperAdminHomepage from "../pages/superadmin/homepage/page";
 import SuperAdminStorage from "../pages/superadmin/storage/page";
+import TranslationsPage from "../pages/superadmin/translations/page";
 import ProduitsPublic from "../pages/public/ProduitsPage";
+import DetailProduitPage from "../pages/public/DetailProduitPage";
+import DetailServicePage from "../pages/public/DetailServicePage";
 import ServicesPublic from "../pages/public/ServicesPage";
 import PartenairesPublic from "../pages/public/PartenairesPage";
 import PortfolioPublic from "../pages/public/PortfolioPage";
@@ -81,11 +85,40 @@ import BookingPage from "../pages/public/BookingPage";
 import ZCallRoomPage from "../pages/public/ZCallRoomPage";
 import LookbookPage from "../pages/public/LookbookPage";
 import PlanningPage from "../pages/client/dashboard/planning/page";
+import AbonnementPage from "../pages/AbonnementPage";
+import CreditPortalPage from "../pages/credit/page";
+import CreditJoinPage from "../pages/credit/join/page";
+import CreditPage from "../pages/dashboard/credit/page";
+import CreditCustomerPage from "../pages/dashboard/credit/customer/page";
 
 const routes: RouteObject[] = [
   {
     path: "/",
     element: <Home />,
+  },
+  // ── Accès via domaine personnalisé ──────────────────────────
+  // https://nomdedomaine.com/admin  → dashboard du marchand
+  // https://nomdedomaine.com/client → espace client
+  // https://nomdedomaine.com/reservation → page de réservation (calendrier)
+  {
+    path: "/admin",
+    element: <Navigate to="/dashboard" replace />,
+  },
+  {
+    path: "/admin/*",
+    element: <Navigate to="/dashboard" replace />,
+  },
+  {
+    path: "/client",
+    element: <Navigate to="/mon-compte" replace />,
+  },
+  {
+    path: "/client/*",
+    element: <Navigate to="/mon-compte" replace />,
+  },
+  {
+    path: "/reservation",
+    element: <Navigate to="/booking" replace />,
   },
   {
     path: "/login",
@@ -112,12 +145,32 @@ const routes: RouteObject[] = [
     element: <PlanningPage />,
   },
   {
+    path: "/abonnement",
+    element: <AbonnementPage />,
+  },
+  {
+    path: "/credit/join",
+    element: <CreditJoinPage />,
+  },
+  {
+    path: "/credit",
+    element: <CreditPortalPage />,
+  },
+  {
     path: "/produits",
     element: <ProduitsPublic />,
   },
   {
+    path: "/product/:id",
+    element: <DetailProduitPage />,
+  },
+  {
     path: "/services",
     element: <ServicesPublic />,
+  },
+  {
+    path: "/service/:id",
+    element: <DetailServicePage />,
   },
   {
     path: "/partenaires",
@@ -177,6 +230,8 @@ const routes: RouteObject[] = [
       { path: "orders", element: <OrdersPage /> },
       { path: "customers/:clientId", element: <CustomerDetailPage /> },
       { path: "customers", element: <CustomersPage /> },
+      { path: "credit", element: <CreditPage /> },
+      { path: "credit/customer/:id", element: <CreditCustomerPage /> },
       { path: "payments", element: <PaymentsPage /> },
       { path: "wallet", element: <WalletPage /> },
       { path: "store", element: <StorePage /> },
@@ -230,6 +285,7 @@ const routes: RouteObject[] = [
       { path: "settings", element: <SuperAdminSettings /> },
       { path: "homepage", element: <SuperAdminHomepage /> },
       { path: "storage", element: <SuperAdminStorage /> },
+      { path: "translations", element: <TranslationsPage /> },
     ],
   },
   {

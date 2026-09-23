@@ -550,6 +550,7 @@ export async function convertAndSaveZifekTheme(
     idauteur: authorIdInt,
     dossier: dossierSlug,
     imagecouverture: '',
+    is_imported: true,
   };
   if (userIdcommerce) {
     insertPayload.idcommerce = userIdcommerce;

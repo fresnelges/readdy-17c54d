@@ -1,0 +1,40 @@
+{
+  "name": "Zifek — Tableau de bord commerçant",
+  "short_name": "Zifek",
+  "description": "Gérez votre commerce Zifek : caisse, produits, services, crédit et commandes, même hors connexion.",
+  "lang": "fr",
+  "dir": "ltr",
+  "start_url": ".",
+  "scope": ".",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#ffffff",
+  "theme_color": "#141414",
+  "categories": ["business", "productivity", "finance"],
+  "icons": [
+    {
+      "src": "https://readdy.ai/api/search-image?query=Minimalist%20modern%20app%20icon%20with%20bold%20letter%20Z%20on%20warm%20neutral%20background%2C%20clean%20flat%20design%2C%20high%20contrast%2C%20centered%20composition&width=192&height=192&seq=zifek-pwa-icon-192&orientation=squarish",
+      "sizes": "192x192",
+      "type": "image/jpeg",
+      "purpose": "any"
+    },
+    {
+      "src": "https://readdy.ai/api/search-image?query=Minimalist%20modern%20app%20icon%20with%20bold%20letter%20Z%20on%20warm%20neutral%20background%2C%20clean%20flat%20design%2C%20high%20contrast%2C%20centered%20composition&width=512&height=512&seq=zifek-pwa-icon-512&orientation=squarish",
+      "sizes": "512x512",
+      "type": "image/jpeg",
+      "purpose": "any"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Ma caisse",
+      "short_name": "Caisse",
+      "url": "/dashboard/caisse"
+    },
+    {
+      "name": "Carnet de crédit",
+      "short_name": "Crédit",
+      "url": "/dashboard/credit"
+    }
+  ]
+}

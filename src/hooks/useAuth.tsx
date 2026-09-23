@@ -3,6 +3,7 @@ import { supabase } from '@/lib/supabase';
 import { md5 } from '@/lib/md5';
 import { setSSOCookie, clearSSOCookie } from '@/hooks/useSSO';
 import { validateUsername } from '@/lib/username';
+import { TYPE_COMPTE_VENDEUR } from '@/lib/marketplace';
 
 export interface ZifekUser {
   id: number;
@@ -38,6 +39,7 @@ export interface AuthContextType {
   login: (identifier: string, password: string) => Promise<{ success: boolean; error?: string; user?: ZifekUser }>;
   register: (data: RegisterData) => Promise<{ success: boolean; error?: string }>;
   registerClient: (data: ClientRegisterData) => Promise<{ success: boolean; error?: string }>;
+  registerVendeur: (data: VendeurRegisterData) => Promise<{ success: boolean; error?: string }>;
   logout: () => void;
   updateUser: (data: Partial<ZifekUser>) => void;
 }
@@ -61,6 +63,19 @@ export interface ClientRegisterData {
   password: string;
   name: string;
   telephone: string;
+}
+
+export interface VendeurRegisterData {
+  user_name: string;
+  email: string;
+  password: string;
+  name: string;
+  nomcommerce: string;
+  telephone: string;
+  "Pays": string;
+  "Ville": string;
+  /** Identifiant du commerce (marketplace) auquel le vendeur est rattaché. */
+  marketplaceId: number;
 }
 
 export const AuthContext = createContext<AuthContextType | null>(null);
@@ -430,8 +445,95 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  /**
+   * Inscription d'un vendeur sur une marketplace :
+   * 1. crée le compte utilisateur (typecompte vendeur)
+   * 2. l'attache à la marketplace via la table `userwebsite`
+   * Le compte n'a PAS de site propre : sur un autre site Zifek il se comporte
+   * comme un utilisateur normal (typecompte non marchand).
+   */
+  const registerVendeur = useCallback(async (data: VendeurRegisterData) => {
+    setLoading(true);
+    try {
+      const { valid, normalized, error: usernameError } = validateUsername(data.user_name);
+      if (!valid) {
+        return { success: false, error: usernameError || 'Nom d\u2019utilisateur invalide.' };
+      }
+
+      const { data: existingEmail } = await supabase
+        .from('users')
+        .select('id')
+        .eq('email', data.email);
+      if (existingEmail && existingEmail.length > 0) {
+        return { success: false, error: 'Cet email est d&eacute;j&agrave; utilis&eacute;.' };
+      }
+
+      const { data: existingUser } = await supabase
+        .from('users')
+        .select('id')
+        .ilike('user_name', normalized);
+      if (existingUser && existingUser.length > 0) {
+        return { success: false, error: 'Ce nom d&apos;utilisateur est d&eacute;j&agrave; pris.' };
+      }
+
+      const { default: bcrypt } = await import('bcryptjs');
+      const salt = bcrypt.genSaltSync(10);
+      const hashedPassword = bcrypt.hashSync(data.password, salt);
+
+      const { data: newUsers, error } = await supabase
+        .from('users')
+        .insert({
+          user_name: normalized,
+          email: data.email,
+          password: hashedPassword,
+          name: data.name,
+          nomcommerce: data.nomcommerce,
+          telephone: data.telephone || '',
+          type: 'Vendeur',
+          typecompte: TYPE_COMPTE_VENDEUR,
+          "Pays": data["Pays"],
+          "Ville": data["Ville"],
+          monaie: 'MAD',
+          langue: 'fr',
+          active: 1,
+          package: 0,
+          payant: 0,
+        })
+        .select('*');
+
+      if (error || !newUsers?.[0]) {
+        return { success: false, error: 'Erreur lors de l&apos;inscription. Veuillez r&eacute;essayer.' };
+      }
+
+      const newUser = newUsers[0];
+
+      // Rattachement du vendeur à la marketplace
+      if (data.marketplaceId) {
+        await supabase.from('userwebsite').insert({
+          idcommerce: data.marketplaceId,
+          iduser: newUser.id,
+          typecompte: TYPE_COMPTE_VENDEUR,
+          user_name: normalized,
+          image: '',
+          statut: 1,
+        });
+      }
+
+      const zifekUser = mapZifekUser(newUser);
+      setUser(zifekUser);
+      setStoredUser(zifekUser);
+      setSSOCookie(zifekUser.id, zifekUser.email);
+
+      return { success: true };
+    } catch (err: unknown) {
+      return { success: false, error: 'Erreur lors de l&apos;inscription. Veuillez r&eacute;essayer.' };
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
   return (
-    <AuthContext.Provider value={{ user, loading, login, register, registerClient, logout, updateUser }}>
+    <AuthContext.Provider value={{ user, loading, login, register, registerClient, registerVendeur, logout, updateUser }}>
       {children}
     </AuthContext.Provider>
   );

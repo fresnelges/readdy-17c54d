@@ -1,9 +1,13 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { Link, useNavigate, useLocation, Outlet } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { useAuth } from '@/hooks/useAuth';
 import { useBrand } from '@/hooks/useBrand';
 import { supabase } from '@/lib/supabase';
 import { buildSubdomain } from '@/lib/domain';
+import LanguageSwitcher from '@/components/feature/LanguageSwitcher';
+import AccountQrModal from '@/components/feature/AccountQrModal';
+import { buildAccountQrData } from '@/lib/accountQr';
 
 interface AppLink {
   nompage: string;
@@ -23,24 +27,25 @@ interface Notification {
 }
 
 const BASE_NAV_ITEMS = [
-  { icon: 'ri-dashboard-line', label: 'Tableau de bord', path: '/dashboard' },
-  { icon: 'ri-shopping-bag-3-line', label: 'Produits', path: '/dashboard/products' },
-  { icon: 'ri-shopping-cart-2-line', label: 'Ma caisse', path: '/dashboard/caisse', appPage: 'caisse' },
-  { icon: 'ri-service-line', label: 'Services', path: '/dashboard/services' },
-  { icon: 'ri-file-list-3-line', label: 'Commandes', path: '/dashboard/orders' },
-  { icon: 'ri-user-line', label: 'Clients', path: '/dashboard/customers' },
-  { icon: 'ri-bank-card-line', label: 'Paiements', path: '/dashboard/payments' },
-  { icon: 'ri-wallet-3-line', label: 'Portefeuille', path: '/dashboard/wallet' },
-  { icon: 'ri-store-2-line', label: 'Ma boutique', path: '/dashboard/store' },
-  { icon: 'ri-edit-line', label: 'Contenu du site', path: '/dashboard/site-content' },
-  { icon: 'ri-image-line', label: 'Médias', path: '/dashboard/media' },
-  { icon: 'ri-file-text-line', label: 'Documents', path: '/dashboard/documents' },
-  { icon: 'ri-database-2-line', label: 'Stockage', path: '/dashboard/storage' },
-  { icon: 'ri-line-chart-line', label: 'Statistiques', path: '/dashboard/analytics' },
-  { icon: 'ri-apps-2-line', label: 'AppStore', path: '/dashboard/appstore' },
-  { icon: 'ri-toggle-line', label: 'Mes Apps', path: '/dashboard/apps' },
-  { icon: 'ri-palette-line', label: 'ThemeStore', path: '/dashboard/themestore' },
-  { icon: 'ri-settings-3-line', label: 'Paramètres', path: '/dashboard/settings' },
+  { icon: 'ri-dashboard-line', label: 'Tableau de bord', tkey: 'dash.dashboard', path: '/dashboard' },
+  { icon: 'ri-shopping-bag-3-line', label: 'Produits', tkey: 'dash.products', path: '/dashboard/products' },
+  { icon: 'ri-shopping-cart-2-line', label: 'Ma caisse', tkey: 'dash.caisse', path: '/dashboard/caisse', appPage: 'caisse' },
+  { icon: 'ri-service-line', label: 'Services', tkey: 'dash.services', path: '/dashboard/services' },
+  { icon: 'ri-file-list-3-line', label: 'Commandes', tkey: 'dash.orders', path: '/dashboard/orders' },
+  { icon: 'ri-user-line', label: 'Clients', tkey: 'dash.customers', path: '/dashboard/customers' },
+  { icon: 'ri-book-2-line', label: 'Crédit', tkey: 'dash.credit', path: '/dashboard/credit' },
+  { icon: 'ri-bank-card-line', label: 'Paiements', tkey: 'dash.payments', path: '/dashboard/payments' },
+  { icon: 'ri-wallet-3-line', label: 'Portefeuille', tkey: 'dash.wallet', path: '/dashboard/wallet' },
+  { icon: 'ri-store-2-line', label: 'Ma boutique', tkey: 'dash.store', path: '/dashboard/store' },
+  { icon: 'ri-edit-line', label: 'Contenu du site', tkey: 'dash.site_content', path: '/dashboard/site-content' },
+  { icon: 'ri-image-line', label: 'Médias', tkey: 'dash.media', path: '/dashboard/media' },
+  { icon: 'ri-file-text-line', label: 'Documents', tkey: 'dash.documents', path: '/dashboard/documents' },
+  { icon: 'ri-database-2-line', label: 'Stockage', tkey: 'dash.storage', path: '/dashboard/storage' },
+  { icon: 'ri-line-chart-line', label: 'Statistiques', tkey: 'dash.analytics', path: '/dashboard/analytics' },
+  { icon: 'ri-apps-2-line', label: 'AppStore', tkey: 'dash.appstore', path: '/dashboard/appstore' },
+  { icon: 'ri-toggle-line', label: 'Mes Apps', tkey: 'dash.apps', path: '/dashboard/apps' },
+  { icon: 'ri-palette-line', label: 'ThemeStore', tkey: 'dash.themestore', path: '/dashboard/themestore' },
+  { icon: 'ri-settings-3-line', label: 'Paramètres', tkey: 'dash.settings', path: '/dashboard/settings' },
 ];
 
 const INSTALLABLE_APPS: AppLink[] = [
@@ -109,6 +114,7 @@ function timeAgo(dateStr: string): string {
 export default function DashboardLayout() {
   const { user, logout } = useAuth();
   const { brand } = useBrand();
+  const { t } = useTranslation();
   const navigate = useNavigate();
   const location = useLocation();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -120,6 +126,7 @@ export default function DashboardLayout() {
   const [installedAppPages, setInstalledAppPages] = useState<Set<string>>(new Set());
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const accountMenuRef = useRef<HTMLDivElement>(null);
+  const [accountQrOpen, setAccountQrOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [notificationsLoading, setNotificationsLoading] = useState(false);
@@ -386,7 +393,7 @@ export default function DashboardLayout() {
                     <span className="absolute left-0 top-1/2 -translate-y-1/2 h-6 w-1 rounded-r-full bg-primary-500"></span>
                   )}
                   <i className={`${item.icon} text-lg w-5 h-5 flex items-center justify-center flex-shrink-0`}></i>
-                  <span className="leading-snug">{item.label}</span>
+                  <span className="leading-snug">{t(('tkey' in item && item.tkey) ? item.tkey : item.label, { defaultValue: item.label })}</span>
                 </Link>
               ))}
               {filteredNavItems.length === 0 && (
@@ -483,6 +490,13 @@ export default function DashboardLayout() {
                         <i className="ri-settings-3-line text-base w-5 h-5 flex items-center justify-center"></i>
                         <span>Paramètres</span>
                       </Link>
+                      <button
+                        onClick={() => { setAccountMenuOpen(false); setAccountQrOpen(true); }}
+                        className="w-full flex items-center gap-2.5 px-3 py-2 rounded-md text-sm text-foreground-700 hover:bg-background-100 hover:text-foreground-950 transition-colors cursor-pointer"
+                      >
+                        <i className="ri-qr-code-line text-base w-5 h-5 flex items-center justify-center"></i>
+                        <span>Mon QR Zifek</span>
+                      </button>
                     </div>
                     <div className="border-t border-background-200/70 p-1">
                       <button
@@ -582,6 +596,7 @@ export default function DashboardLayout() {
                   </div>
                 )}
               </div>
+              <LanguageSwitcher className="mr-1" />
               <button
                 onClick={() => setPreviewOpen(!previewOpen)}
                 className={`flex items-center gap-1.5 px-2 py-1.5 md:px-3 rounded-full text-sm whitespace-nowrap transition-colors cursor-pointer ${
@@ -712,6 +727,16 @@ export default function DashboardLayout() {
           </>
         )}
       </div>
+
+      {/* QR de compte (unique, lié à l'id en base) */}
+      {accountQrOpen && user && (
+        <AccountQrModal
+          title="Mon QR Zifek"
+          subtitle={`${user.nomcommerce || user.name} · ${user.email}`}
+          data={buildAccountQrData(user.type === 'Client' ? 'client' : 'merchant', user.id)}
+          onClose={() => setAccountQrOpen(false)}
+        />
+      )}
     </div>
   );
 }

@@ -300,7 +300,7 @@ export const DEFAULT_HOMEPAGE_CONTENT: HomepageContent = {
     badge: 'Témoignages',
     title: 'Ils ont choisi ZIFEK',
     subtitle:
-      'Des milliers d\u2019entrepreneurs ont déjà lancé leur business avec ZIFEK.',
+      'Des entrepreneurs ont déjà lancé leur business avec ZIFEK.',
     items: [
       {
         name: 'Fatima B.',
@@ -444,7 +444,7 @@ export const DEFAULT_HOMEPAGE_CONTENT: HomepageContent = {
     highlight: 'votre business',
     titleAfter: 'en ligne ?',
     subtitle:
-      'Rejoignez plus de 12 000 entrepreneurs qui ont déjà choisi ZIFEK. Créez votre site gratuitement, sans engagement.',
+      'Créez votre site gratuitement, sans engagement, et lancez votre activité en quelques minutes.',
     buttonText: 'Créer mon site gratuitement',
     backgroundImage:
       'https://readdy.ai/api/search-image?query=Dark%20warm%20abstract%20subtle%20gradient%20with%20soft%20terracotta%20and%20charcoal%20tones%20minimal%20texture%20modern%20elegant%20digital%20art%20low%20contrast%20no%20text%20no%20people&width=1400&height=500&seq=zifek-cta-clean-v1&orientation=landscape',

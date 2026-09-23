@@ -199,46 +199,57 @@ export default function SettingsPage() {
     setDnsRecords([]);
 
     try {
+      // On vérifie à la fois le domaine saisi et sa variante www/racine,
+      // car la config DNS est souvent faite sur l'un ou l'autre.
+      const bare = rawDomain.replace(/^www\./, '');
+      const hostsToCheck = [...new Set([rawDomain, bare, `www.${bare}`])];
+
       // 1) Vérifie d'abord l'enregistrement CNAME (méthode recommandée)
-      const cnameRes = await fetch(
-        `https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(rawDomain)}&type=CNAME`,
-        { headers: { Accept: 'application/dns-json' } }
-      );
-      const cnameData = await cnameRes.json();
-      const cnameAnswers = (cnameData.Answer || []).filter(
-        (r: { type: number }) => r.type === 5
-      );
-
-      if (cnameAnswers.length > 0) {
-        const targets = cnameAnswers.map((r: { data: string }) =>
-          r.data.toLowerCase().replace(/\.$/, '')
+      for (const host of hostsToCheck) {
+        const cnameRes = await fetch(
+          `https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(host)}&type=CNAME`,
+          { headers: { Accept: 'application/dns-json' } }
         );
-        setDnsRecords(targets);
-        const matches = targets.some((t) => t === cnameTarget);
-        setDnsStatus(matches ? 'ok' : 'not_reachable');
-        await persistVerification(matches);
-        return;
+        const cnameData = await cnameRes.json();
+        const cnameAnswers = (cnameData.Answer || []).filter(
+          (r: { type: number }) => r.type === 5
+        );
+
+        if (cnameAnswers.length > 0) {
+          const targets = cnameAnswers.map((r: { data: string }) =>
+            r.data.toLowerCase().replace(/\.$/, '')
+          );
+          setDnsRecords(targets);
+          const matches = targets.some((t) => t === cnameTarget);
+          setDnsStatus(matches ? 'ok' : 'not_reachable');
+          await persistVerification(matches);
+          return;
+        }
       }
 
-      // 2) Sinon, vérifie l'enregistrement A
-      const dnsRes = await fetch(
-        `https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(rawDomain)}&type=A`,
-        { headers: { Accept: 'application/dns-json' } }
-      );
-      const dnsData = await dnsRes.json();
+      // 2) Sinon, vérifie l'enregistrement A sur la variante qui résout
+      for (const host of hostsToCheck) {
+        const dnsRes = await fetch(
+          `https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(host)}&type=A`,
+          { headers: { Accept: 'application/dns-json' } }
+        );
+        const dnsData = await dnsRes.json();
 
-      if (!dnsData.Answer || dnsData.Answer.length === 0) {
-        setDnsStatus('no_dns');
-        await persistVerification(false);
-        return;
+        if (dnsData.Answer && dnsData.Answer.length > 0) {
+          const ips = dnsData.Answer
+            .filter((r: { type: number }) => r.type === 1)
+            .map((r: { data: string }) => r.data);
+          if (ips.length > 0) {
+            setDnsRecords(ips);
+            setDnsStatus('ok');
+            await persistVerification(true);
+            return;
+          }
+        }
       }
 
-      const ips = dnsData.Answer
-        .filter((r: { type: number }) => r.type === 1)
-        .map((r: { data: string }) => r.data);
-      setDnsRecords(ips);
-      setDnsStatus('ok');
-      await persistVerification(true);
+      setDnsStatus('no_dns');
+      await persistVerification(false);
     } catch {
       setDnsStatus('error');
       await persistVerification(false);
