@@ -1,9 +1,10 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
-import { CURRENCIES, normalizeCurrency } from '@/lib/currency';
+import { normalizeCurrency } from '@/lib/currency';
+import { uploadDigitalFile, DIGITAL_FILE_LIMIT_LABEL } from '@/hooks/useUpload';
 
 interface ProductCategory {
   id: number;
@@ -24,6 +25,10 @@ interface ProductItem {
   discount_price: number | null;
   media: { url: string; type: string }[] | null;
   pricing_mode: number;
+  product_type: string | null;
+  digital_file_url: string | null;
+  digital_file_name: string | null;
+  digital_delivery_note: string | null;
 }
 
 interface ExistingVariant {
@@ -68,6 +73,8 @@ export default function EditProductPage() {
   const { id } = useParams<{ id: string }>();
   const productId = parseInt(id || '0', 10);
   const { t } = useTranslation();
+  // Devise unique du marchand : choisie une seule fois dans Paramètres → Profil.
+  const currency = normalizeCurrency(user?.monaie || 'MAD');
 
   const [categories, setCategories] = useState<ProductCategory[]>([]);
   const [loading, setLoading] = useState(true);
@@ -76,12 +83,17 @@ export default function EditProductPage() {
   const [categoryId, setCategoryId] = useState('');
   const [status, setStatus] = useState('draft');
   const [price, setPrice] = useState('');
-  const [currency, setCurrency] = useState('MAD');
   const [stock, setStock] = useState('0');
   const [costPrice, setCostPrice] = useState('');
   const [discountEnabled, setDiscountEnabled] = useState(false);
   const [discountPrice, setDiscountPrice] = useState('');
   const [mediaUrl, setMediaUrl] = useState('');
+  const [productType, setProductType] = useState<'physical' | 'digital'>('physical');
+  const [digitalUrl, setDigitalUrl] = useState('');
+  const [digitalFileName, setDigitalFileName] = useState('');
+  const [digitalNote, setDigitalNote] = useState('');
+  const [digitalUploading, setDigitalUploading] = useState(false);
+  const digitalInputRef = useRef<HTMLInputElement>(null);
   const [pricingMode, setPricingMode] = useState<PricingMode>('same');
   const [hasVariants, setHasVariants] = useState(false);
   const [variantDefs, setVariantDefs] = useState<VariantDef[]>([]);
@@ -106,12 +118,15 @@ export default function EditProductPage() {
         setCategoryId(product.category_id ? String(product.category_id) : '');
         setStatus(product.status || 'draft');
         setPrice(String(product.price || ''));
-        setCurrency(normalizeCurrency(product.currency || user.monaie));
         setStock(String(product.stock || 0));
         setCostPrice(product.cost_price != null ? String(product.cost_price) : '');
         setDiscountEnabled(product.discount_enabled || false);
         setDiscountPrice(product.discount_price ? String(product.discount_price) : '');
         if (product.media && product.media.length > 0) setMediaUrl(product.media[0].url || '');
+        setProductType(product.product_type === 'digital' ? 'digital' : 'physical');
+        setDigitalUrl(product.digital_file_url || '');
+        setDigitalFileName(product.digital_file_name || '');
+        setDigitalNote(product.digital_delivery_note || '');
         setPricingMode(product.pricing_mode === 1 ? 'per_variant' : 'same');
 
         const { data: variants } = await supabase.from('product_variants').select('*').eq('product_id', productId).order('sort_order');
@@ -194,6 +209,23 @@ export default function EditProductPage() {
     setSkus((prev) => prev.map((s, i) => (i === index ? { ...s, [field]: value } : s)));
   };
 
+  const handleDigitalUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    if (!f) return;
+    setDigitalUploading(true);
+    setMsg(null);
+    try {
+      const url = await uploadDigitalFile(f);
+      setDigitalUrl(url);
+      setDigitalFileName(f.name);
+    } catch (err: unknown) {
+      setMsg({ type: 'error', text: err instanceof Error ? err.message : 'Erreur lors du téléversement' });
+    } finally {
+      setDigitalUploading(false);
+      if (digitalInputRef.current) digitalInputRef.current.value = '';
+    }
+  };
+
   const validate = (): boolean => {
     const errs: Record<string, string> = {};
     if (!name.trim()) errs.name = t('prf.name_required', { defaultValue: 'Le nom est requis' });
@@ -227,7 +259,11 @@ export default function EditProductPage() {
         price: parseFloat(price) || 0,
         cost_price: costPrice.trim() ? parseFloat(costPrice) : null,
         currency,
-        stock: parseInt(stock, 10) || 0,
+        stock: productType === 'digital' ? 0 : (parseInt(stock, 10) || 0),
+        product_type: productType,
+        digital_file_url: productType === 'digital' ? (digitalUrl.trim() || null) : null,
+        digital_file_name: productType === 'digital' ? (digitalFileName.trim() || null) : null,
+        digital_delivery_note: productType === 'digital' ? (digitalNote.trim() || null) : null,
         discount_enabled: discountEnabled,
         discount_price: discountEnabled && discountPrice.trim() ? parseFloat(discountPrice) : null,
         pricing_mode: hasVariants ? (pricingMode === 'per_variant' ? 1 : 0) : 0,
@@ -297,6 +333,28 @@ export default function EditProductPage() {
           <h3 className="text-base font-bold font-heading text-foreground-900 pb-3 border-b border-background-200/70">{t('prf.general_info', { defaultValue: 'Informations générales' })}</h3>
 
           <div>
+            <label className="block text-sm font-semibold text-foreground-800 mb-2">Type de produit</label>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <button type="button" onClick={() => setProductType('physical')}
+                className={`text-left p-3 rounded-lg border transition-colors cursor-pointer ${productType === 'physical' ? 'border-primary-400 bg-primary-50/50' : 'border-background-200/70 hover:border-background-300/60'}`}>
+                <div className="flex items-center gap-2 mb-1">
+                  <i className={`ri-box-3-line text-base ${productType === 'physical' ? 'text-primary-600' : 'text-foreground-400'}`}></i>
+                  <span className="text-sm font-semibold text-foreground-900">Produit physique</span>
+                </div>
+                <span className="text-xs text-foreground-500">Stock, livraison, expédition</span>
+              </button>
+              <button type="button" onClick={() => setProductType('digital')}
+                className={`text-left p-3 rounded-lg border transition-colors cursor-pointer ${productType === 'digital' ? 'border-secondary-400 bg-secondary-50/50' : 'border-background-200/70 hover:border-background-300/60'}`}>
+                <div className="flex items-center gap-2 mb-1">
+                  <i className={`ri-download-cloud-2-line text-base ${productType === 'digital' ? 'text-secondary-600' : 'text-foreground-400'}`}></i>
+                  <span className="text-sm font-semibold text-foreground-900">Produit digital</span>
+                </div>
+                <span className="text-xs text-foreground-500">Livre, vidéo, PDF… livré par fichier</span>
+              </button>
+            </div>
+          </div>
+
+          <div>
             <label className="block text-sm font-semibold text-foreground-800 mb-1.5">{t('prf.product_name', { defaultValue: 'Nom du produit' })} <span className="text-red-500">*</span></label>
             <input type="text" value={name} onChange={(e) => setName(e.target.value)}
               className={`w-full px-3 py-2.5 bg-background-50 border rounded-lg text-sm text-foreground-900 focus:outline-none focus:border-primary-300 transition-colors ${errors.name ? 'border-red-300' : 'border-background-200/70'}`} />
@@ -335,20 +393,23 @@ export default function EditProductPage() {
             </div>
             <div>
               <label className="block text-sm font-semibold text-foreground-800 mb-1.5">{t('prf.currency', { defaultValue: 'Devise' })}</label>
-              <select value={currency} onChange={(e) => setCurrency(e.target.value)}
-                className="w-full px-3 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 focus:outline-none focus:border-primary-300 cursor-pointer">
-                {CURRENCIES.map((c) => (<option key={c.code} value={c.code}>{c.code} — {c.label}</option>))}
-              </select>
+              <div className="flex items-center gap-2 w-full px-3 py-2.5 bg-background-100 border border-background-200/70 rounded-lg text-sm text-foreground-700" title="Devise unique de votre compte">
+                <i className="ri-lock-line text-foreground-400"></i>
+                <span className="font-semibold">{currency}</span>
+              </div>
+              <p className="text-[11px] text-foreground-400 mt-1">Définie dans Paramètres&nbsp;→&nbsp;Profil.</p>
             </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            {productType === 'physical' && (
             <div>
               <label className="block text-sm font-semibold text-foreground-800 mb-1.5">{t('prf.stock', { defaultValue: 'Stock' })}</label>
               <input type="number" min="0" value={stock} onChange={(e) => setStock(e.target.value)}
                 className={`w-full px-3 py-2.5 bg-background-50 border rounded-lg text-sm text-foreground-900 focus:outline-none focus:border-primary-300 transition-colors ${errors.stock ? 'border-red-300' : 'border-background-200/70'}`} />
               {errors.stock && <p className="text-xs text-red-500 mt-1">{errors.stock}</p>}
             </div>
+            )}
             <div>
               <label className="block text-sm font-semibold text-foreground-800 mb-1.5">{t('prf.cost_price', { defaultValue: 'Coût d’achat' })} ({currency})</label>
               <input type="number" step="0.01" min="0" value={costPrice} onChange={(e) => setCostPrice(e.target.value)}
@@ -385,6 +446,47 @@ export default function EditProductPage() {
             )}
           </div>
         </div>
+
+        {/* Fichier digital */}
+        {productType === 'digital' && (
+        <div className="bg-background-50 border border-background-200/70 rounded-xl p-6 space-y-5">
+          <h3 className="text-base font-bold font-heading text-foreground-900 pb-3 border-b border-background-200/70">Fichier digital</h3>
+          <input ref={digitalInputRef} type="file" onChange={handleDigitalUpload} className="hidden" />
+          {digitalUrl ? (
+            <div className="flex items-center gap-3 p-3 rounded-lg border border-background-200/70 bg-background-100/50">
+              <div className="w-11 h-11 rounded-lg bg-background-100 flex items-center justify-center flex-shrink-0">
+                <i className="ri-file-line text-xl text-primary-500"></i>
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium text-foreground-800 truncate">{digitalFileName || 'Fichier'}</p>
+                <a href={digitalUrl} target="_blank" rel="noopener noreferrer" className="text-xs text-primary-600 hover:underline truncate block">Voir le fichier</a>
+              </div>
+              <button type="button" onClick={() => digitalInputRef.current?.click()} disabled={digitalUploading}
+                className="px-3 py-1.5 rounded-full text-xs font-medium bg-background-100 text-foreground-700 hover:bg-background-200/70 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap">
+                Remplacer
+              </button>
+            </div>
+          ) : (
+            <button type="button" onClick={() => digitalInputRef.current?.click()} disabled={digitalUploading}
+              className="w-full border-2 border-dashed border-background-300/60 rounded-xl p-6 flex flex-col items-center gap-2 cursor-pointer hover:border-primary-300/50 hover:bg-background-100/50 transition-colors disabled:opacity-50">
+              {digitalUploading ? (
+                <i className="ri-loader-4-line animate-spin text-xl text-primary-500"></i>
+              ) : (
+                <i className="ri-upload-cloud-2-line text-2xl text-foreground-400"></i>
+              )}
+              <span className="text-sm text-foreground-600 font-medium">Téléversez le fichier à livrer</span>
+              <span className="text-xs text-foreground-400">PDF, vidéo, ZIP… Max {DIGITAL_FILE_LIMIT_LABEL}</span>
+            </button>
+          )}
+          <div>
+            <label className="block text-sm font-semibold text-foreground-800 mb-1.5">Note de livraison (optionnel)</label>
+            <textarea value={digitalNote} onChange={(e) => setDigitalNote(e.target.value)} rows={2} maxLength={500}
+              placeholder="Ex : Le lien de téléchargement apparaîtra après votre achat."
+              className="w-full px-3 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300 transition-colors resize-none" />
+          </div>
+          <p className="text-xs text-foreground-400">Les produits digitaux n&apos;ont ni stock ni adresse de livraison : le fichier est mis à disposition de l&apos;acheteur après sa commande.</p>
+        </div>
+        )}
 
         {/* Variantes */}
         <div className="bg-background-50 border border-background-200/70 rounded-xl p-6 space-y-5">

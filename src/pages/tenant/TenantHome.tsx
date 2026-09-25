@@ -1,6 +1,8 @@
 import { useState, useEffect } from 'react';
 import { useTenant } from '@/hooks/useTenant';
 import { useSectionContent } from '@/hooks/useSectionContent';
+import { useThemePages } from '@/hooks/useThemePages';
+import TemplateRenderer from '@/components/feature/TemplateRenderer';
 import { supabase } from '@/lib/supabase';
 import { Link } from 'react-router-dom';
 import { getProductImage } from '@/lib/productMedia';
@@ -25,6 +27,7 @@ export default function TenantHome() {
   const [products, setProducts] = useState<any[]>([]);
   const [services, setServices] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const { pages: themePages, loading: themePagesLoading } = useThemePages(['home']);
 
   useEffect(() => {
     if (!tenant) return;
@@ -58,6 +61,15 @@ export default function TenantHome() {
   }, [tenant]);
 
   const storeName = resolveStoreName(tenant, theme);
+
+  // ── Design du thème ──────────────────────────────────────────────
+  // Si le thème du marchand définit une page d'accueil, on l'affiche telle
+  // quelle (mêmes sections, même design que l'aperçu du thème).
+  const themeHomeContent = themePages.home?.content;
+  if (!themePagesLoading && themeHomeContent && themeHomeContent.trim()) {
+    return <TemplateRenderer content={themeHomeContent} />;
+  }
+
   const storeDescription = htmlToText(tenant?.description || tenant?.aboutus);
   const aboutTitle = aproposHeading.title.replace('{storeName}', storeName);
   const aboutText = htmlToText(tenant?.aboutus || tenant?.description);

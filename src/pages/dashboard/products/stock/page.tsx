@@ -12,12 +12,14 @@ interface StockMovement {
   stocktotal: number;
   date: string;
   product_name?: string;
+  product_type?: string | null;
 }
 
 interface ProductItem {
   id: number;
   name: string;
   stock: number;
+  product_type?: string | null;
 }
 
 export default function StockPage() {
@@ -42,7 +44,7 @@ export default function StockPage() {
       // Fetch products
       const { data: productData, error: productErr } = await supabase
         .from('product_items')
-        .select('id, name, stock')
+        .select('id, name, stock, product_type')
         .order('name');
 
       if (productErr) throw productErr;
@@ -67,12 +69,17 @@ export default function StockPage() {
 
           // Map product names
           const productMap = new Map<number, string>();
-          (productData || []).forEach((p) => productMap.set(p.id, p.name));
+          const productTypeMap = new Map<number, string | null>();
+          (productData || []).forEach((p) => {
+            productMap.set(p.id, p.name);
+            productTypeMap.set(p.id, p.product_type ?? null);
+          });
 
           setMovements(
             (movementData || []).map((m) => ({
               ...m,
               product_name: productMap.get(m.idarticle) || `Produit #${m.idarticle}`,
+              product_type: productTypeMap.get(m.idarticle) ?? null,
             }))
           );
         }
@@ -239,8 +246,13 @@ export default function StockPage() {
           <div className="divide-y divide-background-200/70">
             {movements.map((m) => (
               <div key={m.id} className="grid grid-cols-1 md:grid-cols-12 gap-3 md:gap-4 px-5 py-3.5 items-center hover:bg-background-50/50 transition-colors">
-                <div className="md:col-span-3">
+                <div className="md:col-span-3 flex items-center gap-2 flex-wrap">
                   <span className="text-sm font-semibold text-foreground-900">{m.product_name}</span>
+                  {m.product_type === 'digital' && (
+                    <span className="px-2 py-0.5 bg-primary-50 text-primary-700 rounded-full text-[10px] font-medium whitespace-nowrap">
+                      <i className="ri-download-cloud-2-line mr-0.5"></i>Digital
+                    </span>
+                  )}
                 </div>
                 <div className="md:col-span-2">
                   <span className="text-sm text-foreground-600">{m.quantiteactuelle}</span>
@@ -297,7 +309,7 @@ export default function StockPage() {
                 >
                   <option value="">Sélectionner un produit</option>
                   {products.map((p) => (
-                    <option key={p.id} value={p.id}>{p.name} (stock: {p.stock || 0})</option>
+                    <option key={p.id} value={p.id}>{p.name}{p.product_type === 'digital' ? ' — Digital' : ''} (stock: {p.stock || 0})</option>
                   ))}
                 </select>
               </div>

@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 import { getCommerceId } from '@/lib/ownership';
+import { normalizeCurrency } from '@/lib/currency';
 
 interface ProductItem {
   id: number;
@@ -51,8 +52,8 @@ export default function NewOrderPage() {
   // Cart
   const [cart, setCart] = useState<CartLine[]>([]);
 
-  // Order
-  const [currency, setCurrency] = useState('MAD');
+  // Devise unique du marchand : choisie une seule fois dans Paramètres → Profil.
+  const currency = normalizeCurrency(user?.monaie || 'MAD');
   const [customerNotes, setCustomerNotes] = useState('');
   const [adminNotes, setAdminNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -490,15 +491,9 @@ export default function NewOrderPage() {
               </div>
               <div className="flex justify-between text-sm">
                 <span className="text-foreground-500">Devise</span>
-                <select
-                  value={currency}
-                  onChange={(e) => setCurrency(e.target.value)}
-                  className="text-sm text-foreground-900 bg-transparent border-none focus:outline-none cursor-pointer"
-                >
-                  <option value="MAD">MAD</option>
-                  <option value="USD">USD</option>
-                  <option value="EUR">EUR</option>
-                </select>
+                <span className="text-foreground-900 font-medium inline-flex items-center gap-1">
+                  <i className="ri-lock-line text-foreground-400 text-xs"></i>{currency}
+                </span>
               </div>
             </div>
 

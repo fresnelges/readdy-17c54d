@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import { useDisplayCurrency } from '@/hooks/useDisplayCurrency';
+import useDigitalDownloads from '@/hooks/useDigitalDownloads';
 import type { ZifekUser } from '@/hooks/useAuth';
 
 interface CommandeRow {
@@ -26,7 +27,7 @@ interface FormationRow {
 interface Props {
   user: ZifekUser;
   onOpenChat: () => void;
-  onOpenTab: (tab: 'orders' | 'files') => void;
+  onOpenTab: (tab: 'orders' | 'files' | 'downloads') => void;
 }
 
 function money(value: number, currency: string): string {
@@ -55,6 +56,7 @@ export default function OverviewTab({ user, onOpenChat, onOpenTab }: Props) {
   const [orders, setOrders] = useState<CommandeRow[]>([]);
   const [formations, setFormations] = useState<FormationRow[]>([]);
   const [loading, setLoading] = useState(true);
+  const { downloads } = useDigitalDownloads(user?.id);
 
   useEffect(() => {
     if (!user) return;
@@ -115,11 +117,18 @@ export default function OverviewTab({ user, onOpenChat, onOpenTab }: Props) {
     return sum + (isNaN(v) ? 0 : v);
   }, 0);
 
-  const stats = [
-    { icon: 'ri-shopping-bag-3-line', label: 'Commandes', value: orders.length, color: 'bg-accent-100 text-accent-700' },
+  const stats: {
+    icon: string;
+    label: string;
+    value: string | number;
+    color: string;
+    sub?: string | null;
+    tab?: 'orders' | 'files' | 'downloads';
+  }[] = [
+    { icon: 'ri-shopping-bag-3-line', label: 'Commandes', value: orders.length, color: 'bg-accent-100 text-accent-700', tab: 'orders' },
     { icon: 'ri-money-dollar-circle-line', label: 'Total dépensé', value: money(totalSpent, currency), sub: equivalence(totalSpent), color: 'bg-primary-100 text-primary-700' },
     { icon: 'ri-book-open-line', label: 'Cours & formations', value: formations.length, color: 'bg-secondary-100 text-secondary-700' },
-    { icon: 'ri-folder-3-line', label: 'Fichiers', value: '—', color: 'bg-foreground-100 text-foreground-700' },
+    { icon: 'ri-download-cloud-2-line', label: 'Téléchargements', value: downloads.length, color: 'bg-foreground-100 text-foreground-700', tab: 'downloads' },
   ];
 
   return (
@@ -137,16 +146,26 @@ export default function OverviewTab({ user, onOpenChat, onOpenTab }: Props) {
       {/* Stats */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4">
         {stats.map((s, i) => (
-          <div key={i} className="bg-background-50 border border-background-200/40 rounded-xl p-4">
+          <button
+            type="button"
+            key={i}
+            onClick={s.tab ? () => onOpenTab(s.tab as 'orders' | 'files' | 'downloads') : undefined}
+            className={`text-left bg-background-50 border border-background-200/40 rounded-xl p-4 ${
+              s.tab ? 'cursor-pointer hover:border-foreground-300/60 hover:bg-background-100/40 transition-colors' : 'cursor-default'
+            }`}
+          >
             <div className={`w-9 h-9 rounded-lg ${s.color} flex items-center justify-center mb-3`}>
               <i className={`${s.icon} text-lg`}></i>
             </div>
-            <div className="text-lg md:text-xl font-bold font-heading text-foreground-950 truncate">{s.value}</div>
-            {'sub' in s && s.sub && (
+            <div className="flex items-center gap-1">
+              <span className="text-lg md:text-xl font-bold font-heading text-foreground-950 truncate">{s.value}</span>
+              {s.tab && <i className="ri-arrow-right-up-line text-foreground-400 text-sm flex-shrink-0"></i>}
+            </div>
+            {s.sub && (
               <div className="text-[10px] text-foreground-400 mt-0.5 truncate">{s.sub}</div>
             )}
             <div className="text-xs text-foreground-500 mt-0.5">{s.label}</div>
-          </div>
+          </button>
         ))}
       </div>
 

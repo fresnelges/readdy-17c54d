@@ -496,16 +496,11 @@ export default function StorePage() {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-medium text-foreground-600 mb-1.5">Devise</label>
-              <select
-                value={form.monaie}
-                onChange={(e) => handleChange('monaie', e.target.value)}
-                className="w-full px-3 py-2.5 bg-background-100 border border-background-200/70 rounded-lg text-sm text-foreground-900 focus:outline-none focus:border-primary-300 transition-colors cursor-pointer"
-              >
-                <option value="MAD">MAD - Dirham marocain</option>
-                <option value="EUR">EUR - Euro</option>
-                <option value="USD">USD - Dollar US</option>
-                <option value="XOF">XOF - Franc CFA</option>
-              </select>
+              <div className="flex items-center gap-2 w-full px-3 py-2.5 bg-background-100 border border-background-200/70 rounded-lg text-sm text-foreground-700" title="Devise unique de votre compte">
+                <i className="ri-lock-line text-foreground-400"></i>
+                <span className="font-medium">{form.monaie || 'MAD'}</span>
+              </div>
+              <p className="text-xs text-foreground-400 mt-1">Modifiable une seule fois dans Paramètres&nbsp;→&nbsp;Profil. Elle s&apos;applique à toute votre boutique.</p>
             </div>
             <div>
               <label className="block text-xs font-medium text-foreground-600 mb-1.5">Langue</label>

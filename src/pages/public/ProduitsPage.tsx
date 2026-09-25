@@ -8,6 +8,7 @@ import { trackEvent, trackAddToCart } from '@/lib/facebookPixel';
 import { useCart } from '@/hooks/useCart';
 import { useDisplayCurrency } from '@/hooks/useDisplayCurrency';
 import { normalizeCurrency } from '@/lib/currency';
+import { isDigitalProduct } from '@/lib/productType';
 
 interface ProductItem {
   id: number;
@@ -22,6 +23,8 @@ interface ProductItem {
   created_at: string;
   stock: number | null;
   currency: string | null;
+  product_type: string | null;
+  digital_file_url: string | null;
 }
 
 // Un produit est marqué « Nouveau » pendant cette fenêtre après sa création.
@@ -117,14 +120,17 @@ export default function ProduitsPublic() {
     const price = Number(product.price || 0);
     const promo = product.discount_enabled && product.discount_price != null;
     const effective = promo ? Number(product.discount_price) : price;
-    const stock = product.stock ?? 9999;
+    const digital = isDigitalProduct(product);
+    const stock = digital ? 9999 : (product.stock ?? 9999);
     addToCart({
       id: product.id,
       name: product.name,
       price: effective,
       original_price: promo ? price : null,
-      media: getProductImage(product.media),
+      media: getProductImage(product.media) || '',
       stock,
+      product_type: product.product_type || 'physical',
+      digital_file_url: product.digital_file_url,
     });
     trackAddToCart({
       content_ids: [String(product.id)],
@@ -268,7 +274,8 @@ export default function ProduitsPublic() {
                 const imgSrc = getProductImage(product.media);
                 const price = Number(product.price || 0);
                 const promo = product.discount_enabled && product.discount_price != null;
-                const outOfStock = product.stock != null && product.stock <= 0;
+                const digital = isDigitalProduct(product);
+                const outOfStock = !digital && product.stock != null && product.stock <= 0;
                 const cur = normalizeCurrency(product.currency || monaie);
                 return (
                   <div
@@ -289,6 +296,11 @@ export default function ProduitsPublic() {
                         </div>
                       )}
                       <div className="absolute top-2 left-2 flex flex-col items-start gap-1">
+                        {digital && (
+                          <span className="px-2 py-0.5 bg-secondary-500 text-background-50 rounded-full text-xs font-semibold flex items-center gap-1">
+                            <i className="ri-download-cloud-2-line"></i>Digital
+                          </span>
+                        )}
                         {isNewProduct(product.created_at) && (
                           <span className="px-2 py-0.5 bg-primary-500 text-background-50 rounded-full text-xs font-semibold">
                             Nouveau
@@ -338,8 +350,8 @@ export default function ProduitsPublic() {
                               : 'bg-primary-500 text-background-50 hover:bg-primary-600'
                           }`}
                         >
-                          <i className="ri-shopping-cart-line"></i>
-                          {outOfStock ? 'Rupture de stock' : 'Ajouter au panier'}
+                          <i className={digital ? 'ri-download-2-line' : 'ri-shopping-cart-line'}></i>
+                          {outOfStock ? 'Rupture de stock' : digital ? 'Ajouter (digital)' : 'Ajouter au panier'}
                         </button>
                       )}
                     </div>

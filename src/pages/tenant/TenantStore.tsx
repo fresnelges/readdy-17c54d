@@ -1,10 +1,11 @@
+import { useEffect } from 'react';
 import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import { useTenant } from '@/hooks/useTenant';
 import { getMainSiteUrl } from '@/lib/domain';
 import { resolveStoreName } from '@/lib/display';
 import { isMarketplaceTheme } from '@/lib/marketplace';
-import TenantNavbar from './TenantNavbar';
-import TenantFooter from './TenantFooter';
+import { THEME_BASE_CSS } from '@/lib/themeBaseCss';
+import TenantThemeShell from './TenantThemeShell';
 import TenantHome from './TenantHome';
 import ProduitsPublic from '@/pages/public/ProduitsPage';
 import DetailProduitPage from '@/pages/public/DetailProduitPage';
@@ -28,6 +29,52 @@ import VendeurEspacePage from './vendeur/page';
 import FacebookPixel from '@/components/feature/FacebookPixel';
 import TenantVisitTracker, { ProductViewTracker } from '@/components/feature/TenantVisitTracker';
 import { getStoreCapabilities } from '@/lib/accountType';
+
+// Pages gérées par le thème (rendues depuis sitewebthemepage) accessibles
+// via leurs propres chemins « classiques » utilisés par les gabarits.
+const THEME_ALIAS_PAGES: { path: string; key: string }[] = [
+  { path: '/apropos', key: 'apropos' },
+  { path: '/contact', key: 'contact' },
+  { path: '/blog', key: 'blog' },
+  { path: '/faq', key: 'faq' },
+  { path: '/gallery', key: 'gallery' },
+  { path: '/galerie', key: 'gallery' },
+  { path: '/project', key: 'project' },
+  { path: '/equipe', key: 'equipe' },
+  { path: '/partenaires', key: 'partenaires' },
+  { path: '/marketplace', key: 'marketplace' },
+  { path: '/conditionsdutilisation', key: 'conditionsdutilisation' },
+  { path: '/politique', key: 'politique' },
+  { path: '/retours', key: 'retours' },
+];
+
+/** Charge les polices du socle de thème (Inter + Playfair Display). */
+function TenantFonts({ extraFont }: { extraFont?: string }) {
+  useEffect(() => {
+    const links: HTMLLinkElement[] = [];
+
+    const addFont = (href: string) => {
+      const el = document.createElement('link');
+      el.rel = 'stylesheet';
+      el.href = href;
+      document.head.appendChild(el);
+      links.push(el);
+    };
+
+    addFont('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=Playfair+Display:ital,wght@0,400;0,600;0,700;1,400&display=swap');
+
+    if (extraFont) {
+      const family = extraFont.trim().replace(/\s+/g, '+');
+      if (family) {
+        addFont(`https://fonts.googleapis.com/css2?family=${family}:wght@300;400;500;600;700;800&display=swap`);
+      }
+    }
+
+    return () => links.forEach((el) => el.remove());
+  }, [extraFont]);
+
+  return null;
+}
 
 export default function TenantStore() {
   const { tenant, theme, loading } = useTenant();
@@ -65,18 +112,27 @@ export default function TenantStore() {
   // Le type de compte détermine les sections autorisées sur le site public.
   const caps = getStoreCapabilities(tenant.type);
 
+  // Si le thème fournit sa propre feuille de style, on laisse le thème gérer
+  // le fond (body) ; sinon on applique le fond clair par défaut.
+  const hasThemeStylesheet = Boolean(theme?.stylesheet && theme.stylesheet.trim());
+
   return (
     <BrowserRouter basename={__BASE_PATH__}>
-      <div className="min-h-screen bg-background-50 flex flex-col">
-        {/* Charte graphique du tenant (vient de users.couleurcharte) — injectée AVANT le stylesheet du thème */}
+      <div className={`min-h-screen flex flex-col ${hasThemeStylesheet ? '' : 'bg-background-50'}`}>
+        {/* Socle de classes du thème (hérité si le thème ne les redéfinit pas) */}
+        <style>{THEME_BASE_CSS}</style>
+
+        {/* Charte graphique du tenant (couleur principale → variables --chart-*) */}
         {theme?.chartPaletteCss && (
           <style>{theme.chartPaletteCss}</style>
         )}
 
-        {/* Dynamic tenant styles based on theme */}
+        {/* Feuille de style du thème (surcharge le socle) */}
         {theme?.stylesheet && (
           <style>{theme.stylesheet}</style>
         )}
+
+        <TenantFonts extraFont={theme?.fontFamily} />
 
         {/* SEO meta for tenant store */}
         <TenantMeta storeName={storeName} description={tenant.description || storeName} />
@@ -87,17 +143,17 @@ export default function TenantStore() {
         {/* Comptage des visites du site public (alimente les statistiques du marchand) */}
         <TenantVisitTracker />
 
-        <TenantNavbar />
-
-        <main className="flex-1">
+        <TenantThemeShell>
           <Routes>
             <Route path="/" element={<TenantHome />} />
             <Route path="/search" element={<RecherchePublic />} />
             {caps.products && <Route path="/products" element={<ProduitsPublic />} />}
+            <Route path="/produits" element={<ProduitsPublic />} />
             {caps.products && <Route path="/product/:id" element={<><ProductViewTracker /><DetailProduitPage /></>} />}
             {caps.products && <Route path="/cart" element={<PanierPublic />} />}
             {caps.products && <Route path="/checkout" element={<CommandePublic />} />}
             {caps.services && <Route path="/services" element={<ServicesPublic />} />}
+            <Route path="/service" element={<ServicesPublic />} />
             {caps.services && <Route path="/service/:id" element={<DetailServicePage />} />}
             <Route path="/partners" element={<PartenairesPublic />} />
             <Route path="/portfolio" element={<PortfolioPublic />} />
@@ -109,15 +165,16 @@ export default function TenantStore() {
             <Route path="/call/:roomId" element={<ZCallRoomPage />} />
             <Route path="/zcall/:slug" element={<ZCallRoomPage />} />
             <Route path="/page/:pageKey" element={<TenantThemePage />} />
+            {THEME_ALIAS_PAGES.map((alias) => (
+              <Route key={alias.path} path={alias.path} element={<TenantThemePage pageKey={alias.key} />} />
+            ))}
             <Route path="/vendeur/inscription" element={<VendeurRegisterPage />} />
             <Route path="/vendeur/espace" element={<VendeurEspacePage />} />
             {isMarketplaceTheme(theme) && <Route path="/vendeurs" element={<VendeursPage />} />}
             {isMarketplaceTheme(theme) && <Route path="/categories" element={<CategoriesPage />} />}
             <Route path="*" element={<NotFound />} />
           </Routes>
-        </main>
-
-        <TenantFooter />
+        </TenantThemeShell>
       </div>
     </BrowserRouter>
   );

@@ -8,6 +8,7 @@ import { trackAddToCart } from '@/lib/facebookPixel';
 import { useStoreWhatsApp, buildWhatsAppUrl } from '@/hooks/useStoreWhatsApp';
 import { useDisplayCurrency } from '@/hooks/useDisplayCurrency';
 import { normalizeCurrency } from '@/lib/currency';
+import { isDigitalProduct } from '@/lib/productType';
 
 interface ProductItem {
   id: number;
@@ -23,6 +24,10 @@ interface ProductItem {
   ville: string | null;
   pays: string | null;
   currency: string | null;
+  product_type: string | null;
+  digital_file_url: string | null;
+  digital_file_name: string | null;
+  digital_delivery_note: string | null;
 }
 
 export default function DetailProduitPage() {
@@ -100,7 +105,8 @@ export default function DetailProduitPage() {
   const promo = Boolean(product?.discount_enabled && product?.discount_price != null);
   const effectivePrice = promo ? Number(product?.discount_price) : price;
   const stock = product?.stock ?? null;
-  const outOfStock = stock != null && stock <= 0;
+  const digital = isDigitalProduct(product);
+  const outOfStock = !digital && stock != null && stock <= 0;
   const maxQty = stock != null && stock > 0 ? stock : 99;
 
   const handleAdd = () => {
@@ -111,7 +117,9 @@ export default function DetailProduitPage() {
       price: effectivePrice,
       original_price: promo ? price : null,
       media: images[0] || '',
-      stock: stock ?? 9999,
+      stock: digital ? 9999 : (stock ?? 9999),
+      product_type: product.product_type || 'physical',
+      digital_file_url: product.digital_file_url,
     });
     trackAddToCart({
       content_ids: [String(product.id)],
@@ -238,9 +246,13 @@ export default function DetailProduitPage() {
               </p>
             )}
 
-            {/* Stock */}
+            {/* Stock / type de livraison */}
             <div className="mb-5">
-              {outOfStock ? (
+              {digital ? (
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-secondary-50 text-secondary-700 text-xs font-medium">
+                  <i className="ri-download-cloud-2-line"></i> Produit digital — livré par fichier
+                </span>
+              ) : outOfStock ? (
                 <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-red-50 text-red-600 text-xs font-medium">
                   <i className="ri-close-circle-line"></i> Rupture de stock
                 </span>
@@ -261,8 +273,8 @@ export default function DetailProduitPage() {
               </p>
             )}
 
-            {/* Quantité */}
-            {!outOfStock && (
+            {/* Quantité (produits physiques uniquement) */}
+            {!outOfStock && !digital && (
               <div className="flex items-center gap-4 mb-6">
                 <span className="text-sm font-medium text-foreground-700">Quantité</span>
                 <div className="flex items-center gap-1">
@@ -301,7 +313,7 @@ export default function DetailProduitPage() {
                 }`}
               >
                 <i className="ri-flashlight-line"></i>
-                Commander en ligne
+                {digital ? 'Obtenir maintenant' : 'Commander en ligne'}
               </button>
 
               <button
@@ -345,6 +357,15 @@ export default function DetailProduitPage() {
               <div className="mt-6 pt-5 border-t border-background-200/70 flex items-center gap-2 text-sm text-foreground-500">
                 <i className="ri-map-pin-line text-primary-500"></i>
                 <span>{[product.ville, product.pays].filter(Boolean).join(', ')}</span>
+              </div>
+            )}
+
+            {digital && (
+              <div className="mt-6 pt-5 border-t border-background-200/70 flex items-start gap-2 text-sm text-foreground-500">
+                <i className="ri-information-line text-secondary-600 mt-0.5"></i>
+                <span>
+                  {product.digital_delivery_note || 'Aucune livraison physique : votre fichier sera mis à disposition immédiatement après votre commande.'}
+                </span>
               </div>
             )}
           </div>

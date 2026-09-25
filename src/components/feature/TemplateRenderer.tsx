@@ -1,4 +1,5 @@
-import { type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { useTenant } from '@/hooks/useTenant';
 import { htmlToText, resolveStoreName } from '@/lib/display';
 import ProductsTag from '@/components/feature/template-tags/ProductsTag';
@@ -19,189 +20,181 @@ import FeaturedProductsTag from '@/components/feature/template-tags/FeaturedProd
 import FaqTag from '@/components/feature/template-tags/FaqTag';
 import GalleryTag from '@/components/feature/template-tags/GalleryTag';
 
-// ── Types ────────────────────────────────────────────────────
+// ── Moteur de rendu des pages de thème ──────────────────────────────
+// Le HTML du thème est injecté d'un seul bloc (donc les sections, grilles
+// et conteneurs restent CORRECTEMENT imbriqués), et chaque balise {{bloc}}
+// est remplacée par un emplacement vide dans lequel on monte le vrai
+// composant React correspondant (via un portail, pour préserver le contexte :
+// routeur, panier, tenant…).
 
-type SegmentType = 'html' | 'tag';
+const TAG_REGEX = /\{\{\s*([\w-]+)((?:\s+[\w-]+="[^"]*")*)\s*\}\}/g;
 
-interface Segment {
-  type: SegmentType;
-  value: string;
-}
-
-interface TagInfo {
+interface BlockRef {
   name: string;
   attrs: Record<string, string>;
 }
 
-// ── Parsing ──────────────────────────────────────────────────
-
-const TEMPLATE_REGEX = /\{\{([^}]+)\}\}/g;
-
-function parseSegments(content: string): Segment[] {
-  const segments: Segment[] = [];
-  let lastIndex = 0;
-  let match: RegExpExecArray | null;
-
-  while ((match = TEMPLATE_REGEX.exec(content)) !== null) {
-    if (match.index > lastIndex) {
-      segments.push({ type: 'html', value: content.slice(lastIndex, match.index) });
-    }
-    segments.push({ type: 'tag', value: match[1].trim() });
-    lastIndex = TEMPLATE_REGEX.lastIndex;
-  }
-
-  if (lastIndex < content.length) {
-    segments.push({ type: 'html', value: content.slice(lastIndex) });
-  }
-
-  return segments;
+interface BuiltHtml {
+  html: string;
+  blocks: BlockRef[];
 }
 
-function parseTag(raw: string): TagInfo {
-  const parts = raw.split(/\s+/);
-  const name = parts[0];
+function parseAttrs(raw: string): Record<string, string> {
   const attrs: Record<string, string> = {};
-
-  for (let i = 1; i < parts.length; i++) {
-    const m = parts[i].match(/^(\w+)="([^"]*)"$/);
-    if (m) {
-      attrs[m[1]] = m[2];
-    }
+  const re = /([\w-]+)="([^"]*)"/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(raw)) !== null) {
+    attrs[m[1]] = m[2];
   }
-
-  return { name, attrs };
+  return attrs;
 }
 
-// ── Props ────────────────────────────────────────────────────
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+interface TagContext {
+  storeName: string;
+  storeDesc: string;
+  storeLogo: string;
+  storePhone: string;
+  storeEmail: string;
+  storeAddress: string;
+  storeAbout: string;
+  storeUrl: string;
+  currentYear: number;
+}
+
+/** Valeur HTML d'une balise simple (ou null si ce n'est pas une balise simple). */
+function simpleTagValue(name: string, ctx: TagContext): string | null {
+  switch (name) {
+    case 'site_name': return escapeHtml(ctx.storeName);
+    case 'site_description': return escapeHtml(ctx.storeDesc);
+    case 'site_phone': return escapeHtml(ctx.storePhone);
+    case 'site_email': return escapeHtml(ctx.storeEmail);
+    case 'site_address': return escapeHtml(ctx.storeAddress);
+    case 'site_about': return escapeHtml(ctx.storeAbout);
+    case 'site_url': return escapeHtml(ctx.storeUrl);
+    case 'year': return String(ctx.currentYear);
+    case 'site_logo':
+      return ctx.storeLogo
+        ? `<img src="${escapeHtml(ctx.storeLogo)}" alt="${escapeHtml(ctx.storeName)}" />`
+        : escapeHtml(ctx.storeName);
+    default:
+      return null;
+  }
+}
+
+function buildHtml(content: string, ctx: TagContext): BuiltHtml {
+  const blocks: BlockRef[] = [];
+  const html = content.replace(TAG_REGEX, (_full, name: string, rawAttrs: string) => {
+    const simple = simpleTagValue(name, ctx);
+    if (simple !== null) return simple;
+    const idx = blocks.length;
+    blocks.push({ name, attrs: parseAttrs(rawAttrs || '') });
+    return `<div class="zf-block" data-zf-block="${idx}"></div>`;
+  });
+  return { html, blocks };
+}
+
+function parseLimit(value: string | undefined, fallback?: number): number | undefined {
+  if (value === undefined) return fallback;
+  const n = parseInt(value, 10);
+  return Number.isNaN(n) ? fallback : n;
+}
+
+function renderBlock(block: BlockRef, key: string): ReactNode {
+  const { name, attrs } = block;
+  switch (name) {
+    case 'products':
+      return <ProductsTag key={key} limit={parseLimit(attrs.limit)} />;
+    case 'services':
+      return <ServicesTag key={key} />;
+    case 'blog_posts':
+      return <BlogPostsTag key={key} />;
+    case 'partners':
+      return <PartnersTag key={key} />;
+    case 'team':
+      return <TeamTag key={key} />;
+    case 'portfolio':
+      return <PortfolioTag key={key} />;
+    case 'contact_form':
+      return <ContactFormTag key={key} />;
+    case 'booking_form':
+      return <BookingFormTag key={key} />;
+    case 'testimonials':
+      return <TestimonialsTag key={key} />;
+    case 'stats':
+      return <StatsTag key={key} />;
+    case 'marketplace_products':
+      return <MarketplaceProductsTag key={key} limit={parseLimit(attrs.limit)} />;
+    case 'marketplace_sellers':
+      return <MarketplaceSellersTag key={key} limit={parseLimit(attrs.limit)} />;
+    case 'marketplace_search':
+      return <MarketplaceSearchTag key={key} placeholder={attrs.placeholder} />;
+    case 'marketplace_categories':
+      return <MarketplaceCategoriesTag key={key} />;
+    case 'featured_products':
+      return <FeaturedProductsTag key={key} limit={parseLimit(attrs.limit, 6) ?? 6} />;
+    case 'faq':
+      return <FaqTag key={key} />;
+    case 'gallery':
+      return <GalleryTag key={key} limit={parseLimit(attrs.limit)} />;
+    default:
+      return null;
+  }
+}
 
 interface TemplateRendererProps {
   content: string;
 }
 
-// ── Component ────────────────────────────────────────────────
-
 export default function TemplateRenderer({ content }: TemplateRendererProps) {
   const { tenant, theme } = useTenant();
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [mounts, setMounts] = useState<{ idx: number; node: Element }[]>([]);
 
-  const segments = parseSegments(content);
-  const storeName = resolveStoreName(tenant, theme);
-  const storeDesc = htmlToText(tenant?.description || tenant?.aboutus);
-  const storeLogo = theme?.navImage || tenant?.image;
-  const storePhone = tenant?.telephone || '';
-  const storeEmail = tenant?.email || '';
-  const storeAddress = [tenant?.adresse, tenant?.Quartier, tenant?.Ville, tenant?.Pays].filter(Boolean).join(', ');
-  const storeAbout = htmlToText(tenant?.aboutus) || storeDesc;
-  const currentYear = new Date().getFullYear();
+  const built = useMemo<BuiltHtml>(() => {
+    const ctx: TagContext = {
+      storeName: resolveStoreName(tenant, theme),
+      storeDesc: htmlToText(tenant?.description || tenant?.aboutus),
+      storeLogo: theme?.navImage || tenant?.image || '',
+      storePhone: tenant?.telephone || '',
+      storeEmail: tenant?.email || '',
+      storeAddress: [tenant?.adresse, tenant?.Quartier, tenant?.Ville, tenant?.Pays].filter(Boolean).join(', '),
+      storeAbout: htmlToText(tenant?.aboutus) || htmlToText(tenant?.description),
+      storeUrl: typeof window !== 'undefined' ? window.location.origin : '',
+      currentYear: new Date().getFullYear(),
+    };
+    return buildHtml(content || '', ctx);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [content, tenant, theme]);
 
-  const renderTag = (tag: TagInfo, idx: number): ReactNode => {
-    const key = `tag-${idx}`;
-
-    // ── Site info tags (simple text replacement) ──
-    switch (tag.name) {
-      case 'site_name':
-        return <span key={key}>{storeName}</span>;
-      case 'site_description':
-        return <span key={key}>{storeDesc}</span>;
-      case 'site_phone':
-        return <span key={key}>{storePhone}</span>;
-      case 'site_email':
-        return <span key={key}>{storeEmail}</span>;
-      case 'site_address':
-        return <span key={key}>{storeAddress}</span>;
-      case 'site_about':
-        return <span key={key}>{storeAbout}</span>;
-      case 'year':
-        return <span key={key}>{currentYear}</span>;
-      case 'site_logo':
-        return (
-          <span key={key} className="inline-flex items-center gap-2">
-            {storeLogo ? (
-              <img
-                src={storeLogo}
-                alt={storeName}
-                className="w-8 h-8 rounded-lg object-cover"
-                onError={(e) => {
-                  (e.target as HTMLImageElement).style.display = 'none';
-                }}
-              />
-            ) : (
-              <span className="w-8 h-8 rounded-lg bg-primary-500 flex items-center justify-center text-background-50 text-sm font-bold">
-                {storeName.charAt(0).toUpperCase()}
-              </span>
-            )}
-            <span className="font-bold font-heading">{storeName}</span>
-          </span>
-        );
-
-      // ── Block tags (render full components) ──
-      case 'products': {
-        const limit = tag.attrs.limit ? parseInt(tag.attrs.limit, 10) : undefined;
-        return <ProductsTag key={key} limit={limit} />;
-      }
-      case 'services':
-        return <ServicesTag key={key} />;
-      case 'blog_posts':
-        return <BlogPostsTag key={key} />;
-      case 'partners':
-        return <PartnersTag key={key} />;
-      case 'team':
-        return <TeamTag key={key} />;
-      case 'portfolio':
-        return <PortfolioTag key={key} />;
-      case 'contact_form':
-        return <ContactFormTag key={key} />;
-      case 'booking_form':
-        return <BookingFormTag key={key} />;
-      case 'testimonials':
-        return <TestimonialsTag key={key} />;
-      case 'stats':
-        return <StatsTag key={key} />;
-
-      // ── Marketplace tags ──
-      case 'marketplace_products': {
-        const mpLimit = tag.attrs.limit ? parseInt(tag.attrs.limit, 10) : undefined;
-        return <MarketplaceProductsTag key={key} limit={mpLimit} />;
-      }
-      case 'marketplace_sellers': {
-        const msLimit = tag.attrs.limit ? parseInt(tag.attrs.limit, 10) : undefined;
-        return <MarketplaceSellersTag key={key} limit={msLimit} />;
-      }
-      case 'marketplace_search':
-        return <MarketplaceSearchTag key={key} placeholder={tag.attrs.placeholder} />;
-      case 'marketplace_categories':
-        return <MarketplaceCategoriesTag key={key} />;
-      case 'featured_products': {
-        const fpLimit = tag.attrs.limit ? parseInt(tag.attrs.limit, 10) : 6;
-        return <FeaturedProductsTag key={key} limit={fpLimit} />;
-      }
-      case 'faq':
-        return <FaqTag key={key} />;
-      case 'gallery': {
-        const gLimit = tag.attrs.limit ? parseInt(tag.attrs.limit, 10) : undefined;
-        return <GalleryTag key={key} limit={gLimit} />;
-      }
-
-      default:
-        return null;
+  // Après injection du HTML, on repère les emplacements de blocs et on y
+  // monte les composants React correspondants.
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) {
+      setMounts([]);
+      return;
     }
-  };
+    const nodes = Array.from(el.querySelectorAll('[data-zf-block]'));
+    setMounts(
+      nodes.map((node) => ({ idx: Number((node as HTMLElement).dataset.zfBlock), node })),
+    );
+  }, [built.html]);
 
-  // ── Render ────────────────────────────────────────────────
   return (
     <>
-      {segments.map((seg, i) => {
-        if (seg.type === 'html') {
-          // Only render non-empty / non-whitespace HTML
-          const trimmed = seg.value.trim();
-          if (!trimmed) return null;
-          return (
-            <div
-              key={`html-${i}`}
-              dangerouslySetInnerHTML={{ __html: seg.value }}
-            />
-          );
-        }
-        return renderTag(parseTag(seg.value), i);
+      <div ref={containerRef} dangerouslySetInnerHTML={{ __html: built.html }} />
+      {mounts.map(({ idx, node }) => {
+        const block = built.blocks[idx];
+        if (!block) return null;
+        return createPortal(renderBlock(block, `zf-${built.html.length}-${idx}`), node, `${built.html.length}-${idx}`);
       })}
     </>
   );

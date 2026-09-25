@@ -16,6 +16,10 @@ export interface CartProduct {
   original_price: number | null;
   media: string;
   stock: number;
+  /** 'physical' (défaut) ou 'digital' (livraison d'un fichier, sans stock). */
+  product_type?: string;
+  /** Fichier mis à disposition après l'achat (produit digital). */
+  digital_file_url?: string | null;
 }
 
 export interface CartItem {

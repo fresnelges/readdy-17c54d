@@ -14,6 +14,7 @@ import ThemeImageField from './components/ThemeImageField';
 import { getDefaultPageContent } from './defaultPageContent';
 import { getBlueprintPageContent, blueprintNavTitle } from './blueprintPageContent';
 import { THEME_BLUEPRINTS, buildBlueprintPromptBlock, getBlueprintBadge, inferBlueprintIdFromCategory } from '@/lib/themeBlueprints';
+import { regenerateThemePages, bulkRegenerateActiveThemes } from './regenerateThemeContent';
 
 // ============ TYPES ============
 interface ThemeCategory {
@@ -523,6 +524,9 @@ export default function ThemeBuilderPage() {
   const [themeSaved, setThemeSaved] = useState(false);
   const [regenerating, setRegenerating] = useState(false);
   const [regenSaved, setRegenSaved] = useState(false);
+  const [bulkRegenerating, setBulkRegenerating] = useState(false);
+  const [bulkProgress, setBulkProgress] = useState('');
+  const [bulkRegenMsg, setBulkRegenMsg] = useState('');
   const [deletingTheme, setDeletingTheme] = useState<Theme | null>(null);
 
   // Editor tab
@@ -892,30 +896,7 @@ export default function ThemeBuilderPage() {
     setRegenerating(true);
     try {
       const bpId = formBlueprint || inferBlueprintIdFromCategory(getCategoryName(formCategory)) || 'boutique';
-      await supabase.from('sitewebtheme').update({ blueprint: bpId }).eq('id', editingTheme.id);
-
-      for (const def of PAGE_DEFS) {
-        await supabase
-          .from('sitewebthemepage')
-          .update({
-            content: getBlueprintPageContent(def.key, bpId),
-            updated_at: new Date().toISOString(),
-          })
-          .eq('idtheme', editingTheme.id)
-          .eq('page_key', def.key);
-      }
-
-      const { data: existingContenu } = await supabase
-        .from('sitewebthemecontenu')
-        .select('id')
-        .eq('idtheme', editingTheme.id)
-        .maybeSingle();
-      if (existingContenu) {
-        await supabase
-          .from('sitewebthemecontenu')
-          .update({ titrenavmenudefaut: blueprintNavTitle(bpId) })
-          .eq('id', existingContenu.id);
-      }
+      await regenerateThemePages(editingTheme.id, bpId);
 
       await fetchThemePages(editingTheme.id);
       await fetchThemeContenuParamettre(editingTheme.id);
@@ -938,6 +919,39 @@ export default function ThemeBuilderPage() {
       setTimeout(() => setRegenSaved(false), 2000);
     } catch { /* */ } finally {
       setRegenerating(false);
+    }
+  };
+
+  /**
+   * Régénère le contenu par défaut de TOUS les thèmes actifs et crée les
+   * pages manquantes, pour garantir que chaque thème utilisé est complet.
+   */
+  const handleBulkRegenerate = async () => {
+    const activeThemes = themes.filter((t) => t.active === 1);
+    if (activeThemes.length === 0) {
+      setBulkRegenMsg('Aucun thème actif à régénérer.');
+      setTimeout(() => setBulkRegenMsg(''), 3500);
+      return;
+    }
+    if (!confirm(`Régénérer le contenu par défaut des ${activeThemes.length} thème(s) actif(s) ? Le contenu actuel de leurs pages sera remplacé et les pages manquantes seront créées.`)) return;
+
+    setBulkRegenerating(true);
+    setBulkRegenMsg('');
+    setBulkProgress('');
+    try {
+      const res = await bulkRegenerateActiveThemes(
+        activeThemes.map((t) => ({ id: t.id, titre: t.titre, blueprint: t.blueprint, typetheme: t.typetheme })),
+        (typetheme) => getCategoryName(typetheme),
+        (p) => setBulkProgress(`${p.current}/${p.total} — ${p.label}`),
+      );
+      await fetchThemes();
+      setBulkRegenMsg(`✓ ${res.themes} thème(s) régénéré(s) — ${res.updated} page(s) mise(s) à jour, ${res.inserted} page(s) créée(s).`);
+      setTimeout(() => setBulkRegenMsg(''), 8000);
+    } catch {
+      setBulkRegenMsg('Erreur pendant la régénération. Réessayez.');
+    } finally {
+      setBulkRegenerating(false);
+      setBulkProgress('');
     }
   };
 
@@ -1864,6 +1878,18 @@ Réponds UNIQUEMENT avec l'objet JSON, pas de texte avant ou après.`;
             Convertir un thème
           </button>
           <button
+            onClick={handleBulkRegenerate}
+            disabled={bulkRegenerating || loading}
+            className="flex items-center gap-2 px-4 py-2.5 bg-secondary-500 text-background-50 rounded-full text-sm font-medium whitespace-nowrap hover:bg-secondary-600 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+            title="Applique le contenu par défaut à toutes les pages de chaque thème actif et crée les pages manquantes"
+          >
+            {bulkRegenerating ? (
+              <><i className="ri-loader-4-line animate-spin"></i>{bulkProgress || 'Régénération...'}</>
+            ) : (
+              <><i className="ri-refresh-line"></i>Régénérer les thèmes actifs</>
+            )}
+          </button>
+          <button
             onClick={() => setShowNewModal(true)}
             className="flex items-center gap-2 px-4 py-2.5 bg-foreground-950 text-background-50 rounded-full text-sm font-medium whitespace-nowrap hover:bg-foreground-800 transition-colors cursor-pointer"
           >
@@ -1891,6 +1917,16 @@ Réponds UNIQUEMENT avec l'objet JSON, pas de texte avant ou après.`;
           </button>
         ))}
       </div>
+
+      {bulkRegenMsg && (
+        <div className={`mb-4 px-4 py-3 rounded-lg text-sm flex items-center gap-2 ${bulkRegenMsg.startsWith('✓') ? 'bg-accent-50 text-accent-800' : 'bg-secondary-50 text-secondary-800'}`}>
+          <i className={`${bulkRegenMsg.startsWith('✓') ? 'ri-check-double-line' : 'ri-information-line'}`}></i>
+          <span className="flex-1">{bulkRegenMsg}</span>
+          <button onClick={() => setBulkRegenMsg('')} className="cursor-pointer hover:opacity-70">
+            <i className="ri-close-line"></i>
+          </button>
+        </div>
+      )}
 
       {/* Themes Grid */}
       {filteredThemes.length === 0 ? (

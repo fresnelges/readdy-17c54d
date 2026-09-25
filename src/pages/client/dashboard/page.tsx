@@ -10,6 +10,7 @@ import OutfitBuilderTab from './components/OutfitBuilderTab';
 import ClientChatTab from './components/ClientChatTab';
 import LookDuJour from './components/LookDuJour';
 import OverviewTab from './components/OverviewTab';
+import DownloadsTab from './components/DownloadsTab';
 import CreditRemindersBanner from '@/components/feature/CreditRemindersBanner';
 
 function formatDate(dateStr: string): string {
@@ -34,7 +35,7 @@ export default function ClientDashboardPage() {
   const navigate = useNavigate();
   const { upcomingCount, todayOutfit, todayLoading } = useOutfitReminders();
 
-  const [activeTab, setActiveTab] = useState<'overview' | 'files' | 'closet' | 'outfits' | 'planning' | 'chat' | 'profile' | 'orders'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'files' | 'downloads' | 'closet' | 'outfits' | 'planning' | 'chat' | 'profile' | 'orders'>('overview');
   const [files, setFiles] = useState<SeaweedFile[]>([]);
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
@@ -155,6 +156,7 @@ export default function ClientDashboardPage() {
                   { id: 'outfits' as const, icon: 'ri-shirt-line', label: 'Mon Dressing' },
                   { id: 'closet' as const, icon: 'ri-t-shirt-line', label: 'Mon Armoire' },
                   { id: 'files' as const, icon: 'ri-folder-3-line', label: 'Mes fichiers', count: files.length },
+                  { id: 'downloads' as const, icon: 'ri-download-cloud-2-line', label: 'Mes téléchargements' },
                 ].map((item) => (
                   <button
                     key={item.id}
@@ -310,6 +312,17 @@ export default function ClientDashboardPage() {
                     {files.length}
                   </span>
                 )}
+              </button>
+              <button
+                onClick={() => setActiveTab('downloads')}
+                className={`group flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all cursor-pointer whitespace-nowrap border-l-[3px] ${
+                  activeTab === 'downloads'
+                    ? 'bg-foreground-100/60 text-foreground-900 border-l-foreground-900'
+                    : 'text-foreground-500 border-l-transparent hover:text-foreground-700 hover:bg-background-100 hover:border-l-foreground-200'
+                }`}
+              >
+                <i className={`ri-download-cloud-2-line text-base ${activeTab === 'downloads' ? 'text-foreground-800' : ''}`}></i>
+                Mes téléchargements
               </button>
             </div>
 
@@ -507,6 +520,8 @@ export default function ClientDashboardPage() {
                 )}
               </div>
             )}
+
+            {activeTab === 'downloads' && <DownloadsTab user={user} />}
 
             {activeTab === 'closet' && <ClosetTab />}
 

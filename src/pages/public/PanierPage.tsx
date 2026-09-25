@@ -3,6 +3,7 @@ import { useCart } from '@/hooks/useCart';
 import { useTenant } from '@/hooks/useTenant';
 import { useDisplayCurrency } from '@/hooks/useDisplayCurrency';
 import { chargesVat, computeVat, VAT_RATE } from '@/lib/tax';
+import { isDigitalProduct } from '@/lib/productType';
 
 export default function PanierPublic() {
   const navigate = useNavigate();
@@ -87,6 +88,12 @@ export default function PanierPublic() {
                       </div>
 
                       <div className="flex items-center gap-1 flex-shrink-0">
+                        {isDigitalProduct(item.product) ? (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-medium text-secondary-700 bg-secondary-50 px-2 py-1 rounded-full whitespace-nowrap">
+                            <i className="ri-download-cloud-2-line"></i>Digital
+                          </span>
+                        ) : (
+                          <>
                         <button
                           type="button"
                           onClick={() => updateQuantity(item.product.id, -1)}
@@ -107,6 +114,8 @@ export default function PanierPublic() {
                         >
                           <i className="ri-add-line text-xs"></i>
                         </button>
+                          </>
+                        )}
                       </div>
 
                       <span className="text-sm font-bold text-foreground-800 w-20 text-right tabular-nums flex-shrink-0 whitespace-nowrap">

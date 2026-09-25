@@ -5,7 +5,6 @@ import { supabase } from '@/lib/supabase';
 import { useFinance } from '@/hooks/useFinance';
 import { useCompanyProfile } from '@/hooks/useCompanyProfile';
 import {
-  FINANCE_CURRENCIES,
   INVOICE_STATUSES,
   INVOICE_STATUS_META,
   formatDate,
@@ -15,6 +14,7 @@ import {
   type InvoiceStatus,
 } from '@/lib/finance';
 import { buildInvoiceNumber } from '@/lib/companyProfile';
+import { useMerchantCurrency } from '@/hooks/useMerchantCurrency';
 import { FinanceSection, FinanceEmpty, FinanceModal, Field, inputClass, FinanceStatCard } from '../components/FinanceUI';
 
 const emptyItem = (): FinanceInvoiceItem => ({ description: '', quantity: 1, unit_price: 0, subtotal: 0 });
@@ -23,6 +23,8 @@ export default function FinanceFacturesPage() {
   const finance = useFinance();
   const company = useCompanyProfile();
   const { currency, invoices, loading, settings } = finance;
+  // Devise unique du marchand (définie dans Paramètres → Profil).
+  const merchantCurrency = useMerchantCurrency();
 
   const [modalOpen, setModalOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -42,7 +44,6 @@ export default function FinanceFacturesPage() {
 
   const [prefix, setPrefix] = useState(settings?.invoice_prefix || 'FAC');
   const [defaultTax, setDefaultTax] = useState(String(settings?.default_tax_rate ?? 0));
-  const [cur, setCur] = useState(settings?.currency || currency);
 
   const filtered = statusFilter === 'all' ? invoices : invoices.filter((i) => i.status === statusFilter);
 
@@ -101,7 +102,7 @@ export default function FinanceFacturesPage() {
   const saveSettings = async () => {
     setBusy(true);
     try {
-      await finance.saveSettings({ invoice_prefix: prefix || 'FAC', default_tax_rate: parseFloat(defaultTax) || 0, currency: cur });
+      await finance.saveSettings({ invoice_prefix: prefix || 'FAC', default_tax_rate: parseFloat(defaultTax) || 0, currency: merchantCurrency });
       setSettingsOpen(false);
     } catch (err) {
       setMsg(err instanceof Error ? err.message : 'Erreur');
@@ -329,9 +330,10 @@ export default function FinanceFacturesPage() {
             <Field label="TVA par défaut (%)"><input type="number" min="0" step="0.01" value={defaultTax} onChange={(e) => setDefaultTax(e.target.value)} className={inputClass} /></Field>
           </div>
           <Field label="Devise">
-            <select value={cur} onChange={(e) => setCur(e.target.value)} className={inputClass}>
-              {FINANCE_CURRENCIES.map((c) => <option key={c} value={c}>{c}</option>)}
-            </select>
+            <div className={`${inputClass} flex items-center gap-2 text-foreground-700`} title="Devise unique de votre compte">
+              <i className="ri-lock-line text-foreground-400"></i>
+              <span className="font-medium">{merchantCurrency}</span>
+            </div>
           </Field>
           <button onClick={saveSettings} disabled={busy} className="w-full mt-2 py-2.5 rounded-full bg-primary-500 text-background-50 text-sm font-semibold hover:bg-primary-600 disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap">
             {busy ? <i className="ri-loader-4-line animate-spin"></i> : 'Enregistrer'}

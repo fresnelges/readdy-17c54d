@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { supabase } from '@/lib/supabase';
 import { useAuth, isSuperAdmin } from '@/hooks/useAuth';
 import { getCommerceId } from '@/lib/ownership';
+import { normalizeCurrency } from '@/lib/currency';
 import { uploadMediaFile, MEDIA_LIMITS } from '@/hooks/useUpload';
 import IconPicker from '@/components/feature/IconPicker';
 import ImagePicker from '@/components/feature/ImagePicker';
@@ -47,6 +48,7 @@ interface ProductItem {
   stock: number;
   discount_enabled: boolean;
   discount_price: number | null;
+  product_type?: string | null;
   media: { url: string; type: string }[] | null;
   ville: string | null;
   pays: string | null;
@@ -74,6 +76,7 @@ export default function ProductsPage() {
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [typeFilter, setTypeFilter] = useState<string>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [categoryModalOpen, setCategoryModalOpen] = useState(false);
   const [newCategoryName, setNewCategoryName] = useState('');
@@ -169,6 +172,12 @@ export default function ProductsPage() {
       if (statusFilter !== 'all') {
         query = query.eq('status', statusFilter);
       }
+      if (typeFilter === 'digital') {
+        query = query.eq('product_type', 'digital');
+      } else if (typeFilter === 'physical') {
+        // Un produit sans type explicite est considéré comme physique.
+        query = query.or('product_type.eq.physical,product_type.is.null');
+      }
       if (categoryFilter !== 'all') {
         query = query.eq('category_id', parseInt(categoryFilter, 10));
       }
@@ -181,7 +190,7 @@ export default function ProductsPage() {
     } finally {
       setLoading(false);
     }
-  }, [search, statusFilter, categoryFilter, user]);
+  }, [search, statusFilter, typeFilter, categoryFilter, user]);
 
   useEffect(() => {
     fetchProducts();
@@ -402,7 +411,7 @@ export default function ProductsPage() {
     setEditDiscountEnabled(product.discount_enabled || false);
     setEditDiscountPrice(String(product.discount_price ?? ''));
     setEditStock(String(product.stock ?? ''));
-    setEditCurrency(product.currency || 'MAD');
+    setEditCurrency(normalizeCurrency(user?.monaie || 'MAD'));
     setEditStatus(product.status || 'active');
     setEditCategoryId(String(product.category_id ?? ''));
     setEditPricingMode(product.pricing_mode || 0);
@@ -628,6 +637,26 @@ export default function ProductsPage() {
             </button>
           ))}
         </div>
+        <div className="flex gap-2 flex-wrap">
+          {[
+            { value: 'all', label: 'Tous types', icon: 'ri-layout-grid-line' },
+            { value: 'physical', label: 'Physique', icon: 'ri-box-3-line' },
+            { value: 'digital', label: 'Digital', icon: 'ri-download-cloud-2-line' },
+          ].map((f) => (
+            <button
+              key={f.value}
+              onClick={() => setTypeFilter(f.value)}
+              className={`flex items-center gap-1.5 px-4 py-2.5 rounded-full text-sm font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                typeFilter === f.value
+                  ? 'bg-secondary-50 text-secondary-700'
+                  : 'bg-background-50 border border-background-200/70 text-foreground-600 hover:bg-background-100'
+              }`}
+            >
+              <i className={f.icon}></i>
+              {f.label}
+            </button>
+          ))}
+        </div>
         {categories.length > 0 && (
           <select
             value={categoryFilter}
@@ -727,6 +756,11 @@ export default function ProductsPage() {
                       {product.product_categories?.name || 'Non catégorisé'}
                     </span>
                     {getStatusBadge(product.status)}
+                    {product.product_type === 'digital' && (
+                      <span className="px-2 py-0.5 bg-primary-50 text-primary-700 rounded-full text-xs font-medium">
+                        <i className="ri-download-cloud-2-line mr-0.5"></i>Digital
+                      </span>
+                    )}
                   </div>
 
                   <div className="flex items-center justify-between">
@@ -1378,17 +1412,10 @@ export default function ProductsPage() {
                         className="w-32 px-3 py-1.5 bg-background-50 border border-background-200/70 rounded-lg text-sm font-bold text-primary-600 focus:outline-none focus:border-primary-300"
                         placeholder="Prix"
                       />
-                      <select
-                        value={editCurrency}
-                        onChange={(e) => setEditCurrency(e.target.value)}
-                        className="px-2 py-1.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-700 focus:outline-none focus:border-primary-300 cursor-pointer"
-                      >
-                        <option value="MAD">MAD</option>
-                        <option value="USD">USD</option>
-                        <option value="EUR">EUR</option>
-                        <option value="GBP">GBP</option>
-                        <option value="CAD">CAD</option>
-                      </select>
+                      <span className="inline-flex items-center gap-1 px-2 py-1.5 bg-background-100 border border-background-200/70 rounded-lg text-sm font-medium text-foreground-700" title="Devise unique de votre compte">
+                        <i className="ri-lock-line text-foreground-400 text-xs"></i>
+                        {editCurrency}
+                      </span>
                       <label className="flex items-center gap-1.5 cursor-pointer">
                         <input
                           type="checkbox"

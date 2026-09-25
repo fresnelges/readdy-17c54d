@@ -175,6 +175,11 @@ export default function OrdersPage() {
                       <div className="text-[10px] text-foreground-400 whitespace-nowrap">{equivalence(total, cur)}</div>
                     )}
                   </div>
+                  {order.typecommande === 'digital' && (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium whitespace-nowrap bg-primary-50 text-primary-700">
+                      <i className="ri-download-cloud-2-line"></i>Digital
+                    </span>
+                  )}
                   <span className={`px-2.5 py-1 rounded-full text-xs font-medium whitespace-nowrap ${statusCfg.className}`}>
                     {statusCfg.label}
                   </span>

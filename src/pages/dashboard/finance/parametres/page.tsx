@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react';
 import { useCompanyProfile } from '@/hooks/useCompanyProfile';
 import { useFinance } from '@/hooks/useFinance';
 import {
-  FINANCE_CURRENCIES,
   FINANCE_ALERT_META,
   type FinanceAlertKey,
   type FinanceAlertPrefs,
@@ -15,11 +14,14 @@ import {
   type CompanyProfile,
 } from '@/lib/companyProfile';
 import { FinanceSection, Field, inputClass } from '../components/FinanceUI';
+import { useMerchantCurrency } from '@/hooks/useMerchantCurrency';
 
 export default function FinanceParametresPage() {
   const { profile, loading, save } = useCompanyProfile();
   const finance = useFinance();
-  const { alertPrefs, saveSettings, currency } = finance;
+  const { alertPrefs, saveSettings } = finance;
+  // Devise unique du marchand (définie dans Paramètres → Profil).
+  const merchantCurrency = useMerchantCurrency();
 
   const [form, setForm] = useState<CompanyProfile>(profile);
   const [prefs, setPrefs] = useState<FinanceAlertPrefs>(alertPrefs);
@@ -27,8 +29,8 @@ export default function FinanceParametresPage() {
   const [msg, setMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   useEffect(() => {
-    setForm(profile);
-  }, [profile]);
+    setForm({ ...profile, currency: merchantCurrency });
+  }, [profile, merchantCurrency]);
 
   useEffect(() => {
     setPrefs(alertPrefs);
@@ -43,7 +45,7 @@ export default function FinanceParametresPage() {
     setMsg(null);
     try {
       await save(form);
-      await saveSettings({ alerts: prefs, currency: form.currency || currency, invoice_prefix: form.invoice_prefix });
+      await saveSettings({ alerts: prefs, currency: merchantCurrency, invoice_prefix: form.invoice_prefix });
       setMsg({ type: 'success', text: 'Paramètres de facturation enregistrés.' });
     } catch (e) {
       setMsg({ type: 'error', text: e instanceof Error ? e.message : 'Erreur lors de l’enregistrement' });
@@ -164,9 +166,10 @@ export default function FinanceParametresPage() {
             </select>
           </Field>
           <Field label="Devise">
-            <select value={form.currency} onChange={(e) => set('currency', e.target.value)} className={inputClass}>
-              {FINANCE_CURRENCIES.map((c) => <option key={c} value={c}>{c}</option>)}
-            </select>
+            <div className={`${inputClass} flex items-center gap-2 text-foreground-700`} title="Devise unique de votre compte">
+              <i className="ri-lock-line text-foreground-400"></i>
+              <span className="font-medium">{merchantCurrency}</span>
+            </div>
           </Field>
         </div>
       </FinanceSection>

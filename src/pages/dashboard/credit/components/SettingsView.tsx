@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
-  CREDIT_CURRENCIES,
   DEFAULT_REMINDER_PREFS,
   formatDateTime,
   type CreditReminder,
@@ -10,6 +9,7 @@ import {
   type CreditChannel,
 } from '@/lib/credit';
 import QrModal from './QrModal';
+import { useMerchantCurrency } from '@/hooks/useMerchantCurrency';
 
 interface Props {
   settings: CreditSettings | null;
@@ -33,7 +33,9 @@ const REMINDER_TYPES: { key: keyof Omit<CreditReminderPrefs, 'channel'>; labelKe
 
 export default function SettingsView({ settings, currency, reminders, merchantId, onSave }: Props) {
   const { t } = useTranslation();
-  const [cur, setCur] = useState(settings?.currency || currency);
+  // Devise unique du marchand : le carnet de crédit s'aligne dessus.
+  const merchantCurrency = useMerchantCurrency();
+  const cur = merchantCurrency || currency;
   const [dueDay, setDueDay] = useState(settings?.payment_due_day != null ? String(settings.payment_due_day) : '');
   const [prefs, setPrefs] = useState<CreditReminderPrefs>(settings?.reminders || DEFAULT_REMINDER_PREFS);
   const [saving, setSaving] = useState(false);
@@ -70,10 +72,11 @@ export default function SettingsView({ settings, currency, reminders, merchantId
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
             <label className="block text-xs font-semibold text-foreground-600 mb-1">{t('crf.currency', { defaultValue: 'Devise' })}</label>
-            <select value={cur} onChange={(e) => setCur(e.target.value)}
-              className="w-full h-10 px-3 rounded-md border border-background-200/70 bg-background-50 text-sm text-foreground-950 focus:outline-none focus:border-primary-300">
-              {CREDIT_CURRENCIES.map((c) => <option key={c} value={c}>{c}</option>)}
-            </select>
+            <div className="flex items-center gap-2 w-full h-10 px-3 rounded-md border border-background-200/70 bg-background-100 text-sm text-foreground-700" title="Devise unique de votre compte">
+              <i className="ri-lock-line text-foreground-400"></i>
+              <span className="font-medium">{cur}</span>
+            </div>
+            <p className="text-[11px] text-foreground-400 mt-1">{t('crf.currency_hint', { defaultValue: 'Définie dans Paramètres → Profil.' })}</p>
           </div>
           <div>
             <label className="block text-xs font-semibold text-foreground-600 mb-1">{t('crf.default_due_day', { defaultValue: 'Jour d\u2019échéance par défaut' })}</label>

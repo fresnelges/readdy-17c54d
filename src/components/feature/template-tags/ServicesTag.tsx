@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { Link } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useTenant } from '@/hooks/useTenant';
 
@@ -134,6 +135,13 @@ export default function ServicesTag() {
                   ))}
                 </div>
               )}
+              <Link
+                to={`/service/${service.id}`}
+                className="mt-3 flex items-center justify-center gap-1.5 py-2 rounded-full text-xs font-medium bg-background-100 text-foreground-700 hover:bg-background-200/70 transition-colors no-underline whitespace-nowrap"
+              >
+                <i className="ri-eye-line"></i>
+                Voir le service
+              </Link>
             </div>
           </div>
         );

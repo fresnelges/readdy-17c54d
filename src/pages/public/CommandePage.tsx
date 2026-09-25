@@ -7,6 +7,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { trackPurchase } from '@/lib/facebookPixel';
 import { useDisplayCurrency } from '@/hooks/useDisplayCurrency';
 import { chargesVat, computeVat, VAT_RATE } from '@/lib/tax';
+import { isDigitalProduct } from '@/lib/productType';
 
 export default function CommandePublic() {
   const navigate = useNavigate();
@@ -26,6 +27,7 @@ export default function CommandePublic() {
   const [error, setError] = useState<string | null>(null);
   const [placed, setPlaced] = useState(false);
   const [orderId, setOrderId] = useState<number | null>(null);
+  const [digitalDownloads, setDigitalDownloads] = useState<{ name: string; url: string | null }[]>([]);
 
   // Pré-remplissage depuis le compte connecté (si disponible sur ce domaine)
   useEffect(() => {
@@ -36,6 +38,8 @@ export default function CommandePublic() {
   }, [user]);
 
   const totalCount = items.reduce((s, i) => s + i.quantity, 0);
+  const digitalItems = items.filter((i) => isDigitalProduct(i.product));
+  const allDigital = items.length > 0 && digitalItems.length === items.length;
   // TVA : uniquement si le marchand a renseigné son numéro d'inscription à la taxe.
   const vatEnabled = chargesVat(tenant?.tva);
   const vat = computeVat(subtotal, tenant?.tva);
@@ -47,11 +51,17 @@ export default function CommandePublic() {
 
     const cleanName = name.trim();
     const cleanPhone = phone.trim();
+    const cleanEmail = email.trim();
     if (!cleanName) {
       setError('Veuillez indiquer votre nom.');
       return;
     }
-    if (!cleanPhone) {
+    if (allDigital) {
+      if (!cleanEmail) {
+        setError('Veuillez indiquer votre email : vos fichiers y seront rattachés.');
+        return;
+      }
+    } else if (!cleanPhone) {
       setError('Veuillez indiquer votre numéro de téléphone pour que nous puissions vous contacter.');
       return;
     }
@@ -73,7 +83,7 @@ export default function CommandePublic() {
           idvendeur: tenant?.id ?? 0,
           owner: tenant?.id ?? 0,
           titre: `Commande ${tenant?.nomcommerce || 'boutique'}`,
-          typecommande: 'produit',
+          typecommande: allDigital ? 'digital' : 'produit',
           serviceouproduit: 1,
           nomclient: cleanName,
           email: email.trim(),
@@ -165,6 +175,9 @@ export default function CommandePublic() {
       });
 
       setOrderId(data?.id ?? null);
+      setDigitalDownloads(
+        digitalItems.map((i) => ({ name: i.product.name, url: i.product.digital_file_url || null })),
+      );
       setPlaced(true);
       clearCart();
     } catch (err: unknown) {
@@ -188,9 +201,37 @@ export default function CommandePublic() {
             Commande envoyée !
           </h1>
           <p className="text-foreground-500 mb-6">
-            Merci pour votre commande{orderId ? ` (n° ${orderId})` : ''}. Nous vous contacterons
-            rapidement pour convenir de la livraison et du paiement.
+            Merci pour votre commande{orderId ? ` (n° ${orderId})` : ''}.
+            {allDigital
+              ? ' Vos fichiers sont disponibles ci-dessous sous forme de liens de téléchargement.'
+              : ' Nous vous contacterons rapidement pour convenir de la livraison et du paiement.'}
           </p>
+
+          {digitalDownloads.length > 0 && (
+            <div className="mb-6 text-left bg-secondary-50 border border-secondary-100 rounded-xl p-5">
+              <div className="flex items-center gap-2 mb-3">
+                <i className="ri-download-cloud-2-line text-secondary-600"></i>
+                <span className="text-sm font-bold text-foreground-900">Vos fichiers à télécharger</span>
+              </div>
+              <div className="space-y-2">
+                {digitalDownloads.map((d, i) => (
+                  <div key={i} className="flex items-center gap-3 bg-background-50 border border-background-200/70 rounded-lg p-3">
+                    <i className="ri-file-line text-primary-500"></i>
+                    <span className="text-sm text-foreground-800 truncate flex-1">{d.name}</span>
+                    {d.url ? (
+                      <a href={d.url} target="_blank" rel="noopener noreferrer" download
+                        className="px-3 py-1.5 rounded-full text-xs font-semibold bg-secondary-500 text-background-50 hover:bg-secondary-600 transition-colors no-underline whitespace-nowrap">
+                        <i className="ri-download-2-line mr-1"></i>Télécharger
+                      </a>
+                    ) : (
+                      <span className="text-xs text-foreground-400 whitespace-nowrap">Lien à venir</span>
+                    )}
+                  </div>
+                ))}
+              </div>
+              <p className="text-xs text-foreground-500 mt-3">Conservez cette page ou vos identifiants : vos fichiers restent accessibles depuis votre commande.</p>
+            </div>
+          )}
           <div className="flex flex-col sm:flex-row gap-3 justify-center">
             <button
               type="button"
@@ -296,6 +337,7 @@ export default function CommandePublic() {
                 />
               </div>
 
+              {!allDigital && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label htmlFor="cmd-city" className="block text-sm font-medium text-foreground-700 mb-1.5">
@@ -326,6 +368,14 @@ export default function CommandePublic() {
                   />
                 </div>
               </div>
+              )}
+
+              {allDigital && (
+                <div className="px-4 py-3 bg-secondary-50 text-secondary-700 rounded-lg text-xs flex items-center gap-2">
+                  <i className="ri-download-cloud-2-line"></i>
+                  Commande 100% digitale : aucune adresse de livraison n&apos;est nécessaire.
+                </div>
+              )}
 
               <div>
                 <label htmlFor="cmd-notes" className="block text-sm font-medium text-foreground-700 mb-1.5">

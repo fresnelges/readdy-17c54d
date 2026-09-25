@@ -12,8 +12,9 @@ interface ThemePage {
   content: string;
 }
 
-export default function TenantThemePage() {
-  const { pageKey } = useParams<{ pageKey: string }>();
+export default function TenantThemePage({ pageKey: forcedPageKey }: { pageKey?: string } = {}) {
+  const params = useParams<{ pageKey?: string }>();
+  const pageKey = forcedPageKey || params.pageKey;
   const { tenant, theme } = useTenant();
   const [page, setPage] = useState<ThemePage | null>(null);
   const [loading, setLoading] = useState(true);

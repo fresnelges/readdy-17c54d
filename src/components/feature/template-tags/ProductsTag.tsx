@@ -1,7 +1,10 @@
 import { useState, useEffect } from 'react';
+import { Link } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useTenant } from '@/hooks/useTenant';
+import { useCart } from '@/hooks/useCart';
 import { getProductImage } from '@/lib/productMedia';
+import { isDigitalProduct } from '@/lib/productType';
 
 interface ProductItem {
   id: number;
@@ -14,6 +17,10 @@ interface ProductItem {
   category_id: number | null;
   status: string;
   created_at: string;
+  stock: number | null;
+  currency: string | null;
+  product_type: string | null;
+  digital_file_url: string | null;
 }
 
 interface ProductsTagProps {
@@ -25,6 +32,7 @@ export default function ProductsTag({ limit }: ProductsTagProps) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const { tenant, isTenant } = useTenant();
+  const { addToCart } = useCart();
 
   useEffect(() => {
     setLoading(true);
@@ -85,13 +93,17 @@ export default function ProductsTag({ limit }: ProductsTagProps) {
         const imgSrc = getProductImage(product.media);
         const price = Number(product.price || 0);
         const promo = product.discount_enabled && product.discount_price != null;
+        const effective = promo ? Number(product.discount_price) : price;
+        const digital = isDigitalProduct(product);
+        const outOfStock = !digital && product.stock != null && product.stock <= 0;
+
         return (
           <div
             key={product.id}
-            className="bg-background-50 border border-background-200/70 rounded-lg overflow-hidden hover:border-background-300/60 transition-all duration-200 group"
+            className="bg-background-50 border border-background-200/70 rounded-lg overflow-hidden hover:border-background-300/60 transition-all duration-200 group flex flex-col"
             data-product-shop="true"
           >
-            <div className="h-48 bg-background-100 overflow-hidden relative">
+            <Link to={`/product/${product.id}`} className="block h-48 bg-background-100 overflow-hidden relative no-underline">
               {imgSrc ? (
                 <img
                   src={imgSrc}
@@ -100,19 +112,26 @@ export default function ProductsTag({ limit }: ProductsTagProps) {
                 />
               ) : (
                 <div className="w-full h-full flex items-center justify-center">
-                  <i className="ri-shopping-bag-line text-3xl text-foreground-300"></i>
+                  <i className={`${digital ? 'ri-file-download-line' : 'ri-shopping-bag-line'} text-3xl text-foreground-300`}></i>
                 </div>
               )}
-              {promo && (
-                <span className="absolute top-2 left-2 px-2 py-0.5 bg-accent-500 text-background-50 rounded-full text-xs font-semibold">
-                  Promo
-                </span>
-              )}
-            </div>
-            <div className="p-4">
-              <h3 className="text-sm font-semibold text-foreground-900 mb-1 line-clamp-2">
-                {product.name}
-              </h3>
+              <div className="absolute top-2 left-2 flex flex-col items-start gap-1">
+                {digital && (
+                  <span className="px-2 py-0.5 bg-secondary-500 text-background-50 rounded-full text-xs font-semibold flex items-center gap-1">
+                    <i className="ri-download-cloud-2-line"></i>Digital
+                  </span>
+                )}
+                {promo && (
+                  <span className="px-2 py-0.5 bg-accent-500 text-background-50 rounded-full text-xs font-semibold">Promo</span>
+                )}
+              </div>
+            </Link>
+            <div className="p-4 flex flex-col flex-1">
+              <Link to={`/product/${product.id}`} className="no-underline">
+                <h3 className="text-sm font-semibold text-foreground-900 mb-1 line-clamp-2 hover:text-primary-600 transition-colors">
+                  {product.name}
+                </h3>
+              </Link>
               <div className="flex items-center gap-2">
                 {promo && product.discount_price != null ? (
                   <>
@@ -129,6 +148,31 @@ export default function ProductsTag({ limit }: ProductsTagProps) {
                   </span>
                 )}
               </div>
+
+              <button
+                type="button"
+                onClick={() =>
+                  addToCart({
+                    id: product.id,
+                    name: product.name,
+                    price: effective,
+                    original_price: promo ? price : null,
+                    media: imgSrc || '',
+                    stock: digital ? 9999 : (product.stock ?? 9999),
+                    product_type: product.product_type || 'physical',
+                    digital_file_url: product.digital_file_url,
+                  })
+                }
+                disabled={outOfStock}
+                className={`mt-3 w-full flex items-center justify-center gap-2 py-2 rounded-md text-sm font-medium transition-colors whitespace-nowrap ${
+                  outOfStock
+                    ? 'bg-background-100 text-foreground-400 cursor-not-allowed'
+                    : 'bg-primary-500 text-background-50 hover:bg-primary-600 cursor-pointer'
+                }`}
+              >
+                <i className={digital ? 'ri-download-2-line' : 'ri-shopping-cart-line'}></i>
+                {outOfStock ? 'Rupture de stock' : digital ? 'Ajouter (digital)' : 'Ajouter au panier'}
+              </button>
             </div>
           </div>
         );
