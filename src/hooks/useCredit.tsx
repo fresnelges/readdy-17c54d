@@ -484,6 +484,7 @@ export function useCredit() {
     error,
     reload: load,
     stats,
+    balances,
     balanceFor,
     transactionsFor,
     byCustomer,

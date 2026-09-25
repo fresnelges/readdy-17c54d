@@ -7,6 +7,7 @@ import { useSectionContent } from '@/hooks/useSectionContent';
 import { trackEvent, trackAddToCart } from '@/lib/facebookPixel';
 import { useCart } from '@/hooks/useCart';
 import { useDisplayCurrency } from '@/hooks/useDisplayCurrency';
+import { normalizeCurrency } from '@/lib/currency';
 
 interface ProductItem {
   id: number;
@@ -20,10 +21,23 @@ interface ProductItem {
   status: string;
   created_at: string;
   stock: number | null;
+  currency: string | null;
+}
+
+// Un produit est marqué « Nouveau » pendant cette fenêtre après sa création.
+const NEW_PRODUCT_WINDOW_DAYS = 14;
+
+function isNewProduct(createdAt: string): boolean {
+  if (!createdAt) return false;
+  const diff = Date.now() - new Date(createdAt).getTime();
+  return diff >= 0 && diff <= NEW_PRODUCT_WINDOW_DAYS * 24 * 60 * 60 * 1000;
 }
 
 export default function ProduitsPublic() {
   const [products, setProducts] = useState<ProductItem[]>([]);
+  const [categories, setCategories] = useState<{ id: number; nom: string; icon: string | null; image_couverture: string | null; parent_id: number | null; sort_order?: number }[]>([]);
+  const [activeCategory, setActiveCategory] = useState<number | null>(null);
+  const [activeSubCategory, setActiveSubCategory] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const { tenant, isTenant } = useTenant();
@@ -61,8 +75,43 @@ export default function ProduitsPublic() {
       .finally(() => setLoading(false));
   }, [isTenant, tenant]);
 
-  const monaie = tenant?.monaie || 'MAD';
+  // Catégories créées par le marchand (avec filtre par catégorie sur la boutique).
+  useEffect(() => {
+    if (!isTenant || !tenant) {
+      setCategories([]);
+      return;
+    }
+    let cancelled = false;
+    supabase
+      .from('categorie')
+      .select('id, nom, icon, image_couverture, parent_id, sort_order')
+      .eq('idcommerce', tenant.id)
+      .order('sort_order', { ascending: true })
+      .order('nom', { ascending: true })
+      .then(({ data }) => {
+        if (!cancelled) setCategories((data as { id: number; nom: string; icon: string | null; image_couverture: string | null; parent_id: number | null; sort_order?: number }[]) || []);
+      })
+      .catch(() => { if (!cancelled) setCategories([]); });
+    return () => { cancelled = true; };
+  }, [isTenant, tenant]);
+
+  const monaie = normalizeCurrency(tenant?.monaie || 'MAD');
   const { equivalence } = useDisplayCurrency(monaie);
+
+  // Catégories racines (sans parent) et sous-catégories de la catégorie active.
+  const rootCategories = categories.filter((c) => !c.parent_id);
+  const subCategories = activeCategory ? categories.filter((c) => c.parent_id === activeCategory) : [];
+
+  // Produits visibles selon la catégorie / sous-catégorie sélectionnée.
+  const visibleProducts = (() => {
+    if (activeSubCategory) return products.filter((p) => p.category_id === activeSubCategory);
+    if (activeCategory) {
+      const childIds = categories.filter((c) => c.parent_id === activeCategory).map((c) => c.id);
+      const ids = new Set<number>([activeCategory, ...childIds]);
+      return products.filter((p) => p.category_id != null && ids.has(p.category_id));
+    }
+    return products;
+  })();
 
   const handleAdd = (product: ProductItem) => {
     const price = Number(product.price || 0);
@@ -86,6 +135,27 @@ export default function ProduitsPublic() {
     });
   };
 
+  // Nombre de produits par catégorie (une catégorie racine compte ses sous-catégories).
+  const countForCategory = (catId: number): number => {
+    const childIds = categories.filter((c) => c.parent_id === catId).map((c) => c.id);
+    const ids = new Set<number>([catId, ...childIds]);
+    return products.filter((p) => p.category_id != null && ids.has(p.category_id)).length;
+  };
+  const countForSubCategory = (catId: number): number =>
+    products.filter((p) => p.category_id === catId).length;
+
+  const renderCategoryIcon = (icon: string | null, image: string | null, active: boolean) => {
+    if (icon) return <i className={`${icon} text-sm`}></i>;
+    if (image) {
+      return (
+        <span className={`w-5 h-5 rounded-full overflow-hidden flex-shrink-0 border ${active ? 'border-white/40' : 'border-background-200/70'}`}>
+          <img src={image} alt="" className="w-full h-full object-cover" />
+        </span>
+      );
+    }
+    return null;
+  };
+
   return (
     <div className="min-h-screen bg-background-50">
       {/* Hero */}
@@ -106,6 +176,76 @@ export default function ProduitsPublic() {
       {/* Content */}
       <section className="py-8 md:py-12">
         <div className="w-full px-4 md:px-6 max-w-7xl mx-auto">
+          {!loading && !error && categories.length > 0 && (
+            <div className="mb-6 space-y-3">
+              <div className="flex items-center gap-2 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => { setActiveCategory(null); setActiveSubCategory(null); }}
+                  className={`px-4 py-2 rounded-full text-sm font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                    activeCategory === null
+                      ? 'bg-primary-500 text-background-50'
+                      : 'bg-background-50 border border-background-200/70 text-foreground-600 hover:bg-background-100'
+                  }`}
+                >
+                  <i className="ri-apps-2-line"></i>
+                  Tous
+                  <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-semibold ${activeCategory === null ? 'bg-white/25 text-background-50' : 'bg-background-200/70 text-foreground-600'}`}>{products.length}</span>
+                </button>
+                {rootCategories.map((cat) => (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    onClick={() => { setActiveCategory(cat.id); setActiveSubCategory(null); }}
+                    className={`flex items-center gap-1.5 px-4 py-2 rounded-full text-sm font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                      activeCategory === cat.id
+                        ? 'bg-primary-500 text-background-50'
+                        : 'bg-background-50 border border-background-200/70 text-foreground-600 hover:bg-background-100'
+                    }`}
+                  >
+                    {renderCategoryIcon(cat.icon, cat.image_couverture, activeCategory === cat.id)}
+                    {cat.nom}
+                    <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-semibold ${activeCategory === cat.id ? 'bg-white/25 text-background-50' : 'bg-background-200/70 text-foreground-600'}`}>{countForCategory(cat.id)}</span>
+                  </button>
+                ))}
+              </div>
+              {subCategories.length > 0 && (
+                <div className="flex items-center gap-2 flex-wrap pl-1">
+                  <span className="text-xs text-foreground-400 flex items-center gap-1">
+                    <i className="ri-corner-down-right-line"></i>
+                    Sous-catégories :
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setActiveSubCategory(null)}
+                    className={`px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                      activeSubCategory === null
+                        ? 'bg-accent-500 text-background-50'
+                        : 'bg-accent-50 text-accent-700 hover:bg-accent-100'
+                    }`}
+                  >
+                    Tout afficher
+                  </button>
+                  {subCategories.map((sub) => (
+                    <button
+                      key={sub.id}
+                      type="button"
+                      onClick={() => setActiveSubCategory(sub.id)}
+                      className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                        activeSubCategory === sub.id
+                          ? 'bg-accent-500 text-background-50'
+                          : 'bg-accent-50 text-accent-700 hover:bg-accent-100'
+                      }`}
+                    >
+                      {renderCategoryIcon(sub.icon, sub.image_couverture, activeSubCategory === sub.id)}
+                      {sub.nom}
+                      <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-semibold ${activeSubCategory === sub.id ? 'bg-white/25 text-background-50' : 'bg-white/70 text-accent-800'}`}>{countForSubCategory(sub.id)}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
           {loading ? (
             <div className="flex items-center justify-center py-20">
               <i className="ri-loader-4-line animate-spin text-2xl text-primary-500"></i>
@@ -115,7 +255,7 @@ export default function ProduitsPublic() {
               <i className="ri-error-warning-line text-4xl text-red-400 mb-3"></i>
               <p className="text-foreground-500">{error}</p>
             </div>
-          ) : products.length === 0 ? (
+          ) : visibleProducts.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-20">
               <div className="w-16 h-16 rounded-full bg-background-100 flex items-center justify-center mb-4">
                 <i className="ri-shopping-bag-line text-2xl text-foreground-400"></i>
@@ -124,11 +264,12 @@ export default function ProduitsPublic() {
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-              {products.map((product) => {
+              {visibleProducts.map((product) => {
                 const imgSrc = getProductImage(product.media);
                 const price = Number(product.price || 0);
                 const promo = product.discount_enabled && product.discount_price != null;
                 const outOfStock = product.stock != null && product.stock <= 0;
+                const cur = normalizeCurrency(product.currency || monaie);
                 return (
                   <div
                     key={product.id}
@@ -147,11 +288,18 @@ export default function ProduitsPublic() {
                           <i className="ri-shopping-bag-line text-3xl text-foreground-300"></i>
                         </div>
                       )}
-                      {promo && (
-                        <span className="absolute top-2 left-2 px-2 py-0.5 bg-accent-500 text-background-50 rounded-full text-xs font-semibold">
-                          Promo
-                        </span>
-                      )}
+                      <div className="absolute top-2 left-2 flex flex-col items-start gap-1">
+                        {isNewProduct(product.created_at) && (
+                          <span className="px-2 py-0.5 bg-primary-500 text-background-50 rounded-full text-xs font-semibold">
+                            Nouveau
+                          </span>
+                        )}
+                        {promo && (
+                          <span className="px-2 py-0.5 bg-accent-500 text-background-50 rounded-full text-xs font-semibold">
+                            Promo
+                          </span>
+                        )}
+                      </div>
                     </Link>
                     <div className="p-4">
                       <Link to={`/product/${product.id}`} className="no-underline">
@@ -161,21 +309,21 @@ export default function ProduitsPublic() {
                         {promo && product.discount_price != null ? (
                           <>
                             <span className="text-base font-bold text-primary-600">
-                              {Number(product.discount_price).toLocaleString()} {monaie}
+                              {Number(product.discount_price).toLocaleString()} {cur}
                             </span>
                             <span className="text-xs text-foreground-400 line-through">
-                              {price.toLocaleString()} {monaie}
+                              {price.toLocaleString()} {cur}
                             </span>
                           </>
                         ) : (
                           <span className="text-base font-bold text-primary-600">
-                            {price ? `${price.toLocaleString()} ${monaie}` : ''}
+                            {price ? `${price.toLocaleString()} ${cur}` : ''}
                           </span>
                         )}
                       </div>
-                      {price > 0 && equivalence(promo && product.discount_price != null ? Number(product.discount_price) : price) && (
+                      {price > 0 && equivalence(promo && product.discount_price != null ? Number(product.discount_price) : price, cur) && (
                         <span className="block mt-0.5 text-[11px] text-foreground-400">
-                          {equivalence(promo && product.discount_price != null ? Number(product.discount_price) : price)}
+                          {equivalence(promo && product.discount_price != null ? Number(product.discount_price) : price, cur)}
                         </span>
                       )}
 

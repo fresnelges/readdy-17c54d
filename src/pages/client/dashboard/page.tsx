@@ -9,6 +9,7 @@ import ClosetTab from './components/ClosetTab';
 import OutfitBuilderTab from './components/OutfitBuilderTab';
 import ClientChatTab from './components/ClientChatTab';
 import LookDuJour from './components/LookDuJour';
+import OverviewTab from './components/OverviewTab';
 import CreditRemindersBanner from '@/components/feature/CreditRemindersBanner';
 
 function formatDate(dateStr: string): string {
@@ -33,7 +34,7 @@ export default function ClientDashboardPage() {
   const navigate = useNavigate();
   const { upcomingCount, todayOutfit, todayLoading } = useOutfitReminders();
 
-  const [activeTab, setActiveTab] = useState<'files' | 'closet' | 'outfits' | 'planning' | 'chat' | 'profile' | 'orders'>('files');
+  const [activeTab, setActiveTab] = useState<'overview' | 'files' | 'closet' | 'outfits' | 'planning' | 'chat' | 'profile' | 'orders'>('overview');
   const [files, setFiles] = useState<SeaweedFile[]>([]);
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
@@ -150,6 +151,7 @@ export default function ClientDashboardPage() {
               </div>
               <div className="px-2 flex flex-col gap-0.5">
                 {[
+                  { id: 'overview' as const, icon: 'ri-dashboard-line', label: 'Aperçu du compte' },
                   { id: 'outfits' as const, icon: 'ri-shirt-line', label: 'Mon Dressing' },
                   { id: 'closet' as const, icon: 'ri-t-shirt-line', label: 'Mon Armoire' },
                   { id: 'files' as const, icon: 'ri-folder-3-line', label: 'Mes fichiers', count: files.length },
@@ -260,6 +262,17 @@ export default function ClientDashboardPage() {
               <span className="text-[10px] font-semibold text-foreground-400 tracking-[0.12em] uppercase">Espace</span>
             </div>
             <div className="px-3 flex flex-col gap-0.5 mb-3">
+              <button
+                onClick={() => setActiveTab('overview')}
+                className={`group flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all cursor-pointer whitespace-nowrap border-l-[3px] ${
+                  activeTab === 'overview'
+                    ? 'bg-foreground-100/60 text-foreground-900 border-l-foreground-900'
+                    : 'text-foreground-500 border-l-transparent hover:text-foreground-700 hover:bg-background-100 hover:border-l-foreground-200'
+                }`}
+              >
+                <i className={`ri-dashboard-line text-base ${activeTab === 'overview' ? 'text-foreground-800' : ''}`}></i>
+                Aperçu du compte
+              </button>
               <button
                 onClick={() => setActiveTab('outfits')}
                 className={`group flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all cursor-pointer whitespace-nowrap border-l-[3px] ${
@@ -383,6 +396,14 @@ export default function ClientDashboardPage() {
 
           {/* Main content */}
           <div className="flex-1 p-4 md:p-6 lg:p-8 bg-background-50/40">
+            {activeTab === 'overview' && (
+              <OverviewTab user={user} onOpenChat={() => setActiveTab('chat')} onOpenTab={(t) => setActiveTab(t)} />
+            )}
+
+            {activeTab === 'orders' && (
+              <OverviewTab user={user} onOpenChat={() => setActiveTab('chat')} onOpenTab={(t) => setActiveTab(t)} />
+            )}
+
             {['files', 'closet', 'outfits'].includes(activeTab) && (
               <LookDuJour outfit={todayOutfit} loading={todayLoading} />
             )}
@@ -548,23 +569,6 @@ export default function ClientDashboardPage() {
               </div>
             )}
 
-            {activeTab === 'orders' && (
-              <div className="max-w-3xl xl:max-w-4xl mx-auto">
-                <h2 className="text-xl md:text-2xl font-bold font-heading text-foreground-950 mb-6">
-                  Mes achats
-                </h2>
-
-                <div className="flex flex-col items-center justify-center py-16 bg-background-50 border border-background-200/30 rounded-xl">
-                  <div className="w-14 h-14 rounded-2xl bg-foreground-100 flex items-center justify-center mb-4">
-                    <i className="ri-shopping-bag-3-line text-xl text-foreground-500"></i>
-                  </div>
-                  <h3 className="text-foreground-800 font-semibold text-sm mb-1">Aucun achat pour le moment</h3>
-                  <p className="text-foreground-400 text-xs text-center max-w-xs">
-                    Vos achats effectués sur les sites propulsés par {brand.name} apparaîtront ici.
-                  </p>
-                </div>
-              </div>
-            )}
           </div>
         </div>
       </main>

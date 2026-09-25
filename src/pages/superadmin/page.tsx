@@ -30,12 +30,31 @@ export default function SuperAdminDashboard() {
   useEffect(() => {
     const fetchData = async () => {
       try {
+        // Types de compte « client » = ceux dont statustypecompte = 1.
+        // Les boutiques = comptes actifs qui ne sont ni clients, ni admin (typecompte 0/1).
+        const { data: clientTypes } = await supabase
+          .from('typecompte')
+          .select('id')
+          .eq('statustypecompte', 1);
+        const clientIds = (clientTypes || [])
+          .map((t: { id: number }) => t.id)
+          .filter((n) => typeof n === 'number');
+
+        let shopsQuery = supabase
+          .from('users')
+          .select('id', { count: 'exact', head: true })
+          .eq('active', 1)
+          .gt('typecompte', 1);
+        if (clientIds.length > 0) {
+          shopsQuery = shopsQuery.not('typecompte', 'in', `(${clientIds.join(',')})`);
+        }
+
         const [
           usersRes, shopsRes, ordersRes, productsRes,
           premiumRes, revenueRes, recentRes,
         ] = await Promise.all([
           supabase.from('users').select('id', { count: 'exact', head: true }),
-          supabase.from('users').select('id', { count: 'exact', head: true }).eq('active', 1),
+          shopsQuery,
           supabase.from('order_headers').select('id', { count: 'exact', head: true }),
           supabase.from('product_items').select('id', { count: 'exact', head: true }),
           supabase.from('users').select('id', { count: 'exact', head: true }).gt('package', 0),

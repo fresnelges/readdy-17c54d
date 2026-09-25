@@ -5,6 +5,7 @@ import { validateUsername } from '@/lib/username';
 import { useUsernameAvailability } from '@/hooks/useUsernameAvailability';
 import Navbar from '@/pages/home/components/Navbar';
 import Footer from '@/pages/home/components/Footer';
+import AntiBotGuard from '@/components/feature/AntiBotGuard';
 
 const BENEFITS = [
   { icon: 'ri-folder-user-line', text: 'Stockez vos fichiers en ligne' },
@@ -18,15 +19,13 @@ export default function RegisterClientPage() {
   const navigate = useNavigate();
 
   const [formData, setFormData] = useState({
-    name: '',
     email: '',
     user_name: '',
     password: '',
-    confirmPassword: '',
-    telephone: '',
   });
   const [error, setError] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [humanOk, setHumanOk] = useState(false);
 
   useEffect(() => {
     if (user) {
@@ -45,36 +44,40 @@ export default function RegisterClientPage() {
     e.preventDefault();
     setError('');
 
-    if (!formData.name || !formData.email || !formData.user_name) {
-      setError('Veuillez remplir tous les champs obligatoires.');
+    if (!formData.user_name || !formData.email || !formData.password) {
+      setError('Veuillez remplir tous les champs.');
       return;
     }
     if (!usernameValidation.valid) {
       setError(usernameValidation.error || 'Nom d\u2019utilisateur invalide.');
       return;
     }
-    if (formData.password.length < 6) {
-      setError('Le mot de passe doit contenir au moins 6 caract&egrave;res.');
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(formData.email.trim())) {
+      setError('Veuillez saisir une adresse email valide.');
       return;
     }
-    if (formData.password !== formData.confirmPassword) {
-      setError('Les mots de passe ne correspondent pas.');
+    if (formData.password.length < 6) {
+      setError('Le mot de passe doit contenir au moins 6 caractères.');
+      return;
+    }
+    if (!humanOk) {
+      setError('Veuillez compléter la vérification anti-robot.');
       return;
     }
 
     const data: ClientRegisterData = {
-      name: formData.name,
-      email: formData.email,
+      name: formData.user_name,
+      email: formData.email.trim(),
       user_name: formData.user_name,
       password: formData.password,
-      telephone: formData.telephone,
+      telephone: '',
     };
 
     const result = await registerClient(data);
     if (result.success) {
       navigate('/mon-compte');
     } else {
-      setError(result.error || 'Erreur lors de l&apos;inscription.');
+      setError(result.error || 'Erreur lors de l\u2019inscription.');
     }
   };
 
@@ -112,7 +115,7 @@ export default function RegisterClientPage() {
               <span className="text-accent-300">Zifek universel</span>
             </h2>
             <p className="text-white/55 text-base leading-relaxed mb-10 max-w-md">
-              Un seul compte pour tous les sites propulsés par Zifek. Connectez-vous, achetez, et gérez vos fichiers en toute simplicité.
+              Un seul compte pour tous les sites propulsés par Zifek. Créez-le en quelques secondes avec un simple nom d&apos;utilisateur.
             </p>
 
             <div className="space-y-4 mb-12">
@@ -167,40 +170,8 @@ export default function RegisterClientPage() {
 
               <form onSubmit={handleSubmit} className="space-y-4">
                 <div>
-                  <label htmlFor="name" className="block text-sm font-medium text-foreground-700 mb-1.5">
-                    Nom complet <span className="text-red-400">*</span>
-                  </label>
-                  <input
-                    id="name"
-                    type="text"
-                    name="name"
-                    value={formData.name}
-                    onChange={(e) => updateField('name', e.target.value)}
-                    placeholder="Votre nom complet"
-                    required
-                    className={inputClass}
-                  />
-                </div>
-
-                <div>
-                  <label htmlFor="email" className="block text-sm font-medium text-foreground-700 mb-1.5">
-                    Email <span className="text-red-400">*</span>
-                  </label>
-                  <input
-                    id="email"
-                    type="email"
-                    name="email"
-                    value={formData.email}
-                    onChange={(e) => updateField('email', e.target.value)}
-                    placeholder="vous@exemple.com"
-                    required
-                    className={inputClass}
-                  />
-                </div>
-
-                <div>
                   <label htmlFor="user_name" className="block text-sm font-medium text-foreground-700 mb-1.5">
-                    Nom d'utilisateur <span className="text-red-400">*</span>
+                    Nom d&apos;utilisateur <span className="text-red-400">*</span>
                   </label>
                   <input
                     id="user_name"
@@ -235,6 +206,26 @@ export default function RegisterClientPage() {
                 </div>
 
                 <div>
+                  <label htmlFor="email" className="block text-sm font-medium text-foreground-700 mb-1.5">
+                    Email <span className="text-red-400">*</span>
+                  </label>
+                  <input
+                    id="email"
+                    type="email"
+                    name="email"
+                    value={formData.email}
+                    onChange={(e) => updateField('email', e.target.value)}
+                    placeholder="vous@gmail.com"
+                    required
+                    className={inputClass}
+                  />
+                  <p className="text-xs text-foreground-400 mt-1.5 flex items-start gap-1.5">
+                    <i className="ri-information-line mt-0.5 flex-shrink-0"></i>
+                    Utilisé uniquement pour récupérer votre compte en cas de perte.
+                  </p>
+                </div>
+
+                <div>
                   <label htmlFor="password" className="block text-sm font-medium text-foreground-700 mb-1.5">
                     Mot de passe <span className="text-red-400">*</span>
                   </label>
@@ -260,36 +251,7 @@ export default function RegisterClientPage() {
                   </div>
                 </div>
 
-                <div>
-                  <label htmlFor="confirmPassword" className="block text-sm font-medium text-foreground-700 mb-1.5">
-                    Confirmer le mot de passe <span className="text-red-400">*</span>
-                  </label>
-                  <input
-                    id="confirmPassword"
-                    type="password"
-                    name="confirmPassword"
-                    value={formData.confirmPassword}
-                    onChange={(e) => updateField('confirmPassword', e.target.value)}
-                    placeholder="Confirmez votre mot de passe"
-                    required
-                    className={inputClass}
-                  />
-                </div>
-
-                <div>
-                  <label htmlFor="telephone" className="block text-sm font-medium text-foreground-700 mb-1.5">
-                    Téléphone
-                  </label>
-                  <input
-                    id="telephone"
-                    type="tel"
-                    name="telephone"
-                    value={formData.telephone}
-                    onChange={(e) => updateField('telephone', e.target.value)}
-                    placeholder="+212 6XX XXX XXX"
-                    className={inputClass}
-                  />
-                </div>
+                <AntiBotGuard onValidityChange={setHumanOk} />
 
                 <button
                   type="submit"

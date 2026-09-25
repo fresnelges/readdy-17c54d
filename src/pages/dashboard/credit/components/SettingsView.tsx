@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   CREDIT_CURRENCIES,
   DEFAULT_REMINDER_PREFS,
@@ -18,19 +19,20 @@ interface Props {
   onSave: (patch: Partial<CreditSettings>) => Promise<void>;
 }
 
-const CHANNELS: { value: CreditChannel; label: string; icon: string }[] = [
-  { value: 'inapp', label: 'App client (PWA)', icon: 'ri-smartphone-line' },
+const CHANNELS: { value: CreditChannel; labelKey: string; icon: string }[] = [
+  { value: 'inapp', labelKey: 'crf.channel_inapp', icon: 'ri-smartphone-line' },
 ];
 
-const REMINDER_TYPES: { key: keyof Omit<CreditReminderPrefs, 'channel'>; label: string }[] = [
-  { key: 'new_credit', label: 'Nouveau crédit' },
-  { key: 'payment_confirmation', label: 'Confirmation de paiement' },
-  { key: 'balance', label: 'Solde courant' },
-  { key: 'due_date', label: 'Échéance à venir' },
-  { key: 'monthly_statement', label: 'Relevé mensuel' },
+const REMINDER_TYPES: { key: keyof Omit<CreditReminderPrefs, 'channel'>; labelKey: string }[] = [
+  { key: 'new_credit', labelKey: 'crf.reminder_new_credit' },
+  { key: 'payment_confirmation', labelKey: 'crf.reminder_payment' },
+  { key: 'balance', labelKey: 'crf.reminder_balance' },
+  { key: 'due_date', labelKey: 'crf.reminder_due_date' },
+  { key: 'monthly_statement', labelKey: 'crf.reminder_monthly' },
 ];
 
 export default function SettingsView({ settings, currency, reminders, merchantId, onSave }: Props) {
+  const { t } = useTranslation();
   const [cur, setCur] = useState(settings?.currency || currency);
   const [dueDay, setDueDay] = useState(settings?.payment_due_day != null ? String(settings.payment_due_day) : '');
   const [prefs, setPrefs] = useState<CreditReminderPrefs>(settings?.reminders || DEFAULT_REMINDER_PREFS);
@@ -63,22 +65,22 @@ export default function SettingsView({ settings, currency, reminders, merchantId
     <div className="space-y-5 max-w-3xl">
       {/* Currency */}
       <div className="bg-background-50 border border-background-200/70 rounded-lg p-4 md:p-5">
-        <h3 className="text-sm font-semibold text-foreground-900 mb-1">Devise</h3>
-        <p className="text-xs text-foreground-400 mb-3">Utilisée sur tout le carnet de crédit.</p>
+        <h3 className="text-sm font-semibold text-foreground-900 mb-1">{t('crf.currency', { defaultValue: 'Devise' })}</h3>
+        <p className="text-xs text-foreground-400 mb-3">{t('crf.currency_desc', { defaultValue: 'Utilisée sur tout le carnet de crédit.' })}</p>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
-            <label className="block text-xs font-semibold text-foreground-600 mb-1">Devise</label>
+            <label className="block text-xs font-semibold text-foreground-600 mb-1">{t('crf.currency', { defaultValue: 'Devise' })}</label>
             <select value={cur} onChange={(e) => setCur(e.target.value)}
               className="w-full h-10 px-3 rounded-md border border-background-200/70 bg-background-50 text-sm text-foreground-950 focus:outline-none focus:border-primary-300">
               {CREDIT_CURRENCIES.map((c) => <option key={c} value={c}>{c}</option>)}
             </select>
           </div>
           <div>
-            <label className="block text-xs font-semibold text-foreground-600 mb-1">Jour d\u2019échéance par défaut</label>
+            <label className="block text-xs font-semibold text-foreground-600 mb-1">{t('crf.default_due_day', { defaultValue: 'Jour d\u2019échéance par défaut' })}</label>
             <select value={dueDay} onChange={(e) => setDueDay(e.target.value)}
               className="w-full h-10 px-3 rounded-md border border-background-200/70 bg-background-50 text-sm text-foreground-950 focus:outline-none focus:border-primary-300">
-              <option value="">Non défini</option>
-              {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => <option key={d} value={d}>Le {d} du mois</option>)}
+              <option value="">{t('crf.no_due_day', { defaultValue: 'Non défini' })}</option>
+              {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => <option key={d} value={d}>{t('crf.day_of_month', { defaultValue: 'Le {day} du mois', day: d })}</option>)}
             </select>
           </div>
         </div>
@@ -86,15 +88,14 @@ export default function SettingsView({ settings, currency, reminders, merchantId
 
       {/* Reminders */}
       <div className="bg-background-50 border border-background-200/70 rounded-lg p-4 md:p-5">
-        <h3 className="text-sm font-semibold text-foreground-900 mb-1">Rappels</h3>
+        <h3 className="text-sm font-semibold text-foreground-900 mb-1">{t('crf.reminders', { defaultValue: 'Rappels' })}</h3>
         <p className="text-xs text-foreground-400 mb-3">
-          Les rappels sont envoyés à votre client via son application Zifek (PWA), s&apos;il l&apos;a installée.
-          S&apos;il ne l&apos;a pas installée, aucun rappel automatique n&apos;est envoyé.
+          {t('crf.reminders_desc', { defaultValue: "Les rappels sont envoyés à votre client via son application Zifek (PWA), s'il l'a installée. S'il ne l'a pas installée, aucun rappel automatique n'est envoyé." })}
         </p>
         <div className="space-y-2.5 mb-4">
           {REMINDER_TYPES.map((r) => (
             <label key={r.key} className="flex items-center justify-between gap-3 cursor-pointer">
-              <span className="text-sm text-foreground-700">{r.label}</span>
+              <span className="text-sm text-foreground-700">{t(r.labelKey, { defaultValue: r.labelKey })}</span>
               <button
                 type="button"
                 onClick={() => toggle(r.key)}
@@ -106,7 +107,7 @@ export default function SettingsView({ settings, currency, reminders, merchantId
           ))}
         </div>
         <div>
-          <label className="block text-xs font-semibold text-foreground-600 mb-2">Canal par défaut</label>
+          <label className="block text-xs font-semibold text-foreground-600 mb-2">{t('crf.default_channel', { defaultValue: 'Canal par défaut' })}</label>
           <div className="flex flex-wrap gap-2">
             {CHANNELS.map((c) => (
               <button
@@ -117,7 +118,7 @@ export default function SettingsView({ settings, currency, reminders, merchantId
                   prefs.channel === c.value ? 'bg-secondary-500 text-background-50 border-secondary-500' : 'bg-background-50 border-background-200/70 text-foreground-600 hover:bg-background-100'
                 }`}
               >
-                <i className={c.icon}></i>{c.label}
+                <i className={c.icon}></i>{t(c.labelKey, { defaultValue: c.labelKey })}
               </button>
             ))}
           </div>
@@ -127,21 +128,21 @@ export default function SettingsView({ settings, currency, reminders, merchantId
       {/* Merchant QR */}
       <div className="bg-background-50 border border-background-200/70 rounded-lg p-4 md:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
-          <h3 className="text-sm font-semibold text-foreground-900 mb-1">QR d\u2019invitation marchand</h3>
+          <h3 className="text-sm font-semibold text-foreground-900 mb-1">{t('crf.merchant_qr', { defaultValue: 'QR d\u2019invitation marchand' })}</h3>
           <p className="text-xs text-foreground-400 max-w-md">
-            Affichez ce code en caisse. Vos clients connectés à Zifek le scannent pour lier leur compte à votre carnet.
+            {t('crf.merchant_qr_desc', { defaultValue: 'Affichez ce code en caisse. Vos clients connectés à Zifek le scannent pour lier leur compte à votre carnet.' })}
           </p>
         </div>
         <button onClick={() => setShowQr(true)}
           className="h-11 px-5 rounded-full bg-primary-500 text-background-50 text-sm font-semibold whitespace-nowrap hover:bg-primary-600 transition-colors cursor-pointer flex items-center justify-center gap-2 flex-shrink-0">
-          <i className="ri-qr-code-line"></i>Afficher le QR
+          <i className="ri-qr-code-line"></i>{t('crf.show_qr', { defaultValue: 'Afficher le QR' })}
         </button>
       </div>
 
       {/* Reminders log */}
       {reminders.length > 0 && (
         <div className="bg-background-50 border border-background-200/70 rounded-lg p-4 md:p-5">
-          <h3 className="text-sm font-semibold text-foreground-900 mb-3">Derniers rappels</h3>
+          <h3 className="text-sm font-semibold text-foreground-900 mb-3">{t('crf.last_reminders', { defaultValue: 'Derniers rappels' })}</h3>
           <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
             {reminders.map((r) => (
               <div key={r.id} className="flex items-center justify-between gap-2 text-sm">
@@ -155,7 +156,7 @@ export default function SettingsView({ settings, currency, reminders, merchantId
 
       <button onClick={handleSave} disabled={saving}
         className="h-11 px-6 rounded-full bg-foreground-950 text-background-50 text-sm font-semibold whitespace-nowrap hover:bg-foreground-800 transition-colors cursor-pointer flex items-center justify-center gap-2 disabled:opacity-50">
-        {saving ? <><i className="ri-loader-4-line animate-spin"></i>Enregistrement...</> : saved ? <><i className="ri-check-line"></i>Enregistré !</> : <><i className="ri-save-line"></i>Enregistrer les réglages</>}
+        {saving ? <><i className="ri-loader-4-line animate-spin"></i>{t('crf.saving', { defaultValue: 'Enregistrement...' })}</> : saved ? <><i className="ri-check-line"></i>{t('crf.saved', { defaultValue: 'Enregistré !' })}</> : <><i className="ri-save-line"></i>{t('crf.save_settings', { defaultValue: 'Enregistrer les réglages' })}</>}
       </button>
 
       {showQr && (

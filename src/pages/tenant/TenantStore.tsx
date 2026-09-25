@@ -26,6 +26,8 @@ import VendeursPage from '@/pages/public/VendeursPage';
 import CategoriesPage from '@/pages/public/CategoriesPage';
 import VendeurEspacePage from './vendeur/page';
 import FacebookPixel from '@/components/feature/FacebookPixel';
+import TenantVisitTracker, { ProductViewTracker } from '@/components/feature/TenantVisitTracker';
+import { getStoreCapabilities } from '@/lib/accountType';
 
 export default function TenantStore() {
   const { tenant, theme, loading } = useTenant();
@@ -60,6 +62,9 @@ export default function TenantStore() {
 
   const storeName = resolveStoreName(tenant, theme);
 
+  // Le type de compte détermine les sections autorisées sur le site public.
+  const caps = getStoreCapabilities(tenant.type);
+
   return (
     <BrowserRouter basename={__BASE_PATH__}>
       <div className="min-h-screen bg-background-50 flex flex-col">
@@ -79,24 +84,27 @@ export default function TenantStore() {
         {/* Facebook Pixel — suivi des visiteurs (si configuré par le marchand) */}
         <FacebookPixel />
 
+        {/* Comptage des visites du site public (alimente les statistiques du marchand) */}
+        <TenantVisitTracker />
+
         <TenantNavbar />
 
         <main className="flex-1">
           <Routes>
             <Route path="/" element={<TenantHome />} />
             <Route path="/search" element={<RecherchePublic />} />
-            <Route path="/products" element={<ProduitsPublic />} />
-            <Route path="/product/:id" element={<DetailProduitPage />} />
-            <Route path="/cart" element={<PanierPublic />} />
-            <Route path="/checkout" element={<CommandePublic />} />
-            <Route path="/services" element={<ServicesPublic />} />
-            <Route path="/service/:id" element={<DetailServicePage />} />
+            {caps.products && <Route path="/products" element={<ProduitsPublic />} />}
+            {caps.products && <Route path="/product/:id" element={<><ProductViewTracker /><DetailProduitPage /></>} />}
+            {caps.products && <Route path="/cart" element={<PanierPublic />} />}
+            {caps.products && <Route path="/checkout" element={<CommandePublic />} />}
+            {caps.services && <Route path="/services" element={<ServicesPublic />} />}
+            {caps.services && <Route path="/service/:id" element={<DetailServicePage />} />}
             <Route path="/partners" element={<PartenairesPublic />} />
             <Route path="/portfolio" element={<PortfolioPublic />} />
             <Route path="/team" element={<EquipePublic />} />
-            <Route path="/booking" element={<BookingPage />} />
-            <Route path="/booking/:serviceId" element={<BookingPage />} />
-            <Route path="/reservation" element={<BookingPage />} />
+            {caps.services && <Route path="/booking" element={<BookingPage />} />}
+            {caps.services && <Route path="/booking/:serviceId" element={<BookingPage />} />}
+            {caps.services && <Route path="/reservation" element={<BookingPage />} />}
             <Route path="/forms/:id" element={<PublicFormPage />} />
             <Route path="/call/:roomId" element={<ZCallRoomPage />} />
             <Route path="/zcall/:slug" element={<ZCallRoomPage />} />

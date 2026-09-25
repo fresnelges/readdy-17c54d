@@ -4,6 +4,7 @@ import { useBrand } from '@/hooks/useBrand';
 import { uploadMediaFile } from '@/hooks/useUpload';
 import PaymentProvidersSettings from './components/PaymentProvidersSettings';
 import BrandingColorsSettings from './components/BrandingColorsSettings';
+import CloudflareSettings from './components/CloudflareSettings';
 
 interface ApiKeys {
   xai: string;
@@ -30,6 +31,12 @@ export default function SuperAdminSettingsPage() {
   const [savingBrand, setSavingBrand] = useState(false);
   const [brandSaved, setBrandSaved] = useState(false);
   const [brandError, setBrandError] = useState<string | null>(null);
+
+  // Google Analytics state
+  const [gaId, setGaId] = useState('');
+  const [savingGa, setSavingGa] = useState(false);
+  const [gaSaved, setGaSaved] = useState(false);
+  const [gaError, setGaError] = useState<string | null>(null);
 
   // Default theme state
   const [defaultThemeId, setDefaultThemeId] = useState<number>(1);
@@ -87,7 +94,7 @@ export default function SuperAdminSettingsPage() {
     try {
       const { data } = await supabase
         .from('zifek')
-        .select('xai_api_key, openrouter_api_key, ollama_api_key, openai_api_key, ollama_endpoint')
+        .select('xai_api_key, openrouter_api_key, ollama_api_key, openai_api_key, ollama_endpoint, google_analytics_id')
         .limit(1)
         .maybeSingle();
 
@@ -99,6 +106,7 @@ export default function SuperAdminSettingsPage() {
           openai: data.openai_api_key || '',
           ollama_endpoint: data.ollama_endpoint || 'http://localhost:11434',
         });
+        setGaId(data.google_analytics_id || '');
       }
     } catch { /* keep defaults */ }
     finally { setLoading(false); }
@@ -153,6 +161,30 @@ export default function SuperAdminSettingsPage() {
 
   const toggleShow = (provider: string) => {
     setShowKey((prev) => ({ ...prev, [provider]: !prev[provider] }));
+  };
+
+  // ── Google Analytics save ──
+  const saveGoogleAnalytics = async () => {
+    setSavingGa(true);
+    setGaSaved(false);
+    setGaError(null);
+    const value = gaId.trim();
+    if (value && !/^(G-[A-Z0-9]+|UA-\d{4,}-\d{1,}|GT-[A-Z0-9]+)$/i.test(value)) {
+      setGaError('Format invalide. Exemple : G-XXXXXXXXXX');
+      setSavingGa(false);
+      return;
+    }
+    try {
+      const { error } = await supabase.rpc('save_zifek_google_analytics', { ga_id: value });
+      if (error) throw error;
+      setGaSaved(true);
+      setTimeout(() => setGaSaved(false), 2500);
+    } catch (err: unknown) {
+      setGaError(err instanceof Error ? err.message : 'Erreur inconnue');
+      setTimeout(() => setGaError(null), 4000);
+    } finally {
+      setSavingGa(false);
+    }
   };
 
   // ── Brand save ──
@@ -517,6 +549,59 @@ export default function SuperAdminSettingsPage() {
         ))}
       </div>
 
+      {/* Google Analytics */}
+      <div className="mt-8 max-w-3xl">
+        <h3 className="text-base font-semibold text-foreground-950 mb-3 flex items-center gap-2">
+          <i className="ri-line-chart-line text-foreground-500"></i>
+          Google Analytics
+        </h3>
+        <p className="text-xs text-foreground-500 mb-4">
+          Mesurez le trafic sur l&apos;ensemble de la plateforme Zifek (site principal, boutiques et espaces).
+        </p>
+        <div className="bg-background-50 border border-background-200/70 rounded-lg p-5">
+          <div className="flex items-start gap-4">
+            <div className="w-10 h-10 rounded-lg bg-accent-100 text-accent-700 flex items-center justify-center flex-shrink-0">
+              <i className="ri-line-chart-line text-lg"></i>
+            </div>
+            <div className="flex-1 min-w-0">
+              <label className="block text-xs font-semibold text-foreground-600 mb-1.5">
+                ID de mesure (Measurement ID)
+              </label>
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={gaId}
+                  onChange={(e) => setGaId(e.target.value)}
+                  placeholder="G-XXXXXXXXXX"
+                  className="flex-1 h-10 px-3 rounded-md border border-background-200/70 bg-background-50 text-sm text-foreground-950 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300 focus:ring-1 focus:ring-primary-300 font-mono"
+                />
+                <button
+                  onClick={saveGoogleAnalytics}
+                  disabled={savingGa}
+                  className="h-10 px-5 rounded-md text-sm font-medium whitespace-nowrap transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5 bg-foreground-950 text-background-50 hover:bg-foreground-800"
+                >
+                  {savingGa ? (
+                    <><i className="ri-loader-4-line animate-spin text-xs"></i>...</>
+                  ) : gaSaved ? (
+                    <><i className="ri-check-line text-xs"></i>Enregistré</>
+                  ) : (
+                    'Enregistrer'
+                  )}
+                </button>
+              </div>
+              {gaError && (
+                <p className="text-xs text-red-600 mt-2 flex items-center gap-1.5">
+                  <i className="ri-error-warning-line"></i>{gaError}
+                </p>
+              )}
+              <p className="text-[11px] text-foreground-400 mt-2">
+                Trouvez cet identifiant dans Google Analytics &rarr; Administration &rarr; Flux de données. Laissez vide pour désactiver le suivi.
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+
       {/* Security Note */}
       <div className="mt-6 max-w-3xl p-4 bg-background-100 rounded-lg border border-background-200/70">
         <div className="flex items-start gap-3">
@@ -585,6 +670,18 @@ export default function SuperAdminSettingsPage() {
             </button>
           </div>
         </div>
+      </div>
+
+      {/* Intégrations (Cloudflare) */}
+      <div className="mt-8 max-w-3xl">
+        <h3 className="text-base font-semibold text-foreground-950 mb-3 flex items-center gap-2">
+          <i className="ri-links-line text-foreground-500"></i>
+          Intégrations
+        </h3>
+        <p className="text-xs text-foreground-500 mb-4">
+          Services externes connectés à la plateforme Zifek.
+        </p>
+        <CloudflareSettings />
       </div>
 
       {/* Payment providers */}

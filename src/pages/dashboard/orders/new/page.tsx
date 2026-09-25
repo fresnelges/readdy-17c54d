@@ -152,35 +152,72 @@ export default function NewOrderPage() {
     if (cart.length === 0) return;
     setSubmitting(true);
     try {
-      const { data: header, error: headerErr } = await supabase
-        .from('order_headers')
+      const commerceId = getCommerceId(user);
+      const details = cart.map((l) => `${l.productName} ×${l.quantity}`).join(', ');
+      const totalQty = cart.reduce((s, l) => s + l.quantity, 0);
+
+      // Commande visible par le marchand et le client (table `commande`).
+      const { error: commandeErr } = await supabase
+        .from('commande')
         .insert({
-          customer_id: customerId || null,
-          currency,
-          payment_provider: 'manual',
-          status: 'pending_payment',
-          subtotal_items: subtotal,
-          customer_notes: customerNotes || null,
-          admin_notes: adminNotes || null,
-          recipient: { name: customer.name, email: customer.email, phone: customer.phone },
-        })
-        .select('id')
-        .single();
+          idvendeur: commerceId ?? 0,
+          owner: commerceId ?? 0,
+          titre: `Commande ${user?.nomcommerce || 'boutique'}`,
+          typecommande: 'produit',
+          serviceouproduit: 1,
+          nomclient: customer.name,
+          email: customer.email,
+          tel: customer.phone,
+          whatsapp: customer.phone,
+          details,
+          user_id: customerId || customer.email || customer.phone || `manuel_${Date.now()}`,
+          monaie: currency,
+          methodepayment: 'À convenir',
+          totalht: String(subtotal),
+          totalttc: String(subtotal),
+          quantite: totalQty,
+          statut_com_vendeur: 'En attente',
+          statut_com_client: 'En attente',
+          noteclient: customerNotes || null,
+          notevendeur: adminNotes || null,
+          date_time: new Date().toISOString(),
+        });
 
-      if (headerErr) throw headerErr;
+      if (commandeErr) throw commandeErr;
 
-      const items = cart.map(l => ({
-        order_id: header.id,
-        product_id: String(l.productId),
-        product_name: l.productName,
-        quantity: l.quantity,
-        unit_price: l.unitPrice,
-        final_price: l.finalPrice,
-        subtotal: l.subtotal,
-      }));
+      // Miroir analytique (best-effort).
+      try {
+        const { data: header } = await supabase
+          .from('order_headers')
+          .insert({
+            customer_id: customerId || null,
+            currency,
+            payment_provider: 'manual',
+            status: 'pending_payment',
+            subtotal_items: subtotal,
+            customer_notes: customerNotes || null,
+            admin_notes: adminNotes || null,
+            recipient: { name: customer.name, email: customer.email, phone: customer.phone },
+          })
+          .select('id')
+          .single();
 
-      const { error: itemsErr } = await supabase.from('order_items').insert(items);
-      if (itemsErr) throw itemsErr;
+        if (header?.id) {
+          await supabase.from('order_items').insert(
+            cart.map((l) => ({
+              order_id: header.id,
+              product_id: String(l.productId),
+              product_name: l.productName,
+              quantity: l.quantity,
+              unit_price: l.unitPrice,
+              final_price: l.finalPrice,
+              subtotal: l.subtotal,
+            }))
+          );
+        }
+      } catch {
+        /* ignore */
+      }
 
       setSuccess(true);
       setTimeout(() => navigate('/dashboard/orders'), 1500);

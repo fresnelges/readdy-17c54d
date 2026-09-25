@@ -1,7 +1,9 @@
+import { useTranslation } from 'react-i18next';
 import { useScrollReveal } from '@/hooks/useScrollReveal';
 import { useHomepageContent } from '@/hooks/useHomepageContent';
 
 export default function HowItWorks() {
+  const { t } = useTranslation();
   const { content } = useHomepageContent();
   const steps = content.how_it_works;
   const { ref: sectionRef, isVisible } = useScrollReveal(0.15);
@@ -61,15 +63,15 @@ export default function HowItWorks() {
         >
           {steps.badge && (
             <span className="inline-block px-3 py-1.5 rounded-full bg-primary-100 text-primary-700 text-xs font-semibold mb-5">
-              {steps.badge}
+              {t('home.how.badge', { defaultValue: steps.badge })}
             </span>
           )}
           <h2 className="text-3xl md:text-5xl font-bold font-heading text-foreground-950 mb-4">
-            {steps.title}
+            {t('home.how.title', { defaultValue: steps.title })}
           </h2>
           {steps.subtitle && (
             <p className="text-foreground-500 text-base md:text-lg max-w-xl mx-auto">
-              {steps.subtitle}
+              {t('home.how.subtitle', { defaultValue: steps.subtitle })}
             </p>
           )}
         </div>
@@ -137,10 +139,10 @@ export default function HowItWorks() {
                     {/* content */}
                     <div className="relative z-10">
                       <h3 className="text-lg md:text-xl font-bold font-heading text-foreground-950 mb-3 group-hover:text-foreground-900 transition-colors">
-                        {step.title}
+                        {t(`home.how.i${index}.title`, { defaultValue: step.title })}
                       </h3>
                       <p className="text-sm md:text-base text-foreground-500 leading-relaxed">
-                        {step.description}
+                        {t(`home.how.i${index}.desc`, { defaultValue: step.description })}
                       </p>
                     </div>
                   </div>
@@ -162,7 +164,7 @@ export default function HowItWorks() {
           >
             <p className="text-foreground-400 text-sm flex items-center justify-center gap-2">
               <i className="ri-time-line"></i>
-              {steps.footerHint}
+              {t('home.how.hint', { defaultValue: steps.footerHint })}
             </p>
           </div>
         )}

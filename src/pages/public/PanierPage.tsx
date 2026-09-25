@@ -1,9 +1,18 @@
 import { useNavigate, Link } from 'react-router-dom';
 import { useCart } from '@/hooks/useCart';
+import { useTenant } from '@/hooks/useTenant';
+import { useDisplayCurrency } from '@/hooks/useDisplayCurrency';
+import { chargesVat, computeVat, VAT_RATE } from '@/lib/tax';
 
 export default function PanierPublic() {
   const navigate = useNavigate();
   const { items, count, subtotal, currency, removeFromCart, updateQuantity } = useCart();
+  const { tenant } = useTenant();
+  const { equivalence } = useDisplayCurrency(currency);
+
+  const vatEnabled = chargesVat(tenant?.tva);
+  const vat = computeVat(subtotal, tenant?.tva);
+  const total = subtotal + vat;
 
   return (
     <div className="min-h-screen bg-background-50">
@@ -72,6 +81,9 @@ export default function PanierPublic() {
                             </span>
                           )}
                         </div>
+                        {equivalence(item.product.price) && (
+                          <span className="text-[11px] text-foreground-400">{equivalence(item.product.price)}</span>
+                        )}
                       </div>
 
                       <div className="flex items-center gap-1 flex-shrink-0">
@@ -115,11 +127,33 @@ export default function PanierPublic() {
               </div>
 
               <div className="bg-background-50 border border-background-200/70 rounded-lg p-5">
-                <div className="flex items-center justify-between mb-4">
-                  <span className="text-foreground-500">Sous-total</span>
-                  <span className="text-base font-semibold text-foreground-900 tabular-nums">
-                    {subtotal.toLocaleString()} {currency}
-                  </span>
+                <div className="space-y-2 mb-4">
+                  <div className="flex items-center justify-between">
+                    <span className="text-foreground-500">Sous-total</span>
+                    <span className="text-sm font-semibold text-foreground-900 tabular-nums">
+                      {subtotal.toLocaleString()} {currency}
+                    </span>
+                  </div>
+                  {vatEnabled && (
+                    <div className="flex items-center justify-between">
+                      <span className="text-foreground-500">TVA ({(VAT_RATE * 100).toFixed(0)}%)</span>
+                      <span className="text-sm text-foreground-800 tabular-nums">
+                        {vat.toLocaleString()} {currency}
+                      </span>
+                    </div>
+                  )}
+                  <div className="flex items-center justify-between pt-2 border-t border-background-200/70">
+                    <span className="text-foreground-950 font-bold">Total</span>
+                    <span className="text-base font-bold text-primary-600 tabular-nums">
+                      {total.toLocaleString()} {currency}
+                    </span>
+                  </div>
+                  {equivalence(total) && (
+                    <div className="flex items-center justify-between text-xs text-foreground-400">
+                      <span>Équivalence</span>
+                      <span>{equivalence(total)}</span>
+                    </div>
+                  )}
                 </div>
                 <button
                   type="button"

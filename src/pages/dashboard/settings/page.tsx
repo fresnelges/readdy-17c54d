@@ -1,9 +1,18 @@
 import { useState, useEffect } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 import { md5 } from '@/lib/md5';
 import { parseCharte, generatePalette, type ChartPalette } from '@/lib/palette';
 import { buildSubdomain } from '@/lib/domain';
+import DomainSettings from './components/DomainSettings';
+
+// Ancienne UI « Domaine » conservée mais désactivée (remplacée par <DomainSettings />).
+const DOMAIN_LEGACY_DISABLED = false;
+
+type SettingsTab = 'profile' | 'password' | 'domain' | 'apparence' | 'danger';
+const SETTINGS_TABS: SettingsTab[] = ['profile', 'password', 'domain', 'apparence', 'danger'];
 
 function cleanDisplayUrl(url: string): string {
   return url.replace(/^https?:\/\//, '');
@@ -20,9 +29,23 @@ interface MonaieItem { id: number; code: string; nom: string; symbole: string; }
 
 export default function SettingsPage() {
   const { user, updateUser } = useAuth();
+  const { t } = useTranslation();
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
-  const [activeTab, setActiveTab] = useState<'profile' | 'password' | 'domain' | 'apparence' | 'danger'>('profile');
+  const [searchParams] = useSearchParams();
+  const tabParam = searchParams.get('tab');
+  const initialTab: SettingsTab = SETTINGS_TABS.includes(tabParam as SettingsTab)
+    ? (tabParam as SettingsTab)
+    : 'profile';
+  const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
+
+  // Permet le deep-link « ?tab=domain » (ex. depuis le badge du tableau de bord).
+  useEffect(() => {
+    const next = searchParams.get('tab');
+    if (next && SETTINGS_TABS.includes(next as SettingsTab)) {
+      setActiveTab(next as SettingsTab);
+    }
+  }, [searchParams]);
 
   const [paysList, setPaysList] = useState<PaysItem[]>([]);
   const [villeList, setVilleList] = useState<VilleItem[]>([]);
@@ -530,19 +553,19 @@ export default function SettingsPage() {
   return (
     <div className="p-4 md:p-6">
       <div className="mb-6">
-        <h2 className="text-xl md:text-2xl font-bold font-heading text-foreground-950">Paramètres</h2>
-        <p className="text-sm text-foreground-500 mt-1">Gérez votre compte et vos préférences</p>
+        <h2 className="text-xl md:text-2xl font-bold font-heading text-foreground-950">{t('settings.title', { defaultValue: 'Paramètres' })}</h2>
+        <p className="text-sm text-foreground-500 mt-1">{t('settings.subtitle', { defaultValue: 'Gérez votre compte et vos préférences' })}</p>
       </div>
 
       <div className="max-w-2xl">
         {/* Tabs */}
         <div className="flex gap-1 p-1 bg-background-100 rounded-full w-fit mb-6">
           {[
-            { id: 'profile' as const, label: 'Profil', icon: 'ri-user-line' },
-            { id: 'password' as const, label: 'Mot de passe', icon: 'ri-lock-line' },
-            { id: 'domain' as const, label: 'Domaine', icon: 'ri-global-line' },
-            { id: 'apparence' as const, label: 'Apparence', icon: 'ri-palette-line' },
-            { id: 'danger' as const, label: 'Zone danger', icon: 'ri-error-warning-line' },
+            { id: 'profile' as const, label: t('settings.tab_profile', { defaultValue: 'Profil' }), icon: 'ri-user-line' },
+            { id: 'password' as const, label: t('settings.tab_password', { defaultValue: 'Mot de passe' }), icon: 'ri-lock-line' },
+            { id: 'domain' as const, label: t('settings.tab_domain', { defaultValue: 'Domaine' }), icon: 'ri-global-line' },
+            { id: 'apparence' as const, label: t('settings.tab_appearance', { defaultValue: 'Apparence' }), icon: 'ri-palette-line' },
+            { id: 'danger' as const, label: t('settings.tab_danger', { defaultValue: 'Zone danger' }), icon: 'ri-error-warning-line' },
           ].map((tab) => (
             <button
               key={tab.id}
@@ -773,7 +796,8 @@ export default function SettingsPage() {
           </div>
         )}
 
-        {activeTab === 'domain' && (
+        {activeTab === 'domain' && <DomainSettings />}
+        {DOMAIN_LEGACY_DISABLED && activeTab === 'domain' && (
           <div className="bg-background-50 border border-background-200/70 rounded-lg p-5 md:p-6">
             <h3 className="text-sm font-semibold text-foreground-700 mb-1">Nom de domaine</h3>
             <p className="text-xs text-foreground-500 mb-5">Configurez l&apos;adresse de votre boutique en ligne</p>

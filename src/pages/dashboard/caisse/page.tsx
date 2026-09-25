@@ -4,6 +4,8 @@ import { useTranslation } from 'react-i18next';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 import { enqueueOp, isOffline, isNetworkError, type SalePayload } from '@/lib/offlineQueue';
+import { normalizeCurrency } from '@/lib/currency';
+import { chargesVat, computeVat, VAT_RATE } from '@/lib/tax';
 
 interface ProductItem {
   id: number;
@@ -33,7 +35,7 @@ interface CartItem {
 type PaymentMethod = 'cash' | 'card';
 type Step = 'selling' | 'payment' | 'receipt';
 
-const TAX_RATE = 0.20;
+const TAX_RATE = VAT_RATE;
 
 function getMediaArray(media: unknown): { url: string; type: string }[] {
   if (!media) return [];
@@ -103,6 +105,7 @@ export default function CaissePage() {
     subtotal: number;
     tax: number;
     total: number;
+    currency: string;
     paymentMethod: PaymentMethod;
     amountReceived: number;
     change: number;
@@ -130,7 +133,7 @@ export default function CaissePage() {
       if (fetchError) throw fetchError;
       setProducts(data || []);
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Erreur chargement produits');
+      setError(err instanceof Error ? err.message : t('csf.load_error', { defaultValue: 'Erreur chargement produits' }));
     } finally {
       setLoading(false);
     }
@@ -166,6 +169,11 @@ export default function CaissePage() {
     p.name.toLowerCase().includes(search.toLowerCase())
   );
 
+  // Devise du marchand : elle s'applique à toute la caisse (plus de USD par défaut).
+  const storeCurrency = normalizeCurrency(user?.monaie || 'MAD');
+  // La TVA n'est activée QUE si le marchand a renseigné son numéro d'inscription à la taxe.
+  const vatEnabled = chargesVat(user?.tva);
+
   // Cart calculations
   const subtotal = cart.reduce((sum, item) => {
     const price = item.product.discount_enabled && item.product.discount_price
@@ -174,7 +182,7 @@ export default function CaissePage() {
     return sum + price * item.quantity;
   }, 0);
 
-  const tax = subtotal * TAX_RATE;
+  const tax = computeVat(subtotal, user?.tva);
   const total = subtotal + tax;
 
   const cartItemCount = cart.reduce((sum, item) => sum + item.quantity, 0);
@@ -238,14 +246,14 @@ export default function CaissePage() {
 
     const finalAmountReceived = paymentMethod === 'cash' ? parseFloat(amountReceived) || 0 : total;
     if (paymentMethod === 'cash' && finalAmountReceived < total) {
-      setSaleMessage('Le montant reçu est insuffisant.');
+      setSaleMessage(t('csf.insufficient', { defaultValue: 'Le montant reçu est insuffisant.' }));
       return;
     }
 
     setProcessing(true);
     setSaleMessage(null);
 
-    const currency = cart[0]?.product.currency || 'MAD';
+    const currency = storeCurrency;
     const saleItems = cart.map((item) => {
       const unitPrice = item.product.discount_enabled && item.product.discount_price
         ? item.product.discount_price
@@ -263,6 +271,7 @@ export default function CaissePage() {
         subtotal,
         tax,
         total,
+        currency: storeCurrency,
         paymentMethod,
         amountReceived: finalAmountReceived,
         change,
@@ -283,7 +292,7 @@ export default function CaissePage() {
         await enqueueOp('sale', salePayload);
         finishLocally(Date.now());
       } catch (err: unknown) {
-        setSaleMessage(err instanceof Error ? err.message : 'Impossible d\u2019enregistrer la vente hors ligne');
+        setSaleMessage(err instanceof Error ? err.message : t('csf.sale_offline_error', { defaultValue: 'Impossible d\u2019enregistrer la vente hors ligne' }));
       } finally {
         setProcessing(false);
       }
@@ -359,11 +368,11 @@ export default function CaissePage() {
           finishLocally(Date.now());
           return;
         } catch (queueErr: unknown) {
-          setSaleMessage(queueErr instanceof Error ? queueErr.message : 'Échec de l\'encaissement');
+          setSaleMessage(queueErr instanceof Error ? queueErr.message : t('csf.sale_error', { defaultValue: 'Erreur lors de l\'encaissement' }));
           return;
         }
       }
-      const msg = err instanceof Error ? err.message : 'Erreur lors de l\'encaissement';
+      const msg = err instanceof Error ? err.message : t('csf.sale_error', { defaultValue: 'Erreur lors de l\'encaissement' });
       setSaleMessage(msg);
     } finally {
       setProcessing(false);
@@ -391,7 +400,7 @@ export default function CaissePage() {
       <div className="h-[calc(100vh-57px)] md:h-[calc(100vh-65px)] flex items-center justify-center bg-background-100">
         <div className="flex flex-col items-center gap-3">
           <i className="ri-loader-4-line animate-spin text-2xl text-primary-500"></i>
-          <span className="text-sm text-foreground-500">Vérification de l&apos;accès...</span>
+          <span className="text-sm text-foreground-500">{t('csf.check_access', { defaultValue: "Vérification de l'accès..." })}</span>
         </div>
       </div>
     );
@@ -414,7 +423,7 @@ export default function CaissePage() {
             {cart.length > 0 && (
               <div className="flex items-center gap-2 lg:hidden">
                 <span className="px-3 py-1.5 bg-primary-50 text-primary-700 rounded-full text-xs font-semibold whitespace-nowrap">
-                  {cartItemCount} article{cartItemCount > 1 ? 's' : ''} · {total.toLocaleString('fr-FR', { minimumFractionDigits: 2 })} {cart[0]?.product.currency || 'MAD'}
+                  {cartItemCount} article{cartItemCount > 1 ? 's' : ''} · {total.toLocaleString('fr-FR', { minimumFractionDigits: 2 })} {storeCurrency}
                 </span>
               </div>
             )}
@@ -443,7 +452,7 @@ export default function CaissePage() {
                   : 'bg-background-50 border border-background-200/70 text-foreground-600 hover:bg-background-100'
               }`}
             >
-              Tous
+              {t('csf.all_categories', { defaultValue: 'Tous' })}
             </button>
             {categories.map((cat) => (
               <button
@@ -482,10 +491,10 @@ export default function CaissePage() {
                 <i className="ri-shopping-bag-3-line text-2xl text-foreground-400"></i>
               </div>
               <h3 className="text-base font-semibold text-foreground-700 mb-1">
-                {search ? 'Aucun résultat' : 'Aucun produit actif'}
+                {search ? t('csf.no_result', { defaultValue: 'Aucun résultat' }) : t('csf.no_active_product', { defaultValue: 'Aucun produit actif' })}
               </h3>
               <p className="text-xs text-foreground-500">
-                {search ? 'Essayez un autre terme' : 'Ajoutez des produits avec le statut "Actif"'}
+                {search ? t('csf.try_other', { defaultValue: 'Essayez un autre terme' }) : t('csf.add_active_hint', { defaultValue: 'Ajoutez des produits avec le statut "Actif"' })}
               </p>
             </div>
           ) : (
@@ -534,7 +543,7 @@ export default function CaissePage() {
                       <div className="absolute top-2 left-2 flex flex-col gap-1">
                         {isOutOfStock ? (
                           <span className="px-2 py-0.5 bg-red-500/90 text-white rounded-full text-[10px] font-semibold backdrop-blur-sm">
-                            Rupture
+                            {t('csf.out_of_stock', { defaultValue: 'Rupture' })}
                           </span>
                         ) : inCartQty > 0 ? (
                           <span className="px-2 py-0.5 bg-primary-500/90 text-white rounded-full text-[10px] font-semibold backdrop-blur-sm">
@@ -543,7 +552,7 @@ export default function CaissePage() {
                         ) : null}
                         {!isOutOfStock && product.stock <= 5 && (
                           <span className="px-2 py-0.5 bg-amber-500/90 text-white rounded-full text-[10px] font-semibold backdrop-blur-sm">
-                            {product.stock} restant{product.stock > 1 ? 's' : ''}
+                            {product.stock} {t('csf.remaining', { defaultValue: 'restant(s)' })}
                           </span>
                         )}
                       </div>
@@ -551,7 +560,7 @@ export default function CaissePage() {
                       {/* Discount badge */}
                       {product.discount_enabled && product.discount_price && !isOutOfStock && (
                         <div className="absolute top-2 right-2 px-1.5 py-0.5 bg-accent-500/90 text-white rounded text-[10px] font-bold backdrop-blur-sm">
-                          Promo
+                          {t('csf.promo', { defaultValue: 'Promo' })}
                         </div>
                       )}
                     </div>
@@ -565,7 +574,7 @@ export default function CaissePage() {
                         {product.discount_enabled && product.discount_price ? (
                           <>
                             <span className="text-sm font-bold text-primary-600">
-                              {product.discount_price.toLocaleString()} {product.currency}
+                              {product.discount_price.toLocaleString()} {storeCurrency}
                             </span>
                             <span className="text-[10px] text-foreground-400 line-through">
                               {product.price.toLocaleString()}
@@ -573,7 +582,7 @@ export default function CaissePage() {
                           </>
                         ) : (
                           <span className="text-sm font-bold text-primary-600">
-                            {effectivePrice.toLocaleString()} {product.currency}
+                            {effectivePrice.toLocaleString()} {storeCurrency}
                           </span>
                         )}
                       </div>
@@ -606,7 +615,7 @@ export default function CaissePage() {
                 className="text-xs text-foreground-400 hover:text-red-500 transition-colors cursor-pointer flex items-center gap-1"
               >
                 <i className="ri-delete-bin-line text-sm"></i>
-                <span className="hidden sm:inline">Vider</span>
+                <span className="hidden sm:inline">{t('csf.clear', { defaultValue: 'Vider' })}</span>
               </button>
             )}
           </div>
@@ -621,7 +630,7 @@ export default function CaissePage() {
               </div>
               <p className="text-sm text-foreground-500 mb-1">{t('caisse.empty', { defaultValue: 'Panier vide' })}</p>
               <p className="text-xs text-foreground-400 text-center">
-                Cliquez sur un produit pour l'ajouter au panier
+                {t('csf.click_to_add', { defaultValue: "Cliquez sur un produit pour l'ajouter au panier" })}
               </p>
             </div>
           ) : (
@@ -659,7 +668,7 @@ export default function CaissePage() {
                       </h4>
                       <div className="flex items-center gap-2 mt-0.5">
                         <span className="text-xs font-bold text-primary-600 whitespace-nowrap">
-                          {unitPrice.toLocaleString()} {item.product.currency}
+                          {unitPrice.toLocaleString()} {storeCurrency}
                         </span>
                         {item.product.discount_enabled && item.product.discount_price && (
                           <span className="text-[10px] text-foreground-400 line-through whitespace-nowrap">
@@ -691,7 +700,7 @@ export default function CaissePage() {
 
                     {/* Line total */}
                     <span className="text-xs font-bold text-foreground-800 w-16 text-right tabular-nums flex-shrink-0">
-                      {lineTotal.toLocaleString()} {item.product.currency}
+                      {lineTotal.toLocaleString()} {storeCurrency}
                     </span>
 
                     {/* Remove */}
@@ -713,21 +722,23 @@ export default function CaissePage() {
           <div className="border-t border-background-200/70 flex-shrink-0 bg-background-50">
             <div className="px-4 py-3 space-y-2">
               <div className="flex items-center justify-between text-sm">
-                <span className="text-foreground-500">Sous-total</span>
+                <span className="text-foreground-500">{t('caisse.subtotal', { defaultValue: 'Sous-total' })}</span>
                 <span className="text-foreground-800 font-medium tabular-nums">
-                  {subtotal.toLocaleString('fr-FR', { minimumFractionDigits: 2 })} {cart[0]?.product.currency || 'MAD'}
+                  {subtotal.toLocaleString('fr-FR', { minimumFractionDigits: 2 })} {storeCurrency}
                 </span>
               </div>
+              {vatEnabled && (
               <div className="flex items-center justify-between text-sm">
-                <span className="text-foreground-500">TVA ({(TAX_RATE * 100).toFixed(0)}%)</span>
+                <span className="text-foreground-500">{t('caisse.tax', { defaultValue: 'TVA' })} ({(TAX_RATE * 100).toFixed(0)}%)</span>
                 <span className="text-foreground-800 font-medium tabular-nums">
-                  {tax.toLocaleString('fr-FR', { minimumFractionDigits: 2 })} {cart[0]?.product.currency || 'MAD'}
+                  {tax.toLocaleString('fr-FR', { minimumFractionDigits: 2 })} {storeCurrency}
                 </span>
               </div>
+              )}
               <div className="flex items-center justify-between pt-2 border-t border-background-200/70">
-                <span className="text-base font-bold text-foreground-950">Total</span>
+                <span className="text-base font-bold text-foreground-950">{t('caisse.total', { defaultValue: 'Total' })}</span>
                 <span className="text-lg font-bold text-primary-600 tabular-nums">
-                  {total.toLocaleString('fr-FR', { minimumFractionDigits: 2 })} {cart[0]?.product.currency || 'MAD'}
+                  {total.toLocaleString('fr-FR', { minimumFractionDigits: 2 })} {storeCurrency}
                 </span>
               </div>
             </div>
@@ -766,7 +777,7 @@ export default function CaissePage() {
                   className="w-full py-3 bg-primary-500 text-background-50 rounded-full text-sm font-bold whitespace-nowrap hover:bg-primary-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer flex items-center justify-center gap-2"
                 >
                   <i className={`text-lg ${paymentMethod === 'cash' ? 'ri-money-dollar-circle-line' : 'ri-bank-card-line'}`}></i>
-                  {t('caisse.checkout', { defaultValue: 'Encaisser' })} · {total.toLocaleString('fr-FR', { minimumFractionDigits: 2 })} {cart[0]?.product.currency}
+                  {t('caisse.checkout', { defaultValue: 'Encaisser' })} · {total.toLocaleString('fr-FR', { minimumFractionDigits: 2 })} {storeCurrency}
                 </button>
               </div>
             )}
@@ -790,7 +801,7 @@ export default function CaissePage() {
                   <i className={paymentMethod === 'cash' ? 'ri-money-dollar-circle-line' : 'ri-bank-card-line'}></i>
                 </div>
                 <h3 className="text-base font-bold font-heading text-foreground-950">
-                  {paymentMethod === 'cash' ? 'Paiement en espèces' : 'Paiement par carte'}
+                  {paymentMethod === 'cash' ? t('csf.cash_payment', { defaultValue: 'Paiement en espèces' }) : t('csf.card_payment', { defaultValue: 'Paiement par carte' })}
                 </h3>
               </div>
               <button
@@ -806,28 +817,30 @@ export default function CaissePage() {
             <div className="p-5 space-y-4">
               {/* Total display */}
               <div className="bg-background-100 rounded-lg p-4 text-center">
-                <span className="text-xs text-foreground-500 block mb-1">Montant à payer</span>
+                <span className="text-xs text-foreground-500 block mb-1">{t('csf.amount_to_pay', { defaultValue: 'Montant à payer' })}</span>
                 <span className="text-3xl font-bold text-foreground-950 tabular-nums">
-                  {total.toLocaleString('fr-FR', { minimumFractionDigits: 2 })} {cart[0]?.product.currency || 'MAD'}
+                  {total.toLocaleString('fr-FR', { minimumFractionDigits: 2 })} {storeCurrency}
                 </span>
               </div>
 
               {/* Cart summary */}
               <div className="text-xs text-foreground-500 space-y-1">
                 <div className="flex justify-between">
-                  <span>Sous-total</span>
+                  <span>{t('caisse.subtotal', { defaultValue: 'Sous-total' })}</span>
                   <span className="tabular-nums">{subtotal.toLocaleString('fr-FR', { minimumFractionDigits: 2 })}</span>
                 </div>
+                {vatEnabled && (
                 <div className="flex justify-between">
-                  <span>TVA ({(TAX_RATE * 100).toFixed(0)}%)</span>
+                  <span>{t('caisse.tax', { defaultValue: 'TVA' })} ({(TAX_RATE * 100).toFixed(0)}%)</span>
                   <span className="tabular-nums">{tax.toLocaleString('fr-FR', { minimumFractionDigits: 2 })}</span>
                 </div>
+                )}
                 <div className="flex justify-between font-semibold text-foreground-700 pt-1 border-t border-background-200/70">
-                  <span>Total</span>
+                  <span>{t('caisse.total', { defaultValue: 'Total' })}</span>
                   <span className="tabular-nums">{total.toLocaleString('fr-FR', { minimumFractionDigits: 2 })}</span>
                 </div>
                 <div className="flex justify-between text-foreground-400">
-                  <span>Articles</span>
+                  <span>{t('csf.articles', { defaultValue: 'Articles' })}</span>
                   <span>{cartItemCount}</span>
                 </div>
               </div>
@@ -836,7 +849,7 @@ export default function CaissePage() {
               {paymentMethod === 'cash' && (
                 <div>
                   <label className="block text-xs font-semibold text-foreground-600 mb-2">
-                    Montant reçu
+                    {t('csf.amount_received', { defaultValue: 'Montant reçu' })}
                   </label>
                   <div className="relative">
                     <input
@@ -853,7 +866,7 @@ export default function CaissePage() {
                       className="w-full px-4 py-3 bg-background-50 border border-background-200/70 rounded-lg text-lg font-bold text-foreground-900 text-center placeholder:text-foreground-300 focus:outline-none focus:border-primary-400 focus:ring-2 focus:ring-primary-100 transition-all"
                     />
                     <span className="absolute right-4 top-1/2 -translate-y-1/2 text-sm text-foreground-400 font-medium">
-                      {cart[0]?.product.currency || 'MAD'}
+                      {storeCurrency}
                     </span>
                   </div>
 
@@ -880,10 +893,10 @@ export default function CaissePage() {
                     <div className="mt-3 flex items-center justify-between px-4 py-3 bg-accent-50 rounded-lg">
                       <span className="text-sm font-semibold text-accent-700">
                         <i className="ri-exchange-dollar-line mr-1"></i>
-                        Monnaie à rendre
+                        {t('csf.change_to_give', { defaultValue: 'Monnaie à rendre' })}
                       </span>
                       <span className="text-lg font-bold text-accent-700 tabular-nums">
-                        {(parseFloat(amountReceived) - total).toLocaleString('fr-FR', { minimumFractionDigits: 2 })} {cart[0]?.product.currency || 'MAD'}
+                        {(parseFloat(amountReceived) - total).toLocaleString('fr-FR', { minimumFractionDigits: 2 })} {storeCurrency}
                       </span>
                     </div>
                   )}
@@ -895,10 +908,10 @@ export default function CaissePage() {
                 <div className="bg-background-100 rounded-lg p-4 text-center">
                   <i className="ri-bank-card-line text-3xl text-foreground-300 block mb-2"></i>
                   <p className="text-sm text-foreground-500">
-                    Insérez ou passez la carte
+                    {t('csf.insert_card', { defaultValue: 'Insérez ou passez la carte' })}
                   </p>
                   <p className="text-xs text-foreground-400 mt-1">
-                    Terminal connecté · Paiement sans contact accepté
+                    {t('csf.terminal_hint', { defaultValue: 'Terminal connecté · Paiement sans contact accepté' })}
                   </p>
                 </div>
               )}
@@ -919,7 +932,7 @@ export default function CaissePage() {
                 disabled={processing}
                 className="flex-1 px-4 py-2.5 bg-background-100 text-foreground-600 rounded-full text-sm font-medium whitespace-nowrap hover:bg-background-200/70 disabled:opacity-50 transition-colors cursor-pointer"
               >
-                Retour
+                {t('csf.back', { defaultValue: 'Retour' })}
               </button>
               <button
                 onClick={processSale}
@@ -929,12 +942,12 @@ export default function CaissePage() {
                 {processing ? (
                   <>
                     <i className="ri-loader-4-line animate-spin"></i>
-                    Encaissement...
+                    {t('csf.processing', { defaultValue: 'Encaissement...' })}
                   </>
                 ) : (
                   <>
                     <i className="ri-check-line"></i>
-                    Valider le paiement
+                    {t('csf.validate_payment', { defaultValue: 'Valider le paiement' })}
                   </>
                 )}
               </button>
@@ -953,9 +966,9 @@ export default function CaissePage() {
               <div className="w-12 h-12 mx-auto mb-2 rounded-full bg-accent-100 flex items-center justify-center">
                 <i className="ri-check-line text-2xl text-accent-600"></i>
               </div>
-              <h3 className="text-base font-bold font-heading text-foreground-950">Paiement accepté</h3>
+              <h3 className="text-base font-bold font-heading text-foreground-950">{t('csf.payment_accepted', { defaultValue: 'Paiement accepté' })}</h3>
               <p className="text-xs text-foreground-500 mt-0.5">
-                Commande #{receiptData.orderId}
+                {t('csf.order', { defaultValue: 'Commande' })} #{receiptData.orderId}
               </p>
               <p className="text-xs text-foreground-400">
                 {new Date().toLocaleDateString('fr-FR', {
@@ -974,7 +987,7 @@ export default function CaissePage() {
               <div>
                 <h5 className="text-xs font-semibold text-foreground-400 uppercase tracking-wide mb-2">
                   <i className="ri-shopping-basket-2-line mr-1"></i>
-                  Articles ({receiptData.items.length})
+                  {t('csf.articles', { defaultValue: 'Articles' })} ({receiptData.items.length})
                 </h5>
                 <div className="space-y-1.5">
                   {receiptData.items.map((item) => {
@@ -986,11 +999,11 @@ export default function CaissePage() {
                         <div className="flex-1 min-w-0">
                           <span className="text-foreground-800 truncate block">{item.product.name}</span>
                           <span className="text-xs text-foreground-400">
-                            {unitPrice.toLocaleString()} {item.product.currency} × {item.quantity}
+                            {unitPrice.toLocaleString()} {storeCurrency} × {item.quantity}
                           </span>
                         </div>
                         <span className="text-foreground-800 font-medium tabular-nums ml-3 whitespace-nowrap">
-                          {(unitPrice * item.quantity).toLocaleString()} {item.product.currency}
+                          {(unitPrice * item.quantity).toLocaleString()} {receiptData.currency}
                         </span>
                       </div>
                     );
@@ -1001,21 +1014,23 @@ export default function CaissePage() {
               {/* Totals */}
               <div className="border-t border-background-200/70 pt-3 space-y-1.5 text-sm">
                 <div className="flex justify-between">
-                  <span className="text-foreground-500">Sous-total</span>
+                  <span className="text-foreground-500">{t('caisse.subtotal', { defaultValue: 'Sous-total' })}</span>
                   <span className="text-foreground-700 tabular-nums">
-                    {receiptData.subtotal.toLocaleString('fr-FR', { minimumFractionDigits: 2 })} {receiptData.items[0]?.product.currency}
+                    {receiptData.subtotal.toLocaleString('fr-FR', { minimumFractionDigits: 2 })} {receiptData.currency}
                   </span>
                 </div>
+                {vatEnabled && (
                 <div className="flex justify-between">
-                  <span className="text-foreground-500">TVA ({(TAX_RATE * 100).toFixed(0)}%)</span>
+                  <span className="text-foreground-500">{t('caisse.tax', { defaultValue: 'TVA' })} ({(TAX_RATE * 100).toFixed(0)}%)</span>
                   <span className="text-foreground-700 tabular-nums">
-                    {receiptData.tax.toLocaleString('fr-FR', { minimumFractionDigits: 2 })} {receiptData.items[0]?.product.currency}
+                    {receiptData.tax.toLocaleString('fr-FR', { minimumFractionDigits: 2 })} {receiptData.currency}
                   </span>
                 </div>
+                )}
                 <div className="flex justify-between font-bold pt-2 border-t border-background-200/70">
-                  <span className="text-foreground-950">Total</span>
+                  <span className="text-foreground-950">{t('caisse.total', { defaultValue: 'Total' })}</span>
                   <span className="text-primary-600 tabular-nums">
-                    {receiptData.total.toLocaleString('fr-FR', { minimumFractionDigits: 2 })} {receiptData.items[0]?.product.currency}
+                    {receiptData.total.toLocaleString('fr-FR', { minimumFractionDigits: 2 })} {receiptData.currency}
                   </span>
                 </div>
               </div>
@@ -1023,24 +1038,24 @@ export default function CaissePage() {
               {/* Payment info */}
               <div className="bg-background-100 rounded-lg p-3 space-y-1.5 text-xs">
                 <div className="flex justify-between">
-                  <span className="text-foreground-500">Mode de paiement</span>
+                  <span className="text-foreground-500">{t('csf.payment_method', { defaultValue: 'Mode de paiement' })}</span>
                   <span className="text-foreground-800 font-medium flex items-center gap-1">
                     <i className={receiptData.paymentMethod === 'cash' ? 'ri-money-dollar-circle-line' : 'ri-bank-card-line'}></i>
-                    {receiptData.paymentMethod === 'cash' ? 'Espèces' : 'Carte bancaire'}
+                    {receiptData.paymentMethod === 'cash' ? t('csf.cash_label', { defaultValue: 'Espèces' }) : t('csf.card_label', { defaultValue: 'Carte bancaire' })}
                   </span>
                 </div>
                 {receiptData.paymentMethod === 'cash' && (
                   <>
                     <div className="flex justify-between">
-                      <span className="text-foreground-500">Montant reçu</span>
+                      <span className="text-foreground-500">{t('csf.amount_received', { defaultValue: 'Montant reçu' })}</span>
                       <span className="text-foreground-800 font-medium tabular-nums">
-                        {receiptData.amountReceived.toLocaleString('fr-FR', { minimumFractionDigits: 2 })} {receiptData.items[0]?.product.currency}
+                        {receiptData.amountReceived.toLocaleString('fr-FR', { minimumFractionDigits: 2 })} {receiptData.currency}
                       </span>
                     </div>
                     <div className="flex justify-between">
-                      <span className="text-foreground-500">Monnaie rendue</span>
+                      <span className="text-foreground-500">{t('csf.change_label', { defaultValue: 'Monnaie rendue' })}</span>
                       <span className="text-accent-700 font-bold tabular-nums">
-                        {receiptData.change.toLocaleString('fr-FR', { minimumFractionDigits: 2 })} {receiptData.items[0]?.product.currency}
+                        {receiptData.change.toLocaleString('fr-FR', { minimumFractionDigits: 2 })} {receiptData.currency}
                       </span>
                     </div>
                   </>

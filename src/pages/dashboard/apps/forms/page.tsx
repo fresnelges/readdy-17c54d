@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
+import { buildSubdomain } from '@/lib/domain';
 
 interface FormItem {
   id: number;
@@ -20,7 +21,9 @@ export default function FormsPage() {
   const [error, setError] = useState<string | null>(null);
   const [duplicating, setDuplicating] = useState<number | null>(null);
   const [copiedId, setCopiedId] = useState<number | null>(null);
-  const [userDomain, setUserDomain] = useState<string | null>(null);
+
+  // Base d'URL publique de partage : le sous-domaine du marchand (ex: https://festore.zifek.fr).
+  const shareBase = user?.user_name ? buildSubdomain(user.user_name) : '';
 
   const fetchForms = useCallback(async () => {
     if (!user) return;
@@ -65,19 +68,6 @@ export default function FormsPage() {
   }, [user]);
 
   useEffect(() => { fetchForms(); }, [fetchForms]);
-
-  useEffect(() => {
-    if (!user) return;
-    supabase
-      .from('websitedomain')
-      .select('domaine')
-      .eq('user_id', user.id)
-      .maybeSingle()
-      .then(({ data }) => {
-        if (data?.domaine) setUserDomain(data.domaine);
-      })
-      .catch(() => {});
-  }, [user]);
 
   const handleDelete = async (id: number) => {
     setError(null);
@@ -291,10 +281,7 @@ export default function FormsPage() {
                   </button>
                   <button
                     onClick={async () => {
-                      const origin = userDomain
-                        ? `https://${userDomain}`
-                        : window.location.origin;
-                      const publicUrl = `${origin}/forms/${form.id}`;
+                      const publicUrl = `${shareBase || window.location.origin}/forms/${form.id}`;
                       try {
                         await navigator.clipboard.writeText(publicUrl);
                         setCopiedId(form.id);

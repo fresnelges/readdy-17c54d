@@ -24,6 +24,42 @@ export const APP_DOMAIN: string =
 /** Domaines reconnus comme le site principal (pas une boutique). */
 export const MAIN_DOMAINS: string[] = ['localhost', '127.0.0.1', APP_DOMAIN];
 
+/**
+ * Hôtes techniques de la plateforme qui doivent TOUJOURS afficher le site
+ * principal Zifek (et jamais « Boutique introuvable ») : environnements de
+ * prévisualisation, domaines d'hébergement, etc.
+ *
+ * Configurable via VITE_PUBLIC_PLATFORM_HOSTS (liste séparée par des virgules).
+ */
+const platformHostsEnv = (import.meta.env.VITE_PUBLIC_PLATFORM_HOSTS as string) || '';
+export const PLATFORM_HOSTS: string[] = [
+  'helloreaddy.com',
+  'readdy.ai',
+  'readdy-site.link',
+  ...platformHostsEnv.split(',').map((h) => h.trim().toLowerCase()).filter(Boolean),
+];
+
+/** Vrai si le hostname appartient au site principal Zifek (pas une boutique). */
+export function isMainHostname(hostname: string): boolean {
+  const host = (hostname || '').toLowerCase().replace(/^www\./, '');
+  if (!host) return true;
+  if (host === 'localhost' || host === '127.0.0.1' || host.endsWith('.localhost')) return true;
+  if (host === APP_DOMAIN || host.endsWith(`.${APP_DOMAIN}`)) return true;
+  if (host.match(/^\d+\.\d+\.\d+\.\d+$/)) return true;
+  return false;
+}
+
+/**
+ * Vrai si le hostname est un hôte technique de la plateforme (prévisualisation,
+ * hébergement). Ces hôtes ne doivent jamais déclencher la page « Boutique
+ * introuvable ».
+ */
+export function isPlatformHostname(hostname: string): boolean {
+  const host = (hostname || '').toLowerCase().replace(/^www\./, '');
+  if (!host) return true;
+  return PLATFORM_HOSTS.some((p) => host === p || host.endsWith(`.${p}`));
+}
+
 /** URL du site principal (ex: https://zifek.fr). */
 export function getMainSiteUrl(): string {
   return `https://${APP_DOMAIN}`;

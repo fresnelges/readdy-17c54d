@@ -7,6 +7,7 @@ import { validateUsername } from '@/lib/username';
 import { useUsernameAvailability } from '@/hooks/useUsernameAvailability';
 import Navbar from '@/pages/home/components/Navbar';
 import Footer from '@/pages/home/components/Footer';
+import AntiBotGuard from '@/components/feature/AntiBotGuard';
 
 interface TypeCompte {
   id: number;
@@ -67,6 +68,7 @@ export default function RegisterPage() {
   const [error, setError] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [step, setStep] = useState(1);
+  const [humanOk, setHumanOk] = useState(false);
 
   // DB data
   const [typesCompte, setTypesCompte] = useState<TypeCompte[]>([]);
@@ -186,6 +188,10 @@ export default function RegisterPage() {
     }
     if (!formData["Ville"]) {
       setError('Veuillez selectionner votre ville.');
+      return;
+    }
+    if (!humanOk) {
+      setError('Veuillez compléter la vérification anti-robot.');
       return;
     }
 
@@ -570,6 +576,8 @@ export default function RegisterPage() {
                           </select>
                         </div>
                       </div>
+
+                      <AntiBotGuard onValidityChange={setHumanOk} />
                     </div>
                   )}
 

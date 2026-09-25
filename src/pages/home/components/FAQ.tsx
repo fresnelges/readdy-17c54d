@@ -1,9 +1,11 @@
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useScrollReveal } from '@/hooks/useScrollReveal';
 import { useHomepageContent } from '@/hooks/useHomepageContent';
 
 export default function FAQ() {
   const [openIndex, setOpenIndex] = useState<number | null>(0);
+  const { t } = useTranslation();
   const { content } = useHomepageContent();
   const faq = content.faq;
   const { ref: sectionRef, isVisible } = useScrollReveal(0.1);
@@ -18,15 +20,15 @@ export default function FAQ() {
         <div className="text-center mb-14 md:mb-20">
           {faq.badge && (
             <span className="inline-block px-3 py-1.5 rounded-full bg-secondary-100 text-secondary-700 text-xs font-semibold mb-5">
-              {faq.badge}
+              {t('home.faq.badge', { defaultValue: faq.badge })}
             </span>
           )}
           <h2 className="text-3xl md:text-5xl font-bold font-heading text-foreground-950 mb-4">
-            {faq.title}
+            {t('home.faq.title', { defaultValue: faq.title })}
           </h2>
           {faq.subtitle && (
             <p className="text-foreground-500 text-base md:text-lg max-w-xl mx-auto">
-              {faq.subtitle}
+              {t('home.faq.subtitle', { defaultValue: faq.subtitle })}
             </p>
           )}
         </div>
@@ -47,7 +49,7 @@ export default function FAQ() {
                   className="w-full flex items-center justify-between p-5 md:p-6 text-left cursor-pointer"
                 >
                   <span className="text-sm md:text-base font-semibold text-foreground-950 pr-6">
-                    {item.question}
+                    {t(`home.faq.i${index}.q`, { defaultValue: item.question })}
                   </span>
                   <div
                     className={`w-8 h-8 rounded-full flex items-center justify-center flex-shrink-0 transition-all duration-300 ${
@@ -67,7 +69,7 @@ export default function FAQ() {
                   }`}
                 >
                   <div className="px-5 md:px-6 pb-5 md:pb-6">
-                    <p className="text-foreground-500 text-sm leading-relaxed">{item.answer}</p>
+                    <p className="text-foreground-500 text-sm leading-relaxed">{t(`home.faq.i${index}.a`, { defaultValue: item.answer })}</p>
                   </div>
                 </div>
               </div>

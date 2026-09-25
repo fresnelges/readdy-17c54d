@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
+import { getCommerceId } from '@/lib/ownership';
 import StatsCharts from './components/StatsCharts';
 
 interface Client {
@@ -42,13 +43,18 @@ export default function GestionProPage() {
   const [filterClient, setFilterClient] = useState<number>(0);
 
   const fetchProjects = useCallback(async () => {
+    if (!user) return;
     setLoading(true);
     try {
-      const { data } = await supabase.from('projet').select('*').order('datedebut', { ascending: false });
+      const { data } = await supabase
+        .from('projet')
+        .select('*')
+        .eq('owner', getCommerceId(user))
+        .order('datedebut', { ascending: false });
       setProjects(data || []);
     } catch { /* silent */ }
     setLoading(false);
-  }, []);
+  }, [user]);
 
   const fetchClients = useCallback(async () => {
     if (!user) return;

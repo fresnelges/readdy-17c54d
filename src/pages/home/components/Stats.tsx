@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { useScrollReveal } from '@/hooks/useScrollReveal';
 import { useHomepageContent } from '@/hooks/useHomepageContent';
 import { usePlatformStats } from '@/hooks/usePlatformStats';
@@ -7,20 +8,20 @@ function formatNumber(value: number): string {
 }
 
 export default function Stats() {
+  const { t } = useTranslation();
   const { content } = useHomepageContent();
   const { stats, loading, error, retry } = usePlatformStats();
   const { ref: sectionRef, isVisible } = useScrollReveal(0.1);
 
   const items = [
-    { value: formatNumber(stats.visits), suffix: '', label: 'Visites générées' },
-    { value: formatNumber(stats.products), suffix: '', label: 'Produits ajoutés' },
-    { value: formatNumber(stats.services), suffix: '', label: 'Services proposés' },
-    { value: formatNumber(stats.sites), suffix: '', label: 'Boutiques & sites créés' },
+    { value: formatNumber(stats.visits), suffix: '', label: t('home.stats.visits', { defaultValue: 'Visites générées' }) },
+    { value: formatNumber(stats.products), suffix: '', label: t('home.stats.products', { defaultValue: 'Produits ajoutés' }) },
+    { value: formatNumber(stats.services), suffix: '', label: t('home.stats.services', { defaultValue: 'Services proposés' }) },
+    { value: formatNumber(stats.sites), suffix: '', label: t('home.stats.sites', { defaultValue: 'Boutiques & sites créés' }) },
   ];
 
-  const sectionTitle = content.stats.title || 'La plateforme en chiffres';
-  const sectionSubtitle =
-    content.stats.subtitle || 'Des chiffres réels, calculés en direct depuis la plateforme Zifek.';
+  const sectionTitle = t('home.stats.title', { defaultValue: content.stats.title || 'La plateforme en chiffres' });
+  const sectionSubtitle = t('home.stats.subtitle', { defaultValue: content.stats.subtitle || 'Des chiffres réels, calculés en direct depuis la plateforme Zifek.' });
 
   return (
     <section
@@ -30,7 +31,7 @@ export default function Stats() {
       <div className="w-full px-4 md:px-6 lg:px-10 max-w-7xl mx-auto">
         <div className="text-center mb-8 md:mb-10">
           <span className="inline-block px-3 py-1.5 rounded-full bg-primary-100 text-primary-700 text-xs font-semibold mb-4">
-            Chiffres clés
+            {t('home.stats.badge', { defaultValue: 'Chiffres clés' })}
           </span>
           <h2 className="text-2xl md:text-4xl font-bold font-heading text-foreground-950 mb-2">
             {sectionTitle}

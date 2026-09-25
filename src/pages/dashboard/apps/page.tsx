@@ -10,6 +10,7 @@ interface InstalledApp {
   nompage: string;
   prix: number;
   typeapp: number;
+  afficher_menu?: number;
 }
 
 interface AppInfo {
@@ -116,6 +117,34 @@ export default function AppsManagementPage() {
     }
   };
 
+  const handleToggleMenu = async (app: InstalledApp) => {
+    setTogglingIds((prev) => {
+      const next = new Set(prev);
+      next.add(app.id);
+      return next;
+    });
+    try {
+      const newVal = app.afficher_menu === 1 ? 0 : 1;
+      const { error: updateErr } = await supabase
+        .from('appvendeur')
+        .update({ afficher_menu: newVal })
+        .eq('id', app.id);
+      if (updateErr) throw updateErr;
+      setInstalledApps((prev) => prev.map((a) => (a.id === app.id ? { ...a, afficher_menu: newVal } : a)));
+      window.dispatchEvent(new CustomEvent('app-status-changed'));
+      const appName = appDetails.get(app.idapp)?.nom || app.nomapp || 'App';
+      showToast(`${appName} ${newVal === 1 ? 'ajoutée au menu' : 'retirée du menu'}`, 'success');
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Erreur');
+    } finally {
+      setTogglingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(app.id);
+        return next;
+      });
+    }
+  };
+
   const handleBulkToggle = async (action: 'activate' | 'deactivate') => {
     const targetStatus = action === 'activate' ? 1 : 0;
     const appsToToggle = installedApps.filter((a) => a.status !== targetStatus);
@@ -189,7 +218,7 @@ export default function AppsManagementPage() {
             Gestion des Apps
           </h2>
           <p className="text-sm text-foreground-500 mt-1">
-            Activez ou désactivez vos applications installées
+            Activez vos apps et choisissez celles à afficher comme raccourcis dans la barre de navigation
           </p>
         </div>
         <div className="flex items-center gap-2 px-3 py-1.5 bg-background-100 rounded-full text-xs text-foreground-500 font-medium">
@@ -367,6 +396,19 @@ export default function AppsManagementPage() {
 
                   {/* Actions */}
                   <div className="sm:col-span-3 flex items-center justify-end gap-2">
+                    <button
+                      onClick={() => handleToggleMenu(app)}
+                      disabled={isToggling || !isActive}
+                      title={app.afficher_menu === 1 ? 'Retirer des raccourcis du menu' : 'Afficher comme raccourci dans le menu'}
+                      className={`flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium whitespace-nowrap transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                        app.afficher_menu === 1
+                          ? 'bg-primary-100 text-primary-700'
+                          : 'bg-background-100 text-foreground-500 hover:bg-background-200/70'
+                      }`}
+                    >
+                      <i className={app.afficher_menu === 1 ? 'ri-pushpin-2-fill text-xs' : 'ri-pushpin-2-line text-xs'}></i>
+                      <span className="hidden md:inline">{app.afficher_menu === 1 ? 'Dans le menu' : 'Ajouter au menu'}</span>
+                    </button>
                     <button
                       onClick={() => handleToggle(app)}
                       disabled={isToggling}

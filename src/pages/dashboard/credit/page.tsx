@@ -267,7 +267,7 @@ function CreditPageInner() {
 
       {creds && (
         <CredentialsModal
-          customerName={creds.customer.full_name}
+          customerName={creds.customer.full_name || 'Client'}
           username={creds.username}
           password={creds.password}
           onRegenerate={async () => {
@@ -367,7 +367,7 @@ function CustomerPickerModal({
     payment: 'Enregistrer un paiement — choisir le client',
     statement: 'Générer un relevé — choisir le client',
   };
-  const filtered = customers.filter((c) => !q.trim() || c.full_name.toLowerCase().includes(q.trim().toLowerCase()));
+  const filtered = customers.filter((c) => !q.trim() || (c.full_name || '').toLowerCase().includes(q.trim().toLowerCase()));
 
   return (
     <>
@@ -394,10 +394,10 @@ function CustomerPickerModal({
               <button key={c.id} onClick={() => onSelect(c)}
                 className="w-full flex items-center gap-3 px-5 py-3 hover:bg-background-100 transition-colors cursor-pointer text-left">
                 <div className="w-9 h-9 rounded-full bg-primary-100 text-primary-700 flex items-center justify-center text-sm font-bold flex-shrink-0">
-                  {c.full_name.charAt(0).toUpperCase()}
+                  {(c.full_name || 'C').charAt(0).toUpperCase()}
                 </div>
                 <div className="min-w-0">
-                  <div className="text-sm font-medium text-foreground-900 truncate">{c.full_name}</div>
+                  <div className="text-sm font-medium text-foreground-900 truncate">{c.full_name || 'Client'}</div>
                   <div className="text-xs text-foreground-400 truncate">{c.phone || 'Sans téléphone'}</div>
                 </div>
               </button>

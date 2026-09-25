@@ -1,6 +1,8 @@
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
+import { getCommerceId } from '@/lib/ownership';
+import { normalizeCurrency } from '@/lib/currency';
 
 export default function AnalyticsAdvancedPage() {
   const { user } = useAuth();
@@ -12,13 +14,13 @@ export default function AnalyticsAdvancedPage() {
     setLoading(true);
     try {
       const [ordersRes, productsRes] = await Promise.all([
-        supabase.from('order_headers').select('*').order('created_at', { ascending: false }),
-        supabase.from('product_items').select('*').eq('status', 'active'),
+        supabase.from('commande').select('id, totalttc, email, tel, nomclient').eq('idvendeur', getCommerceId(user)).order('date_time', { ascending: false }),
+        supabase.from('product_items').select('id').eq('status', 'active').eq('idcommerce', getCommerceId(user)),
       ]);
       const orders = ordersRes.data || [];
       const products = productsRes.data || [];
-      const totalRevenue = orders.reduce((s, o) => s + (o.subtotal_items || 0), 0);
-      const uniqueCustomers = new Set(orders.map((o) => o.customer_id)).size;
+      const totalRevenue = orders.reduce((s, o) => s + (parseFloat(String(o.totalttc ?? '0')) || 0), 0);
+      const uniqueCustomers = new Set(orders.map((o) => o.email || o.tel || o.nomclient).filter(Boolean)).size;
 
       setStats({
         orders: orders.length,
@@ -35,7 +37,7 @@ export default function AnalyticsAdvancedPage() {
 
   const statCards = [
     { label: 'Commandes', value: stats.orders, icon: 'ri-file-list-3-line', change: '+12%', color: 'bg-primary-50 text-primary-600' },
-    { label: 'Revenus', value: `${stats.revenue.toLocaleString()} MAD`, icon: 'ri-money-dollar-circle-line', change: '+8%', color: 'bg-accent-50 text-accent-600' },
+    { label: 'Revenus', value: `${stats.revenue.toLocaleString()} ${normalizeCurrency(user?.monaie || 'MAD')}`, icon: 'ri-money-dollar-circle-line', change: '+8%', color: 'bg-accent-50 text-accent-600' },
     { label: 'Produits', value: stats.products, icon: 'ri-shopping-bag-3-line', change: '0%', color: 'bg-secondary-50 text-secondary-600' },
     { label: 'Clients', value: stats.customers, icon: 'ri-user-line', change: '+5%', color: 'bg-background-200/50 text-foreground-600' },
   ];

@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { formatMoney, formatDate, formatDateTime, computeBalance, type CreditCustomer, type CreditTransaction } from '@/lib/credit';
 import { downloadCSV } from '@/lib/csv';
 
@@ -17,6 +18,7 @@ function monthLabel(d: Date): string {
 }
 
 export default function ReportsView({ customers, transactions, currency }: Props) {
+  const { t } = useTranslation();
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
 
@@ -77,7 +79,7 @@ export default function ReportsView({ customers, transactions, currency }: Props
     [inRange]
   );
 
-  const customerName = (id: number) => customers.find((c) => c.id === id)?.full_name || 'Client supprimé';
+  const customerName = (id: number) => customers.find((c) => c.id === id)?.full_name || t('crf.rep_deleted_client', { defaultValue: 'Client supprimé' });
 
   const exportBalancesCSV = () => {
     downloadCSV(
@@ -114,30 +116,30 @@ export default function ReportsView({ customers, transactions, currency }: Props
       <div className="flex flex-wrap items-center gap-2 justify-end">
         <button onClick={exportBalancesCSV}
           className="flex items-center gap-1.5 px-4 py-2 bg-background-50 border border-background-200/70 rounded-full text-sm font-medium text-foreground-600 hover:bg-background-100 transition-colors cursor-pointer whitespace-nowrap">
-          <i className="ri-download-2-line"></i>Soldes CSV
+          <i className="ri-download-2-line"></i>{t('crf.rep_export_balances', { defaultValue: 'Soldes CSV' })}
         </button>
         <button onClick={exportHistoryCSV}
           className="flex items-center gap-1.5 px-4 py-2 bg-background-50 border border-background-200/70 rounded-full text-sm font-medium text-foreground-600 hover:bg-background-100 transition-colors cursor-pointer whitespace-nowrap">
-          <i className="ri-file-excel-2-line"></i>Historique CSV
+          <i className="ri-file-excel-2-line"></i>{t('crf.rep_export_history', { defaultValue: 'Historique CSV' })}
         </button>
       </div>
 
       {/* Date filters */}
       <div className="bg-background-50 border border-background-200/70 rounded-lg p-4 flex flex-col sm:flex-row sm:items-end gap-3">
         <div className="flex-1">
-          <label className="block text-xs font-semibold text-foreground-600 mb-1">Du</label>
+          <label className="block text-xs font-semibold text-foreground-600 mb-1">{t('crf.rep_from', { defaultValue: 'Du' })}</label>
           <input type="date" value={from} onChange={(e) => setFrom(e.target.value)}
             className="w-full h-10 px-3 rounded-md border border-background-200/70 bg-background-50 text-sm text-foreground-950 focus:outline-none focus:border-primary-300" />
         </div>
         <div className="flex-1">
-          <label className="block text-xs font-semibold text-foreground-600 mb-1">Au</label>
+          <label className="block text-xs font-semibold text-foreground-600 mb-1">{t('crf.rep_to', { defaultValue: 'Au' })}</label>
           <input type="date" value={to} onChange={(e) => setTo(e.target.value)}
             className="w-full h-10 px-3 rounded-md border border-background-200/70 bg-background-50 text-sm text-foreground-950 focus:outline-none focus:border-primary-300" />
         </div>
         {(from || to) && (
           <button onClick={() => { setFrom(''); setTo(''); }}
             className="h-10 px-4 rounded-full bg-background-100 text-foreground-600 text-sm font-medium whitespace-nowrap hover:bg-background-200/70 transition-colors cursor-pointer">
-            Réinitialiser
+            {t('crf.rep_reset', { defaultValue: 'Réinitialiser' })}
           </button>
         )}
       </div>
@@ -145,27 +147,27 @@ export default function ReportsView({ customers, transactions, currency }: Props
       {/* Summary */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <div className="bg-background-50 border border-background-200/70 rounded-lg p-4">
-          <div className="text-xs text-foreground-500 mb-1">Crédit total en cours</div>
+          <div className="text-xs text-foreground-500 mb-1">{t('crf.stat_outstanding', { defaultValue: 'Crédit total en cours' })}</div>
           <div className="text-lg font-bold font-heading text-primary-700">{formatMoney(outstanding, currency)}</div>
         </div>
         <div className="bg-background-50 border border-background-200/70 rounded-lg p-4">
-          <div className="text-xs text-foreground-500 mb-1">Crédits (période)</div>
+          <div className="text-xs text-foreground-500 mb-1">{t('crf.rep_credits_period', { defaultValue: 'Crédits (période)' })}</div>
           <div className="text-lg font-bold font-heading text-foreground-950">{formatMoney(totals.credits, currency)}</div>
         </div>
         <div className="bg-background-50 border border-background-200/70 rounded-lg p-4">
-          <div className="text-xs text-foreground-500 mb-1">Paiements (période)</div>
+          <div className="text-xs text-foreground-500 mb-1">{t('crf.rep_payments_period', { defaultValue: 'Paiements (période)' })}</div>
           <div className="text-lg font-bold font-heading text-accent-600">{formatMoney(totals.payments, currency)}</div>
         </div>
         <div className="bg-background-50 border border-background-200/70 rounded-lg p-4">
-          <div className="text-xs text-foreground-500 mb-1">Ajustements (période)</div>
+          <div className="text-xs text-foreground-500 mb-1">{t('crf.rep_adjust_period', { defaultValue: 'Ajustements (période)' })}</div>
           <div className="text-lg font-bold font-heading text-secondary-600">{formatMoney(totals.adjustments, currency)}</div>
         </div>
       </div>
 
       {/* Monthly evolution */}
       <div className="bg-background-50 border border-background-200/70 rounded-lg p-4 md:p-5">
-        <h3 className="text-sm font-semibold text-foreground-900 mb-1">Crédits vs paiements</h3>
-        <p className="text-xs text-foreground-400 mb-4">6 derniers mois</p>
+        <h3 className="text-sm font-semibold text-foreground-900 mb-1">{t('crf.rep_credits_vs_payments', { defaultValue: 'Crédits vs paiements' })}</h3>
+        <p className="text-xs text-foreground-400 mb-4">{t('crf.rep_last_6', { defaultValue: '6 derniers mois' })}</p>
         <div className="flex items-end justify-between gap-2 h-40">
           {monthly.map((m) => (
             <div key={m.key} className="flex-1 flex flex-col items-center gap-1.5 min-w-0">
@@ -178,17 +180,17 @@ export default function ReportsView({ customers, transactions, currency }: Props
           ))}
         </div>
         <div className="flex items-center gap-4 mt-3 text-[11px] text-foreground-500">
-          <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-primary-400"></span>Crédits</span>
-          <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-accent-400"></span>Paiements</span>
+          <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-primary-400"></span>{t('crf.rep_credits', { defaultValue: 'Crédits' })}</span>
+          <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-accent-400"></span>{t('crf.rep_payments', { defaultValue: 'Paiements' })}</span>
         </div>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         {/* Customer balances */}
         <div className="bg-background-50 border border-background-200/70 rounded-lg p-4 md:p-5">
-          <h3 className="text-sm font-semibold text-foreground-900 mb-3">Soldes clients</h3>
+          <h3 className="text-sm font-semibold text-foreground-900 mb-3">{t('crf.rep_client_balances', { defaultValue: 'Soldes clients' })}</h3>
           {balances.length === 0 ? (
-            <p className="text-sm text-foreground-400 py-6 text-center">Aucun solde en cours</p>
+            <p className="text-sm text-foreground-400 py-6 text-center">{t('crf.rep_no_balance', { defaultValue: 'Aucun solde en cours' })}</p>
           ) : (
             <div className="space-y-2.5">
               {balances.slice(0, 12).map(({ customer, balance }) => (
@@ -203,9 +205,9 @@ export default function ReportsView({ customers, transactions, currency }: Props
 
         {/* Payment history */}
         <div className="bg-background-50 border border-background-200/70 rounded-lg p-4 md:p-5">
-          <h3 className="text-sm font-semibold text-foreground-900 mb-3">Historique des paiements</h3>
+          <h3 className="text-sm font-semibold text-foreground-900 mb-3">{t('crf.rep_payment_history', { defaultValue: 'Historique des paiements' })}</h3>
           {payments.length === 0 ? (
-            <p className="text-sm text-foreground-400 py-6 text-center">Aucun paiement sur la période</p>
+            <p className="text-sm text-foreground-400 py-6 text-center">{t('crf.rep_no_payment', { defaultValue: 'Aucun paiement sur la période' })}</p>
           ) : (
             <div className="space-y-2.5 max-h-80 overflow-y-auto pr-1">
               {payments.map((tx) => (

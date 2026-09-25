@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
 import { supabase } from '@/lib/supabase';
+import { getCommerceId } from '@/lib/ownership';
 import { buildSubdomain, buildSubdomainHost } from '@/lib/domain';
 
 interface DashboardStats {
@@ -23,7 +24,7 @@ export default function DashboardPage() {
   });
   const [statsLoading, setStatsLoading] = useState(true);
   const [customDomain, setCustomDomain] = useState<string | null>(null);
-  const [domainVerified, setDomainVerified] = useState(false);
+  const [domainActive, setDomainActive] = useState(false);
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
@@ -32,12 +33,12 @@ export default function DashboardPage() {
     const fetchStats = async () => {
       setStatsLoading(true);
       try {
-        const subdomain = user.user_name.toLowerCase().replace(/\s+/g, '').replace(/[^a-z0-9-]/g, '');
         const todayStart = new Date();
         todayStart.setHours(0, 0, 0, 0);
         const todayISO = todayStart.toISOString();
+        const commerceId = getCommerceId(user);
 
-        const [visitRes, totalVisitRes, orderRes, revenueRes, customersRes] = await Promise.all([
+        const [visitRes, totalVisitRes, commandeRes] = await Promise.all([
           supabase
             .from('visitesiteweb')
             .select('*', { count: 'exact', head: true })
@@ -47,31 +48,45 @@ export default function DashboardPage() {
             .from('visitesiteweb')
             .select('*', { count: 'exact', head: true })
             .eq('boutique_nom', user.nomcommerce),
-          supabase
-            .from('order_headers')
-            .select('*', { count: 'exact', head: true })
-            .gte('created_at', todayISO),
-          supabase
-            .from('order_headers')
-            .select('subtotal_items')
-            .gte('created_at', todayISO),
-          supabase
-            .from('order_headers')
-            .select('customer_id', { count: 'exact', head: true })
-            .not('customer_id', 'is', null),
+          commerceId
+            ? supabase
+                .from('commande')
+                .select('nomclient, email, tel, user_id, totalttc, date_time')
+                .eq('idvendeur', commerceId)
+                .order('date_time', { ascending: false })
+                .limit(1000)
+            : Promise.resolve({ data: [] as Array<{ nomclient: string | null; email: string | null; tel: string | null; user_id: string | null; totalttc: string | null; date_time: string | null }> }),
         ]);
 
-        const todayRevenue = (revenueRes.data || []).reduce(
-          (sum: number, o: { subtotal_items: number | null }) => sum + (o.subtotal_items || 0),
-          0,
-        );
+        const rows = (commandeRes.data || []) as Array<{
+          nomclient: string | null;
+          email: string | null;
+          tel: string | null;
+          user_id: string | null;
+          totalttc: string | null;
+          date_time: string | null;
+        }>;
+
+        let todayOrders = 0;
+        let todayRevenue = 0;
+        const seen = new Set<string>();
+        for (const c of rows) {
+          const d = c.date_time ? new Date(c.date_time) : null;
+          if (d && d >= todayStart) {
+            todayOrders += 1;
+            const amount = parseFloat(String(c.totalttc ?? '0'));
+            if (!Number.isNaN(amount)) todayRevenue += amount;
+          }
+          const key = (c.user_id || c.email || c.tel || c.nomclient || '').trim().toLowerCase();
+          if (key) seen.add(key);
+        }
 
         setStats({
           todayVisits: visitRes.count || 0,
           totalVisits: totalVisitRes.count || 0,
-          todayOrders: orderRes.count || 0,
+          todayOrders,
           todayRevenue,
-          totalCustomers: customersRes.count || 0,
+          totalCustomers: seen.size,
         });
       } catch {
         // Keep defaults
@@ -87,13 +102,13 @@ export default function DashboardPage() {
     if (!user) return;
     supabase
       .from('websitedomain')
-      .select('domaine, verified')
+      .select('domaine, verified, is_active, hostname_status, ssl_status')
       .eq('user_id', user.id)
       .maybeSingle()
       .then(({ data }) => {
         if (data?.domaine) {
           setCustomDomain(data.domaine.replace(/^https?:\/\//, '').replace(/\/+$/, ''));
-          setDomainVerified(!!data.verified);
+          setDomainActive(!!data.is_active);
         }
       })
       .catch(() => {});
@@ -165,6 +180,27 @@ export default function DashboardPage() {
         </p>
       </div>
 
+      {/* Badge domaine */}
+      {customDomain && (
+        <Link
+          to="/dashboard/settings?tab=domain"
+          className={`flex items-center gap-3 px-4 py-3 rounded-lg border mb-6 md:mb-8 transition-colors cursor-pointer ${domainActive ? 'bg-accent-50 border-accent-200/60' : 'bg-amber-50 border-amber-200'}`}
+        >
+          <span className={`w-9 h-9 rounded-lg flex items-center justify-center flex-shrink-0 ${domainActive ? 'bg-accent-100 text-accent-700' : 'bg-amber-100 text-amber-700'}`}>
+            <i className={domainActive ? 'ri-global-line' : 'ri-time-line'}></i>
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className={`text-sm font-semibold ${domainActive ? 'text-accent-700' : 'text-amber-700'}`}>
+              {domainActive ? 'Domaine connecté' : 'Domaine en attente de configuration'}
+            </div>
+            <div className="text-xs text-foreground-500 truncate">{customDomain}</div>
+          </div>
+          <span className={`text-xs font-medium whitespace-nowrap flex items-center gap-1 ${domainActive ? 'text-accent-700' : 'text-amber-700'}`}>
+            Configurer<i className="ri-arrow-right-line"></i>
+          </span>
+        </Link>
+      )}
+
       {/* Stats Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4 mb-6 md:mb-8">
         {statCards.map((stat, i) => (
@@ -204,7 +240,7 @@ export default function DashboardPage() {
             Lien de votre boutique
           </h3>
           <Link
-            to="/dashboard/settings"
+            to="/dashboard/settings?tab=domain"
             className="text-xs text-foreground-500 hover:text-foreground-700 flex items-center gap-1 cursor-pointer whitespace-nowrap transition-colors"
           >
             <i className="ri-settings-3-line"></i>Configurer
@@ -247,9 +283,9 @@ export default function DashboardPage() {
                 >
                   {customDomain}
                 </a>
-                {domainVerified ? (
+                {domainActive ? (
                   <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-green-100 text-green-700 font-medium whitespace-nowrap flex items-center gap-0.5">
-                    <i className="ri-shield-check-line"></i>Vérifié
+                    <i className="ri-shield-check-line"></i>Connecté
                   </span>
                 ) : (
                   <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-700 font-medium whitespace-nowrap flex items-center gap-0.5">

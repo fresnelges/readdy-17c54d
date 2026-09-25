@@ -72,8 +72,10 @@ import SuperAdminLogs from "../pages/superadmin/logs/page";
 import SuperAdminSettings from "../pages/superadmin/settings/page";
 import SuperAdminHomepage from "../pages/superadmin/homepage/page";
 import SuperAdminStorage from "../pages/superadmin/storage/page";
+import ExchangeRatesPage from "../pages/superadmin/rates/page";
 import TranslationsPage from "../pages/superadmin/translations/page";
 import SuperAdminSupport from "../pages/superadmin/support/page";
+import SuperAdminDomains from "../pages/superadmin/domains/page";
 import ProduitsPublic from "../pages/public/ProduitsPage";
 import DetailProduitPage from "../pages/public/DetailProduitPage";
 import DetailServicePage from "../pages/public/DetailServicePage";
@@ -91,6 +93,17 @@ import CreditPortalPage from "../pages/credit/page";
 import CreditJoinPage from "../pages/credit/join/page";
 import CreditPage from "../pages/dashboard/credit/page";
 import CreditCustomerPage from "../pages/dashboard/credit/customer/page";
+import FinanceLayout from "../pages/dashboard/finance/FinanceLayout";
+import FinanceOverviewPage from "../pages/dashboard/finance/page";
+import FinanceRevenusPage from "../pages/dashboard/finance/revenus/page";
+import FinanceDepensesPage from "../pages/dashboard/finance/depenses/page";
+import FinanceTresoreriePage from "../pages/dashboard/finance/tresorerie/page";
+import FinanceFacturesPage from "../pages/dashboard/finance/factures/page";
+import FinanceCreditPage from "../pages/dashboard/finance/credit/page";
+import FinanceFournisseursPage from "../pages/dashboard/finance/fournisseurs/page";
+import FinanceRapportsPage from "../pages/dashboard/finance/rapports/page";
+import FinanceAiPage from "../pages/dashboard/finance/ai/page";
+import FinanceParametresPage from "../pages/dashboard/finance/parametres/page";
 
 const routes: RouteObject[] = [
   {
@@ -233,6 +246,22 @@ const routes: RouteObject[] = [
       { path: "customers", element: <CustomersPage /> },
       { path: "credit", element: <CreditPage /> },
       { path: "credit/customer/:id", element: <CreditCustomerPage /> },
+      {
+        path: "finance",
+        element: <FinanceLayout />,
+        children: [
+          { index: true, element: <FinanceOverviewPage /> },
+          { path: "revenus", element: <FinanceRevenusPage /> },
+          { path: "depenses", element: <FinanceDepensesPage /> },
+          { path: "tresorerie", element: <FinanceTresoreriePage /> },
+          { path: "factures", element: <FinanceFacturesPage /> },
+          { path: "credit", element: <FinanceCreditPage /> },
+          { path: "fournisseurs", element: <FinanceFournisseursPage /> },
+          { path: "rapports", element: <FinanceRapportsPage /> },
+          { path: "parametres", element: <FinanceParametresPage /> },
+          { path: "ai", element: <FinanceAiPage /> },
+        ],
+      },
       { path: "payments", element: <PaymentsPage /> },
       { path: "wallet", element: <WalletPage /> },
       { path: "store", element: <StorePage /> },
@@ -286,8 +315,10 @@ const routes: RouteObject[] = [
       { path: "settings", element: <SuperAdminSettings /> },
       { path: "homepage", element: <SuperAdminHomepage /> },
       { path: "storage", element: <SuperAdminStorage /> },
+      { path: "rates", element: <ExchangeRatesPage /> },
       { path: "translations", element: <TranslationsPage /> },
       { path: "support", element: <SuperAdminSupport /> },
+      { path: "domains", element: <SuperAdminDomains /> },
     ],
   },
   {

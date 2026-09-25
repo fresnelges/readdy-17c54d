@@ -3,6 +3,9 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
 import { useBrand } from '@/hooks/useBrand';
 import { useOutfitReminders } from '@/hooks/useOutfitReminders';
+import AccountQrModal from '@/components/feature/AccountQrModal';
+import QrScannerModal from '@/components/feature/QrScannerModal';
+import { buildAccountQrData, parseAccountQrData } from '@/lib/accountQr';
 
 interface ClientDashboardNavbarProps {
   onMenuToggle?: () => void;
@@ -16,7 +19,27 @@ export default function ClientDashboardNavbar({ onMenuToggle, menuOpen }: Client
   const { upcomingCount } = useOutfitReminders();
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
+  const [qrOpen, setQrOpen] = useState(false);
+  const [scannerOpen, setScannerOpen] = useState(false);
+  const [scanMsg, setScanMsg] = useState('');
   const menuRef = useRef<HTMLDivElement>(null);
+
+  // Résultat d'un QR scanné : boutiques/marchands → page d'accès, sinon confirmation.
+  const handleScan = (raw: string) => {
+    setScannerOpen(false);
+    const account = parseAccountQrData(raw.trim());
+    if (!account) {
+      setScanMsg('Code QR non reconnu.');
+      setTimeout(() => setScanMsg(''), 3500);
+      return;
+    }
+    if (account.type === 'merchant' || account.type === 'vendeur') {
+      navigate(`/credit/join?merchant=${account.id}`);
+      return;
+    }
+    setScanMsg(`Compte Zifek identifié : ${account.type} #${account.id}`);
+    setTimeout(() => setScanMsg(''), 4000);
+  };
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 14);
@@ -41,6 +64,7 @@ export default function ClientDashboardNavbar({ onMenuToggle, menuOpen }: Client
   };
 
   return (
+    <>
     <header
       className={`sticky top-0 z-50 transition-all duration-300 ${
         scrolled
@@ -106,6 +130,13 @@ export default function ClientDashboardNavbar({ onMenuToggle, menuOpen }: Client
               </span>
             )}
           </Link>
+          <button
+            onClick={() => setQrOpen(true)}
+            className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium text-foreground-500 hover:text-foreground-800 hover:bg-background-100 transition-all cursor-pointer whitespace-nowrap"
+          >
+            <i className="ri-qr-code-line text-sm"></i>
+            <span>QR code</span>
+          </button>
         </nav>
 
         {/* Right — Actions */}
@@ -132,6 +163,15 @@ export default function ClientDashboardNavbar({ onMenuToggle, menuOpen }: Client
               </span>
             )}
           </Link>
+
+          {/* QR code quick link (mobile) */}
+          <button
+            onClick={() => setQrOpen(true)}
+            className="md:hidden w-9 h-9 rounded-lg flex items-center justify-center text-foreground-500 hover:text-foreground-700 hover:bg-background-100 transition-colors cursor-pointer"
+            title="Mon QR code"
+          >
+            <i className="ri-qr-code-line text-lg"></i>
+          </button>
 
           {/* User menu */}
           <div className="relative" ref={menuRef}>
@@ -207,5 +247,31 @@ export default function ClientDashboardNavbar({ onMenuToggle, menuOpen }: Client
         </div>
       </div>
     </header>
+
+    {qrOpen && user && (
+      <AccountQrModal
+        title="Mon QR Zifek"
+        subtitle={user.name ? `${user.name} · @${user.user_name}` : user.email}
+        data={buildAccountQrData('client', user.id)}
+        onScan={() => { setQrOpen(false); setScannerOpen(true); }}
+        onClose={() => setQrOpen(false)}
+      />
+    )}
+
+    {scannerOpen && (
+      <QrScannerModal
+        title="Scanner un QR Zifek"
+        hint="Placez le code QR d'un autre utilisateur dans le cadre."
+        onResult={handleScan}
+        onClose={() => setScannerOpen(false)}
+      />
+    )}
+
+    {scanMsg && !scannerOpen && (
+      <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-full bg-foreground-900 text-background-50 text-xs font-medium whitespace-nowrap">
+        {scanMsg}
+      </div>
+    )}
+    </>
   );
 }

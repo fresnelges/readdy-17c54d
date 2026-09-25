@@ -8,6 +8,8 @@ interface Props {
   data: string;
   /** Affiche le bouton de partage natif (si disponible). */
   shareable?: boolean;
+  /** Affiche un bouton pour lancer le scan d'un autre QR. */
+  onScan?: () => void;
   onClose: () => void;
 }
 
@@ -15,7 +17,7 @@ interface Props {
  * AccountQrModal — QR unique de compte avec le logo Zifek au centre.
  * Affichage, copie du lien et partage natif.
  */
-export default function AccountQrModal({ title, subtitle, data, shareable = true, onClose }: Props) {
+export default function AccountQrModal({ title, subtitle, data, shareable = true, onScan, onClose }: Props) {
   const { brand } = useBrand();
   const [copied, setCopied] = useState(false);
 
@@ -109,6 +111,15 @@ export default function AccountQrModal({ title, subtitle, data, shareable = true
                 </button>
               )}
             </div>
+            {onScan && (
+              <button
+                onClick={onScan}
+                className="w-full h-11 rounded-full text-sm font-semibold whitespace-nowrap transition-colors cursor-pointer flex items-center justify-center gap-2 bg-background-100 border border-background-200/70 text-foreground-700 hover:bg-background-200/70"
+              >
+                <i className="ri-scan-line"></i>
+                Scanner un QR code
+              </button>
+            )}
           </div>
         </div>
       </div>

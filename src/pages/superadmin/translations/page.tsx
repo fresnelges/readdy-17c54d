@@ -146,6 +146,48 @@ const DEFAULT_KEYS = [
   // ── Devise ──
   { namespace: 'currency', key: 'change', fr: 'Changer de devise', en: 'Change currency', ar: 'تغيير العملة', da: 'بدّل العملة' },
   { namespace: 'currency', key: 'equiv', fr: 'équivaut à', en: 'equals', ar: 'يساوي', da: 'كيسوى' },
+  // ── Commandes ──
+  { namespace: 'orders', key: 'title', fr: 'Commandes', en: 'Orders', ar: 'الطلبات', da: 'الطلبات' },
+  { namespace: 'orders', key: 'subtitle', fr: 'Suivez et gérez toutes les commandes', en: 'Track and manage all orders', ar: 'تابع وأدر جميع الطلبات', da: 'تبّع وسيّر گاع الطلبات' },
+  { namespace: 'orders', key: 'filter_all', fr: 'Toutes', en: 'All', ar: 'الكل', da: 'الكل' },
+  { namespace: 'orders', key: 'filter_pending', fr: 'En attente', en: 'Pending', ar: 'قيد الانتظار', da: 'كيتسنى' },
+  { namespace: 'orders', key: 'filter_paid', fr: 'Payées', en: 'Paid', ar: 'مدفوعة', da: 'مخلّصة' },
+  { namespace: 'orders', key: 'filter_processing', fr: 'Traitement', en: 'Processing', ar: 'قيد المعالجة', da: 'كيتعالج' },
+  { namespace: 'orders', key: 'filter_shipped', fr: 'Expédiées', en: 'Shipped', ar: 'تم الشحن', da: 'تصيفطت' },
+  { namespace: 'orders', key: 'filter_delivered', fr: 'Livrées', en: 'Delivered', ar: 'تم التسليم', da: 'توصلت' },
+  { namespace: 'orders', key: 'empty', fr: 'Aucune commande', en: 'No orders', ar: 'لا توجد طلبات', da: 'مكاينش طلبات' },
+  { namespace: 'orders', key: 'empty_hint', fr: 'Les commandes apparaîtront ici quand vous en recevrez', en: 'Orders will appear here when you receive them', ar: 'ستظهر الطلبات هنا عند استلامها', da: 'الطلبات غادي تبان هنا منين تجيك' },
+  { namespace: 'orders', key: 'items', fr: 'Articles', en: 'Items', ar: 'العناصر', da: 'السلع' },
+  { namespace: 'orders', key: 'subtotal', fr: 'Sous-total', en: 'Subtotal', ar: 'المجموع الفرعي', da: 'المجموع الجزئي' },
+  { namespace: 'orders', key: 'shipping', fr: 'Livraison', en: 'Shipping', ar: 'التوصيل', da: 'التوصيل' },
+  { namespace: 'orders', key: 'tax', fr: 'Taxes', en: 'Taxes', ar: 'الضرائب', da: 'الضرائب' },
+  { namespace: 'orders', key: 'discount', fr: 'Remise', en: 'Discount', ar: 'الخصم', da: 'التخفيض' },
+  { namespace: 'orders', key: 'total', fr: 'Total', en: 'Total', ar: 'المجموع', da: 'المجموع' },
+  { namespace: 'orders', key: 'status', fr: 'Statut', en: 'Status', ar: 'الحالة', da: 'الحالة' },
+  { namespace: 'orders', key: 'payment', fr: 'Paiement', en: 'Payment', ar: 'الدفع', da: 'الأداء' },
+  // ── Paiements ──
+  { namespace: 'payments', key: 'title', fr: 'Paiements', en: 'Payments', ar: 'المدفوعات', da: 'الأداء' },
+  { namespace: 'payments', key: 'subtitle', fr: 'Historique des transactions et revenus', en: 'Transaction and revenue history', ar: 'سجل المعاملات والإيرادات', da: 'تاريخ المعاملات والمداخيل' },
+  { namespace: 'payments', key: 'received', fr: 'Reçus', en: 'Received', ar: 'مستلمة', da: 'توصلت' },
+  { namespace: 'payments', key: 'sent', fr: 'Envoyés', en: 'Sent', ar: 'مرسلة', da: 'صيفطت' },
+  { namespace: 'payments', key: 'balance', fr: 'Solde actuel', en: 'Current balance', ar: 'الرصيد الحالي', da: 'الرصيد الحالي' },
+  { namespace: 'payments', key: 'filter_all', fr: 'Toutes', en: 'All', ar: 'الكل', da: 'الكل' },
+  { namespace: 'payments', key: 'in', fr: 'Reçu', en: 'Received', ar: 'مستلمة', da: 'توصلت' },
+  { namespace: 'payments', key: 'out', fr: 'Envoyé', en: 'Sent', ar: 'مرسلة', da: 'صيفطت' },
+  // ── Portefeuille ──
+  { namespace: 'wallet', key: 'title', fr: 'Portefeuille', en: 'Wallet', ar: 'المحفظة', da: 'البورتفاي' },
+  { namespace: 'wallet', key: 'available', fr: 'Solde disponible', en: 'Available balance', ar: 'الرصيد المتاح', da: 'الرصيد المتوفر' },
+  { namespace: 'wallet', key: 'recharge', fr: 'Recharger le portefeuille', en: 'Top up wallet', ar: 'إعادة تعبئة المحفظة', da: 'عمّر البورتفاي' },
+  { namespace: 'wallet', key: 'history', fr: 'Historique des opérations', en: 'Transaction history', ar: 'سجل العمليات', da: 'تاريخ العمليات' },
+  { namespace: 'wallet', key: 'empty', fr: 'Aucune opération pour le moment.', en: 'No transactions yet.', ar: 'لا توجد عمليات بعد.', da: 'مكاينش عمليات دابا.' },
+  // ── Paramètres ──
+  { namespace: 'settings', key: 'title', fr: 'Paramètres', en: 'Settings', ar: 'الإعدادات', da: 'الإعدادات' },
+  { namespace: 'settings', key: 'subtitle', fr: 'Gérez votre compte et vos préférences', en: 'Manage your account and preferences', ar: 'أدر حسابك وتفضيلاتك', da: 'سيّر الحساب والتفضيلات ديالك' },
+  { namespace: 'settings', key: 'tab_profile', fr: 'Profil', en: 'Profile', ar: 'الملف الشخصي', da: 'البروفيل' },
+  { namespace: 'settings', key: 'tab_password', fr: 'Mot de passe', en: 'Password', ar: 'كلمة المرور', da: 'كلمة السر' },
+  { namespace: 'settings', key: 'tab_domain', fr: 'Domaine', en: 'Domain', ar: 'النطاق', da: 'الدومين' },
+  { namespace: 'settings', key: 'tab_appearance', fr: 'Apparence', en: 'Appearance', ar: 'المظهر', da: 'المظهر' },
+  { namespace: 'settings', key: 'tab_danger', fr: 'Zone danger', en: 'Danger zone', ar: 'منطقة الخطر', da: 'منطقة الخطر' },
 ];
 
 type TabMode = 'languages' | 'translations';

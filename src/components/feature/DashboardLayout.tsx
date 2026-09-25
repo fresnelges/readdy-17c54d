@@ -7,9 +7,17 @@ import { supabase } from '@/lib/supabase';
 import { buildSubdomain } from '@/lib/domain';
 import LanguageSwitcher from '@/components/feature/LanguageSwitcher';
 import CurrencySwitcher from '@/components/feature/CurrencySwitcher';
+import { useDisplayCurrency } from '@/hooks/useDisplayCurrency';
+import { appendCurrencyEquivalence } from '@/lib/currency';
 import AccountQrModal from '@/components/feature/AccountQrModal';
+import DomainAlertBanner from '@/components/feature/DomainAlertBanner';
+import useDomainMonitor from '@/hooks/useDomainMonitor';
 import { buildAccountQrData } from '@/lib/accountQr';
 import { usePwa } from '@/components/feature/PwaProvider';
+import ErrorBoundary from '@/components/feature/ErrorBoundary';
+import SortableNavApp from '@/components/feature/SortableNavApp';
+import { DndContext, closestCenter, PointerSensor, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
+import { SortableContext, verticalListSortingStrategy, arrayMove } from '@dnd-kit/sortable';
 
 interface AppLink {
   nompage: string;
@@ -28,7 +36,15 @@ interface Notification {
   created_at: string;
 }
 
-const BASE_NAV_ITEMS = [
+interface BaseNavItem {
+  icon: string;
+  label: string;
+  tkey?: string;
+  path: string;
+  appPage?: string;
+}
+
+const BASE_NAV_ITEMS: BaseNavItem[] = [
   { icon: 'ri-dashboard-line', label: 'Tableau de bord', tkey: 'dash.dashboard', path: '/dashboard' },
   { icon: 'ri-shopping-bag-3-line', label: 'Produits', tkey: 'dash.products', path: '/dashboard/products' },
   { icon: 'ri-shopping-cart-2-line', label: 'Ma caisse', tkey: 'dash.caisse', path: '/dashboard/caisse', appPage: 'caisse' },
@@ -36,6 +52,7 @@ const BASE_NAV_ITEMS = [
   { icon: 'ri-file-list-3-line', label: 'Commandes', tkey: 'dash.orders', path: '/dashboard/orders' },
   { icon: 'ri-user-line', label: 'Clients', tkey: 'dash.customers', path: '/dashboard/customers' },
   { icon: 'ri-book-2-line', label: 'Crédit', tkey: 'dash.credit', path: '/dashboard/credit' },
+  { icon: 'ri-funds-line', label: 'Finance', tkey: 'dash.finance', path: '/dashboard/finance' },
   { icon: 'ri-bank-card-line', label: 'Paiements', tkey: 'dash.payments', path: '/dashboard/payments' },
   { icon: 'ri-wallet-3-line', label: 'Portefeuille', tkey: 'dash.wallet', path: '/dashboard/wallet' },
   { icon: 'ri-store-2-line', label: 'Ma boutique', tkey: 'dash.store', path: '/dashboard/store' },
@@ -126,6 +143,7 @@ export default function DashboardLayout() {
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewDevice, setPreviewDevice] = useState<PreviewDevice>('desktop');
   const [installedAppPages, setInstalledAppPages] = useState<Set<string>>(new Set());
+  const [appMenuItems, setAppMenuItems] = useState<AppLink[]>([]);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const accountMenuRef = useRef<HTMLDivElement>(null);
   const [accountQrOpen, setAccountQrOpen] = useState(false);
@@ -137,20 +155,72 @@ export default function DashboardLayout() {
   const notificationsRef = useRef<HTMLDivElement>(null);
   const [badgeBlink, setBadgeBlink] = useState(false);
   const prevUnreadRef = useRef(0);
+  const { currency: displayCurrency } = useDisplayCurrency('MAD');
+  const domainMonitor = useDomainMonitor({ userId: user?.id, userEmail: user?.email, mode: 'merchant' });
+
+  const persistMenuOrder = useCallback(
+    async (items: AppLink[]) => {
+      if (!user) return;
+      await Promise.all(
+        items.map((item, index) =>
+          supabase
+            .from('appvendeur')
+            .update({ menu_order: index + 1 })
+            .eq('idcommerce', user.id)
+            .eq('nompage', item.nompage)
+        )
+      ).catch(() => {});
+    },
+    [user]
+  );
 
   const refreshInstalledApps = useCallback(() => {
     if (!user) return;
     supabase
       .from('appvendeur')
-      .select('nompage')
+      .select('nompage, menu_order, id')
       .eq('idcommerce', user.id)
       .eq('status', 1)
+      .eq('afficher_menu', 1)
       .then(({ data }) => {
-        const pages = new Set((data || []).map((r: { nompage: string }) => r.nompage));
-        setInstalledAppPages(pages);
+        const rows = (data || []) as { nompage: string; menu_order: number | null; id: number }[];
+        // Ordre défini par le marchand (menu_order), sinon ordre d'installation.
+        // Un menu_order à 0 / nul = non défini → on retombe sur l'id (fin de liste).
+        const orderOf = (r: { menu_order: number | null; id: number }) =>
+          r.menu_order && r.menu_order > 0 ? r.menu_order : r.id;
+        const sorted = [...rows].sort((a, b) => orderOf(a) - orderOf(b));
+        setInstalledAppPages(new Set(sorted.map((r) => r.nompage)));
+        setAppMenuItems(
+          sorted.map((r) => {
+            const meta = INSTALLABLE_APPS.find((a) => a.nompage === r.nompage);
+            return {
+              nompage: r.nompage,
+              label: meta?.label || r.nompage,
+              icon: meta?.icon || 'ri-apps-2-line',
+            };
+          })
+        );
       })
       .catch(() => {});
   }, [user]);
+
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } })
+  );
+
+  const handleDragEnd = useCallback(
+    (event: DragEndEvent) => {
+      const { active, over } = event;
+      if (!over || active.id === over.id) return;
+      const oldIndex = appMenuItems.findIndex((i) => i.nompage === String(active.id));
+      const newIndex = appMenuItems.findIndex((i) => i.nompage === String(over.id));
+      if (oldIndex < 0 || newIndex < 0) return;
+      const next = arrayMove(appMenuItems, oldIndex, newIndex);
+      setAppMenuItems(next);
+      void persistMenuOrder(next);
+    },
+    [appMenuItems, persistMenuOrder]
+  );
 
   const fetchNotifications = useCallback(() => {
     if (!user) return;
@@ -271,43 +341,58 @@ export default function DashboardLayout() {
     return null;
   }
 
-  const isActive = (path: string) => location.pathname === path;
+  const isActive = (path: string) =>
+    location.pathname === path ||
+    (path === '/dashboard/finance' && location.pathname.startsWith('/dashboard/finance/'));
 
-  // Build nav items: base items, plus installed app links inserted after "Produits"
-  const navItems = (() => {
-    // First, filter base items - remove items with appPage if not installed
-    const filteredBase = BASE_NAV_ITEMS.filter((item) => {
-      if ('appPage' in item && item.appPage) {
-        return installedAppPages.has(item.appPage);
-      }
-      return true;
-    });
+  // Éléments de base (hors apps épinglées), filtrés selon l'installation.
+  const baseFiltered = BASE_NAV_ITEMS.filter(
+    (item) => !item.appPage || installedAppPages.has(item.appPage)
+  );
 
-    // Add installable app links that are installed, inserted after Produits (index 1)
-    const installedLinks = INSTALLABLE_APPS.filter((app) =>
-      installedAppPages.has(app.nompage)
-    ).map((app) => ({
-      icon: app.icon,
-      label: app.label,
-      path: `/dashboard/${app.nompage}`,
-    }));
-
-    // Insert installed apps after position 1 (Produits) but before Services
-    const insertIdx = filteredBase.findIndex((item) => item.path === '/dashboard/services');
-    const result = [...filteredBase];
-    if (insertIdx >= 0 && installedLinks.length > 0) {
-      result.splice(insertIdx, 0, ...installedLinks);
-    }
-
-    return result;
+  // Les apps épinglées s'affichent après « Produits », avant « Services ».
+  const appsInsertIdx = (() => {
+    const idx = baseFiltered.findIndex((item) => item.path === '/dashboard/services');
+    return idx >= 0 ? idx : baseFiltered.length;
   })();
+  const baseBeforeApps = baseFiltered.slice(0, appsInsertIdx);
+  const baseAfterApps = baseFiltered.slice(appsInsertIdx);
 
-  // Filtre les éléments de navigation selon la recherche
-  const filteredNavItems = searchQuery.trim()
-    ? navItems.filter((item) =>
-        item.label.toLowerCase().includes(searchQuery.trim().toLowerCase())
-      )
-    : navItems;
+  const navQuery = searchQuery.trim().toLowerCase();
+  const baseSearchItems: { to: string; icon: string; label: string; tkey?: string }[] = baseFiltered.map((i) => ({
+    to: i.path,
+    icon: i.icon,
+    label: i.label,
+    tkey: i.tkey,
+  }));
+  const appSearchItems = appMenuItems.map((a) => ({
+    to: `/dashboard/${a.nompage}`,
+    icon: a.icon,
+    label: a.label,
+    tkey: undefined as string | undefined,
+  }));
+  const filteredFlatItems = navQuery
+    ? [...baseSearchItems, ...appSearchItems].filter((i) => i.label.toLowerCase().includes(navQuery))
+    : [];
+
+  const renderBaseLink = (item: BaseNavItem) => (
+    <Link
+      key={item.path}
+      to={item.path}
+      onClick={() => setMobileMenuOpen(false)}
+      className={`relative w-full flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium transition-colors cursor-pointer ${
+        isActive(item.path)
+          ? 'bg-primary-50 text-primary-700 font-semibold'
+          : 'text-foreground-700 hover:bg-background-100 hover:text-foreground-950'
+      }`}
+    >
+      {isActive(item.path) && (
+        <span className="absolute left-0 top-1/2 -translate-y-1/2 h-6 w-1 rounded-r-full bg-primary-500"></span>
+      )}
+      <i className={`${item.icon} text-lg w-5 h-5 flex items-center justify-center flex-shrink-0`}></i>
+      <span className="leading-snug">{t(item.tkey || item.label, { defaultValue: item.label })}</span>
+    </Link>
+  );
 
   return (
     <div className="min-h-screen bg-background-100 flex">
@@ -382,29 +467,60 @@ export default function DashboardLayout() {
           {/* Navigation - scrollable */}
           <nav className="sidebar-scroll flex-1 overflow-y-auto px-3 pb-4 overscroll-contain" style={{ scrollbarWidth: 'thin', scrollbarColor: 'oklch(var(--foreground-200) / 0.5) transparent' }}>
             <div className="space-y-0.5">
-              {filteredNavItems.map((item) => (
-                <Link
-                  key={item.path}
-                  to={item.path}
-                  onClick={() => setMobileMenuOpen(false)}
-                  className={`relative w-full flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium transition-colors cursor-pointer ${
-                    isActive(item.path)
-                      ? 'bg-primary-50 text-primary-700 font-semibold'
-                      : 'text-foreground-700 hover:bg-background-100 hover:text-foreground-950'
-                  }`}
-                >
-                  {isActive(item.path) && (
-                    <span className="absolute left-0 top-1/2 -translate-y-1/2 h-6 w-1 rounded-r-full bg-primary-500"></span>
+              {navQuery ? (
+                <>
+                  {filteredFlatItems.map((item) => (
+                    <Link
+                      key={item.to}
+                      to={item.to}
+                      onClick={() => setMobileMenuOpen(false)}
+                      className={`relative w-full flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium transition-colors cursor-pointer ${
+                        isActive(item.to)
+                          ? 'bg-primary-50 text-primary-700 font-semibold'
+                          : 'text-foreground-700 hover:bg-background-100 hover:text-foreground-950'
+                      }`}
+                    >
+                      <i className={`${item.icon} text-lg w-5 h-5 flex items-center justify-center flex-shrink-0`}></i>
+                      <span className="leading-snug">{t(item.tkey || item.label, { defaultValue: item.label })}</span>
+                    </Link>
+                  ))}
+                  {filteredFlatItems.length === 0 && (
+                    <div className="px-3 py-8 text-center">
+                      <i className="ri-search-eye-line text-2xl text-foreground-300"></i>
+                      <p className="mt-2 text-sm text-foreground-500">Aucune page trouvée</p>
+                    </div>
                   )}
-                  <i className={`${item.icon} text-lg w-5 h-5 flex items-center justify-center flex-shrink-0`}></i>
-                  <span className="leading-snug">{t(('tkey' in item && item.tkey) ? item.tkey : item.label, { defaultValue: item.label })}</span>
-                </Link>
-              ))}
-              {filteredNavItems.length === 0 && (
-                <div className="px-3 py-8 text-center">
-                  <i className="ri-search-eye-line text-2xl text-foreground-300"></i>
-                  <p className="mt-2 text-sm text-foreground-500">Aucune page trouvée</p>
-                </div>
+                </>
+              ) : (
+                <>
+                  {baseBeforeApps.map((item) => renderBaseLink(item))}
+                  {appMenuItems.length > 0 && (
+                    <div className="pt-1">
+                      <div className="px-3 pb-1 flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-foreground-300">
+                        <i className="ri-pushpin-2-fill"></i>
+                        Apps épinglées
+                      </div>
+                      <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
+                        <SortableContext items={appMenuItems.map((a) => a.nompage)} strategy={verticalListSortingStrategy}>
+                          <div className="space-y-0.5">
+                            {appMenuItems.map((app) => (
+                              <SortableNavApp
+                                key={app.nompage}
+                                id={app.nompage}
+                                to={`/dashboard/${app.nompage}`}
+                                icon={app.icon}
+                                label={app.label}
+                                active={isActive(`/dashboard/${app.nompage}`)}
+                                onNavigate={() => setMobileMenuOpen(false)}
+                              />
+                            ))}
+                          </div>
+                        </SortableContext>
+                      </DndContext>
+                    </div>
+                  )}
+                  {baseAfterApps.map((item) => renderBaseLink(item))}
+                </>
               )}
             </div>
           </nav>
@@ -588,7 +704,7 @@ export default function DashboardLayout() {
                                   <i className={`${meta.icon} text-base`}></i>
                                 </div>
                                 <div className="min-w-0 flex-1">
-                                  <p className="text-sm text-foreground-800 leading-snug break-words">{n.message}</p>
+                                  <p className="text-sm text-foreground-800 leading-snug break-words">{appendCurrencyEquivalence(n.message, 'MAD', displayCurrency)}</p>
                                   <p className="mt-1 text-xs text-foreground-400">{timeAgo(n.created_at)}</p>
                                 </div>
                                 {n.is_read === 0 && (
@@ -614,7 +730,7 @@ export default function DashboardLayout() {
                 )}
               </div>
               <LanguageSwitcher className="mr-1" />
-              <CurrencySwitcher nativeCurrency="MAD" className="mr-1" />
+              <CurrencySwitcher nativeCurrency={user.monaie || 'MAD'} className="mr-1" />
               <button
                 onClick={() => setPreviewOpen(!previewOpen)}
                 className={`flex items-center gap-1.5 px-2 py-1.5 md:px-3 rounded-full text-sm whitespace-nowrap transition-colors cursor-pointer ${
@@ -641,7 +757,18 @@ export default function DashboardLayout() {
         </header>
 
         <main className="min-w-0">
-          <Outlet />
+          {domainMonitor.alert && (
+            <div className="px-4 md:px-6 pt-4">
+              <DomainAlertBanner
+                alert={domainMonitor.alert}
+                to="/dashboard/settings?tab=domain"
+                label="Configurer"
+              />
+            </div>
+          )}
+          <ErrorBoundary scope="Cette page">
+            <Outlet />
+          </ErrorBoundary>
         </main>
 
         {/* Preview Panel */}

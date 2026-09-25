@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { CREDIT_CURRENCIES, PAYMENT_METHODS, formatMoney, type CreditCustomer, type CreditTxType } from '@/lib/credit';
 
 interface Props {
@@ -10,28 +11,14 @@ interface Props {
   onSubmit: (amount: number, description: string, paymentMethod?: string) => Promise<void>;
 }
 
-const MODE_META: Record<CreditTxType, { title: string; icon: string; accent: string; hint: string }> = {
-  credit: {
-    title: 'Ajouter un crédit',
-    icon: 'ri-arrow-down-line',
-    accent: 'bg-primary-500',
-    hint: 'Montant que le client vous doit en plus',
-  },
-  payment: {
-    title: 'Enregistrer un paiement',
-    icon: 'ri-arrow-up-line',
-    accent: 'bg-accent-500',
-    hint: 'Montant que le client vous rembourse',
-  },
-  adjustment: {
-    title: 'Ajustement',
-    icon: 'ri-equalizer-line',
-    accent: 'bg-secondary-500',
-    hint: 'Correction (montant négatif pour réduire la dette)',
-  },
+const MODE_META: Record<CreditTxType, { icon: string; accent: string; titleKey: string; hintKey: string }> = {
+  credit: { icon: 'ri-arrow-down-line', accent: 'bg-primary-500', titleKey: 'crf.tx_add_credit', hintKey: 'crf.tx_hint_credit' },
+  payment: { icon: 'ri-arrow-up-line', accent: 'bg-accent-500', titleKey: 'crf.tx_record_payment', hintKey: 'crf.tx_hint_payment' },
+  adjustment: { icon: 'ri-equalizer-line', accent: 'bg-secondary-500', titleKey: 'crf.tx_adjustment', hintKey: 'crf.tx_hint_adjustment' },
 };
 
 export default function TransactionModal({ mode, customer, currency, balance, onClose, onSubmit }: Props) {
+  const { t } = useTranslation();
   const [amount, setAmount] = useState('');
   const [description, setDescription] = useState('');
   const [paymentMethod, setPaymentMethod] = useState(mode === 'payment' ? PAYMENT_METHODS[0] : '');
@@ -39,6 +26,8 @@ export default function TransactionModal({ mode, customer, currency, balance, on
   const [error, setError] = useState('');
 
   const meta = MODE_META[mode];
+  const metaTitle = t(meta.titleKey, { defaultValue: meta.titleKey });
+  const metaHint = t(meta.hintKey, { defaultValue: meta.hintKey });
   const numericAmount = parseFloat(amount.replace(',', '.'));
   const valid = !Number.isNaN(numericAmount) && numericAmount !== 0 && (mode !== 'adjustment' ? numericAmount > 0 : true);
   const available = currency && !CREDIT_CURRENCIES.includes(currency) ? 'MAD' : currency;
@@ -49,7 +38,7 @@ export default function TransactionModal({ mode, customer, currency, balance, on
 
   const handleConfirm = async () => {
     if (!valid) {
-      setError('Saisissez un montant valide.');
+      setError(t('crf.invalid_amount', { defaultValue: 'Saisissez un montant valide.' }));
       return;
     }
     setSaving(true);
@@ -58,7 +47,7 @@ export default function TransactionModal({ mode, customer, currency, balance, on
       await onSubmit(numericAmount, description.trim(), paymentMethod || undefined);
       onClose();
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Erreur lors de l\u2019enregistrement');
+      setError(e instanceof Error ? e.message : t('crf.save_error', { defaultValue: 'Erreur lors de l\u2019enregistrement' }));
     } finally {
       setSaving(false);
     }
@@ -81,7 +70,7 @@ export default function TransactionModal({ mode, customer, currency, balance, on
                 <i className={`${meta.icon} text-lg`}></i>
               </div>
               <div className="min-w-0">
-                <h3 className="text-sm font-bold text-foreground-950 truncate">{meta.title}</h3>
+                <h3 className="text-sm font-bold text-foreground-950 truncate">{metaTitle}</h3>
                 <p className="text-xs text-foreground-500 truncate">{customer.full_name}</p>
               </div>
             </div>
@@ -96,12 +85,12 @@ export default function TransactionModal({ mode, customer, currency, balance, on
 
           <div className="p-5 space-y-4">
             <div className="flex items-center justify-between text-xs bg-background-100 rounded-lg px-3 py-2.5">
-              <span className="text-foreground-500">Solde actuel</span>
+              <span className="text-foreground-500">{t('crf.current_balance', { defaultValue: 'Solde actuel' })}</span>
               <span className="font-bold text-foreground-950">{formatMoney(balance, available)}</span>
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-foreground-600 mb-1.5">Montant</label>
+              <label className="block text-xs font-semibold text-foreground-600 mb-1.5">{t('crf.amount', { defaultValue: 'Montant' })}</label>
               <div className="relative">
                 <input
                   type="text"
@@ -128,23 +117,23 @@ export default function TransactionModal({ mode, customer, currency, balance, on
                   </button>
                 ))}
               </div>
-              <p className="text-[11px] text-foreground-400 mt-2">{meta.hint}</p>
+              <p className="text-[11px] text-foreground-400 mt-2">{metaHint}</p>
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-foreground-600 mb-1.5">Description</label>
+              <label className="block text-xs font-semibold text-foreground-600 mb-1.5">{t('crf.description', { defaultValue: 'Description' })}</label>
               <input
                 type="text"
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
-                placeholder={mode === 'credit' ? 'Ex : sac de riz, huile…' : 'Ex : paiement partiel'}
+                placeholder={mode === 'credit' ? t('crf.description_credit_ph', { defaultValue: 'Ex : sac de riz, huile…' }) : t('crf.description_payment_ph', { defaultValue: 'Ex : paiement partiel' })}
                 className="w-full h-11 px-3 rounded-lg border border-background-200/70 bg-background-50 text-sm text-foreground-950 focus:outline-none focus:border-primary-300 focus:ring-1 focus:ring-primary-300"
               />
             </div>
 
             {mode === 'payment' && (
               <div>
-                <label className="block text-xs font-semibold text-foreground-600 mb-1.5">Moyen de paiement</label>
+                <label className="block text-xs font-semibold text-foreground-600 mb-1.5">{t('crf.payment_method', { defaultValue: 'Moyen de paiement' })}</label>
                 <div className="flex flex-wrap gap-2">
                   {PAYMENT_METHODS.map((m) => (
                     <button
@@ -166,7 +155,7 @@ export default function TransactionModal({ mode, customer, currency, balance, on
 
             {valid && (
               <div className="flex items-center justify-between text-sm bg-primary-50 border border-primary-200/60 rounded-lg px-3 py-2.5">
-                <span className="text-primary-700 font-medium">Nouveau solde</span>
+                <span className="text-primary-700 font-medium">{t('crf.new_balance', { defaultValue: 'Nouveau solde' })}</span>
                 <span className="font-bold text-primary-800">{formatMoney(newBalance, available)}</span>
               </div>
             )}
@@ -183,9 +172,9 @@ export default function TransactionModal({ mode, customer, currency, balance, on
               className={`w-full h-12 rounded-full text-sm font-semibold whitespace-nowrap transition-colors cursor-pointer flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed ${meta.accent} text-background-50`}
             >
               {saving ? (
-                <><i className="ri-loader-4-line animate-spin"></i>Enregistrement...</>
+                <><i className="ri-loader-4-line animate-spin"></i>{t('crf.saving', { defaultValue: 'Enregistrement...' })}</>
               ) : (
-                <><i className="ri-check-line"></i>Confirmer</>
+                <><i className="ri-check-line"></i>{t('crf.confirm', { defaultValue: 'Confirmer' })}</>
               )}
             </button>
           </div>

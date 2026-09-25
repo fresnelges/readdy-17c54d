@@ -7,6 +7,9 @@ import { getCommerceId } from '@/lib/ownership';
 import { uploadMediaFile, MEDIA_LIMITS } from '@/hooks/useUpload';
 import IconPicker from '@/components/feature/IconPicker';
 import ImagePicker from '@/components/feature/ImagePicker';
+import SortableCategoryItem from '@/components/feature/SortableCategoryItem';
+import { DndContext, closestCenter, PointerSensor, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
+import { SortableContext, verticalListSortingStrategy, arrayMove } from '@dnd-kit/sortable';
 
 async function urlToFile(url: string): Promise<File> {
   const response = await fetch(url);
@@ -57,6 +60,8 @@ interface ProductCategory {
   nom: string;
   image_couverture?: string;
   icon?: string;
+  parent_id?: number | null;
+  sort_order?: number;
 }
 
 export default function ProductsPage() {
@@ -72,6 +77,7 @@ export default function ProductsPage() {
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [categoryModalOpen, setCategoryModalOpen] = useState(false);
   const [newCategoryName, setNewCategoryName] = useState('');
+  const [newCategoryParent, setNewCategoryParent] = useState<number>(0);
   const [categoryImage, setCategoryImage] = useState<File | null>(null);
   const [categoryImagePreview, setCategoryImagePreview] = useState<string | null>(null);
   const [categoryImageUploading, setCategoryImageUploading] = useState(false);
@@ -107,6 +113,7 @@ export default function ProductsPage() {
   const [iconPickerOpen, setIconPickerOpen] = useState(false);
   const [imagePickerOpen, setImagePickerOpen] = useState(false);
   const [selectedLibraryUrl, setSelectedLibraryUrl] = useState<string | null>(null);
+  const [productCounts, setProductCounts] = useState<Record<number, number>>({});
   const categoryFileRef = useRef<HTMLInputElement>(null);
 
   const fetchCategories = useCallback(async () => {
@@ -114,10 +121,30 @@ export default function ProductsPage() {
     try {
       const { data } = await supabase
         .from('categorie')
-        .select('id, nom, image_couverture, icon')
-        .eq('idcommerce', user.id)
-        .order('nom');
+        .select('id, nom, image_couverture, icon, parent_id, sort_order')
+        .eq('idcommerce', getCommerceId(user))
+        .order('sort_order', { ascending: true })
+        .order('nom', { ascending: true });
       setCategories(data || []);
+    } catch {
+      // silent
+    }
+  }, [user]);
+
+  // Compteur de produits par catégorie (tous produits confondus, hors filtres).
+  const fetchCategoryCounts = useCallback(async () => {
+    if (!user) return;
+    try {
+      let q = supabase.from('product_items').select('category_id');
+      if (!isSuperAdmin(user.typecompte)) {
+        q = q.eq('idcommerce', getCommerceId(user));
+      }
+      const { data } = await q;
+      const counts: Record<number, number> = {};
+      (data || []).forEach((row: { category_id: number | null }) => {
+        if (row.category_id != null) counts[row.category_id] = (counts[row.category_id] || 0) + 1;
+      });
+      setProductCounts(counts);
     } catch {
       // silent
     }
@@ -159,7 +186,8 @@ export default function ProductsPage() {
   useEffect(() => {
     fetchProducts();
     fetchCategories();
-  }, [fetchProducts, fetchCategories]);
+    fetchCategoryCounts();
+  }, [fetchProducts, fetchCategories, fetchCategoryCounts]);
 
   const handleCreateCategory = async () => {
     if (!newCategoryName.trim() || !user) return;
@@ -182,17 +210,18 @@ export default function ProductsPage() {
         setCategoryImageUploading(false);
       }
 
-      console.log('[createCategory] inserting:', { nom: newCategoryName.trim(), idcommerce: user.id, image_couverture: imageUrl, icon: categoryTab === 'icon' ? selectedIcon : null });
+      console.log('[createCategory] inserting:', { nom: newCategoryName.trim(), idcommerce: getCommerceId(user), image_couverture: imageUrl, icon: categoryTab === 'icon' ? selectedIcon : null });
       const { data: newCat, error: insertError } = await supabase
         .from('categorie')
         .insert({
           nom: newCategoryName.trim(),
-          idcommerce: user.id,
+          idcommerce: getCommerceId(user),
           afficher: 1,
           description: newCategoryName.trim(),
           type: 'produit',
           image_couverture: categoryTab === 'image' ? imageUrl : '',
           icon: categoryTab === 'icon' ? selectedIcon : null,
+          parent_id: newCategoryParent || 0,
         })
         .select('id')
         .single();
@@ -201,14 +230,23 @@ export default function ProductsPage() {
         throw insertError;
       }
       if (newCat) {
-        await supabase.from('product_categories').upsert({
-          id: newCat.id,
-          name: newCategoryName.trim(),
-          sort_order: newCat.id,
-          updated_at: new Date().toISOString(),
-        }, { onConflict: 'id' });
+        // Miroir best-effort vers product_categories (lecture publique).
+        // Cet écrit peut être refusé par les politiques : il ne doit JAMAIS
+        // faire échouer la création de la catégorie du marchand.
+        try {
+          await supabase.from('product_categories').upsert({
+            id: newCat.id,
+            name: newCategoryName.trim(),
+            sort_order: newCat.id,
+            parent_id: newCategoryParent || 0,
+            updated_at: new Date().toISOString(),
+          }, { onConflict: 'id' });
+        } catch {
+          /* miroir indisponible — la catégorie reste créée dans `categorie` */
+        }
       }
       setNewCategoryName('');
+      setNewCategoryParent(0);
       setCategoryImage(null);
       setCategoryImagePreview(null);
       setSelectedIcon(null);
@@ -237,7 +275,11 @@ export default function ProductsPage() {
         .delete()
         .eq('id', id);
       if (delError) throw delError;
-      await supabase.from('product_categories').delete().eq('id', id);
+      try {
+        await supabase.from('product_categories').delete().eq('id', id);
+      } catch {
+        /* miroir best-effort */
+      }
       setDeleteConfirm(null);
       fetchCategories();
       fetchProducts();
@@ -249,6 +291,7 @@ export default function ProductsPage() {
   const handleStartEditCategory = (cat: ProductCategory) => {
     setEditingCategory(cat);
     setNewCategoryName(cat.nom);
+    setNewCategoryParent(cat.parent_id || 0);
     setEditingExistingImageUrl(cat.image_couverture || null);
     setCategoryImagePreview(cat.image_couverture || null);
     setCategoryImage(null);
@@ -262,6 +305,7 @@ export default function ProductsPage() {
   const handleCancelEditCategory = () => {
     setEditingCategory(null);
     setNewCategoryName('');
+    setNewCategoryParent(0);
     setCategoryImage(null);
     setCategoryImagePreview(null);
     setSelectedIcon(null);
@@ -301,18 +345,24 @@ export default function ProductsPage() {
           nom: newCategoryName.trim(),
           image_couverture: categoryTab === 'image' ? imageUrl : '',
           icon: categoryTab === 'icon' ? selectedIcon : null,
+          parent_id: newCategoryParent || 0,
         })
         .eq('id', editingCategory.id);
       if (updateError) {
         console.error('[updateCategory] update error:', updateError);
         throw updateError;
       }
-      await supabase.from('product_categories').upsert({
-        id: editingCategory.id,
-        name: newCategoryName.trim(),
-        sort_order: editingCategory.id,
-        updated_at: new Date().toISOString(),
-      }, { onConflict: 'id' });
+      try {
+        await supabase.from('product_categories').upsert({
+          id: editingCategory.id,
+          name: newCategoryName.trim(),
+          sort_order: editingCategory.id,
+          parent_id: newCategoryParent || 0,
+          updated_at: new Date().toISOString(),
+        }, { onConflict: 'id' });
+      } catch {
+        /* miroir best-effort */
+      }
 
       handleCancelEditCategory();
       if (!categoryMsg || categoryMsg.includes('sans nouvelle image')) {
@@ -439,6 +489,69 @@ export default function ProductsPage() {
     return 'https://readdy.ai/api/search-image?query=Minimalist%20product%20placeholder%20on%20clean%20white%20background%20with%20subtle%20shadow%2C%20ecommerce%20product%20photography%20style%2C%20neutral%20tones&width=400&height=400&seq=prod-placeholder-01&orientation=squarish';
   };
 
+  // Options de catégories ordonnées (parents puis enfants) pour les listes déroulantes.
+  const buildCategoryOptions = () => {
+    const roots = categories.filter((c) => !c.parent_id);
+    const used = new Set<number>();
+    const opts: { id: number; label: string; isChild: boolean }[] = [];
+    roots.forEach((r) => {
+      opts.push({ id: r.id, label: r.nom, isChild: false });
+      used.add(r.id);
+      categories.filter((c) => c.parent_id === r.id).forEach((k) => {
+        opts.push({ id: k.id, label: k.nom, isChild: true });
+        used.add(k.id);
+      });
+    });
+    categories.forEach((c) => { if (!used.has(c.id)) opts.push({ id: c.id, label: c.nom, isChild: false }); });
+    return opts;
+  };
+
+  // Catégories dans l'ordre hiérarchique pour l'affichage en liste.
+  const orderedCategories = (() => {
+    const roots = categories.filter((c) => !c.parent_id);
+    const used = new Set<number>();
+    const list: ProductCategory[] = [];
+    roots.forEach((r) => {
+      list.push(r);
+      used.add(r.id);
+      categories.filter((c) => c.parent_id === r.id).forEach((k) => { list.push(k); used.add(k.id); });
+    });
+    categories.forEach((c) => { if (!used.has(c.id)) list.push(c); });
+    return list;
+  })();
+
+  const parentCategoryOptions = categories.filter((c) => !c.parent_id && c.id !== editingCategory?.id);
+
+  // Capteurs du glisser-déposer des catégories.
+  const categorySensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
+
+  // Réordonne les catégories (affichage boutique) et mémorise sort_order.
+  const handleCategoryDragEnd = useCallback(
+    (event: DragEndEvent) => {
+      const { active, over } = event;
+      if (!over || active.id === over.id) return;
+      const oldIndex = orderedCategories.findIndex((c) => String(c.id) === String(active.id));
+      const newIndex = orderedCategories.findIndex((c) => String(c.id) === String(over.id));
+      if (oldIndex < 0 || newIndex < 0) return;
+      const next = arrayMove(orderedCategories, oldIndex, newIndex);
+      setCategories(next);
+      next.forEach((cat, index) => {
+        supabase
+          .from('categorie')
+          .update({ sort_order: index })
+          .eq('id', cat.id)
+          .then(() => {});
+        supabase
+          .from('product_categories')
+          .upsert({ id: cat.id, sort_order: index, updated_at: new Date().toISOString() }, { onConflict: 'id' })
+          .then(() => {})
+          .catch(() => {});
+      });
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [categories, productCounts]
+  );
+
   return (
     <div className="p-4 md:p-6">
       {/* Header */}
@@ -522,8 +635,8 @@ export default function ProductsPage() {
             className="px-4 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-700 focus:outline-none focus:border-primary-300 cursor-pointer"
           >
             <option value="all">Toutes les catégories</option>
-            {categories.map((cat) => (
-              <option key={cat.id} value={String(cat.id)}>{cat.nom}</option>
+            {buildCategoryOptions().map((cat) => (
+              <option key={cat.id} value={String(cat.id)}>{cat.isChild ? '\u00a0\u00a0\u2014 ' : ''}{cat.label}</option>
             ))}
           </select>
         )}
@@ -675,6 +788,16 @@ export default function ProductsPage() {
                     <i className="ri-edit-line"></i> Modification
                   </span>
                 </div>
+                <select
+                  value={String(newCategoryParent)}
+                  onChange={(e) => setNewCategoryParent(Number(e.target.value))}
+                  className="w-full mb-3 px-3 py-2 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-700 focus:outline-none focus:border-accent-300 cursor-pointer"
+                >
+                  <option value="0">Catégorie principale (aucune)</option>
+                  {parentCategoryOptions.map((c) => (
+                    <option key={c.id} value={String(c.id)}>Sous-catégorie de : {c.nom}</option>
+                  ))}
+                </select>
                 <div className="flex items-center gap-2 mb-3">
                   <input
                     type="text"
@@ -811,6 +934,16 @@ export default function ProductsPage() {
               </div>
             ) : (
               <div className="mb-5">
+                <select
+                  value={String(newCategoryParent)}
+                  onChange={(e) => setNewCategoryParent(Number(e.target.value))}
+                  className="w-full mb-3 px-3 py-2 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-700 focus:outline-none focus:border-primary-300 cursor-pointer"
+                >
+                  <option value="0">Catégorie principale (aucune)</option>
+                  {parentCategoryOptions.map((c) => (
+                    <option key={c.id} value={String(c.id)}>Sous-catégorie de : {c.nom}</option>
+                  ))}
+                </select>
                 <div className="flex items-center gap-2 mb-3">
                   <input
                     type="text"
@@ -944,63 +1077,66 @@ export default function ProductsPage() {
             {categories.length === 0 ? (
               <p className="text-sm text-foreground-400 text-center py-4">Aucune catégorie créée</p>
             ) : (
-              <div className="space-y-1">
-                {categories.map((cat) => (
-                  <div key={cat.id} className="flex items-center justify-between px-3 py-2 rounded-lg hover:bg-background-100 transition-colors">
-                    <div className="flex items-center gap-2.5">
-                      {cat.icon ? (
-                        <div className="w-8 h-8 rounded-md bg-accent-50 flex items-center justify-center flex-shrink-0">
-                          <i className={`${cat.icon} text-sm text-accent-600`}></i>
-                        </div>
-                      ) : cat.image_couverture ? (
-                        <div className="w-8 h-8 rounded-md overflow-hidden bg-background-100 flex-shrink-0">
-                          <img src={cat.image_couverture} alt={cat.nom} className="w-full h-full object-cover" />
-                        </div>
-                      ) : (
-                        <div className="w-8 h-8 rounded-md bg-background-100 flex items-center justify-center flex-shrink-0">
-                          <i className="ri-folder-line text-sm text-foreground-400"></i>
-                        </div>
-                      )}
-                      <span className="text-sm text-foreground-800">{cat.nom}</span>
+              <>
+                <p className="text-xs text-foreground-400 mb-2 flex items-center gap-1">
+                  <i className="ri-drag-move-2-line"></i>
+                  Glissez une catégorie pour définir son ordre d&apos;affichage en boutique.
+                </p>
+                <DndContext sensors={categorySensors} collisionDetection={closestCenter} onDragEnd={handleCategoryDragEnd}>
+                  <SortableContext items={orderedCategories.map((c) => String(c.id))} strategy={verticalListSortingStrategy}>
+                    <div className="space-y-1">
+                      {orderedCategories.map((cat) => (
+                        <SortableCategoryItem
+                          key={cat.id}
+                          id={String(cat.id)}
+                          isChild={!!cat.parent_id}
+                          icon={cat.icon}
+                          image={cat.image_couverture}
+                          name={cat.nom}
+                          count={productCounts[cat.id] ?? 0}
+                          actions={
+                            editingCategory?.id === cat.id ? (
+                              <span className="text-xs text-accent-600 font-medium px-2 py-0.5 bg-accent-50 rounded-full">En cours</span>
+                            ) : deleteConfirm === cat.id ? (
+                              <div className="flex items-center gap-1">
+                                <button
+                                  onClick={() => handleDeleteCategory(cat.id)}
+                                  className="px-2 py-1 bg-red-500 text-white rounded text-xs font-medium cursor-pointer hover:bg-red-600 transition-colors"
+                                >
+                                  Confirmer
+                                </button>
+                                <button
+                                  onClick={() => setDeleteConfirm(null)}
+                                  className="px-2 py-1 bg-background-100 text-foreground-600 rounded text-xs cursor-pointer hover:bg-background-200/70 transition-colors"
+                                >
+                                  Annuler
+                                </button>
+                              </div>
+                            ) : (
+                              <div className="flex items-center gap-0.5">
+                                <button
+                                  onClick={() => handleStartEditCategory(cat)}
+                                  className="w-7 h-7 flex items-center justify-center rounded-md text-foreground-400 hover:text-accent-600 hover:bg-accent-50 transition-colors cursor-pointer"
+                                  title="Modifier"
+                                >
+                                  <i className="ri-edit-line text-sm"></i>
+                                </button>
+                                <button
+                                  onClick={() => setDeleteConfirm(cat.id)}
+                                  className="w-7 h-7 flex items-center justify-center rounded-md text-foreground-400 hover:text-red-500 hover:bg-red-50 transition-colors cursor-pointer"
+                                  title="Supprimer"
+                                >
+                                  <i className="ri-delete-bin-line text-sm"></i>
+                                </button>
+                              </div>
+                            )
+                          }
+                        />
+                      ))}
                     </div>
-                    {editingCategory?.id === cat.id ? (
-                      <span className="text-xs text-accent-600 font-medium px-2 py-0.5 bg-accent-50 rounded-full">En cours</span>
-                    ) : deleteConfirm === cat.id ? (
-                      <div className="flex items-center gap-1">
-                        <button
-                          onClick={() => handleDeleteCategory(cat.id)}
-                          className="px-2 py-1 bg-red-500 text-white rounded text-xs font-medium cursor-pointer hover:bg-red-600 transition-colors"
-                        >
-                          Confirmer
-                        </button>
-                        <button
-                          onClick={() => setDeleteConfirm(null)}
-                          className="px-2 py-1 bg-background-100 text-foreground-600 rounded text-xs cursor-pointer hover:bg-background-200/70 transition-colors"
-                        >
-                          Annuler
-                        </button>
-                      </div>
-                    ) : (
-                      <div className="flex items-center gap-0.5">
-                        <button
-                          onClick={() => handleStartEditCategory(cat)}
-                          className="w-7 h-7 flex items-center justify-center rounded-md text-foreground-400 hover:text-accent-600 hover:bg-accent-50 transition-colors cursor-pointer"
-                          title="Modifier"
-                        >
-                          <i className="ri-edit-line text-sm"></i>
-                        </button>
-                        <button
-                          onClick={() => setDeleteConfirm(cat.id)}
-                          className="w-7 h-7 flex items-center justify-center rounded-md text-foreground-400 hover:text-red-500 hover:bg-red-50 transition-colors cursor-pointer"
-                          title="Supprimer"
-                        >
-                          <i className="ri-delete-bin-line text-sm"></i>
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
+                  </SortableContext>
+                </DndContext>
+              </>
             )}
           </div>
         </div>
@@ -1314,8 +1450,8 @@ export default function ProductsPage() {
                     className="px-3 py-1.5 bg-background-50 border border-background-200/70 rounded-full text-xs font-medium text-foreground-700 focus:outline-none focus:border-primary-300 cursor-pointer"
                   >
                     <option value="">Non catégorisé</option>
-                    {categories.map((cat) => (
-                      <option key={cat.id} value={String(cat.id)}>{cat.nom}</option>
+                    {buildCategoryOptions().map((cat) => (
+                      <option key={cat.id} value={String(cat.id)}>{cat.isChild ? '\u00a0\u00a0\u2014 ' : ''}{cat.label}</option>
                     ))}
                   </select>
                   <select

@@ -115,17 +115,41 @@ export default function CustomerSupportPage() {
 
   const handleCreate = async (data: { name: string; email: string; subject: string; message: string }) => {
     if (!user) return;
-    const { data: newTicket, error: err } = await supabase
+
+    const payload = {
+      idcommerce: user.id,
+      customer_name: data.name,
+      customer_email: data.email,
+      subject: data.subject,
+      status: 'open',
+    };
+
+    let { data: newTicket, error: err } = await supabase
       .from('support_tickets')
-      .insert({
-        idcommerce: user.id,
-        customer_name: data.name,
-        customer_email: data.email,
-        subject: data.subject,
-        status: 'open',
-      })
+      .insert(payload)
       .select('id')
       .single();
+
+    // Filet de sécurité : si la séquence d'auto-increment est désynchronisée
+    // (« duplicate key value violates unique constraint »), on recalcule l'id
+    // suivant et on réessaie une fois.
+    if (err && /duplicate key/i.test(err.message)) {
+      const { data: lastRow } = await supabase
+        .from('support_tickets')
+        .select('id')
+        .order('id', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      const nextId = (Number(lastRow?.id) || 0) + 1;
+      const retry = await supabase
+        .from('support_tickets')
+        .insert({ ...payload, id: nextId })
+        .select('id')
+        .single();
+      newTicket = retry.data;
+      err = retry.error;
+    }
+
     if (err || !newTicket) {
       setError(err?.message || 'Erreur lors de la création du ticket.');
       return;

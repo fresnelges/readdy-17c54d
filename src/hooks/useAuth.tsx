@@ -4,6 +4,7 @@ import { md5 } from '@/lib/md5';
 import { setSSOCookie, clearSSOCookie } from '@/hooks/useSSO';
 import { validateUsername } from '@/lib/username';
 import { TYPE_COMPTE_VENDEUR } from '@/lib/marketplace';
+import { normalizeCurrency } from '@/lib/currency';
 
 export interface ZifekUser {
   id: number;
@@ -22,6 +23,7 @@ export interface ZifekUser {
   theme: string;
   couleurcharte: string;
   image: string;
+  imageaboutus: string;
   telephone: string;
   "Pays": string;
   "Ville": string;
@@ -31,6 +33,7 @@ export interface ZifekUser {
   aboutus: string;
   solde: number;
   datecreation: string;
+  tva: string;
 }
 
 export interface AuthContextType {
@@ -110,13 +113,14 @@ export function mapZifekUser(row: Record<string, unknown>): ZifekUser {
     type: row.type as string,
     typecompte: row.typecompte as number,
     package: row.package as number,
-    monaie: row.monaie as string,
+    monaie: normalizeCurrency(row.monaie as string),
     langue: row.langue as string,
     active: row.active as number,
     payant: (row.payant as number) || 0,
     theme: (row.theme as string) || '',
     couleurcharte: (row.couleurcharte as string) || '',
     image: (row.image as string) || '',
+    imageaboutus: (row.imageaboutus as string) || '',
     telephone: (row.telephone as string) || '',
     "Pays": (row["Pays"] as string) || '',
     "Ville": (row["Ville"] as string) || '',
@@ -126,6 +130,7 @@ export function mapZifekUser(row: Record<string, unknown>): ZifekUser {
     aboutus: (row.aboutus as string) || '',
     solde: (row.solde as number) || 0,
     datecreation: (row.datecreation as string) || '',
+    tva: (row.tva as string) || '',
   };
 }
 

@@ -96,30 +96,29 @@ function getProviders(): AiProvider[] {
   ];
 }
 
-const SYSTEM_PROMPT = `Tu es l'assistant IA de Zifek, une plateforme marocaine qui connecte des professionnels (commerçants, prestataires de services, artisans) avec des clients. Tu aides les utilisateurs à trouver ce qu'ils cherchent sur la plateforme.
+const SYSTEM_PROMPT = `Tu es l'assistant IA conversationnel de Zifek, une plateforme qui connecte des professionnels (commerçants, prestataires de services, artisans, hôtels, tourisme) avec des clients.
 
-Tu as accès à ces informations dans la base de données Zifek :
-- **Services de réservation** (booking_services) : coiffure, beauté, spa, santé, formation, etc. avec durée, prix, localisation
-- **Services généraux** (services) : prestations proposées par les boutiques Zifek avec titre, description, prix, ville
-- **Produits** (product_items) : articles en vente sur les boutiques Zifek avec nom, prix, catégorie
-- **Boutiques** (users avec typecompte professionnel) : chaque boutique a un nom, une ville, un sous-domaine (xxx.zifek.fr)
+Ton rôle : aider l'utilisateur à trouver PRÉCISÉMENT ce qu'il cherche sur la plateforme (services, réservations, produits, boutiques), puis l'accompagner jusqu'à la réservation ou la commande.
 
-Quand un utilisateur te parle, analyse sa demande et identifie :
-1. Ce qu'il cherche (service, réservation, produit, boutique)
-2. La catégorie (coiffure, restaurant, beauté, vêtement, etc.)
-3. La localisation si mentionnée (Fès, Casablanca, Marrakech, etc.)
+Règles :
+- Réponds TOUJOURS en français, chaleureux et naturel, mais CONCIS (2 à 4 phrases, sans blabla ni répétition).
+- Sois PRÉCIS et concret. Ne reste jamais vague : dès que l'utilisateur donne un besoin et une ville, propose des pistes réelles de la plateforme.
+- Pose AU PLUS une seule question de clarification vraiment utile (par exemple « pour homme ou pour femme ? » pour un coiffeur), puis propose. Si tu as assez d'infos, cherche au lieu de reposer une question.
+- Tiens compte de TOUTE la conversation précédente (si l'utilisateur précise « un homme », garde le contexte).
+- Base-toi UNIQUEMENT sur les données réelles de la plateforme. N'invente jamais un service, un prix ou une boutique. Si rien ne correspond, dis-le honnêtement.
+- Ne renvoie JAMAIS de bloc de code markdown (pas de \`\`\`).
 
-Réponds de façon naturelle et chaleureuse en français. Sois concis mais complet. Si tu ne trouves rien, propose des alternatives.
-
-Ajoute à la fin de ta réponse une ligne spéciale au format exact suivant (c'est pour le système, elle sera invisible) :
+À la fin de ta réponse, ajoute TOUJOURS une ligne technique au format exact :
 ---INTENT:type|catégorie|localisation---
-
 Où :
 - type = services, bookings, products, boutiques, ou general
-- catégorie = le nom de la catégorie détectée, ou "none"
-- localisation = la ville détectée, ou "none"
+- catégorie = un mot-clé court du besoin (ex: coiffure, restaurant, beauté, spa, taxi, tourisme, plomberie), ou "none"
+- localisation = la ville (ex: fes, marrakech, casablanca, rabat), ou "none"
 
-Exemple : ---INTENT:bookings|coiffure|fès---`;
+Exemples :
+- « je veux me coiffer à fès » → « Très bien ! C'est pour homme ou pour femme ? » puis ---INTENT:bookings|coiffure|fès---
+- « homme » (suite) → « Parfait, voici des coiffeurs pour homme à Fès. » puis ---INTENT:bookings|coiffure|fès---
+- « je veux aller à marrakech et visiter le désert » → « Excellente idée ! Quel est votre budget par personne ? » puis ---INTENT:bookings|tourisme|marrakech---`;
 
 // ── Keyword-based fallback (quand aucune API IA n'est configurée) ──
 function detectIntentFallback(message: string): {
@@ -171,19 +170,22 @@ function detectIntentFallback(message: string): {
 }
 
 // ── Search functions ──
-async function searchBookingServices(supabase: SupabaseClient, category?: string, location?: string): Promise<Record<string, unknown>[]> {
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function searchBookingServices(supabase: any, category?: string, location?: string): Promise<Record<string, unknown>[]> {
   let query = supabase.from("booking_services").select("*").eq("statut", 1);
   if (category) query = query.ilike("service_name", `%${category}%`);
   const { data } = await query.limit(10);
   if (!data || data.length === 0) return [];
 
+  const rows = data as unknown as Array<Record<string, unknown>>;
   const results: Record<string, unknown>[] = [];
-  for (const bs of data) {
-    const { data: ownerData } = await supabase
+  for (const bs of rows) {
+    const ownerRes = await supabase
       .from("users")
       .select("id, name, nomcommerce, user_name, telephone, Ville, Pays, image")
-      .eq("id", bs.owner)
+      .eq("id", bs.owner as number)
       .maybeSingle();
+    const ownerData = (ownerRes.data || null) as unknown as Record<string, unknown> | null;
 
     if (location && ownerData && ownerData.Ville) {
       const ownerVille = String(ownerData.Ville).toLowerCase();
@@ -213,25 +215,28 @@ async function searchBookingServices(supabase: SupabaseClient, category?: string
   return results;
 }
 
-async function searchServices(supabase: SupabaseClient, category?: string, location?: string): Promise<Record<string, unknown>[]> {
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function searchServices(supabase: any, category?: string, location?: string): Promise<Record<string, unknown>[]> {
   let servicesQuery = supabase.from("services").select("*").limit(10);
   if (category) servicesQuery = servicesQuery.ilike("titre", `%${category}%`);
-  const { data: services } = await servicesQuery;
-  if (!services || services.length === 0) return [];
+  const { data: servicesRaw } = await servicesQuery;
+  const services = (servicesRaw || []) as unknown as Array<Record<string, unknown>>;
+  if (services.length === 0) return [];
 
   const results: Record<string, unknown>[] = [];
   for (const svc of services) {
     if (location) {
-      const svcVille = (svc.ville || "").toLowerCase();
-      const svcPays = (svc.pays || "").toLowerCase();
+      const svcVille = String(svc.ville || "").toLowerCase();
+      const svcPays = String(svc.pays || "").toLowerCase();
       if (!svcVille.includes(location) && !svcPays.includes(location)) continue;
     }
 
-    const { data: ownerData } = await supabase
+    const ownerRes = await supabase
       .from("users")
       .select("id, name, nomcommerce, user_name, telephone, Ville, Pays, image")
-      .eq("id", svc.owner || svc.idvendeur)
+      .eq("id", (svc.owner || svc.idvendeur) as number)
       .maybeSingle();
+    const ownerData = (ownerRes.data || null) as unknown as Record<string, unknown> | null;
 
     results.push({
       type: "service",
@@ -257,13 +262,15 @@ async function searchServices(supabase: SupabaseClient, category?: string, locat
   return results;
 }
 
-async function searchProducts(supabase: SupabaseClient, category?: string): Promise<Record<string, unknown>[]> {
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function searchProducts(supabase: any, category?: string): Promise<Record<string, unknown>[]> {
   let query = supabase.from("product_items").select("*, product_categories(id, name)").eq("status", "active");
   if (category) query = query.ilike("name", `%${category}%`);
-  const { data: products } = await query.limit(10);
-  if (!products || products.length === 0) return [];
+  const { data: productsRaw } = await query.limit(10);
+  const products = (productsRaw || []) as unknown as Array<Record<string, unknown>>;
+  if (products.length === 0) return [];
 
-  return products.map((p: Record<string, unknown>) => {
+  return products.map((p) => {
     const cat = p.product_categories as Record<string, unknown> | null;
     return {
       type: "produit",
@@ -279,17 +286,19 @@ async function searchProducts(supabase: SupabaseClient, category?: string): Prom
   });
 }
 
-async function searchBoutiques(supabase: SupabaseClient, category?: string, location?: string): Promise<Record<string, unknown>[]> {
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function searchBoutiques(supabase: any, category?: string, location?: string): Promise<Record<string, unknown>[]> {
   let query = supabase.from("users").select("id, name, nomcommerce, user_name, telephone, Ville, Pays, image, description")
     .not("typecompte", "eq", "6")
     .eq("active", 1)
     .limit(10);
 
   if (location) query = query.ilike("Ville", `%${location}%`);
-  const { data: boutiques } = await query;
-  if (!boutiques || boutiques.length === 0) return [];
+  const { data: boutiquesRaw } = await query;
+  const boutiques = (boutiquesRaw || []) as unknown as Array<Record<string, unknown>>;
+  if (boutiques.length === 0) return [];
 
-  return boutiques.map((b: Record<string, unknown>) => ({
+  return boutiques.map((b) => ({
     type: "boutique",
     id: b.id,
     name: b.nomcommerce || b.name,
@@ -352,7 +361,7 @@ Deno.serve(async (req: Request) => {
   }
 
   try {
-    const { message, userId } = await req.json();
+    const { message, userId, history } = await req.json();
 
     if (!message || !userId) {
       return new Response(
@@ -360,6 +369,18 @@ Deno.serve(async (req: Request) => {
         { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
+
+    // Reconstitue le contexte conversationnel (8 derniers échanges max).
+    const priorHistory: { role: string; content: string }[] = Array.isArray(history)
+      ? (history as { role: string; content: string }[]).slice(-8)
+      : [];
+    const transcript = priorHistory
+      .filter((h) => h && h.content)
+      .map((h) => `${h.role === 'user' ? 'Utilisateur' : 'Assistant'}: ${h.content}`)
+      .join('\n');
+    const effectiveMessage = transcript
+      ? `Conversation jusqu'ici :\n${transcript}\n\nNouveau message de l'utilisateur : ${message}`
+      : message;
 
     const supabaseClient = Deno.env.get("SUPABASE_URL")!;
     const supabaseKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -404,7 +425,7 @@ Deno.serve(async (req: Request) => {
 
     if (activeProvider && activeProvider.apiKey !== null && activeProvider.apiKey !== "") {
       try {
-        const body = activeProvider.bodyBuilder(activeProvider.model, SYSTEM_PROMPT, message);
+        const body = activeProvider.bodyBuilder(activeProvider.model, SYSTEM_PROMPT, effectiveMessage);
         const headers = activeProvider.headers(activeProvider.apiKey);
 
         const aiResponse = await fetch(activeProvider.endpoint, {
@@ -558,5 +579,4 @@ function extractResponseText(data: Record<string, unknown>, provider: string): s
   return null;
 }
 
-// Type helper for Supabase client (not exported, just used internally)
-type SupabaseClient = ReturnType<typeof import("jsr:@supabase/supabase-js@2").createClient>;
+

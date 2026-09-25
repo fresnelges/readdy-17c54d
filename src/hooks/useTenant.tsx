@@ -1,7 +1,8 @@
 import { createContext, useContext, useState, useEffect, useCallback, type ReactNode } from 'react';
 import { supabase } from '@/lib/supabase';
 import { parseCharte, generatePalette, type ChartPalette, paletteToCssVars } from '@/lib/palette';
-import { APP_DOMAIN, MAIN_DOMAINS } from '@/lib/domain';
+import { APP_DOMAIN, MAIN_DOMAINS, isMainHostname, isPlatformHostname } from '@/lib/domain';
+import { normalizeCurrency } from '@/lib/currency';
 
 // ── Tenant types ──────────────────────────────────────────────
 
@@ -29,6 +30,8 @@ export interface TenantUser {
   solde: number;
   couleurcharte: string;
   datecreation: string;
+  /** Numéro d'inscription à la taxe professionnelle (TVA conditionnelle). */
+  tva: string;
 }
 
 export interface TenantTheme {
@@ -65,6 +68,8 @@ export interface TenantState {
   theme: TenantTheme | null;
   /** Custom domain being used (if any) */
   customDomain: string | null;
+  /** True when an external hostname is not mapped to any active store */
+  unknownDomain: boolean;
   /** Loading state */
   loading: boolean;
   /** Error state */
@@ -132,7 +137,7 @@ async function resolveCustomDomain(hostname: string): Promise<{ userId: number; 
       .from('websitedomain')
       .select('user_id, domaine')
       .eq('domaine', candidate)
-      .eq('verified', true)
+      .or('is_active.eq.true,verified.eq.true')
       .maybeSingle();
     if (data) return { userId: data.user_id, domain: data.domaine };
   }
@@ -141,8 +146,8 @@ async function resolveCustomDomain(hostname: string): Promise<{ userId: number; 
   const { data: fuzzy } = await supabase
     .from('websitedomain')
     .select('user_id, domaine')
-    .eq('verified', true)
-    .or(`domaine.eq.${cleanHost},domaine.eq.www.${cleanHost}`)
+    .in('domaine', [cleanHost, `www.${cleanHost}`])
+    .or('is_active.eq.true,verified.eq.true')
     .maybeSingle();
   if (fuzzy) return { userId: fuzzy.user_id, domain: fuzzy.domaine };
 
@@ -165,6 +170,7 @@ export function TenantProvider({ children }: { children: ReactNode }) {
     tenant: null,
     theme: null,
     customDomain: null,
+    unknownDomain: false,
     loading: true,
     error: null,
   });
@@ -198,7 +204,7 @@ export function TenantProvider({ children }: { children: ReactNode }) {
             type: u.type,
             typecompte: u.typecompte,
             theme: u.theme,
-            monaie: u.monaie,
+            monaie: normalizeCurrency(u.monaie),
             langue: u.langue,
             active: u.active,
             description: u.description,
@@ -213,6 +219,7 @@ export function TenantProvider({ children }: { children: ReactNode }) {
             solde: u.solde,
             couleurcharte: u.couleurcharte,
             datecreation: u.datecreation,
+            tva: u.tva || '',
           };
         }
       }
@@ -254,7 +261,7 @@ export function TenantProvider({ children }: { children: ReactNode }) {
               type: u.type,
               typecompte: u.typecompte,
               theme: u.theme,
-              monaie: u.monaie,
+              monaie: normalizeCurrency(u.monaie),
               langue: u.langue,
               active: u.active,
               description: u.description,
@@ -269,18 +276,24 @@ export function TenantProvider({ children }: { children: ReactNode }) {
               solde: u.solde,
               couleurcharte: u.couleurcharte,
               datecreation: u.datecreation,
+              tva: u.tva || '',
             };
           }
         }
       }
 
-      // ── If no tenant found, we're on main domain ──
+      // ── If no tenant found ──
       if (!tenantUser) {
+        // Un hostname externe (ni Zifek, ni plateforme) non associé à une
+        // boutique active ne doit JAMAIS afficher une boutique au hasard :
+        // on affiche « Boutique introuvable ».
+        const external = !isMainHostname(hostname) && !isPlatformHostname(hostname);
         setState({
           isTenant: false,
           tenant: null,
           theme: null,
           customDomain: null,
+          unknownDomain: external,
           loading: false,
           error: null,
         });
@@ -413,6 +426,7 @@ export function TenantProvider({ children }: { children: ReactNode }) {
         tenant: tenantUser,
         theme: tenantTheme,
         customDomain,
+        unknownDomain: false,
         loading: false,
         error: null,
       });

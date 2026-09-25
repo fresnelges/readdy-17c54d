@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { useScrollReveal } from '@/hooks/useScrollReveal';
 import { useHomepageContent } from '@/hooks/useHomepageContent';
 
@@ -15,6 +16,7 @@ function TitleWithBreaks({ text }: { text: string }) {
 }
 
 export default function Features() {
+  const { t } = useTranslation();
   const { content } = useHomepageContent();
   const features = content.features;
   const { ref: sectionRef, isVisible } = useScrollReveal(0.1);
@@ -41,16 +43,16 @@ export default function Features() {
           <div className="max-w-lg">
             {features.badge && (
               <span className="inline-block px-3 py-1.5 rounded-full bg-primary-100 text-primary-700 text-xs font-semibold mb-5">
-                {features.badge}
+                {t('home.features.badge', { defaultValue: features.badge })}
               </span>
             )}
             <h2 className="text-3xl md:text-5xl font-bold font-heading text-foreground-950 leading-[1.1]">
-              <TitleWithBreaks text={features.title} />
+              <TitleWithBreaks text={t('home.features.title', { defaultValue: features.title })} />
             </h2>
           </div>
           {features.subtitle && (
             <p className="text-foreground-500 text-base md:text-lg max-w-md leading-relaxed lg:pb-1">
-              {features.subtitle}
+              {t('home.features.subtitle', { defaultValue: features.subtitle })}
             </p>
           )}
         </div>
@@ -72,10 +74,10 @@ export default function Features() {
                   <i className={`${feature.icon} text-xl`}></i>
                 </div>
                 <h3 className="text-base md:text-lg font-semibold font-heading text-foreground-950 mb-2.5">
-                  {feature.title}
+                  {t(`home.features.i${index}.title`, { defaultValue: feature.title })}
                 </h3>
                 <p className="text-foreground-500 text-sm leading-relaxed">
-                  {feature.description}
+                  {t(`home.features.i${index}.desc`, { defaultValue: feature.description })}
                 </p>
               </div>
             );

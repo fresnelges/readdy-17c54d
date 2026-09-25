@@ -1,10 +1,12 @@
 import { useNavigate } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { useScrollReveal } from '@/hooks/useScrollReveal';
 import { useHomepageContent } from '@/hooks/useHomepageContent';
 import { usePlatformStats } from '@/hooks/usePlatformStats';
 
 export default function Hero() {
   const navigate = useNavigate();
+  const { t } = useTranslation();
   const { content } = useHomepageContent();
   const { stats } = usePlatformStats();
   const hero = content.hero;
@@ -48,21 +50,21 @@ export default function Hero() {
                 <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-accent-400"></span>
               </span>
               <span className="text-white/80 text-xs md:text-sm font-medium">
-                {hero.badge}
+                {t('home.hero.badge', { defaultValue: hero.badge })}
               </span>
             </div>
           )}
 
           {/* Headline */}
           <h1 className="text-3xl sm:text-4xl md:text-5xl lg:text-6xl font-bold font-heading text-white leading-[1.1] mb-5 md:mb-6">
-            {hero.titleLine1}
+            {t('home.hero.title1', { defaultValue: hero.titleLine1 })}
             <br className="hidden sm:block" />
-            {hero.titleLine2Prefix && `${hero.titleLine2Prefix} `}
-            <span className="text-accent-300">{hero.titleHighlight}</span>
+            {hero.titleLine2Prefix && `${t('home.hero.title2prefix', { defaultValue: hero.titleLine2Prefix })} `}
+            <span className="text-accent-300">{t('home.hero.highlight', { defaultValue: hero.titleHighlight })}</span>
           </h1>
 
           <p className="text-white/60 text-sm md:text-base lg:text-lg max-w-2xl mx-auto mb-8 md:mb-10 leading-relaxed">
-            {hero.subtitle}
+            {t('home.hero.subtitle', { defaultValue: hero.subtitle })}
           </p>
 
           {/* CTAs */}
@@ -71,7 +73,7 @@ export default function Hero() {
               onClick={() => navigate('/register')}
               className="px-6 md:px-8 py-3.5 md:py-4 bg-white text-foreground-950 rounded-full text-sm md:text-base font-semibold whitespace-nowrap hover:bg-white/90 transition-all cursor-pointer flex items-center gap-2 group w-full sm:w-auto justify-center"
             >
-              {hero.primaryCta}
+              {t('home.hero.cta1', { defaultValue: hero.primaryCta })}
               <i className="ri-arrow-right-line group-hover:translate-x-1 transition-transform"></i>
             </button>
             {hero.secondaryCta && (
@@ -83,7 +85,7 @@ export default function Hero() {
                 className="px-6 md:px-8 py-3.5 md:py-4 border border-white/25 text-white rounded-full text-sm md:text-base font-medium whitespace-nowrap hover:bg-white/10 transition-all cursor-pointer flex items-center gap-2 w-full sm:w-auto justify-center"
               >
                 <i className="ri-play-circle-line text-lg"></i>
-                {hero.secondaryCta}
+                {t('home.hero.cta2', { defaultValue: hero.secondaryCta })}
               </button>
             )}
           </div>
@@ -106,7 +108,7 @@ export default function Hero() {
             {hero.socialProofLabel && (
               <p className="text-white/50 text-xs md:text-sm">
                 <strong className="text-white font-semibold">{socialProofValue}</strong>{' '}
-                {hero.socialProofLabel}
+                {t('home.hero.prooflabel', { defaultValue: hero.socialProofLabel })}
               </p>
             )}
           </div>

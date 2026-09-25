@@ -283,6 +283,7 @@ export default function AppStorePage() {
             status: 1,
             nompage: app.nompage,
             contenu: '',
+            afficher_menu: 0,
           })
           .select('id, idapp, status')
           .single();

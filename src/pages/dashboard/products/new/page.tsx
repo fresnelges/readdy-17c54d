@@ -1,9 +1,11 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 import { getCommerceId } from '@/lib/ownership';
 import { uploadMediaFile, formatFileSize, MEDIA_LIMITS } from '@/hooks/useUpload';
+import { CURRENCIES, normalizeCurrency } from '@/lib/currency';
 
 interface ProductCategory {
   id: number;
@@ -35,13 +37,16 @@ type PricingMode = 'same' | 'per_variant';
 export default function NewProductPage() {
   const { user } = useAuth();
   const navigate = useNavigate();
+  const { t } = useTranslation();
   const [categories, setCategories] = useState<ProductCategory[]>([]);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [categoryId, setCategoryId] = useState('');
   const [status, setStatus] = useState('draft');
   const [price, setPrice] = useState('');
+  const [currency, setCurrency] = useState('MAD');
   const [stock, setStock] = useState('0');
+  const [costPrice, setCostPrice] = useState('');
   const [discountEnabled, setDiscountEnabled] = useState(false);
   const [discountPrice, setDiscountPrice] = useState('');
   const [pricingMode, setPricingMode] = useState<PricingMode>('same');
@@ -61,6 +66,10 @@ export default function NewProductPage() {
   const coverInputRef = useRef<HTMLInputElement>(null);
   const imagesInputRef = useRef<HTMLInputElement>(null);
   const videoInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (user?.monaie) setCurrency(normalizeCurrency(user.monaie));
+  }, [user?.monaie]);
 
   useEffect(() => {
     if (!user) return;
@@ -210,11 +219,11 @@ export default function NewProductPage() {
 
   const validate = (): boolean => {
     const errs: Record<string, string> = {};
-    if (!name.trim()) errs.name = 'Le nom est requis';
-    if (!price.trim() || isNaN(Number(price)) || Number(price) < 0) errs.price = 'Prix invalide';
-    if (stock.trim() && (isNaN(Number(stock)) || Number(stock) < 0)) errs.stock = 'Stock invalide';
+    if (!name.trim()) errs.name = t('prf.name_required', { defaultValue: 'Le nom est requis' });
+    if (!price.trim() || isNaN(Number(price)) || Number(price) < 0) errs.price = t('prf.invalid_price', { defaultValue: 'Prix invalide' });
+    if (stock.trim() && (isNaN(Number(stock)) || Number(stock) < 0)) errs.stock = t('prf.invalid_stock', { defaultValue: 'Stock invalide' });
     if (discountEnabled && discountPrice.trim() && (isNaN(Number(discountPrice)) || Number(discountPrice) < 0)) {
-      errs.discountPrice = 'Prix promo invalide';
+      errs.discountPrice = t('prf.invalid_promo', { defaultValue: 'Prix promo invalide' });
     }
     if (hasVariants && pricingMode !== 'same') {
       for (let i = 0; i < skus.length; i++) {
@@ -264,6 +273,8 @@ export default function NewProductPage() {
         category_id: categoryId ? parseInt(categoryId, 10) : null,
         status,
         price: parseFloat(price) || 0,
+        cost_price: costPrice.trim() ? parseFloat(costPrice) : null,
+        currency,
         stock: parseInt(stock, 10) || 0,
         discount_enabled: discountEnabled,
         discount_price: discountEnabled && discountPrice.trim() ? parseFloat(discountPrice) : null,
@@ -308,7 +319,7 @@ export default function NewProductPage() {
         await supabase.from('product_skus').insert(skuPayloads);
       }
 
-      setMsg({ type: 'success', text: 'Produit créé avec succès !' });
+      setMsg({ type: 'success', text: t('prf.created', { defaultValue: 'Produit créé avec succès !' }) });
       setTimeout(() => navigate('/dashboard/products'), 1200);
     } catch (err: unknown) {
       const message =
@@ -334,8 +345,8 @@ export default function NewProductPage() {
           <i className="ri-arrow-left-line"></i>
         </button>
         <div>
-          <h2 className="text-xl md:text-2xl font-bold font-heading text-foreground-950">Nouveau produit</h2>
-          <p className="text-sm text-foreground-500 mt-1">Ajoutez un produit à votre catalogue</p>
+          <h2 className="text-xl md:text-2xl font-bold font-heading text-foreground-950">{t('prf.new_title', { defaultValue: 'Nouveau produit' })}</h2>
+          <p className="text-sm text-foreground-500 mt-1">{t('prf.new_subtitle', { defaultValue: 'Ajoutez un produit à votre catalogue' })}</p>
         </div>
       </div>
 
@@ -347,60 +358,73 @@ export default function NewProductPage() {
 
       {uploading && (
         <div className="mb-5 px-4 py-3 rounded-lg text-sm font-medium bg-secondary-50 text-secondary-700 flex items-center gap-2">
-          <i className="ri-loader-4-line animate-spin"></i> Téléchargement des médias en cours...
+          <i className="ri-loader-4-line animate-spin"></i> {t('prf.uploading_media', { defaultValue: 'Téléchargement des médias en cours...' })}
         </div>
       )}
 
       <form onSubmit={handleSubmit} className="space-y-6">
         {/* Infos générales */}
         <div className="bg-background-50 border border-background-200/70 rounded-xl p-6 space-y-5">
-          <h3 className="text-base font-bold font-heading text-foreground-900 pb-3 border-b border-background-200/70">Informations générales</h3>
+          <h3 className="text-base font-bold font-heading text-foreground-900 pb-3 border-b border-background-200/70">{t('prf.general_info', { defaultValue: 'Informations générales' })}</h3>
 
           <div>
-            <label className="block text-sm font-semibold text-foreground-800 mb-1.5">Nom du produit <span className="text-red-500">*</span></label>
-            <input type="text" value={name} onChange={(e) => setName(e.target.value)} placeholder="Ex: T-shirt Premium"
+            <label className="block text-sm font-semibold text-foreground-800 mb-1.5">{t('prf.product_name', { defaultValue: 'Nom du produit' })} <span className="text-red-500">*</span></label>
+            <input type="text" value={name} onChange={(e) => setName(e.target.value)} placeholder={t('prf.product_name_ph', { defaultValue: 'Ex: T-shirt Premium' })}
               className={`w-full px-3 py-2.5 bg-background-50 border rounded-lg text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300 transition-colors ${errors.name ? 'border-red-300' : 'border-background-200/70'}`} />
             {errors.name && <p className="text-xs text-red-500 mt-1">{errors.name}</p>}
           </div>
 
           <div>
-            <label className="block text-sm font-semibold text-foreground-800 mb-1.5">Description</label>
-            <textarea value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Décrivez votre produit..." rows={3}
+            <label className="block text-sm font-semibold text-foreground-800 mb-1.5">{t('prf.description', { defaultValue: 'Description' })}</label>
+            <textarea value={description} onChange={(e) => setDescription(e.target.value)} placeholder={t('prf.description_ph', { defaultValue: 'Décrivez votre produit...' })} rows={3}
               className="w-full px-3 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300 transition-colors resize-none" />
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div>
-              <label className="block text-sm font-semibold text-foreground-800 mb-1.5">Catégorie</label>
+              <label className="block text-sm font-semibold text-foreground-800 mb-1.5">{t('prf.category', { defaultValue: 'Catégorie' })}</label>
               <select value={categoryId} onChange={(e) => setCategoryId(e.target.value)}
                 className="w-full px-3 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 focus:outline-none focus:border-primary-300 cursor-pointer">
-                <option value="">Aucune catégorie</option>
+                <option value="">{t('prf.no_category', { defaultValue: 'Aucune catégorie' })}</option>
                 {categories.map((cat) => (<option key={cat.id} value={String(cat.id)}>{cat.name}</option>))}
               </select>
             </div>
             <div>
-              <label className="block text-sm font-semibold text-foreground-800 mb-1.5">Statut</label>
+              <label className="block text-sm font-semibold text-foreground-800 mb-1.5">{t('prf.status', { defaultValue: 'Statut' })}</label>
               <select value={status} onChange={(e) => setStatus(e.target.value)}
                 className="w-full px-3 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 focus:outline-none focus:border-primary-300 cursor-pointer">
-                <option value="draft">Brouillon</option>
-                <option value="active">Actif</option>
-                <option value="inactive">Inactif</option>
+                <option value="draft">{t('prf.status_draft', { defaultValue: 'Brouillon' })}</option>
+                <option value="active">{t('prf.status_active', { defaultValue: 'Actif' })}</option>
+                <option value="inactive">{t('prf.status_inactive', { defaultValue: 'Inactif' })}</option>
               </select>
             </div>
             <div>
-              <label className="block text-sm font-semibold text-foreground-800 mb-1.5">Prix (MAD) <span className="text-red-500">*</span></label>
+              <label className="block text-sm font-semibold text-foreground-800 mb-1.5">{t('prf.price', { defaultValue: 'Prix' })} ({currency}) <span className="text-red-500">*</span></label>
               <input type="number" step="0.01" min="0" value={price} onChange={(e) => setPrice(e.target.value)} placeholder="0.00"
                 className={`w-full px-3 py-2.5 bg-background-50 border rounded-lg text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300 transition-colors ${errors.price ? 'border-red-300' : 'border-background-200/70'}`} />
               {errors.price && <p className="text-xs text-red-500 mt-1">{errors.price}</p>}
+            </div>
+            <div>
+              <label className="block text-sm font-semibold text-foreground-800 mb-1.5">{t('prf.currency', { defaultValue: 'Devise' })}</label>
+              <select value={currency} onChange={(e) => setCurrency(e.target.value)}
+                className="w-full px-3 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 focus:outline-none focus:border-primary-300 cursor-pointer">
+                {CURRENCIES.map((c) => (<option key={c.code} value={c.code}>{c.code} — {c.label}</option>))}
+              </select>
             </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-sm font-semibold text-foreground-800 mb-1.5">Stock</label>
+              <label className="block text-sm font-semibold text-foreground-800 mb-1.5">{t('prf.stock', { defaultValue: 'Stock' })}</label>
               <input type="number" min="0" value={stock} onChange={(e) => setStock(e.target.value)} placeholder="0"
                 className={`w-full px-3 py-2.5 bg-background-50 border rounded-lg text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300 transition-colors ${errors.stock ? 'border-red-300' : 'border-background-200/70'}`} />
               {errors.stock && <p className="text-xs text-red-500 mt-1">{errors.stock}</p>}
+            </div>
+            <div>
+              <label className="block text-sm font-semibold text-foreground-800 mb-1.5">{t('prf.cost_price', { defaultValue: 'Coût d’achat' })} ({currency})</label>
+              <input type="number" step="0.01" min="0" value={costPrice} onChange={(e) => setCostPrice(e.target.value)} placeholder="0.00"
+                className="w-full px-3 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300 transition-colors" />
+              <p className="text-[11px] text-foreground-400 mt-1">Utilisé pour calculer votre marge et votre rentabilité.</p>
             </div>
           </div>
 
@@ -408,11 +432,11 @@ export default function NewProductPage() {
             <label className="flex items-center gap-3 cursor-pointer">
               <input type="checkbox" checked={discountEnabled} onChange={(e) => setDiscountEnabled(e.target.checked)}
                 className="w-4 h-4 rounded border-background-300/60 text-primary-500 focus:ring-primary-400 cursor-pointer" />
-              <span className="text-sm font-semibold text-foreground-800">Activer la promotion</span>
+              <span className="text-sm font-semibold text-foreground-800">{t('prf.enable_promo', { defaultValue: 'Activer la promotion' })}</span>
             </label>
             {discountEnabled && (
               <div className="mt-3">
-                <label className="block text-sm font-medium text-foreground-700 mb-1">Prix promotionnel (MAD)</label>
+                <label className="block text-sm font-medium text-foreground-700 mb-1">{t('prf.promo_price', { defaultValue: 'Prix promotionnel' })} ({currency})</label>
                 <input type="number" step="0.01" min="0" value={discountPrice} onChange={(e) => setDiscountPrice(e.target.value)} placeholder="0.00"
                   className={`w-full px-3 py-2.5 bg-background-50 border rounded-lg text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300 transition-colors ${errors.discountPrice ? 'border-red-300' : 'border-background-200/70'}`} />
                 {errors.discountPrice && <p className="text-xs text-red-500 mt-1">{errors.discountPrice}</p>}
@@ -423,7 +447,7 @@ export default function NewProductPage() {
 
         {/* Médias */}
         <div className="bg-background-50 border border-background-200/70 rounded-xl p-6 space-y-5">
-          <h3 className="text-base font-bold font-heading text-foreground-900 pb-3 border-b border-background-200/70">Médias</h3>
+          <h3 className="text-base font-bold font-heading text-foreground-900 pb-3 border-b border-background-200/70">{t('prf.media', { defaultValue: 'Médias' })}</h3>
 
           {mediaError && (
             <div className="px-3 py-2 bg-red-50 text-red-600 rounded-lg text-xs font-medium">{mediaError}</div>
@@ -431,7 +455,7 @@ export default function NewProductPage() {
 
           {/* Image de couverture */}
           <div>
-            <label className="block text-sm font-semibold text-foreground-800 mb-2">Image de couverture</label>
+            <label className="block text-sm font-semibold text-foreground-800 mb-2">{t('prf.cover_image', { defaultValue: 'Image de couverture' })}</label>
             <input ref={coverInputRef} type="file" accept={MEDIA_LIMITS.image.accept} onChange={handleCoverChange} className="hidden" />
             <div onClick={() => coverInputRef.current?.click()} className={dropZoneClasses(!!coverFile)}>
               {coverFile ? (
@@ -451,7 +475,7 @@ export default function NewProductPage() {
                     <i className="ri-image-line text-xl"></i>
                   </div>
                   <div className="text-center">
-                    <p className="text-sm text-foreground-600 font-medium">Cliquez ou glissez une image</p>
+                    <p className="text-sm text-foreground-600 font-medium">{t('prf.click_drag_image', { defaultValue: 'Cliquez ou glissez une image' })}</p>
                     <p className="text-xs text-foreground-400 mt-0.5">Max {MEDIA_LIMITS.image.label} — JPG, PNG, WebP, GIF</p>
                   </div>
                 </>
@@ -461,7 +485,7 @@ export default function NewProductPage() {
 
           {/* Images supplémentaires */}
           <div>
-            <label className="block text-sm font-semibold text-foreground-800 mb-2">Images supplémentaires ({additionalFiles.length})</label>
+            <label className="block text-sm font-semibold text-foreground-800 mb-2">{t('prf.additional_images', { defaultValue: 'Images supplémentaires' })} ({additionalFiles.length})</label>
             <div className="flex flex-wrap gap-3">
               {additionalFiles.map((f, idx) => (
                 <div key={f.preview} className="relative w-24 h-24 rounded-lg border border-background-200/70 overflow-hidden bg-background-100 flex-shrink-0 group">
@@ -477,7 +501,7 @@ export default function NewProductPage() {
               <div onClick={() => imagesInputRef.current?.click()}
                 className="w-24 h-24 rounded-lg border-2 border-dashed border-background-300/60 flex flex-col items-center justify-center gap-1 cursor-pointer hover:border-primary-300/50 hover:bg-background-100/50 transition-colors flex-shrink-0">
                 <i className="ri-add-line text-foreground-400"></i>
-                <span className="text-[10px] text-foreground-400">Ajouter</span>
+                <span className="text-[10px] text-foreground-400">{t('prf.add', { defaultValue: 'Ajouter' })}</span>
               </div>
             </div>
             <p className="text-xs text-foreground-400 mt-1.5">Max {MEDIA_LIMITS.image.label} par image</p>
@@ -485,7 +509,7 @@ export default function NewProductPage() {
 
           {/* Vidéo courte */}
           <div>
-            <label className="block text-sm font-semibold text-foreground-800 mb-2">Vidéo courte</label>
+            <label className="block text-sm font-semibold text-foreground-800 mb-2">{t('prf.short_video', { defaultValue: 'Vidéo courte' })}</label>
             <input ref={videoInputRef} type="file" accept={MEDIA_LIMITS.video.accept} onChange={handleVideoChange} className="hidden" />
             <div onClick={() => videoInputRef.current?.click()} className={dropZoneClasses(!!videoFile)}>
               {videoFile ? (
@@ -505,7 +529,7 @@ export default function NewProductPage() {
                     <i className="ri-video-line text-xl"></i>
                   </div>
                   <div className="text-center">
-                    <p className="text-sm text-foreground-600 font-medium">Cliquez ou glissez une vidéo</p>
+                    <p className="text-sm text-foreground-600 font-medium">{t('prf.click_drag_video', { defaultValue: 'Cliquez ou glissez une vidéo' })}</p>
                     <p className="text-xs text-foreground-400 mt-0.5">Max {MEDIA_LIMITS.video.label} — MP4, WebM</p>
                   </div>
                 </>
@@ -517,11 +541,11 @@ export default function NewProductPage() {
         {/* Variantes */}
         <div className="bg-background-50 border border-background-200/70 rounded-xl p-6 space-y-5">
           <div className="flex items-center justify-between pb-3 border-b border-background-200/70">
-            <h3 className="text-base font-bold font-heading text-foreground-900">Variantes</h3>
+            <h3 className="text-base font-bold font-heading text-foreground-900">{t('prf.variants', { defaultValue: 'Variantes' })}</h3>
             <label className="flex items-center gap-2 cursor-pointer">
               <input type="checkbox" checked={hasVariants} onChange={(e) => { setHasVariants(e.target.checked); if (!e.target.checked) { setVariantDefs([]); setSkus([]); } }}
                 className="w-4 h-4 rounded border-background-300/60 text-primary-500 focus:ring-primary-400 cursor-pointer" />
-              <span className="text-sm text-foreground-600">Ce produit a des variantes (tailles, couleurs...)</span>
+              <span className="text-sm text-foreground-600">{t('prf.has_variants', { defaultValue: 'Ce produit a des variantes (tailles, couleurs...)' })}</span>
             </label>
           </div>
 
@@ -532,9 +556,9 @@ export default function NewProductPage() {
                   <div key={def.id} className="flex items-start gap-3 p-3 bg-background-100/70 rounded-lg">
                     <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <input type="text" value={def.name} onChange={(e) => updateVariantDef(def.id, 'name', e.target.value)}
-                        placeholder="Type (ex: Taille)" className="w-full px-3 py-2 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300" />
+                        placeholder={t('prf.variant_type_ph', { defaultValue: 'Type (ex: Taille)' })} className="w-full px-3 py-2 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300" />
                       <input type="text" value={def.optionsText} onChange={(e) => updateVariantDef(def.id, 'optionsText', e.target.value)}
-                        placeholder="Options (ex: S, M, L)" className="w-full px-3 py-2 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300" />
+                        placeholder={t('prf.variant_options_ph', { defaultValue: 'Options (ex: S, M, L)' })} className="w-full px-3 py-2 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300" />
                     </div>
                     <button type="button" onClick={() => removeVariantDef(def.id)}
                       className="w-8 h-8 flex items-center justify-center rounded-md text-foreground-400 hover:text-red-500 hover:bg-red-50 transition-colors cursor-pointer flex-shrink-0 mt-0.5">
@@ -544,23 +568,23 @@ export default function NewProductPage() {
                 ))}
                 <button type="button" onClick={addVariantDef}
                   className="flex items-center gap-2 px-4 py-2 bg-secondary-50 text-secondary-700 rounded-full text-sm font-medium whitespace-nowrap hover:bg-secondary-100 transition-colors cursor-pointer">
-                  <i className="ri-add-line"></i> Ajouter un type de variante
+                  <i className="ri-add-line"></i> {t('prf.add_variant_type', { defaultValue: 'Ajouter un type de variante' })}
                 </button>
               </div>
 
               {skus.length > 0 && (
                 <div className="space-y-3">
                   <div className="flex items-center gap-3">
-                    <span className="text-sm font-semibold text-foreground-800">Combinaisons générées ({skus.length})</span>
+                    <span className="text-sm font-semibold text-foreground-800">{t('prf.generated_combos', { defaultValue: 'Combinaisons générées' })} ({skus.length})</span>
                     <div className="flex items-center gap-2 ml-auto">
-                      <span className="text-xs text-foreground-500">Tarification :</span>
+                      <span className="text-xs text-foreground-500">{t('prf.pricing', { defaultValue: 'Tarification :' })}</span>
                       <button type="button" onClick={() => setPricingMode('same')}
                         className={`px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${pricingMode === 'same' ? 'bg-primary-50 text-primary-700' : 'bg-background-100 text-foreground-500 hover:bg-background-200/70'}`}>
-                        Prix unique
+                        {t('prf.single_price', { defaultValue: 'Prix unique' })}
                       </button>
                       <button type="button" onClick={() => setPricingMode('per_variant')}
                         className={`px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${pricingMode === 'per_variant' ? 'bg-primary-50 text-primary-700' : 'bg-background-100 text-foreground-500 hover:bg-background-200/70'}`}>
-                        Prix par variante
+                        {t('prf.per_variant', { defaultValue: 'Prix par variante' })}
                       </button>
                     </div>
                   </div>
@@ -569,9 +593,9 @@ export default function NewProductPage() {
                     <table className="w-full text-sm">
                       <thead>
                         <tr className="bg-background-100 text-xs font-semibold text-foreground-500 uppercase tracking-wider">
-                          <th className="text-left px-4 py-2.5">Combinaison</th>
-                          {pricingMode === 'per_variant' && <th className="text-left px-4 py-2.5">Prix (MAD)</th>}
-                          <th className="text-left px-4 py-2.5">Stock</th>
+                          <th className="text-left px-4 py-2.5">{t('prf.combination', { defaultValue: 'Combinaison' })}</th>
+                          {pricingMode === 'per_variant' && <th className="text-left px-4 py-2.5">{t('prf.price', { defaultValue: 'Prix' })} ({currency})</th>}
+                          <th className="text-left px-4 py-2.5">{t('prf.stock', { defaultValue: 'Stock' })}</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-background-200/70">
@@ -608,11 +632,11 @@ export default function NewProductPage() {
         <div className="flex items-center gap-3">
           <button type="submit" disabled={saving}
             className="flex items-center gap-2 px-6 py-2.5 bg-primary-500 text-background-50 rounded-full text-sm font-medium whitespace-nowrap hover:bg-primary-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer">
-            {saving ? (<><i className="ri-loader-4-line animate-spin"></i>{uploading ? 'Téléchargement...' : 'Création...'}</>) : (<><i className="ri-check-line"></i>Créer le produit</>)}
+            {saving ? (<><i className="ri-loader-4-line animate-spin"></i>{uploading ? t('prf.uploading', { defaultValue: 'Téléchargement...' }) : t('prf.creating', { defaultValue: 'Création...' })}</>) : (<><i className="ri-check-line"></i>{t('prf.create_product', { defaultValue: 'Créer le produit' })}</>)}
           </button>
           <button type="button" onClick={() => navigate('/dashboard/products')}
             className="px-4 py-2.5 bg-background-100 text-foreground-600 rounded-full text-sm font-medium whitespace-nowrap hover:bg-background-200/70 transition-colors cursor-pointer">
-            Annuler
+            {t('prf.cancel', { defaultValue: 'Annuler' })}
           </button>
         </div>
       </form>

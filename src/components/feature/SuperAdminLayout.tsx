@@ -4,6 +4,9 @@ import { useTranslation } from 'react-i18next';
 import { useAuth, isSuperAdmin } from '@/hooks/useAuth';
 import { useBrand } from '@/hooks/useBrand';
 import LanguageSwitcher from '@/components/feature/LanguageSwitcher';
+import CurrencySwitcher from '@/components/feature/CurrencySwitcher';
+import DomainAlertBanner from '@/components/feature/DomainAlertBanner';
+import useDomainMonitor from '@/hooks/useDomainMonitor';
 
 const NAV_ITEMS = [
   { icon: 'ri-dashboard-line', label: 'Tableau de bord', tkey: 'sa.dashboard', path: '/superadmin' },
@@ -13,8 +16,10 @@ const NAV_ITEMS = [
   { icon: 'ri-home-8-line', label: "Page d'accueil", tkey: 'sa.homepage', path: '/superadmin/homepage' },
   { icon: 'ri-translate', label: 'Langues & Traductions', tkey: 'sa.translations', path: '/superadmin/translations' },
   { icon: 'ri-customer-service-2-line', label: 'Support client', tkey: 'sa.support', path: '/superadmin/support' },
+  { icon: 'ri-global-line', label: 'Domaines personnalisés', tkey: 'sa.domains', path: '/superadmin/domains' },
   { icon: 'ri-terminal-line', label: 'Logs Système', tkey: 'sa.logs', path: '/superadmin/logs' },
   { icon: 'ri-database-2-line', label: 'Stockage', tkey: 'sa.storage', path: '/superadmin/storage' },
+  { icon: 'ri-exchange-dollar-line', label: 'Taux de change', tkey: 'sa.rates', path: '/superadmin/rates' },
   { icon: 'ri-shield-keyhole-line', label: 'Paramètres IA', tkey: 'sa.settings', path: '/superadmin/settings' },
 ];
 
@@ -25,6 +30,9 @@ export default function SuperAdminLayout() {
   const navigate = useNavigate();
   const location = useLocation();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  // Vérification périodique automatique de TOUS les domaines personnalisés.
+  const domainMonitor = useDomainMonitor({ userId: user?.id, userEmail: user?.email, mode: 'admin' });
 
   useEffect(() => {
     if (!user) {
@@ -164,6 +172,7 @@ export default function SuperAdminLayout() {
 
             <div className="flex items-center gap-3">
               <LanguageSwitcher compact />
+              <CurrencySwitcher compact nativeCurrency={user?.monaie || 'MAD'} />
               <Link
                 to="/dashboard"
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-sm text-foreground-500 hover:text-foreground-700 transition-colors cursor-pointer whitespace-nowrap"
@@ -176,6 +185,15 @@ export default function SuperAdminLayout() {
         </header>
 
         <main>
+          {domainMonitor.alert && (
+            <div className="px-4 md:px-6 pt-4">
+              <DomainAlertBanner
+                alert={domainMonitor.alert}
+                to="/superadmin/domains"
+                label="Voir les domaines"
+              />
+            </div>
+          )}
           <Outlet />
         </main>
       </div>

@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
+import { getCommerceId } from '@/lib/ownership';
 
 export default function IAReportingPage() {
   const { user } = useAuth();
@@ -12,15 +13,25 @@ export default function IAReportingPage() {
     if (!user) return;
     setGenerating(true);
     try {
+      const commerceId = getCommerceId(user);
       const [ordersRes, productsRes] = await Promise.all([
-        supabase.from('order_headers').select('*').order('created_at', { ascending: false }).limit(50),
-        supabase.from('product_items').select('*').eq('status', 'active'),
+        supabase
+          .from('commande')
+          .select('id, totalttc, sp, quantite, statut_com_vendeur, date_time')
+          .eq('idvendeur', commerceId)
+          .order('date_time', { ascending: false })
+          .limit(50),
+        supabase.from('product_items').select('id, stock, status').eq('status', 'active').eq('idcommerce', commerceId),
       ]);
 
       const orders = ordersRes.data || [];
       const products = productsRes.data || [];
-      const totalRevenue = orders.reduce((s, o) => s + (o.subtotal_items || 0), 0);
+      const totalRevenue = orders.reduce((s, o) => {
+        const v = parseFloat(String(o.totalttc ?? o.sp ?? '0'));
+        return s + (Number.isNaN(v) ? 0 : v);
+      }, 0);
       const avgOrder = orders.length > 0 ? totalRevenue / orders.length : 0;
+      const currency = user.monaie || 'MAD';
       const lowStock = products.filter((p) => p.stock > 0 && p.stock <= 5).length;
 
       const reportText = `
@@ -29,8 +40,8 @@ export default function IAReportingPage() {
 📈 VUE D'ENSEMBLE
 • Commandes analysées : ${orders.length}
 • Produits actifs : ${products.length}
-• Chiffre d'affaires total : ${totalRevenue.toLocaleString()} MAD
-• Panier moyen : ${Math.round(avgOrder).toLocaleString()} MAD
+• Chiffre d'affaires total : ${totalRevenue.toLocaleString()} ${currency}
+• Panier moyen : ${Math.round(avgOrder).toLocaleString()} ${currency}
 
 📦 INVENTAIRE
 • Produits en stock faible (≤5) : ${lowStock}

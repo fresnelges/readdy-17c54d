@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import { useTranslation } from 'react-i18next';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 
@@ -18,6 +19,7 @@ interface Transaction {
 
 export default function PaymentsPage() {
   const { user } = useAuth();
+  const { t } = useTranslation();
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -67,8 +69,8 @@ export default function PaymentsPage() {
     <div className="p-4 md:p-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
         <div>
-          <h2 className="text-xl md:text-2xl font-bold font-heading text-foreground-950">Paiements</h2>
-          <p className="text-sm text-foreground-500 mt-1">Historique des transactions et revenus</p>
+          <h2 className="text-xl md:text-2xl font-bold font-heading text-foreground-950">{t('payments.title', { defaultValue: 'Paiements' })}</h2>
+          <p className="text-sm text-foreground-500 mt-1">{t('payments.subtitle', { defaultValue: 'Historique des transactions et revenus' })}</p>
         </div>
       </div>
 
@@ -78,7 +80,7 @@ export default function PaymentsPage() {
           <div className="w-9 h-9 rounded-lg bg-accent-100 text-accent-700 flex items-center justify-center mb-3">
             <i className="ri-arrow-down-circle-line text-lg"></i>
           </div>
-          <div className="text-xs text-foreground-500 mb-1">Reçus</div>
+          <div className="text-xs text-foreground-500 mb-1">{t('payments.received', { defaultValue: 'Reçus' })}</div>
           <div className="text-xl md:text-2xl font-bold font-heading text-accent-600">
             {totalReceived.toLocaleString()} {user?.monaie}
           </div>
@@ -87,7 +89,7 @@ export default function PaymentsPage() {
           <div className="w-9 h-9 rounded-lg bg-primary-100 text-primary-700 flex items-center justify-center mb-3">
             <i className="ri-arrow-up-circle-line text-lg"></i>
           </div>
-          <div className="text-xs text-foreground-500 mb-1">Envoyés</div>
+          <div className="text-xs text-foreground-500 mb-1">{t('payments.sent', { defaultValue: 'Envoyés' })}</div>
           <div className="text-xl md:text-2xl font-bold font-heading text-primary-600">
             {totalSent.toLocaleString()} {user?.monaie}
           </div>
@@ -96,7 +98,7 @@ export default function PaymentsPage() {
           <div className="w-9 h-9 rounded-lg bg-secondary-100 text-secondary-700 flex items-center justify-center mb-3">
             <i className="ri-wallet-3-line text-lg"></i>
           </div>
-          <div className="text-xs text-foreground-500 mb-1">Solde actuel</div>
+          <div className="text-xs text-foreground-500 mb-1">{t('payments.balance', { defaultValue: 'Solde actuel' })}</div>
           <div className="text-xl md:text-2xl font-bold font-heading text-foreground-950">
             {user?.solde?.toLocaleString() || '0'} {user?.monaie}
           </div>
@@ -106,9 +108,9 @@ export default function PaymentsPage() {
       {/* Filters */}
       <div className="flex flex-wrap gap-2 mb-6">
         {[
-          { value: 'all', label: 'Toutes' },
-          { value: 'received', label: 'Reçues' },
-          { value: 'sent', label: 'Envoyées' },
+          { value: 'all', label: t('payments.filter_all', { defaultValue: 'Toutes' }) },
+          { value: 'received', label: t('payments.filter_received', { defaultValue: 'Reçues' }) },
+          { value: 'sent', label: t('payments.filter_sent', { defaultValue: 'Envoyées' }) },
         ].map((f) => (
           <button
             key={f.value}
@@ -142,17 +144,17 @@ export default function PaymentsPage() {
           <div className="w-16 h-16 rounded-full bg-background-100 flex items-center justify-center mb-4">
             <i className="ri-bank-card-line text-2xl text-foreground-400"></i>
           </div>
-          <h3 className="text-lg font-semibold text-foreground-800 mb-1">Aucune transaction</h3>
-          <p className="text-sm text-foreground-500">Les transactions apparaîtront ici</p>
+          <h3 className="text-lg font-semibold text-foreground-800 mb-1">{t('payments.empty', { defaultValue: 'Aucune transaction' })}</h3>
+          <p className="text-sm text-foreground-500">{t('payments.empty_hint', { defaultValue: 'Les transactions apparaîtront ici' })}</p>
         </div>
       ) : (
         <div className="bg-background-50 border border-background-200/70 rounded-lg overflow-hidden">
           <div className="hidden md:grid grid-cols-12 gap-4 px-5 py-3 border-b border-background-200/70 bg-background-100 text-xs font-semibold text-foreground-500 uppercase tracking-wider">
-            <div className="col-span-2">Type</div>
-            <div className="col-span-2">Montant</div>
-            <div className="col-span-3">Détails</div>
-            <div className="col-span-3">Provenance</div>
-            <div className="col-span-2">Date</div>
+            <div className="col-span-2">{t('payments.col_type', { defaultValue: 'Type' })}</div>
+            <div className="col-span-2">{t('payments.col_amount', { defaultValue: 'Montant' })}</div>
+            <div className="col-span-3">{t('payments.col_details', { defaultValue: 'Détails' })}</div>
+            <div className="col-span-3">{t('payments.col_origin', { defaultValue: 'Provenance' })}</div>
+            <div className="col-span-2">{t('payments.col_date', { defaultValue: 'Date' })}</div>
           </div>
           <div className="divide-y divide-background-200/70">
             {transactions.map((tx) => {
@@ -166,7 +168,7 @@ export default function PaymentsPage() {
                       }`}
                     >
                       <i className={`${isReceived ? 'ri-arrow-down-line' : 'ri-arrow-up-line'} text-[10px]`}></i>
-                      {isReceived ? 'Reçu' : 'Envoyé'}
+                      {isReceived ? t('payments.in', { defaultValue: 'Reçu' }) : t('payments.out', { defaultValue: 'Envoyé' })}
                     </span>
                   </div>
                   <div className="md:col-span-2">

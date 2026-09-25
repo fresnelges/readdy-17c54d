@@ -6,6 +6,8 @@ import { useCart } from '@/hooks/useCart';
 import { getProductImages } from '@/lib/productMedia';
 import { trackAddToCart } from '@/lib/facebookPixel';
 import { useStoreWhatsApp, buildWhatsAppUrl } from '@/hooks/useStoreWhatsApp';
+import { useDisplayCurrency } from '@/hooks/useDisplayCurrency';
+import { normalizeCurrency } from '@/lib/currency';
 
 interface ProductItem {
   id: number;
@@ -20,6 +22,7 @@ interface ProductItem {
   stock: number | null;
   ville: string | null;
   pays: string | null;
+  currency: string | null;
 }
 
 export default function DetailProduitPage() {
@@ -37,7 +40,8 @@ export default function DetailProduitPage() {
   const [quantity, setQuantity] = useState(1);
   const [added, setAdded] = useState(false);
 
-  const monaie = tenant?.monaie || currency || 'MAD';
+  const monaie = normalizeCurrency(product?.currency || tenant?.monaie || currency || 'MAD');
+  const { equivalence } = useDisplayCurrency(monaie);
 
   useEffect(() => {
     if (!id) {
@@ -72,7 +76,20 @@ export default function DetailProduitPage() {
         .eq('id', product.category_id)
         .maybeSingle()
         .then(({ data }) => {
-          if (data?.name) setCategoryName(data.name);
+          if (data?.name) {
+            setCategoryName(data.name);
+          } else {
+            // Repli : catégorie créée par le marchand (table `categorie`).
+            supabase
+              .from('categorie')
+              .select('nom')
+              .eq('id', product.category_id)
+              .maybeSingle()
+              .then(({ data: cat }) => {
+                if (cat?.nom) setCategoryName(cat.nom);
+              })
+              .catch(() => { /* silent */ });
+          }
         })
         .catch(() => { /* silent */ });
     }
@@ -200,7 +217,7 @@ export default function DetailProduitPage() {
             </h1>
 
             {/* Prix */}
-            <div className="flex items-end gap-3 mb-4">
+            <div className="flex items-end gap-3 mb-1">
               <span className="text-2xl md:text-3xl font-bold text-primary-600">
                 {effectivePrice.toLocaleString()} {monaie}
               </span>
@@ -215,6 +232,11 @@ export default function DetailProduitPage() {
                 </span>
               )}
             </div>
+            {equivalence(effectivePrice, monaie) && (
+              <p className="text-sm text-foreground-400 mb-4">
+                {equivalence(effectivePrice, monaie)}
+              </p>
+            )}
 
             {/* Stock */}
             <div className="mb-5">

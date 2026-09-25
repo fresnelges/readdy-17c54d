@@ -4,6 +4,9 @@ import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 import { getCommerceId } from '@/lib/ownership';
 import { uploadMediaFile } from '@/hooks/useUpload';
+import SortableCategoryItem from '@/components/feature/SortableCategoryItem';
+import { DndContext, closestCenter, PointerSensor, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
+import { SortableContext, verticalListSortingStrategy, arrayMove } from '@dnd-kit/sortable';
 
 interface ServiceItem {
   id: number;
@@ -32,6 +35,8 @@ interface ServiceCategory {
   description: string | null;
   type: string | null;
   image_couverture?: string;
+  parent_id?: number | null;
+  sort_order?: number;
 }
 
 export default function ServicesPage() {
@@ -72,6 +77,7 @@ export default function ServicesPage() {
   const [categoriesLoading, setCategoriesLoading] = useState(false);
   const [newCategoryName, setNewCategoryName] = useState('');
   const [newCategoryType, setNewCategoryType] = useState('');
+  const [newCategoryParent, setNewCategoryParent] = useState<number>(0);
   const [categorySaving, setCategorySaving] = useState(false);
   const [categoryMsg, setCategoryMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [categoryDeleteConfirm, setCategoryDeleteConfirm] = useState<number | null>(null);
@@ -81,6 +87,7 @@ export default function ServicesPage() {
   const [categoryImageUploading, setCategoryImageUploading] = useState(false);
   const [editingCategory, setEditingCategory] = useState<ServiceCategory | null>(null);
   const [editingExistingImageUrl, setEditingExistingImageUrl] = useState<string | null>(null);
+  const [serviceCounts, setServiceCounts] = useState<Record<number, number>>({});
   const categoryFileRef = useRef<HTMLInputElement>(null);
 
   // Fetch user's idcommerce
@@ -97,14 +104,15 @@ export default function ServicesPage() {
   }, [user]);
 
   const fetchCategories = useCallback(async () => {
-    if (!idcommerce) return;
+    if (!user) return;
     setCategoriesLoading(true);
     try {
       const { data, error: fetchErr } = await supabase
         .from('categorieservices')
-        .select('id, nom, description, type, image_couverture')
-        .eq('idcommerce', idcommerce)
-        .order('nom');
+        .select('id, nom, description, type, image_couverture, parent_id, sort_order')
+        .eq('idcommerce', getCommerceId(user))
+        .order('sort_order', { ascending: true })
+        .order('nom', { ascending: true });
       if (fetchErr) throw fetchErr;
       setCategories(data || []);
       const map = new Map<number, string>();
@@ -115,23 +123,47 @@ export default function ServicesPage() {
     } finally {
       setCategoriesLoading(false);
     }
-  }, [idcommerce]);
+  }, [user]);
 
   useEffect(() => {
-    if (showCategoryModal && idcommerce) fetchCategories();
-  }, [showCategoryModal, idcommerce, fetchCategories]);
+    if (showCategoryModal && user) fetchCategories();
+  }, [showCategoryModal, user, fetchCategories]);
 
   // Fetch categories for lookup on mount
   useEffect(() => {
-    if (idcommerce) fetchCategories();
-  }, [idcommerce, fetchCategories]);
+    if (user) fetchCategories();
+  }, [user, fetchCategories]);
+
+  // Compteur de services par catégorie (hors filtres).
+  const fetchServiceCounts = useCallback(async () => {
+    if (!user) return;
+    try {
+      const { data } = await supabase
+        .from('nospartenairesservices')
+        .select('categorie_id')
+        .eq('idcommerce', getCommerceId(user));
+      const counts: Record<number, number> = {};
+      (data || []).forEach((row: { categorie_id: number | null }) => {
+        if (row.categorie_id != null && row.categorie_id > 0) {
+          counts[row.categorie_id] = (counts[row.categorie_id] || 0) + 1;
+        }
+      });
+      setServiceCounts(counts);
+    } catch {
+      // silent
+    }
+  }, [user]);
+
+  useEffect(() => {
+    if (user) fetchServiceCounts();
+  }, [user, fetchServiceCounts]);
 
   const handleCreateCategory = async () => {
     if (!newCategoryName.trim() || !user) return;
     setCategorySaving(true);
     setCategoryMsg(null);
     try {
-      let imageUrl: string | null = null;
+      let imageUrl = '';
       if (categoryImage) {
         setCategoryImageUploading(true);
         imageUrl = await uploadMediaFile(categoryImage, 'categories-services');
@@ -140,16 +172,19 @@ export default function ServicesPage() {
 
       const { error: insertErr } = await supabase.from('categorieservices').insert({
         nom: newCategoryName.trim(),
-        type: newCategoryType.trim() || null,
-        idcommerce: idcommerce,
-        ville: user.Ville || null,
-        pays: user.Pays || null,
+        description: '',
+        type: newCategoryType.trim() || '',
+        idcommerce: getCommerceId(user),
+        ville: user.Ville || '',
+        pays: user.Pays || '',
         afficher: 1,
-        image_couverture: imageUrl,
+        image_couverture: imageUrl || '',
+        parent_id: newCategoryParent || 0,
       });
       if (insertErr) throw insertErr;
       setNewCategoryName('');
       setNewCategoryType('');
+      setNewCategoryParent(0);
       setCategoryImage(null);
       setCategoryImagePreview(null);
       setEditingCategory(null);
@@ -180,6 +215,7 @@ export default function ServicesPage() {
     setEditingCategory(cat);
     setNewCategoryName(cat.nom);
     setNewCategoryType(cat.type || '');
+    setNewCategoryParent(cat.parent_id || 0);
     setEditingExistingImageUrl(cat.image_couverture || null);
     setCategoryImagePreview(cat.image_couverture || null);
     setCategoryImage(null);
@@ -191,6 +227,7 @@ export default function ServicesPage() {
     setEditingCategory(null);
     setNewCategoryName('');
     setNewCategoryType('');
+    setNewCategoryParent(0);
     setCategoryImage(null);
     setCategoryImagePreview(null);
     setEditingExistingImageUrl(null);
@@ -214,8 +251,9 @@ export default function ServicesPage() {
 
       const { error: updateErr } = await supabase.from('categorieservices').update({
         nom: newCategoryName.trim(),
-        type: newCategoryType.trim() || null,
-        image_couverture: imageUrl,
+        type: newCategoryType.trim() || '',
+        image_couverture: imageUrl || '',
+        parent_id: newCategoryParent || 0,
       }).eq('id', editingCategory.id);
       if (updateErr) throw updateErr;
 
@@ -363,6 +401,45 @@ export default function ServicesPage() {
   const getCoverImage = (productImage: string): string => {
     return getServiceImages(productImage)[0] || '';
   };
+
+  const orderedCategories = (() => {
+    const roots = categories.filter((c) => !c.parent_id);
+    const used = new Set<number>();
+    const list: ServiceCategory[] = [];
+    roots.forEach((r) => {
+      list.push(r);
+      used.add(r.id);
+      categories.filter((c) => c.parent_id === r.id).forEach((k) => { list.push(k); used.add(k.id); });
+    });
+    categories.forEach((c) => { if (!used.has(c.id)) list.push(c); });
+    return list;
+  })();
+
+  const parentCategoryOptions = categories.filter((c) => !c.parent_id && c.id !== editingCategory?.id);
+
+  const categorySensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
+
+  // Réordonne les catégories de services (affichage boutique) et mémorise sort_order.
+  const handleCategoryDragEnd = useCallback(
+    (event: DragEndEvent) => {
+      const { active, over } = event;
+      if (!over || active.id === over.id) return;
+      const oldIndex = orderedCategories.findIndex((c) => String(c.id) === String(active.id));
+      const newIndex = orderedCategories.findIndex((c) => String(c.id) === String(over.id));
+      if (oldIndex < 0 || newIndex < 0) return;
+      const next = arrayMove(orderedCategories, oldIndex, newIndex);
+      setCategories(next);
+      next.forEach((cat, index) => {
+        supabase
+          .from('categorieservices')
+          .update({ sort_order: index })
+          .eq('id', cat.id)
+          .then(() => {});
+      });
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [categories]
+  );
 
   return (
     <div className="p-4 md:p-6">
@@ -1218,6 +1295,16 @@ export default function ServicesPage() {
                     <i className="ri-edit-line"></i> Modification
                   </span>
                 </div>
+                <select
+                  value={String(newCategoryParent)}
+                  onChange={(e) => setNewCategoryParent(Number(e.target.value))}
+                  className="w-full mb-3 px-3 py-2 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-700 focus:outline-none focus:border-accent-300 cursor-pointer"
+                >
+                  <option value="0">Catégorie principale (aucune)</option>
+                  {parentCategoryOptions.map((c) => (
+                    <option key={c.id} value={String(c.id)}>Sous-catégorie de : {c.nom}</option>
+                  ))}
+                </select>
                 <div className="flex items-end gap-3 mb-3">
                   <div className="flex-1">
                     <label className="block text-xs font-semibold text-foreground-700 mb-1">Nom de la catégorie</label>
@@ -1308,6 +1395,16 @@ export default function ServicesPage() {
               </div>
             ) : (
               <div className="mb-5 pb-5 border-b border-background-200/70">
+                <select
+                  value={String(newCategoryParent)}
+                  onChange={(e) => setNewCategoryParent(Number(e.target.value))}
+                  className="w-full mb-3 px-3 py-2 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-700 focus:outline-none focus:border-primary-300 cursor-pointer"
+                >
+                  <option value="0">Catégorie principale (aucune)</option>
+                  {parentCategoryOptions.map((c) => (
+                    <option key={c.id} value={String(c.id)}>Sous-catégorie de : {c.nom}</option>
+                  ))}
+                </select>
                 <div className="flex items-end gap-3 mb-3">
                   <div className="flex-1">
                     <label className="block text-xs font-semibold text-foreground-700 mb-1">Nom de la catégorie</label>
@@ -1405,48 +1502,51 @@ export default function ServicesPage() {
                   <p className="text-sm text-foreground-500">Aucune catégorie pour le moment</p>
                 </div>
               ) : (
-                <div className="space-y-1">
-                  {categories.map((cat) => (
-                    <div key={cat.id} className="flex items-center justify-between px-3 py-2.5 rounded-lg hover:bg-background-100/70 transition-all duration-200 group">
-                      <div className="flex items-center gap-2.5">
-                        {cat.image_couverture ? (
-                          <div className="w-8 h-8 rounded-md overflow-hidden bg-background-100 flex-shrink-0">
-                            <img src={cat.image_couverture} alt={cat.nom} className="w-full h-full object-cover" />
-                          </div>
-                        ) : (
-                          <div className="w-8 h-8 rounded-md bg-background-100 flex items-center justify-center flex-shrink-0">
-                            <i className="ri-price-tag-3-line text-sm text-foreground-400"></i>
-                          </div>
-                        )}
-                        <div>
-                          <span className="text-sm font-medium text-foreground-800">{cat.nom}</span>
-                          {cat.type && (
-                            <span className="ml-2 px-2 py-0.5 bg-secondary-50 text-secondary-600 rounded-full text-xs">{cat.type}</span>
-                          )}
-                        </div>
+                <div>
+                  <p className="text-xs text-foreground-400 mb-2 flex items-center gap-1">
+                    <i className="ri-drag-move-2-line"></i>
+                    Glissez une catégorie pour définir son ordre d&apos;affichage en boutique.
+                  </p>
+                  <DndContext sensors={categorySensors} collisionDetection={closestCenter} onDragEnd={handleCategoryDragEnd}>
+                    <SortableContext items={orderedCategories.map((c) => String(c.id))} strategy={verticalListSortingStrategy}>
+                      <div className="space-y-1">
+                        {orderedCategories.map((cat) => (
+                          <SortableCategoryItem
+                            key={cat.id}
+                            id={String(cat.id)}
+                            isChild={!!cat.parent_id}
+                            image={cat.image_couverture}
+                            name={cat.nom}
+                            typeLabel={cat.type}
+                            count={serviceCounts[cat.id] ?? 0}
+                            countLabel="service"
+                            actions={
+                              editingCategory?.id === cat.id ? (
+                                <span className="text-xs text-accent-600 font-medium px-2 py-0.5 bg-accent-50 rounded-full">En cours</span>
+                              ) : (
+                                <div className="flex items-center gap-0.5">
+                                  <button
+                                    onClick={() => handleStartEditCategory(cat)}
+                                    className="w-7 h-7 flex items-center justify-center rounded-md text-foreground-400 hover:text-accent-600 hover:bg-accent-50 transition-colors cursor-pointer opacity-0 group-hover:opacity-100"
+                                    title="Modifier"
+                                  >
+                                    <i className="ri-edit-line text-sm"></i>
+                                  </button>
+                                  <button
+                                    onClick={() => setCategoryDeleteConfirm(cat.id)}
+                                    className="w-7 h-7 flex items-center justify-center rounded-md text-foreground-400 hover:text-red-500 hover:bg-red-50 transition-colors cursor-pointer opacity-0 group-hover:opacity-100"
+                                    title="Supprimer"
+                                  >
+                                    <i className="ri-delete-bin-line text-sm"></i>
+                                  </button>
+                                </div>
+                              )
+                            }
+                          />
+                        ))}
                       </div>
-                      {editingCategory?.id === cat.id ? (
-                        <span className="text-xs text-accent-600 font-medium px-2 py-0.5 bg-accent-50 rounded-full">En cours</span>
-                      ) : (
-                        <div className="flex items-center gap-0.5">
-                          <button
-                            onClick={() => handleStartEditCategory(cat)}
-                            className="w-7 h-7 flex items-center justify-center rounded-md text-foreground-400 hover:text-accent-600 hover:bg-accent-50 transition-colors cursor-pointer opacity-0 group-hover:opacity-100"
-                            title="Modifier"
-                          >
-                            <i className="ri-edit-line text-sm"></i>
-                          </button>
-                          <button
-                            onClick={() => setCategoryDeleteConfirm(cat.id)}
-                            className="w-7 h-7 flex items-center justify-center rounded-md text-foreground-400 hover:text-red-500 hover:bg-red-50 transition-colors cursor-pointer opacity-0 group-hover:opacity-100"
-                            title="Supprimer"
-                          >
-                            <i className="ri-delete-bin-line text-sm"></i>
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  ))}
+                    </SortableContext>
+                  </DndContext>
                 </div>
               )}
             </div>

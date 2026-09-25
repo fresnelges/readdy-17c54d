@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useTenant } from '@/hooks/useTenant';
 import { useAuth } from '@/hooks/useAuth';
 import { resolveStoreName } from '@/lib/display';
+import AntiBotGuard from '@/components/feature/AntiBotGuard';
 
 export default function VendeurRegisterPage() {
   const { tenant, theme } = useTenant();
@@ -22,6 +23,7 @@ export default function VendeurRegisterPage() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState(false);
+  const [humanOk, setHumanOk] = useState(false);
 
   useEffect(() => {
     document.title = 'Devenir vendeur';
@@ -42,6 +44,10 @@ export default function VendeurRegisterPage() {
     }
     if (form.password.length < 6) {
       setError('Le mot de passe doit contenir au moins 6 caractères.');
+      return;
+    }
+    if (!humanOk) {
+      setError('Veuillez compléter la vérification anti-robot.');
       return;
     }
     if (!tenant?.id) {
@@ -256,6 +262,8 @@ export default function VendeurRegisterPage() {
                 {error}
               </div>
             )}
+
+            <AntiBotGuard onValidityChange={setHumanOk} />
 
             <button
               type="submit"

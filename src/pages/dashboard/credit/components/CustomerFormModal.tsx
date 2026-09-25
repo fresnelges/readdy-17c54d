@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { CREDIT_CURRENCIES, type CreditCustomer } from '@/lib/credit';
 
 interface Props {
@@ -11,6 +12,7 @@ interface Props {
 const DAYS = Array.from({ length: 31 }, (_, i) => i + 1);
 
 export default function CustomerFormModal({ customer, currency, onClose, onSubmit }: Props) {
+  const { t } = useTranslation();
   const [fullName, setFullName] = useState(customer?.full_name || '');
   const [phone, setPhone] = useState(customer?.phone || '');
   const [creditLimit, setCreditLimit] = useState(customer?.credit_limit != null ? String(customer.credit_limit) : '');
@@ -23,7 +25,7 @@ export default function CustomerFormModal({ customer, currency, onClose, onSubmi
 
   const handleSubmit = async () => {
     if (!fullName.trim()) {
-      setError('Le nom du client est obligatoire.');
+      setError(t('crf.name_required', { defaultValue: 'Le nom du client est obligatoire.' }));
       return;
     }
     setSaving(true);
@@ -39,7 +41,7 @@ export default function CustomerFormModal({ customer, currency, onClose, onSubmi
       } as Partial<CreditCustomer>);
       onClose();
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Erreur lors de l\u2019enregistrement');
+      setError(e instanceof Error ? e.message : t('crf.save_error', { defaultValue: 'Erreur lors de l\u2019enregistrement' }));
     } finally {
       setSaving(false);
     }
@@ -56,7 +58,7 @@ export default function CustomerFormModal({ customer, currency, onClose, onSubmi
                 <i className="ri-user-add-line text-lg"></i>
               </div>
               <h3 className="text-sm font-bold text-foreground-950">
-                {customer ? 'Modifier le client' : 'Nouveau client'}
+                {customer ? t('crf.edit_customer', { defaultValue: 'Modifier le client' }) : t('crf.new_customer', { defaultValue: 'Nouveau client' })}
               </h3>
             </div>
             <button
@@ -71,23 +73,23 @@ export default function CustomerFormModal({ customer, currency, onClose, onSubmi
           <div className="p-5 space-y-4">
             <div>
               <label className="block text-xs font-semibold text-foreground-600 mb-1.5">
-                Nom du client <span className="text-red-400">*</span>
+                {t('crf.customer_name', { defaultValue: 'Nom du client' })} <span className="text-red-400">*</span>
               </label>
               <input
                 type="text"
                 autoFocus
                 value={fullName}
                 onChange={(e) => { setFullName(e.target.value); setError(''); }}
-                placeholder="Ex : Mohammed Alami"
+                placeholder={t('crf.customer_name_ph', { defaultValue: 'Ex : Mohammed Alami' })}
                 className="w-full h-11 px-3 rounded-lg border border-background-200/70 bg-background-50 text-sm text-foreground-950 focus:outline-none focus:border-primary-300 focus:ring-1 focus:ring-primary-300"
               />
               <p className="text-[11px] text-foreground-400 mt-1.5">
-                Aucun compte Zifek requis. Le client pourra être invité plus tard pour suivre son solde.
+                {t('crf.customer_hint', { defaultValue: 'Aucun compte Zifek requis. Le client pourra être invité plus tard pour suivre son solde.' })}
               </p>
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-foreground-600 mb-1.5">Téléphone (optionnel)</label>
+              <label className="block text-xs font-semibold text-foreground-600 mb-1.5">{t('crf.phone_optional', { defaultValue: 'Téléphone (optionnel)' })}</label>
               <input
                 type="tel"
                 value={phone}
@@ -99,7 +101,7 @@ export default function CustomerFormModal({ customer, currency, onClose, onSubmi
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-foreground-600 mb-1.5">Plafond de crédit (optionnel)</label>
+                <label className="block text-xs font-semibold text-foreground-600 mb-1.5">{t('crf.credit_limit_optional', { defaultValue: 'Plafond de crédit (optionnel)' })}</label>
                 <div className="relative">
                   <input
                     type="text"
@@ -113,27 +115,27 @@ export default function CustomerFormModal({ customer, currency, onClose, onSubmi
                 </div>
               </div>
               <div>
-                <label className="block text-xs font-semibold text-foreground-600 mb-1.5">Date de paiement habituelle</label>
+                <label className="block text-xs font-semibold text-foreground-600 mb-1.5">{t('crf.usual_payment_date', { defaultValue: 'Date de paiement habituelle' })}</label>
                 <select
                   value={usualDate}
                   onChange={(e) => setUsualDate(e.target.value)}
                   className="w-full h-11 px-3 rounded-lg border border-background-200/70 bg-background-50 text-sm text-foreground-950 focus:outline-none focus:border-primary-300 focus:ring-1 focus:ring-primary-300"
                 >
-                  <option value="">Non définie</option>
+                  <option value="">{t('crf.not_defined', { defaultValue: 'Non définie' })}</option>
                   {DAYS.map((d) => (
-                    <option key={d} value={String(d)}>Le {d} du mois</option>
+                    <option key={d} value={String(d)}>{t('crf.day_of_month', { defaultValue: 'Le {day} du mois', day: d })}</option>
                   ))}
                 </select>
               </div>
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-foreground-600 mb-1.5">Notes (optionnel)</label>
+              <label className="block text-xs font-semibold text-foreground-600 mb-1.5">{t('crf.notes_optional', { defaultValue: 'Notes (optionnel)' })}</label>
               <textarea
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
                 rows={2}
-                placeholder="Ex : voisin du quartier, paie fin de mois…"
+                placeholder={t('crf.notes_ph', { defaultValue: 'Ex : voisin du quartier, paie fin de mois…' })}
                 className="w-full px-3 py-2 rounded-lg border border-background-200/70 bg-background-50 text-sm text-foreground-950 focus:outline-none focus:border-primary-300 focus:ring-1 focus:ring-primary-300 resize-none"
               />
             </div>
@@ -150,9 +152,9 @@ export default function CustomerFormModal({ customer, currency, onClose, onSubmi
               className="w-full h-12 rounded-full text-sm font-semibold whitespace-nowrap transition-colors cursor-pointer flex items-center justify-center gap-2 bg-primary-500 text-background-50 hover:bg-primary-600 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {saving ? (
-                <><i className="ri-loader-4-line animate-spin"></i>Enregistrement...</>
+                <><i className="ri-loader-4-line animate-spin"></i>{t('crf.saving', { defaultValue: 'Enregistrement...' })}</>
               ) : (
-                <><i className="ri-save-line"></i>{customer ? 'Enregistrer' : 'Créer le client'}</>
+                <><i className="ri-save-line"></i>{customer ? t('prf.save', { defaultValue: 'Enregistrer' }) : t('crf.create_customer', { defaultValue: 'Créer le client' })}</>
               )}
             </button>
           </div>

@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
+import { getCommerceId } from '@/lib/ownership';
 import {
   LineChart,
   Line,
@@ -86,9 +87,13 @@ export default function AnalyticsPage() {
     setError(null);
     try {
       const [productRes, orderRes, clientRes, statsRes] = await Promise.all([
-        supabase.from('product_items').select('id', { count: 'exact', head: true }),
-        supabase.from('order_headers').select('id', { count: 'exact', head: true }),
-        user ? supabase.from('clientshop').select('id', { count: 'exact', head: true }).eq('idshop', user.id) : Promise.resolve({ count: 0 }),
+        user?.id
+          ? supabase.from('product_items').select('id', { count: 'exact', head: true }).eq('idcommerce', getCommerceId(user))
+          : Promise.resolve({ count: 0 }),
+        user?.id
+          ? supabase.from('commande').select('id', { count: 'exact', head: true }).eq('idvendeur', getCommerceId(user))
+          : Promise.resolve({ count: 0 }),
+        user ? supabase.from('clientshop').select('id', { count: 'exact', head: true }).eq('idshop', getCommerceId(user)) : Promise.resolve({ count: 0 }),
         supabase.from('zifekproductstats').select('produit,ip,temps').order('temps', { ascending: false }).limit(50),
       ]);
 

@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
+import { buildSubdomain } from '@/lib/domain';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 interface BookingService {
@@ -153,8 +154,10 @@ export default function ZCalendarPage() {
   const [showSvcForm, setShowSvcForm] = useState(false);
 
   // Domain & share link
-  const [userDomain, setUserDomain] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<number | null>(null);
+
+  // Base d'URL publique de partage : le sous-domaine du marchand (ex: https://festore.zifek.fr).
+  const shareBase = user?.user_name ? buildSubdomain(user.user_name) : '';
 
   // Availability form
   const [availDraft, setAvailDraft] = useState<Record<string, { enabled: boolean; start: string; end: string }>>({});
@@ -218,20 +221,6 @@ export default function ZCalendarPage() {
   }, [fetchGlobalSettings, fetchServices, fetchServiceData, selectedServiceId]);
 
   useEffect(() => { if (userId) fetchAll(); }, [userId]);
-
-  // Fetch custom domain
-  useEffect(() => {
-    if (!user) return;
-    supabase
-      .from('websitedomain')
-      .select('domaine')
-      .eq('user_id', user.id)
-      .maybeSingle()
-      .then(({ data }) => {
-        if (data?.domaine) setUserDomain(data.domaine);
-      })
-      .catch(() => {});
-  }, [user]);
 
   // Recalculate merged when data changes
   useEffect(() => {
@@ -682,7 +671,7 @@ export default function ZCalendarPage() {
           startEditService={startEditService}
           selectedServiceId={selectedServiceId}
           setSelectedServiceId={setSelectedServiceId}
-          userDomain={userDomain}
+          shareBase={shareBase}
           copiedId={copiedId}
           setCopiedId={setCopiedId}
         />
@@ -1232,7 +1221,7 @@ function ServicesTab({
   services, svcForm, setSvcForm, showSvcForm, setShowSvcForm,
   editingService, setEditingService, handleCreateService, handleUpdateService,
   handleDeleteService, startEditService, selectedServiceId, setSelectedServiceId,
-  userDomain, copiedId, setCopiedId,
+  shareBase, copiedId, setCopiedId,
 }: any) {
   return (
     <div className="space-y-6">
@@ -1312,10 +1301,7 @@ function ServicesTab({
                 )}
                 <button
                   onClick={async () => {
-                    const origin = userDomain
-                      ? `https://${userDomain}`
-                      : window.location.origin;
-                    const publicUrl = `${origin}/booking/${svc.id}`;
+                    const publicUrl = `${shareBase || window.location.origin}/booking/${svc.id}`;
                     try {
                       await navigator.clipboard.writeText(publicUrl);
                       setCopiedId(svc.id);

@@ -10,6 +10,7 @@ import { isMarketplaceTheme, TYPE_COMPTE_VENDEUR } from '@/lib/marketplace';
 import StoreSearchBar from '@/components/feature/StoreSearchBar';
 import LanguageSwitcher from '@/components/feature/LanguageSwitcher';
 import CurrencySwitcher from '@/components/feature/CurrencySwitcher';
+import { getStoreCapabilities } from '@/lib/accountType';
 
 // ── Google Fonts URL builder ──────────────────────────────────
 function getGoogleFontUrl(fontFamily: string): string | null {
@@ -151,16 +152,19 @@ export default function TenantNavbar() {
   const storeName = resolveStoreName(tenant, theme);
   const storeLogo = theme?.navImage || tenant.image;
 
+  // Le type de compte du marchand détermine les sections réellement proposées.
+  const caps = getStoreCapabilities(tenant.type);
+
   // ── Navigation : logo + Accueil + Nos produits / Nos services ──
   // Les liens s'adaptent automatiquement à ce que le commerce propose.
   const allLinks: Array<{ key: string; path: string; label: string; icon: string; isExternal: boolean }> = [
     { key: 'accueil', path: '/', label: 'Accueil', icon: 'ri-home-line', isExternal: false },
   ];
 
-  if (navCounts.products > 0) {
+  if (caps.products && navCounts.products > 0) {
     allLinks.push({ key: 'produits', path: '/products', label: 'Nos produits', icon: 'ri-shopping-bag-line', isExternal: false });
   }
-  if (navCounts.services > 0) {
+  if (caps.services && navCounts.services > 0) {
     allLinks.push({ key: 'services', path: '/services', label: 'Nos services', icon: 'ri-service-line', isExternal: false });
   }
   // Sur une marketplace : catégories + vendeurs, et l'espace vendeur si connecté en tant que vendeur
@@ -269,19 +273,21 @@ export default function TenantNavbar() {
                 )
               ))}
 
-              {/* ── Cart button ── */}
-              <Link
-                to="/cart"
-                className="relative flex items-center justify-center w-9 h-9 rounded-full text-foreground-600 hover:text-foreground-900 hover:bg-background-100 transition-colors cursor-pointer no-underline ml-1"
-                aria-label="Panier"
-              >
-                <i className="ri-shopping-cart-line text-lg"></i>
-                {cartCount > 0 && (
-                  <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-primary-500 text-background-50 text-[10px] font-bold flex items-center justify-center">
-                    {cartCount}
-                  </span>
-                )}
-              </Link>
+              {/* ── Cart button (uniquement si le site vend des produits) ── */}
+              {caps.products && (
+                <Link
+                  to="/cart"
+                  className="relative flex items-center justify-center w-9 h-9 rounded-full text-foreground-600 hover:text-foreground-900 hover:bg-background-100 transition-colors cursor-pointer no-underline ml-1"
+                  aria-label="Panier"
+                >
+                  <i className="ri-shopping-cart-line text-lg"></i>
+                  {cartCount > 0 && (
+                    <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-primary-500 text-background-50 text-[10px] font-bold flex items-center justify-center">
+                      {cartCount}
+                    </span>
+                  )}
+                </Link>
+              )}
 
               {/* ── Language switcher ── */}
               <LanguageSwitcher compact className="mr-1" />

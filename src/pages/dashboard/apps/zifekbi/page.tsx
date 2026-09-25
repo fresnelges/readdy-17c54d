@@ -1,6 +1,8 @@
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
+import { getCommerceId } from '@/lib/ownership';
+import { normalizeCurrency } from '@/lib/currency';
 
 export default function ZifekBIPage() {
   const { user } = useAuth();
@@ -12,13 +14,13 @@ export default function ZifekBIPage() {
     setLoading(true);
     try {
       const [ordersRes, productsRes] = await Promise.all([
-        supabase.from('order_headers').select('*'),
-        supabase.from('product_items').select('*'),
+        supabase.from('commande').select('id, totalttc, email, tel, nomclient').eq('idvendeur', getCommerceId(user)),
+        supabase.from('product_items').select('id, stock').eq('idcommerce', getCommerceId(user)),
       ]);
       const orders = ordersRes.data || [];
       const products = productsRes.data || [];
-      const revenue = orders.reduce((s, o) => s + (o.subtotal_items || 0), 0);
-      const uniqueCustomers = new Set(orders.map((o) => o.customer_id)).size;
+      const revenue = orders.reduce((s, o) => s + (parseFloat(String(o.totalttc ?? '0')) || 0), 0);
+      const uniqueCustomers = new Set(orders.map((o) => o.email || o.tel || o.nomclient).filter(Boolean)).size;
 
       setKpis({
         products: products.length,
@@ -34,12 +36,13 @@ export default function ZifekBIPage() {
 
   useEffect(() => { fetchData(); }, [fetchData]);
 
+  const monaie = normalizeCurrency(user?.monaie || 'MAD');
   const cards = [
     { label: 'Produits', value: kpis.products, icon: 'ri-shopping-bag-3-line', color: 'bg-primary-50 text-primary-600' },
     { label: 'Commandes', value: kpis.orders, icon: 'ri-file-list-3-line', color: 'bg-accent-50 text-accent-600' },
-    { label: 'CA Total', value: `${kpis.revenue.toLocaleString()} MAD`, icon: 'ri-money-dollar-circle-line', color: 'bg-secondary-50 text-secondary-600' },
+    { label: 'CA Total', value: `${kpis.revenue.toLocaleString()} ${monaie}`, icon: 'ri-money-dollar-circle-line', color: 'bg-secondary-50 text-secondary-600' },
     { label: 'Clients', value: kpis.customers, icon: 'ri-user-line', color: 'bg-background-200/60 text-foreground-600' },
-    { label: 'Panier Moy.', value: `${kpis.avgOrder.toLocaleString()} MAD`, icon: 'ri-shopping-basket-2-line', color: 'bg-amber-50 text-amber-600' },
+    { label: 'Panier Moy.', value: `${kpis.avgOrder.toLocaleString()} ${monaie}`, icon: 'ri-shopping-basket-2-line', color: 'bg-amber-50 text-amber-600' },
     { label: 'Stock Faible', value: kpis.lowStock, icon: 'ri-alert-line', color: kpis.lowStock > 0 ? 'bg-red-50 text-red-500' : 'bg-accent-50 text-accent-600' },
   ];
 

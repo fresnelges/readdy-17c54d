@@ -11,6 +11,7 @@ import {
   type NotifPermission,
 } from '@/lib/pwa';
 import { countQueued, syncOfflineQueue } from '@/lib/offlineQueue';
+import { appendCurrencyEquivalence, getDisplayCurrency } from '@/lib/currency';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -138,7 +139,7 @@ export function PwaProvider({ children }: { children: ReactNode }) {
               const isOrder = (n as { type: string }).type === 'order';
               await showLocalNotification(
                 isOrder ? 'Nouvelle commande' : 'Paiement reçu',
-                (n as { message: string }).message || 'Vous avez une nouvelle mise à jour.',
+                appendCurrencyEquivalence((n as { message: string }).message || '', user?.monaie || 'MAD', getDisplayCurrency()) || 'Vous avez une nouvelle mise à jour.',
                 { tag: `zifek-${(n as { id: number }).id}`, url: `${import.meta.env.BASE_URL || '/'}dashboard/orders` },
               );
             }

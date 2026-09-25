@@ -27,7 +27,20 @@ export default function SiteContentPage() {
       (data || []).forEach((row: { section_key: string; title: string; subtitle: string }) => {
         map[row.section_key] = { title: row.title || '', subtitle: row.subtitle || '' };
       });
-      setSections(map);
+      // On initialise chaque section avec la valeur réellement affichée
+      // (stockée si présente, sinon le défaut) : ainsi « ce que vous voyez »
+      // est exactement « ce qui sera enregistré » — plus de titre enregistré vide.
+      const merged: SectionValues = {};
+      SECTION_DEFS.forEach((def) => {
+        const stored = map[def.key];
+        merged[def.key] = {
+          title: stored?.title?.trim() ? stored.title : def.title,
+          subtitle: def.hasSubtitle === false
+            ? ''
+            : (stored?.subtitle?.trim() ? stored.subtitle : (def.subtitle || '')),
+        };
+      });
+      setSections(merged);
     } catch {
       // On conserve les valeurs par défaut en cas d'échec de lecture.
     } finally {
@@ -63,8 +76,8 @@ export default function SiteContentPage() {
           {
             idcommerce: user.id,
             section_key: key,
-            title: value?.title || '',
-            subtitle: value?.subtitle || '',
+            title: (value?.title ?? '').trim(),
+            subtitle: (value?.subtitle ?? '').trim(),
           },
           { onConflict: 'idcommerce,section_key' }
         );

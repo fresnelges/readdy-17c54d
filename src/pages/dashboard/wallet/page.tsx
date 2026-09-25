@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useAuth } from '@/hooks/useAuth';
 import {
   getBalance,
@@ -34,6 +35,7 @@ function formatDate(dateStr: string): string {
 
 export default function DashboardWalletPage() {
   const { user } = useAuth();
+  const { t } = useTranslation();
   const [balance, setBalance] = useState<number>(user?.solde || 0);
   const [txs, setTxs] = useState<WalletTransaction[]>([]);
   const [loading, setLoading] = useState(true);
@@ -61,9 +63,9 @@ export default function DashboardWalletPage() {
   return (
     <div className="p-4 md:p-6">
       <div className="mb-6">
-        <h2 className="text-xl md:text-2xl font-bold font-heading text-foreground-950">Portefeuille</h2>
+        <h2 className="text-xl md:text-2xl font-bold font-heading text-foreground-950">{t('wallet.title', { defaultValue: 'Portefeuille' })}</h2>
         <p className="text-sm text-foreground-500 mt-1">
-          Votre solde, vos recharges et l&apos;historique de vos opérations.
+          {t('wallet.subtitle', { defaultValue: 'Votre solde, vos recharges et l’historique de vos opérations.' })}
         </p>
       </div>
 
@@ -72,7 +74,7 @@ export default function DashboardWalletPage() {
         <div className="bg-background-50 border border-background-200/70 rounded-lg p-5">
           <div className="flex items-center gap-2 text-foreground-500 text-sm mb-2">
             <i className="ri-wallet-3-line text-accent-500"></i>
-            Solde disponible
+            {t('wallet.available', { defaultValue: 'Solde disponible' })}
           </div>
           <div className="text-3xl font-bold font-heading text-foreground-950">
             {balance.toLocaleString('fr-FR')}{' '}
@@ -86,7 +88,7 @@ export default function DashboardWalletPage() {
         <div className="lg:col-span-2 bg-background-50 border border-background-200/70 rounded-lg p-5">
           <div className="flex items-center gap-2 text-foreground-500 text-sm mb-3">
             <i className="ri-add-circle-line text-primary-500"></i>
-            Recharger le portefeuille
+            {t('wallet.recharge', { defaultValue: 'Recharger le portefeuille' })}
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <button
@@ -95,7 +97,7 @@ export default function DashboardWalletPage() {
               className="flex items-center justify-center gap-2 px-4 py-3 rounded-lg text-sm font-medium whitespace-nowrap cursor-not-allowed bg-background-100 text-foreground-400 border border-background-200/70 opacity-70"
             >
               <i className="ri-paypal-line text-lg"></i>
-              Recharger via PayPal
+              {t('wallet.via_paypal', { defaultValue: 'Recharger via PayPal' })}
             </button>
             <button
               disabled
@@ -103,7 +105,7 @@ export default function DashboardWalletPage() {
               className="flex items-center justify-center gap-2 px-4 py-3 rounded-lg text-sm font-medium whitespace-nowrap cursor-not-allowed bg-background-100 text-foreground-400 border border-background-200/70 opacity-70"
             >
               <i className="ri-bank-card-line text-lg"></i>
-              Recharger via Stripe
+              {t('wallet.via_stripe', { defaultValue: 'Recharger via Stripe' })}
             </button>
           </div>
           <p className="text-xs text-foreground-400 mt-3">
@@ -121,7 +123,7 @@ export default function DashboardWalletPage() {
       <div className="bg-background-50 border border-background-200/70 rounded-lg overflow-hidden">
         <div className="flex items-center gap-2 px-5 py-4 border-b border-background-200/70">
           <i className="ri-history-line text-accent-500"></i>
-          <h3 className="text-sm font-semibold text-foreground-900">Historique des opérations</h3>
+          <h3 className="text-sm font-semibold text-foreground-900">{t('wallet.history', { defaultValue: 'Historique des opérations' })}</h3>
         </div>
 
         {loading ? (
@@ -133,18 +135,18 @@ export default function DashboardWalletPage() {
             <div className="w-14 h-14 rounded-full bg-background-100 flex items-center justify-center mb-3">
               <i className="ri-wallet-3-line text-2xl text-foreground-400"></i>
             </div>
-            <p className="text-sm text-foreground-500">Aucune opération pour le moment.</p>
+            <p className="text-sm text-foreground-500">{t('wallet.empty', { defaultValue: 'Aucune opération pour le moment.' })}</p>
           </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
                 <tr className="text-left text-xs text-foreground-400 border-b border-background-200/70">
-                  <th className="py-2 px-5 font-medium">Type</th>
-                  <th className="py-2 px-3 font-medium">Montant</th>
-                  <th className="py-2 px-3 font-medium">Méthode</th>
-                  <th className="py-2 px-3 font-medium">Détails</th>
-                  <th className="py-2 px-5 font-medium">Date</th>
+                  <th className="py-2 px-5 font-medium">{t('wallet.col_type', { defaultValue: 'Type' })}</th>
+                  <th className="py-2 px-3 font-medium">{t('wallet.col_amount', { defaultValue: 'Montant' })}</th>
+                  <th className="py-2 px-3 font-medium">{t('wallet.col_method', { defaultValue: 'Méthode' })}</th>
+                  <th className="py-2 px-3 font-medium">{t('wallet.col_details', { defaultValue: 'Détails' })}</th>
+                  <th className="py-2 px-5 font-medium">{t('wallet.col_date', { defaultValue: 'Date' })}</th>
                 </tr>
               </thead>
               <tbody>
@@ -160,7 +162,7 @@ export default function DashboardWalletPage() {
                           }`}
                         >
                           <i className={`${isCredit ? 'ri-arrow-down-line' : 'ri-arrow-up-line'} text-[10px]`}></i>
-                          {isCredit ? 'Recharge' : tx.type === 'refund' ? 'Remboursement' : 'Débit'}
+                          {isCredit ? t('wallet.type_recharge', { defaultValue: 'Recharge' }) : tx.type === 'refund' ? t('wallet.type_refund', { defaultValue: 'Remboursement' }) : t('wallet.type_debit', { defaultValue: 'Débit' })}
                         </span>
                       </td>
                       <td className="py-2.5 px-3 whitespace-nowrap">

@@ -10,7 +10,10 @@ import { HomepageContentProvider } from "./hooks/useHomepageContent";
 import { PlatformStatsProvider } from "./hooks/usePlatformStats";
 import { useTranslationSync } from "./hooks/useTranslationSync";
 import { PwaProvider } from "./components/feature/PwaProvider";
+import ErrorBoundary from "./components/feature/ErrorBoundary";
+import GoogleAnalytics, { RouteChangeTracker } from "./components/feature/GoogleAnalytics";
 import TenantStore from "./pages/tenant/TenantStore";
+import TenantNotFound from "./pages/tenant/TenantNotFound";
 
 // Chemins qui doivent toujours ouvrir l'application (dashboard marchand /
 // espace client), même lorsqu'on est sur le domaine personnalisé d'un marchand
@@ -18,7 +21,7 @@ import TenantStore from "./pages/tenant/TenantStore";
 const APP_PATH_RE = /^\/(admin|client)(\/|$)/;
 
 function AppShell() {
-  const { isTenant, loading } = useTenant();
+  const { isTenant, loading, unknownDomain } = useTenant();
 
   // Loading screen while resolving tenant
   if (loading) {
@@ -36,6 +39,11 @@ function AppShell() {
     typeof window !== "undefined" &&
     APP_PATH_RE.test(window.location.pathname.replace(/\/+$/, "/"));
 
+  // Domaine externe non associé à une boutique active → jamais de boutique au hasard
+  if (unknownDomain && !onAppPath) {
+    return <TenantNotFound />;
+  }
+
   // Tenant store (subdomain or custom domain) — sauf si l'URL cible le dashboard
   if (isTenant && !onAppPath) {
     return <TenantStore />;
@@ -47,6 +55,7 @@ function AppShell() {
       <PlatformStatsProvider>
         <BrandProvider>
           <BrowserRouter basename={__BASE_PATH__}>
+            <RouteChangeTracker />
             <AppRoutes />
           </BrowserRouter>
         </BrandProvider>
@@ -59,11 +68,14 @@ function App() {
   useTranslationSync();
   return (
     <I18nextProvider i18n={i18n}>
+      <GoogleAnalytics />
       <AuthProvider>
         <TenantProvider>
           <CartProvider>
             <PwaProvider>
-              <AppShell />
+              <ErrorBoundary>
+                <AppShell />
+              </ErrorBoundary>
             </PwaProvider>
           </CartProvider>
         </TenantProvider>

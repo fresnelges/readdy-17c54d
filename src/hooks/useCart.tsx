@@ -7,6 +7,7 @@ import {
   type ReactNode,
 } from 'react';
 import { useTenant } from '@/hooks/useTenant';
+import { normalizeCurrency } from '@/lib/currency';
 
 export interface CartProduct {
   id: number;
@@ -44,7 +45,7 @@ const STORAGE_KEY = 'zifek_cart';
  */
 export function CartProvider({ children }: { children: ReactNode }) {
   const { tenant } = useTenant();
-  const currency = tenant?.monaie || 'MAD';
+  const currency = normalizeCurrency(tenant?.monaie || 'MAD');
   const [items, setItems] = useState<CartItem[]>([]);
   const [hydrated, setHydrated] = useState(false);
 

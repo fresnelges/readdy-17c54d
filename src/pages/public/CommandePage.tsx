@@ -1,14 +1,19 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useTenant } from '@/hooks/useTenant';
 import { useCart } from '@/hooks/useCart';
+import { useAuth } from '@/hooks/useAuth';
 import { trackPurchase } from '@/lib/facebookPixel';
+import { useDisplayCurrency } from '@/hooks/useDisplayCurrency';
+import { chargesVat, computeVat, VAT_RATE } from '@/lib/tax';
 
 export default function CommandePublic() {
   const navigate = useNavigate();
   const { tenant } = useTenant();
+  const { user } = useAuth();
   const { items, subtotal, currency, clearCart } = useCart();
+  const { equivalence } = useDisplayCurrency(currency);
 
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
@@ -22,7 +27,19 @@ export default function CommandePublic() {
   const [placed, setPlaced] = useState(false);
   const [orderId, setOrderId] = useState<number | null>(null);
 
+  // Pré-remplissage depuis le compte connecté (si disponible sur ce domaine)
+  useEffect(() => {
+    if (!user) return;
+    setName((prev) => prev || user.name || '');
+    setEmail((prev) => prev || user.email || '');
+    setPhone((prev) => prev || user.telephone || '');
+  }, [user]);
+
   const totalCount = items.reduce((s, i) => s + i.quantity, 0);
+  // TVA : uniquement si le marchand a renseigné son numéro d'inscription à la taxe.
+  const vatEnabled = chargesVat(tenant?.tva);
+  const vat = computeVat(subtotal, tenant?.tva);
+  const grandTotal = subtotal + vat;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -47,11 +64,14 @@ export default function CommandePublic() {
         .map((i) => `${i.product.name} ×${i.quantity}`)
         .join(', ');
       const clientId = cleanPhone || email.trim() || `invite_${Date.now()}`;
+      // Identifiant lié au compte Zifek : sert au client pour retrouver ses achats.
+      const accountUserId = user?.id ? String(user.id) : clientId;
 
       const { data, error: orderError } = await supabase
         .from('commande')
         .insert({
           idvendeur: tenant?.id ?? 0,
+          owner: tenant?.id ?? 0,
           titre: `Commande ${tenant?.nomcommerce || 'boutique'}`,
           typecommande: 'produit',
           serviceouproduit: 1,
@@ -61,13 +81,14 @@ export default function CommandePublic() {
           adresse: address.trim(),
           whatsapp: cleanPhone,
           details,
-          user_id: clientId,
+          user_id: accountUserId,
           monaie: currency,
           methodepayment: 'A convenir',
           totalht: String(subtotal),
-          totalttc: String(subtotal),
+          totalttc: String(grandTotal),
           quantite: totalCount,
           statut_com_vendeur: 'En attente',
+          statut_com_client: 'En attente',
           ville: city.trim(),
           noteclient: notes.trim(),
           date_time: new Date().toISOString(),
@@ -77,9 +98,67 @@ export default function CommandePublic() {
 
       if (orderError) throw orderError;
 
+      // Miroir dans le circuit commandes unifié (analytics + statistiques plateforme).
+      // Best-effort : n'empêche jamais la validation de la commande.
+      try {
+        const { data: header } = await supabase
+          .from('order_headers')
+          .insert({
+            customer_id: user?.id ? String(user.id) : null,
+            currency,
+            payment_provider: 'manual',
+            status: 'pending_payment',
+            subtotal_items: subtotal,
+            tax_total: vat || null,
+            customer_notes: notes.trim() || null,
+            recipient: {
+              name: cleanName,
+              email: email.trim(),
+              phone: cleanPhone,
+              city: city.trim(),
+              address: address.trim(),
+            },
+          })
+          .select('id')
+          .single();
+
+        if (header?.id) {
+          await supabase.from('order_items').insert(
+            items.map((i) => ({
+              order_id: header.id,
+              product_id: String(i.product.id),
+              product_name: i.product.name,
+              quantity: i.quantity,
+              unit_price: i.product.original_price ?? i.product.price,
+              final_price: i.product.price,
+              subtotal: i.product.price * i.quantity,
+            }))
+          );
+        }
+      } catch {
+        /* le miroir analytique ne doit jamais bloquer la commande */
+      }
+
+      // Notifier le marchand : cloche du dashboard + notification PWA.
+      // Best-effort : n'empêche jamais la validation de la commande.
+      try {
+        if (tenant?.id) {
+          await supabase.from('notifications').insert({
+            user_id: tenant.id,
+            sender_id: user?.id ?? 0,
+            publication_id: 0,
+            type: 'order',
+            message: `Nouvelle commande n° ${data?.id ?? ''} — ${totalCount} article${totalCount > 1 ? 's' : ''} — ${grandTotal.toLocaleString()} ${currency}`,
+            is_read: 0,
+          });
+        }
+      } catch {
+        /* la notification ne doit jamais bloquer la commande */
+      }
+
       // Suivi Facebook Pixel : achat réalisé
       trackPurchase({
-        value: subtotal,
+        value: grandTotal,
         currency,
         content_ids: items.map((i) => String(i.product.id)),
         num_items: totalCount,
@@ -329,10 +408,22 @@ export default function CommandePublic() {
                     <span className="text-foreground-500">Sous-total</span>
                     <span className="text-foreground-800 tabular-nums">{subtotal.toLocaleString()} {currency}</span>
                   </div>
+                  {vatEnabled && (
+                    <div className="flex justify-between">
+                      <span className="text-foreground-500">TVA ({(VAT_RATE * 100).toFixed(0)}%)</span>
+                      <span className="text-foreground-800 tabular-nums">{vat.toLocaleString()} {currency}</span>
+                    </div>
+                  )}
                   <div className="flex justify-between font-bold pt-2 border-t border-background-200/70">
                     <span className="text-foreground-950">Total</span>
-                    <span className="text-primary-600 tabular-nums">{subtotal.toLocaleString()} {currency}</span>
+                    <span className="text-primary-600 tabular-nums">{grandTotal.toLocaleString()} {currency}</span>
                   </div>
+                  {equivalence(grandTotal) && (
+                    <div className="flex justify-between text-xs text-foreground-400 pt-1">
+                      <span>Total</span>
+                      <span className="tabular-nums">{equivalence(grandTotal)}</span>
+                    </div>
+                  )}
                 </div>
 
                 <p className="text-xs text-foreground-400 mt-3 leading-relaxed">

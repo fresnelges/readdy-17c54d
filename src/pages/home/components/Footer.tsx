@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom';
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useAuth } from '@/hooks/useAuth';
 import { useBrand } from '@/hooks/useBrand';
 import { useHomepageContent } from '@/hooks/useHomepageContent';
@@ -10,6 +11,7 @@ export default function Footer() {
   const [submitted, setSubmitted] = useState(false);
   const [error, setError] = useState('');
   const { user } = useAuth();
+  const { t } = useTranslation();
   const { brand } = useBrand();
   const { content } = useHomepageContent();
   const footer = content.footer;
@@ -87,7 +89,7 @@ export default function Footer() {
               </span>
             </Link>
             <p className="text-background-50/50 text-sm leading-relaxed max-w-sm mb-6">
-              {footer.aboutText}
+              {t('home.footer.about', { defaultValue: footer.aboutText })}
             </p>
             <div className="flex items-center gap-3">
               {footer.socials.map((social, i) => (
@@ -119,7 +121,7 @@ export default function Footer() {
 
           <div className="lg:col-span-2">
             <h4 className="text-xs font-semibold uppercase tracking-wider text-background-50/30 mb-4">
-              Compte
+              {t('home.footer.account', { defaultValue: 'Compte' })}
             </h4>
             <ul className="space-y-2.5">
               {!user && (
@@ -167,7 +169,7 @@ export default function Footer() {
           <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-6">
             <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4">
               <p className="text-xs text-background-50/30">
-                © {new Date().getFullYear()} {footer.copyrightText}
+                © {new Date().getFullYear()} {t('home.footer.copyright', { defaultValue: footer.copyrightText })}
               </p>
               <div className="flex items-center gap-4">
                 <a
@@ -175,21 +177,21 @@ export default function Footer() {
                   className="text-xs text-background-50/30 hover:text-background-50/60 transition-colors cursor-pointer"
                   rel="nofollow"
                 >
-                  Confidentialité
+                  {t('home.footer.privacy', { defaultValue: 'Confidentialité' })}
                 </a>
                 <a
                   href="#"
                   className="text-xs text-background-50/30 hover:text-background-50/60 transition-colors cursor-pointer"
                   rel="nofollow"
                 >
-                  Conditions
+                  {t('home.footer.terms', { defaultValue: 'Conditions' })}
                 </a>
                 <a
                   href="#"
                   className="text-xs text-background-50/30 hover:text-background-50/60 transition-colors cursor-pointer"
                   rel="nofollow"
                 >
-                  Cookies
+                  {t('home.footer.cookies', { defaultValue: 'Cookies' })}
                 </a>
               </div>
             </div>
@@ -213,7 +215,7 @@ export default function Footer() {
                 name="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="Votre email"
+                placeholder={t('home.footer.email_ph', { defaultValue: 'Votre email' })}
                 required
                 className="w-52 h-10 pl-4 pr-4 rounded-full bg-background-50/5 border border-background-50/10 text-sm text-background-50 placeholder:text-background-50/25 focus:outline-none focus:border-background-50/25 transition-colors"
               />
@@ -221,7 +223,7 @@ export default function Footer() {
                 type="submit"
                 className="px-5 h-10 bg-background-50 text-foreground-950 rounded-full text-xs font-semibold whitespace-nowrap hover:bg-background-100 transition-colors cursor-pointer"
               >
-                {submitted ? 'Inscrit !' : "S'abonner"}
+                {submitted ? t('home.footer.subscribed', { defaultValue: 'Inscrit !' }) : t('home.footer.subscribe', { defaultValue: "S'abonner" })}
               </button>
             </form>
           </div>

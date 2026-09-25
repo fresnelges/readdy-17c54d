@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { compressImageToDataUrl, runDebtImport, type ParsedDebt } from '@/lib/creditImport';
 import {
   formatMoney,
@@ -35,6 +36,7 @@ type Step = 'upload' | 'review' | 'confirm' | 'creating';
 export default function ImportDebtsModal({
   customers, currency, importBatches, onCreateCustomer, onAddCredit, onCreateBatch, onRevertBatch, onClose, onDone,
 }: Props) {
+  const { t } = useTranslation();
   const [step, setStep] = useState<Step>('upload');
   const [photos, setPhotos] = useState<{ id: string; file: File; preview: string }[]>([]);
   const [debts, setDebts] = useState<ParsedDebt[]>([]);
@@ -74,13 +76,13 @@ export default function ImportDebtsModal({
       const images = await Promise.all(photos.map((p) => compressImageToDataUrl(p.file)));
       const result = await runDebtImport(images);
       if (result.length === 0) {
-        setError("L'IA n'a lu aucune dette sur ces photos. Essayez avec une photo plus nette et bien éclairée.");
+        setError(t('crf.ai_read_none', { defaultValue: "L'IA n'a lu aucune dette sur ces photos. Essayez avec une photo plus nette et bien éclairée." }));
       } else {
         setDebts(result);
         setStep('review');
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Échec de l'analyse IA");
+      setError(e instanceof Error ? e.message : t('crf.ai_failed', { defaultValue: "Échec de l'analyse IA" }));
     } finally {
       setReading(false);
     }
@@ -107,7 +109,7 @@ export default function ImportDebtsModal({
 
   const startConfirm = () => {
     if (validDebts.length === 0) {
-      setError('Ajoutez au moins une dette avec un nom et un montant.');
+      setError(t('crf.add_at_least_one', { defaultValue: 'Ajoutez au moins une dette avec un nom et un montant.' }));
       return;
     }
     setError('');
@@ -150,7 +152,7 @@ export default function ImportDebtsModal({
       onClose();
     } catch (e) {
       setStep('review');
-      setError(e instanceof Error ? e.message : "Échec de l'import");
+      setError(e instanceof Error ? e.message : t('crf.import_failed', { defaultValue: "Échec de l'import" }));
     }
   };
 
@@ -162,7 +164,7 @@ export default function ImportDebtsModal({
       await onRevertBatch(revertTarget.id);
       setRevertTarget(null);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Échec de l'annulation");
+      setError(e instanceof Error ? e.message : t('crf.revert_failed', { defaultValue: "Échec de l'annulation" }));
     } finally {
       setReverting(false);
     }
@@ -182,9 +184,13 @@ export default function ImportDebtsModal({
                 <i className="ri-camera-lens-line text-lg"></i>
               </div>
               <div className="min-w-0">
-                <h3 className="text-sm font-bold text-foreground-950">Importer les dettes par photo</h3>
+                <h3 className="text-sm font-bold text-foreground-950">{t('crf.import_title', { defaultValue: 'Importer les dettes par photo' })}</h3>
                 <p className="text-[11px] text-foreground-500 truncate">
-                  {step === 'upload' ? 'Photographiez la page du cahier' : step === 'confirm' ? 'Confirmation requise' : 'Vérifiez puis validez'}
+                  {step === 'upload'
+                    ? t('crf.import_sub_upload', { defaultValue: 'Photographiez la page du cahier' })
+                    : step === 'confirm'
+                      ? t('crf.import_sub_confirm', { defaultValue: 'Confirmation requise' })
+                      : t('crf.import_sub_review', { defaultValue: 'Vérifiez puis validez' })}
                 </p>
               </div>
             </div>
@@ -201,8 +207,7 @@ export default function ImportDebtsModal({
             {step === 'upload' && (
               <div className="space-y-4">
                 <p className="text-xs text-foreground-500 leading-relaxed">
-                  Prenez une ou plusieurs photos de la page du cahier (noms + montants). L&apos;IA lit ensuite
-                  les dettes et vous les présente pour validation. Rien n&apos;est enregistré avant votre confirmation.
+                  {t('crf.import_desc', { defaultValue: "Prenez une ou plusieurs photos de la page du cahier (noms + montants). L'IA lit ensuite les dettes et vous les présente pour validation. Rien n'est enregistré avant votre confirmation." })}
                 </p>
 
                 <input
@@ -222,8 +227,8 @@ export default function ImportDebtsModal({
                   <span className="w-12 h-12 rounded-full bg-primary-100 text-primary-600 flex items-center justify-center">
                     <i className="ri-camera-line text-2xl"></i>
                   </span>
-                  <span className="text-sm font-semibold text-foreground-800">Prendre / choisir des photos</span>
-                  <span className="text-[11px] text-foreground-400">Jusqu&apos;à 8 photos · JPG, PNG</span>
+                  <span className="text-sm font-semibold text-foreground-800">{t('crf.take_photos', { defaultValue: 'Prendre / choisir des photos' })}</span>
+                  <span className="text-[11px] text-foreground-400">{t('crf.photos_hint', { defaultValue: "Jusqu'à 8 photos · JPG, PNG" })}</span>
                 </button>
 
                 {photos.length > 0 && (
@@ -246,7 +251,7 @@ export default function ImportDebtsModal({
                 {importBatches.length > 0 && (
                   <div className="pt-2 border-t border-background-200/70">
                     <h4 className="text-xs font-semibold text-foreground-700 mb-2 flex items-center gap-1.5">
-                      <i className="ri-history-line"></i>Historique des imports
+                      <i className="ri-history-line"></i>{t('crf.import_history', { defaultValue: 'Historique des imports' })}
                     </h4>
                     <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
                       {importBatches.map((b) => {
@@ -262,13 +267,13 @@ export default function ImportDebtsModal({
                               </div>
                             </div>
                             {isReverted ? (
-                              <span className="text-[11px] font-medium text-foreground-400 whitespace-nowrap px-2 py-1 bg-background-200/60 rounded-full">Annulé</span>
+                              <span className="text-[11px] font-medium text-foreground-400 whitespace-nowrap px-2 py-1 bg-background-200/60 rounded-full">{t('crf.import_cancelled', { defaultValue: 'Annulé' })}</span>
                             ) : (
                               <button
                                 onClick={() => setRevertTarget(b)}
                                 className="text-[11px] font-medium text-red-600 hover:text-red-700 whitespace-nowrap px-2.5 py-1 bg-red-50 hover:bg-red-100 rounded-full transition-colors cursor-pointer flex items-center gap-1"
                               >
-                                <i className="ri-arrow-go-back-line"></i>Annuler
+                                <i className="ri-arrow-go-back-line"></i>{t('crf.cancel_btn', { defaultValue: 'Annuler' })}
                               </button>
                             )}
                           </div>
@@ -277,7 +282,7 @@ export default function ImportDebtsModal({
                     </div>
                     {activeBatches.length > 0 && (
                       <p className="text-[11px] text-foreground-400 mt-2">
-                        Annuler un import supprime les dettes créées (et les clients créés par cet import).
+                        {t('crf.revert_hint', { defaultValue: 'Annuler un import supprime les dettes créées (et les clients créés par cet import).' })}
                       </p>
                     )}
                   </div>
@@ -289,13 +294,13 @@ export default function ImportDebtsModal({
               <div className="space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <p className="text-xs text-foreground-500">
-                    {debts.length} dette{debts.length > 1 ? 's' : ''} détectée{debts.length > 1 ? 's' : ''} · total {formatMoney(totalImported, currency)}
+                    {t('crf.detected_total', { defaultValue: '{count} dette(s) détectée(s) · total {total}', count: debts.length, total: formatMoney(totalImported, currency) })}
                   </p>
                   <button
                     onClick={addEmptyDebt}
                     className="text-xs font-medium text-primary-600 hover:text-primary-700 transition-colors cursor-pointer flex items-center gap-1 whitespace-nowrap"
                   >
-                    <i className="ri-add-line"></i>Ajouter une ligne
+                    <i className="ri-add-line"></i>{t('crf.add_line', { defaultValue: 'Ajouter une ligne' })}
                   </button>
                 </div>
 
@@ -309,7 +314,7 @@ export default function ImportDebtsModal({
                             type="text"
                             value={d.name}
                             onChange={(e) => updateDebt(i, { name: e.target.value })}
-                            placeholder="Nom du client"
+                            placeholder={t('crf.customer_name', { defaultValue: 'Nom du client' })}
                             className="flex-1 h-10 px-3 rounded-md border border-background-200/70 bg-background-50 text-sm text-foreground-950 focus:outline-none focus:border-primary-300"
                           />
                           <div className="relative w-32 flex-shrink-0">
@@ -335,20 +340,20 @@ export default function ImportDebtsModal({
                           type="text"
                           value={d.description}
                           onChange={(e) => updateDebt(i, { description: e.target.value })}
-                          placeholder="Détail (ex : 2 sacs de farine, pain…)"
+                          placeholder={t('crf.debt_detail_ph', { defaultValue: 'Détail (ex : 2 sacs de farine, pain…)' })}
                           className="w-full h-9 px-3 rounded-md border border-background-200/70 bg-background-50 text-xs text-foreground-800 focus:outline-none focus:border-primary-300"
                         />
                         {existing && (
                           <div className="flex items-center gap-1.5 text-[11px] text-accent-700 bg-accent-50 rounded-md px-2.5 py-1.5">
                             <i className="ri-user-follow-line"></i>
-                            Client existant — la dette sera ajoutée à son compte
+                            {t('crf.existing_customer_tag', { defaultValue: 'Client existant — la dette sera ajoutée à son compte' })}
                           </div>
                         )}
                       </div>
                     );
                   })}
                   {debts.length === 0 && (
-                    <p className="text-center text-sm text-foreground-400 py-8">Aucune dette. Ajoutez une ligne manuellement.</p>
+                    <p className="text-center text-sm text-foreground-400 py-8">{t('crf.no_debt', { defaultValue: 'Aucune dette. Ajoutez une ligne manuellement.' })}</p>
                   )}
                 </div>
               </div>
@@ -361,9 +366,9 @@ export default function ImportDebtsModal({
                     <i className="ri-alert-line text-xl"></i>
                   </span>
                   <div className="min-w-0">
-                    <h4 className="text-sm font-semibold text-foreground-950">Client(s) déjà existant(s)</h4>
+                    <h4 className="text-sm font-semibold text-foreground-950">{t('crf.confirm_existing_title', { defaultValue: 'Client(s) déjà existant(s)' })}</h4>
                     <p className="text-xs text-foreground-600 mt-1 leading-relaxed">
-                      Ces noms existent déjà dans votre carnet. Confirmez-vous l&apos;ajout de ces dettes sur leurs comptes existants ?
+                      {t('crf.confirm_existing_desc', { defaultValue: "Ces noms existent déjà dans votre carnet. Confirmez-vous l'ajout de ces dettes sur leurs comptes existants ?" })}
                     </p>
                     <div className="mt-2.5 flex flex-wrap gap-1.5">
                       {matched.map((d) => (
@@ -375,7 +380,7 @@ export default function ImportDebtsModal({
                   </div>
                 </div>
                 <p className="text-xs text-foreground-500">
-                  {validDebts.length - matched.length} nouveau{validDebts.length - matched.length > 1 ? 'x' : ''} client{validDebts.length - matched.length > 1 ? 's' : ''} seront aussi créés.
+                  {t('crf.new_clients_count', { defaultValue: '{count} nouveau(x) client(s) seront aussi créés.', count: validDebts.length - matched.length })}
                 </p>
               </div>
             )}
@@ -383,7 +388,7 @@ export default function ImportDebtsModal({
             {step === 'creating' && (
               <div className="py-14 flex flex-col items-center gap-3">
                 <i className="ri-loader-4-line animate-spin text-2xl text-primary-500"></i>
-                <p className="text-sm text-foreground-600">Création des clients et des dettes... {created}/{validDebts.length}</p>
+                <p className="text-sm text-foreground-600">{t('crf.creating_progress', { defaultValue: 'Création des clients et des dettes... {done}/{total}', done: created, total: validDebts.length })}</p>
               </div>
             )}
 
@@ -400,7 +405,7 @@ export default function ImportDebtsModal({
                 disabled={photos.length === 0 || reading}
                 className="w-full h-12 rounded-full bg-primary-500 text-background-50 text-sm font-semibold whitespace-nowrap hover:bg-primary-600 transition-colors cursor-pointer flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                {reading ? <><i className="ri-loader-4-line animate-spin"></i>Lecture par l&apos;IA...</> : <><i className="ri-sparkling-line"></i>Analyser avec l&apos;IA</>}
+                {reading ? <><i className="ri-loader-4-line animate-spin"></i>{t('crf.reading_ai', { defaultValue: "Lecture par l'IA..." })}</> : <><i className="ri-sparkling-line"></i>{t('crf.analyse_ai', { defaultValue: "Analyser avec l'IA" })}</>}
               </button>
             )}
             {step === 'review' && (
@@ -409,7 +414,7 @@ export default function ImportDebtsModal({
                   onClick={() => setStep('upload')}
                   className="w-full sm:w-auto h-12 px-5 rounded-full bg-background-100 border border-background-200/70 text-sm font-medium text-foreground-600 hover:bg-background-200/70 transition-colors cursor-pointer whitespace-nowrap"
                 >
-                  Retour
+                  {t('crf.back', { defaultValue: 'Retour' })}
                 </button>
                 <button
                   onClick={startConfirm}
@@ -417,7 +422,7 @@ export default function ImportDebtsModal({
                   className="flex-1 h-12 rounded-full bg-primary-500 text-background-50 text-sm font-semibold whitespace-nowrap hover:bg-primary-600 transition-colors cursor-pointer flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <i className="ri-check-line"></i>
-                  Valider et créer ({validDebts.length})
+                  {t('crf.validate_create', { defaultValue: 'Valider et créer' })} ({validDebts.length})
                 </button>
               </>
             )}
@@ -427,14 +432,14 @@ export default function ImportDebtsModal({
                   onClick={() => setStep('review')}
                   className="w-full sm:w-auto h-12 px-5 rounded-full bg-background-100 border border-background-200/70 text-sm font-medium text-foreground-600 hover:bg-background-200/70 transition-colors cursor-pointer whitespace-nowrap"
                 >
-                  Annuler
+                  {t('crf.cancel_btn', { defaultValue: 'Annuler' })}
                 </button>
                 <button
                   onClick={runImport}
                   className="flex-1 h-12 rounded-full bg-primary-500 text-background-50 text-sm font-semibold whitespace-nowrap hover:bg-primary-600 transition-colors cursor-pointer flex items-center justify-center gap-2"
                 >
                   <i className="ri-check-double-line"></i>
-                  Confirmer et ajouter aux comptes existants
+                  {t('crf.confirm_add_existing', { defaultValue: 'Confirmer et ajouter aux comptes existants' })}
                 </button>
               </>
             )}
@@ -452,17 +457,17 @@ export default function ImportDebtsModal({
                 <i className="ri-arrow-go-back-line text-red-500 text-lg"></i>
               </div>
               <div>
-                <h3 className="text-sm font-semibold text-foreground-950">Annuler cet import ?</h3>
+                <h3 className="text-sm font-semibold text-foreground-950">{t('crf.revert_question', { defaultValue: 'Annuler cet import ?' })}</h3>
                 <p className="text-xs text-foreground-500 mt-0.5">
-                  {revertTarget.item_count} dette{revertTarget.item_count > 1 ? 's' : ''} supprimée{revertTarget.item_count > 1 ? 's' : ''}
-                  {revertTarget.created_customer_ids?.length > 0 ? ` et ${revertTarget.created_customer_ids.length} client(s) créé(s) supprimé(s)` : ''}.
+                  {t('crf.revert_desc', { defaultValue: '{count} dette(s) supprimée(s).', count: revertTarget.item_count })}
+                  {revertTarget.created_customer_ids?.length > 0 ? ` · ${revertTarget.created_customer_ids.length}` : ''}
                 </p>
               </div>
             </div>
             <div className="flex items-center justify-end gap-3">
-              <button onClick={() => setRevertTarget(null)} disabled={reverting} className="px-4 py-2 rounded-full text-sm font-medium text-foreground-600 hover:text-foreground-800 transition-colors cursor-pointer whitespace-nowrap disabled:opacity-40">Annuler</button>
+              <button onClick={() => setRevertTarget(null)} disabled={reverting} className="px-4 py-2 rounded-full text-sm font-medium text-foreground-600 hover:text-foreground-800 transition-colors cursor-pointer whitespace-nowrap disabled:opacity-40">{t('crf.cancel_btn', { defaultValue: 'Annuler' })}</button>
               <button onClick={doRevert} disabled={reverting} className="px-5 py-2 rounded-full text-sm font-semibold bg-red-500 text-white whitespace-nowrap hover:bg-red-600 transition-colors cursor-pointer flex items-center gap-2 disabled:opacity-50">
-                {reverting ? <i className="ri-loader-4-line animate-spin"></i> : <i className="ri-check-line"></i>}Confirmer
+                {reverting ? <i className="ri-loader-4-line animate-spin"></i> : <i className="ri-check-line"></i>}{t('crf.confirm', { defaultValue: 'Confirmer' })}
               </button>
             </div>
           </div>

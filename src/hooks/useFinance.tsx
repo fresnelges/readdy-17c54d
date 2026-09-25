@@ -1,0 +1,560 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { supabase } from '@/lib/supabase';
+import { useAuth } from '@/hooks/useAuth';
+import { useCredit } from '@/hooks/useCredit';
+import {
+  DEFAULT_ALERT_PREFS,
+  accountBalance,
+  sumExpenses,
+  sumTransactions,
+  type FinanceAccount,
+  type FinanceAccountType,
+  type FinanceAlertPrefs,
+  type FinanceBudget,
+  type FinanceExpense,
+  type FinanceInvoice,
+  type FinanceInvoiceItem,
+  type FinanceRecurringExpense,
+  type FinanceSettings,
+  type FinanceSupplier,
+  type FinanceSupplierTransaction,
+  type FinanceTransaction,
+  type InvoiceStatus,
+  type TxDirection,
+  type TxSource,
+} from '@/lib/finance';
+
+export interface NewTransactionInput {
+  direction: TxDirection;
+  amount: number;
+  account_id?: number | null;
+  category?: string | null;
+  description?: string | null;
+  counterparty?: string | null;
+  occurred_at?: string;
+  source?: TxSource;
+  source_ref?: string | null;
+}
+
+export interface NewExpenseInput {
+  amount: number;
+  category: string;
+  account_id?: number | null;
+  description?: string | null;
+  vendor?: string | null;
+  receipt_url?: string | null;
+  occurred_at?: string;
+}
+
+export interface NewInvoiceInput {
+  number?: string;
+  customer_name: string;
+  customer_phone?: string | null;
+  customer_email?: string | null;
+  status?: InvoiceStatus;
+  issue_date?: string;
+  due_date?: string | null;
+  discount?: number;
+  tax_rate?: number;
+  notes?: string | null;
+  items: FinanceInvoiceItem[];
+}
+
+export function useFinance() {
+  const { user } = useAuth();
+  const merchantId = user?.id ?? null;
+  const credit = useCredit();
+
+  const [accounts, setAccounts] = useState<FinanceAccount[]>([]);
+  const [transactions, setTransactions] = useState<FinanceTransaction[]>([]);
+  const [expenses, setExpenses] = useState<FinanceExpense[]>([]);
+  const [invoices, setInvoices] = useState<FinanceInvoice[]>([]);
+  const [suppliers, setSuppliers] = useState<FinanceSupplier[]>([]);
+  const [supplierTransactions, setSupplierTransactions] = useState<FinanceSupplierTransaction[]>([]);
+  const [budgets, setBudgets] = useState<FinanceBudget[]>([]);
+  const [recurring, setRecurring] = useState<FinanceRecurringExpense[]>([]);
+  const [settings, setSettings] = useState<FinanceSettings | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const currency = settings?.currency || user?.monaie || 'MAD';
+
+  const load = useCallback(async () => {
+    if (!merchantId) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    try {
+      const [accRes, txRes, expRes, invRes, supRes, supTxRes, budRes, recRes, setRes] = await Promise.all([
+        supabase.from('finance_accounts').select('*').eq('merchant_id', merchantId).order('created_at'),
+        supabase.from('finance_transactions').select('*').eq('merchant_id', merchantId).order('occurred_at', { ascending: false }),
+        supabase.from('finance_expenses').select('*').eq('merchant_id', merchantId).order('occurred_at', { ascending: false }),
+        supabase.from('finance_invoices').select('*').eq('merchant_id', merchantId).order('created_at', { ascending: false }),
+        supabase.from('finance_suppliers').select('*').eq('merchant_id', merchantId).order('name'),
+        supabase.from('finance_supplier_transactions').select('*').eq('merchant_id', merchantId).order('created_at', { ascending: false }),
+        supabase.from('finance_budgets').select('*').eq('merchant_id', merchantId),
+        supabase.from('finance_recurring_expenses').select('*').eq('merchant_id', merchantId),
+        supabase.from('finance_settings').select('*').eq('merchant_id', merchantId).maybeSingle(),
+      ]);
+
+      if (accRes.error) throw accRes.error;
+      if (txRes.error) throw txRes.error;
+      if (expRes.error) throw expRes.error;
+
+      setAccounts((accRes.data as FinanceAccount[]) || []);
+      setTransactions((txRes.data as FinanceTransaction[]) || []);
+      setExpenses((expRes.data as FinanceExpense[]) || []);
+      setInvoices((invRes.data as FinanceInvoice[]) || []);
+      setSuppliers((supRes.data as FinanceSupplier[]) || []);
+      setSupplierTransactions((supTxRes.data as FinanceSupplierTransaction[]) || []);
+      setBudgets((budRes.data as FinanceBudget[]) || []);
+      setRecurring((recRes.data as FinanceRecurringExpense[]) || []);
+      setSettings((setRes.data as FinanceSettings) || null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erreur de chargement des données financières');
+    } finally {
+      setLoading(false);
+    }
+  }, [merchantId]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  // ── Comptes ────────────────────────────────────────────────
+  const accountBalances = useMemo(() => {
+    const map: Record<number, number> = {};
+    accounts.forEach((a) => {
+      map[a.id] = accountBalance(a, transactions, expenses);
+    });
+    return map;
+  }, [accounts, transactions, expenses]);
+
+  const totalCash = useMemo(
+    () => Object.values(accountBalances).reduce((s, v) => s + v, 0),
+    [accountBalances]
+  );
+
+  const createAccount = useCallback(
+    async (data: { name: string; account_type: FinanceAccountType; opening_balance?: number }) => {
+      if (!merchantId) throw new Error('Non connecté');
+      const { data: inserted, error: insErr } = await supabase
+        .from('finance_accounts')
+        .insert({
+          merchant_id: merchantId,
+          name: data.name,
+          account_type: data.account_type,
+          opening_balance: data.opening_balance ?? 0,
+          currency,
+        })
+        .select('*')
+        .single();
+      if (insErr) throw insErr;
+      setAccounts((prev) => [...prev, inserted as FinanceAccount]);
+      return inserted as FinanceAccount;
+    },
+    [merchantId, currency]
+  );
+
+  const deleteAccount = useCallback(async (id: number) => {
+    const { error: delErr } = await supabase.from('finance_accounts').delete().eq('id', id);
+    if (delErr) throw delErr;
+    setAccounts((prev) => prev.filter((a) => a.id !== id));
+  }, []);
+
+  // ── Transactions (revenus / dépenses de trésorerie) ────────
+  const addTransaction = useCallback(
+    async (input: NewTransactionInput): Promise<FinanceTransaction> => {
+      if (!merchantId) throw new Error('Non connecté');
+      const { data: inserted, error: insErr } = await supabase
+        .from('finance_transactions')
+        .insert({
+          merchant_id: merchantId,
+          account_id: input.account_id ?? null,
+          direction: input.direction,
+          amount: input.amount,
+          currency,
+          category: input.category ?? null,
+          description: input.description ?? null,
+          counterparty: input.counterparty ?? null,
+          source: input.source ?? 'manual',
+          source_ref: input.source_ref ?? null,
+          occurred_at: input.occurred_at || new Date().toISOString(),
+          created_by: merchantId,
+        })
+        .select('*')
+        .single();
+      if (insErr) throw insErr;
+      const tx = inserted as FinanceTransaction;
+      setTransactions((prev) => [tx, ...prev]);
+      return tx;
+    },
+    [merchantId, currency]
+  );
+
+  /** Correction d'une transaction : on crée une écriture inverse (jamais de suppression). */
+  const reverseTransaction = useCallback(
+    async (tx: FinanceTransaction) => {
+      if (!merchantId) throw new Error('Non connecté');
+      const opposite: TxDirection = tx.direction === 'in' ? 'out' : 'in';
+      const { data: inserted, error: insErr } = await supabase
+        .from('finance_transactions')
+        .insert({
+          merchant_id: merchantId,
+          account_id: tx.account_id,
+          direction: opposite,
+          amount: tx.amount,
+          currency: tx.currency || currency,
+          category: tx.category,
+          description: `Correction : ${tx.description || 'transaction'}`,
+          source: 'manual',
+          source_ref: tx.source_ref,
+          occurred_at: new Date().toISOString(),
+          created_by: merchantId,
+          reverses_transaction_id: tx.id,
+        })
+        .select('*')
+        .single();
+      if (insErr) throw insErr;
+      setTransactions((prev) => [inserted as FinanceTransaction, ...prev]);
+    },
+    [merchantId, currency]
+  );
+
+  /** Transfert entre comptes : deux écritures équilibrées, sans impact sur le résultat. */
+  const transfer = useCallback(
+    async (fromAccountId: number, toAccountId: number, amount: number, note?: string) => {
+      if (!merchantId) throw new Error('Non connecté');
+      const now = new Date().toISOString();
+      const { error: insErr } = await supabase.from('finance_transactions').insert([
+        {
+          merchant_id: merchantId, account_id: fromAccountId, direction: 'out', amount, currency,
+          category: 'Transfert', description: note || 'Transfert sortant', source: 'manual', occurred_at: now, created_by: merchantId,
+        },
+        {
+          merchant_id: merchantId, account_id: toAccountId, direction: 'in', amount, currency,
+          category: 'Transfert', description: note || 'Transfert entrant', source: 'manual', occurred_at: now, created_by: merchantId,
+        },
+      ]);
+      if (insErr) throw insErr;
+      await load();
+    },
+    [merchantId, currency, load]
+  );
+
+  // ── Dépenses ───────────────────────────────────────────────
+  const addExpense = useCallback(
+    async (input: NewExpenseInput): Promise<FinanceExpense> => {
+      if (!merchantId) throw new Error('Non connecté');
+      const { data: inserted, error: insErr } = await supabase
+        .from('finance_expenses')
+        .insert({
+          merchant_id: merchantId,
+          account_id: input.account_id ?? null,
+          category: input.category,
+          amount: input.amount,
+          currency,
+          description: input.description ?? null,
+          vendor: input.vendor ?? null,
+          receipt_url: input.receipt_url ?? null,
+          occurred_at: input.occurred_at || new Date().toISOString(),
+          created_by: merchantId,
+        })
+        .select('*')
+        .single();
+      if (insErr) throw insErr;
+      const exp = inserted as FinanceExpense;
+      setExpenses((prev) => [exp, ...prev]);
+      return exp;
+    },
+    [merchantId, currency]
+  );
+
+  const deleteExpense = useCallback(async (id: number) => {
+    const { error: delErr } = await supabase.from('finance_expenses').delete().eq('id', id);
+    if (delErr) throw delErr;
+    setExpenses((prev) => prev.filter((e) => e.id !== id));
+  }, []);
+
+  // ── Dépenses récurrentes ───────────────────────────────────
+  const addRecurring = useCallback(
+    async (data: Omit<FinanceRecurringExpense, 'id' | 'merchant_id' | 'created_at'>) => {
+      if (!merchantId) throw new Error('Non connecté');
+      const { data: inserted, error: insErr } = await supabase
+        .from('finance_recurring_expenses')
+        .insert({ ...data, merchant_id: merchantId, currency })
+        .select('*')
+        .single();
+      if (insErr) throw insErr;
+      setRecurring((prev) => [...prev, inserted as FinanceRecurringExpense]);
+    },
+    [merchantId, currency]
+  );
+
+  const toggleRecurring = useCallback(async (id: number, isActive: boolean) => {
+    const { error: upErr } = await supabase.from('finance_recurring_expenses').update({ is_active: isActive }).eq('id', id);
+    if (upErr) throw upErr;
+    setRecurring((prev) => prev.map((r) => (r.id === id ? { ...r, is_active: isActive } : r)));
+  }, []);
+
+  // ── Factures ───────────────────────────────────────────────
+  const nextInvoiceNumber = useCallback(async (): Promise<string> => {
+    const prefix = settings?.invoice_prefix || 'FAC';
+    const year = new Date().getFullYear();
+    const count = invoices.filter((i) => i.number.includes(String(year))).length + 1;
+    return `${prefix}-${year}-${String(count).padStart(4, '0')}`;
+  }, [settings, invoices]);
+
+  const createInvoice = useCallback(
+    async (input: NewInvoiceInput): Promise<FinanceInvoice> => {
+      if (!merchantId) throw new Error('Non connecté');
+      const number = input.number?.trim() || (await nextInvoiceNumber());
+      const subtotal = input.items.reduce((s, it) => s + (Number(it.quantity) || 0) * (Number(it.unit_price) || 0), 0);
+      const discount = input.discount || 0;
+      const taxRate = input.tax_rate || 0;
+      const taxable = Math.max(0, subtotal - discount);
+      const taxAmount = (taxable * taxRate) / 100;
+      const total = taxable + taxAmount;
+      const { data: inserted, error: insErr } = await supabase
+        .from('finance_invoices')
+        .insert({
+          merchant_id: merchantId,
+          number,
+          customer_name: input.customer_name,
+          customer_phone: input.customer_phone ?? null,
+          customer_email: input.customer_email ?? null,
+          status: input.status || 'draft',
+          issue_date: input.issue_date || new Date().toISOString().slice(0, 10),
+          due_date: input.due_date ?? null,
+          currency,
+          subtotal,
+          discount,
+          tax_rate: taxRate,
+          tax_amount: taxAmount,
+          total,
+          amount_paid: 0,
+          notes: input.notes ?? null,
+          created_by: merchantId,
+        })
+        .select('*')
+        .single();
+      if (insErr) throw insErr;
+      const invoice = inserted as FinanceInvoice;
+      const items = input.items
+        .filter((it) => it.description.trim())
+        .map((it) => ({
+          invoice_id: invoice.id,
+          description: it.description,
+          quantity: Number(it.quantity) || 1,
+          unit_price: Number(it.unit_price) || 0,
+          subtotal: (Number(it.quantity) || 1) * (Number(it.unit_price) || 0),
+        }));
+      if (items.length > 0) {
+        await supabase.from('finance_invoice_items').insert(items);
+      }
+      invoice.items = items as FinanceInvoiceItem[];
+      setInvoices((prev) => [invoice, ...prev]);
+      return invoice;
+    },
+    [merchantId, currency, nextInvoiceNumber]
+  );
+
+  const updateInvoiceStatus = useCallback(async (id: number, status: InvoiceStatus) => {
+    const patch: Record<string, unknown> = { status, updated_at: new Date().toISOString() };
+    if (status === 'paid') {
+      const inv = invoices.find((i) => i.id === id);
+      if (inv) patch.amount_paid = inv.total;
+    }
+    const { error: upErr } = await supabase.from('finance_invoices').update(patch).eq('id', id);
+    if (upErr) throw upErr;
+    setInvoices((prev) =>
+      prev.map((i) => (i.id === id ? { ...i, status, ...(status === 'paid' ? { amount_paid: i.total } : {}) } : i))
+    );
+  }, [invoices]);
+
+  const deleteInvoice = useCallback(async (id: number) => {
+    await supabase.from('finance_invoice_items').delete().eq('invoice_id', id);
+    const { error: delErr } = await supabase.from('finance_invoices').delete().eq('id', id);
+    if (delErr) throw delErr;
+    setInvoices((prev) => prev.filter((i) => i.id !== id));
+  }, []);
+
+  // ── Fournisseurs ───────────────────────────────────────────
+  const createSupplier = useCallback(
+    async (data: Partial<FinanceSupplier>): Promise<FinanceSupplier> => {
+      if (!merchantId) throw new Error('Non connecté');
+      const { data: inserted, error: insErr } = await supabase
+        .from('finance_suppliers')
+        .insert({
+          merchant_id: merchantId,
+          name: data.name,
+          phone: data.phone ?? null,
+          email: data.email ?? null,
+          address: data.address ?? null,
+          notes: data.notes ?? null,
+        })
+        .select('*')
+        .single();
+      if (insErr) throw insErr;
+      const supplier = inserted as FinanceSupplier;
+      setSuppliers((prev) => [...prev, supplier].sort((a, b) => a.name.localeCompare(b.name)));
+      return supplier;
+    },
+    [merchantId]
+  );
+
+  const deleteSupplier = useCallback(async (id: number) => {
+    await supabase.from('finance_supplier_transactions').delete().eq('supplier_id', id);
+    const { error: delErr } = await supabase.from('finance_suppliers').delete().eq('id', id);
+    if (delErr) throw delErr;
+    setSuppliers((prev) => prev.filter((s) => s.id !== id));
+    setSupplierTransactions((prev) => prev.filter((t) => t.supplier_id !== id));
+  }, []);
+
+  const addSupplierTransaction = useCallback(
+    async (input: { supplier_id: number; type: 'invoice' | 'payment'; amount: number; due_date?: string | null; description?: string | null; account_id?: number | null }) => {
+      if (!merchantId) throw new Error('Non connecté');
+      const { data: inserted, error: insErr } = await supabase
+        .from('finance_supplier_transactions')
+        .insert({
+          merchant_id: merchantId,
+          supplier_id: input.supplier_id,
+          type: input.type,
+          amount: input.amount,
+          currency,
+          due_date: input.due_date ?? null,
+          description: input.description ?? null,
+          account_id: input.account_id ?? null,
+          status: input.type === 'payment' ? 'paid' : 'pending',
+          created_by: merchantId,
+        })
+        .select('*')
+        .single();
+      if (insErr) throw insErr;
+      setSupplierTransactions((prev) => [inserted as FinanceSupplierTransaction, ...prev]);
+      // Un paiement fournisseur réduit la trésorerie du compte choisi.
+      if (input.type === 'payment' && input.account_id) {
+        await supabase.from('finance_transactions').insert({
+          merchant_id: merchantId,
+          account_id: input.account_id,
+          direction: 'out',
+          amount: input.amount,
+          currency,
+          category: 'Fournisseur',
+          description: input.description || 'Paiement fournisseur',
+          source: 'supplier',
+          occurred_at: new Date().toISOString(),
+          created_by: merchantId,
+        });
+        await load();
+      }
+    },
+    [merchantId, currency, load]
+  );
+
+  const supplierBalance = useCallback(
+    (supplierId: number): number => {
+      const txs = supplierTransactions.filter((t) => t.supplier_id === supplierId);
+      const inv = txs.filter((t) => t.type === 'invoice').reduce((s, t) => s + (Number(t.amount) || 0), 0);
+      const pay = txs.filter((t) => t.type === 'payment').reduce((s, t) => s + (Number(t.amount) || 0), 0);
+      return inv - pay;
+    },
+    [supplierTransactions]
+  );
+
+  // ── Réglages ───────────────────────────────────────────────
+  const ensureSettings = useCallback(async (): Promise<FinanceSettings> => {
+    if (!merchantId) throw new Error('Non connecté');
+    if (settings?.id) return settings;
+    const { data: inserted, error: insErr } = await supabase
+      .from('finance_settings')
+      .insert({
+        merchant_id: merchantId,
+        currency: user?.monaie || 'MAD',
+        invoice_prefix: 'FAC',
+        default_tax_rate: 0,
+        alerts: DEFAULT_ALERT_PREFS,
+      })
+      .select('*')
+      .single();
+    if (insErr) throw insErr;
+    const fresh = inserted as FinanceSettings;
+    setSettings(fresh);
+    return fresh;
+  }, [merchantId, settings, user]);
+
+  const saveSettings = useCallback(
+    async (patch: Partial<FinanceSettings>) => {
+      const current = settings?.id ? settings : await ensureSettings();
+      const { error: upErr } = await supabase
+        .from('finance_settings')
+        .update({
+          currency: patch.currency ?? current.currency,
+          invoice_prefix: patch.invoice_prefix ?? current.invoice_prefix,
+          default_tax_rate: patch.default_tax_rate ?? current.default_tax_rate,
+          alerts: patch.alerts ?? current.alerts,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', current.id);
+      if (upErr) throw upErr;
+      setSettings({ ...current, ...patch } as FinanceSettings);
+    },
+    [settings, ensureSettings]
+  );
+
+  const alertPrefs: FinanceAlertPrefs = settings?.alerts || DEFAULT_ALERT_PREFS;
+
+  // ── Agrégats ───────────────────────────────────────────────
+  const totalRevenueIn = useMemo(() => sumTransactions(transactions, 'in'), [transactions]);
+  const totalExpensesOut = useMemo(() => sumExpenses(expenses), [expenses]);
+  const receivables = credit.stats.totalOutstanding;
+  const payables = useMemo(
+    () => suppliers.reduce((s, sup) => s + Math.max(0, supplierBalance(sup.id)), 0),
+    [suppliers, supplierBalance]
+  );
+
+  return {
+    merchantId,
+    currency,
+    accounts,
+    transactions,
+    expenses,
+    invoices,
+    suppliers,
+    supplierTransactions,
+    budgets,
+    recurring,
+    settings,
+    alertPrefs,
+    loading,
+    error,
+    reload: load,
+    accountBalances,
+    totalCash,
+    totalRevenueIn,
+    totalExpensesOut,
+    receivables,
+    payables,
+    credit,
+    createAccount,
+    deleteAccount,
+    addTransaction,
+    reverseTransaction,
+    transfer,
+    addExpense,
+    deleteExpense,
+    addRecurring,
+    toggleRecurring,
+    createInvoice,
+    updateInvoiceStatus,
+    deleteInvoice,
+    createSupplier,
+    deleteSupplier,
+    addSupplierTransaction,
+    supplierBalance,
+    ensureSettings,
+    saveSettings,
+  };
+}
