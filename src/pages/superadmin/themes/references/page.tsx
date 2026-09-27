@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   fetchThemeReferenceFiles,
@@ -9,6 +9,7 @@ import {
   type ThemeReferenceFileRecord,
 } from '@/lib/themeReferenceFiles';
 import ReferenceFileModal from '@/pages/superadmin/themes/components/ReferenceFileModal';
+import { downloadZifekTagsDoc } from '@/lib/themeTagsDoc';
 
 export default function ThemeReferenceFilesPage() {
   const navigate = useNavigate();
@@ -22,6 +23,8 @@ export default function ThemeReferenceFilesPage() {
   const [editing, setEditing] = useState<ThemeReferenceFileRecord | null>(null);
   const [deletingId, setDeletingId] = useState<number | null>(null);
   const [preview, setPreview] = useState<ThemeReferenceFileRecord | null>(null);
+  const [seedDraft, setSeedDraft] = useState<{ titre: string; description: string; contenu: string } | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const load = async () => {
     setLoading(true);
@@ -70,6 +73,19 @@ export default function ThemeReferenceFilesPage() {
     }
   };
 
+  /** Importe un fichier .md (ou .txt) et ouvre le modal pré-rempli. */
+  const handleImportMd = async (file: File) => {
+    try {
+      const text = await file.text();
+      const base = file.name.replace(/\.(md|markdown|txt)$/i, '');
+      setEditing(null);
+      setSeedDraft({ titre: base, description: `Importé depuis ${file.name}`, contenu: text });
+      setShowModal(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Impossible de lire le fichier');
+    }
+  };
+
   const formatDate = (iso: string): string => {
     try {
       return new Date(iso).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' });
@@ -104,7 +120,23 @@ export default function ThemeReferenceFilesPage() {
             Catégories
           </button>
           <button
-            onClick={() => { setEditing(null); setShowModal(true); }}
+            onClick={downloadZifekTagsDoc}
+            className="flex items-center gap-2 px-4 py-2.5 bg-background-100 border border-background-200/70 text-foreground-700 rounded-full text-sm font-medium whitespace-nowrap hover:bg-background-200/70 hover:text-foreground-900 transition-colors cursor-pointer"
+            title="Télécharger la documentation complète des balises Zifek (.md)"
+          >
+            <i className="ri-file-download-line"></i>
+            Exporter la doc .md
+          </button>
+          <button
+            onClick={() => fileInputRef.current?.click()}
+            className="flex items-center gap-2 px-4 py-2.5 bg-background-100 border border-background-200/70 text-foreground-700 rounded-full text-sm font-medium whitespace-nowrap hover:bg-background-200/70 hover:text-foreground-900 transition-colors cursor-pointer"
+            title="Créer une référence depuis un document .md téléversé"
+          >
+            <i className="ri-upload-2-line"></i>
+            Importer un .md
+          </button>
+          <button
+            onClick={() => { setEditing(null); setSeedDraft(null); setShowModal(true); }}
             className="flex items-center gap-2 px-4 py-2.5 bg-foreground-950 text-background-50 rounded-full text-sm font-medium whitespace-nowrap hover:bg-foreground-800 transition-colors cursor-pointer"
           >
             <i className="ri-add-line"></i>
@@ -201,11 +233,25 @@ export default function ThemeReferenceFilesPage() {
         </div>
       )}
 
+      {/* Input fichier caché pour l'import .md */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".md,.markdown,.txt,text/markdown,text/plain"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) void handleImportMd(f);
+          e.target.value = '';
+        }}
+      />
+
       {/* Modal création / édition */}
       {showModal && (
         <ReferenceFileModal
           initial={editing}
-          onClose={() => { setShowModal(false); setEditing(null); }}
+          seedDraft={seedDraft}
+          onClose={() => { setShowModal(false); setEditing(null); setSeedDraft(null); }}
           onSave={handleSave}
         />
       )}

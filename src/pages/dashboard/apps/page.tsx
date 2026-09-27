@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
+import { getCommerceId } from '@/lib/ownership';
 
 interface InstalledApp {
   id: number;
@@ -39,7 +40,8 @@ export default function AppsManagementPage() {
     toastTimerRef.current = setTimeout(() => setToast(null), 3000);
   };
 
-  const commerceId = user?.id || 0;
+  // Isolation par commerce : le staff et le propriétaire voient les apps de leur boutique.
+  const commerceId = getCommerceId(user) || 0;
 
   const fetchData = useCallback(async () => {
     if (!commerceId) return;

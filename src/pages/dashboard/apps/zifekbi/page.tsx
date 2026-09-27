@@ -1,142 +1,332 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 import { getCommerceId } from '@/lib/ownership';
-import { normalizeCurrency } from '@/lib/currency';
+import { parseFile, type ColumnMeta, type ParsedDataset, type Row } from '@/lib/biData';
+import DataPreview from './components/DataPreview';
+import AutoDashboard from './components/AutoDashboard';
+import BiChat from './components/BiChat';
+
+// ============================================================
+// Zifek BI — Business Intelligence pour les commerçants.
+// Import de fichiers (CSV, Excel, JSON), aperçu des données,
+// tableaux de bord + graphiques automatiques, insights IA et
+// chatbot IA sur les données. Sources et dashboards sont isolés
+// par commerce (bi_datasets / bi_dashboards).
+// ============================================================
+
+interface DatasetMeta {
+  id: number;
+  name: string;
+  filename: string | null;
+  file_type: string | null;
+  size_bytes: number | null;
+  row_count: number | null;
+  columns: ColumnMeta[];
+  created_at: string;
+}
+
+type Tab = 'preview' | 'dashboard' | 'chat';
+
+interface PendingImport {
+  name: string;
+  filename: string;
+  fileType: string;
+  size: number;
+  parsed: ParsedDataset;
+}
+
+const ACCEPT = '.csv,.xlsx,.xls,.json';
+
+function fileTypeOf(name: string): string {
+  return (name.split('.').pop() || '').toLowerCase();
+}
 
 export default function ZifekBIPage() {
   const { user } = useAuth();
-  const [loading, setLoading] = useState(true);
-  const [kpis, setKpis] = useState({ products: 0, orders: 0, revenue: 0, customers: 0, avgOrder: 0, lowStock: 0 });
+  const [sources, setSources] = useState<DatasetMeta[]>([]);
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [dataset, setDataset] = useState<ParsedDataset | null>(null);
+  const [datasetName, setDatasetName] = useState('');
+  const [tab, setTab] = useState<Tab>('preview');
+  const [loadingSources, setLoadingSources] = useState(true);
+  const [loadingData, setLoadingData] = useState(false);
+  const [error, setError] = useState('');
+  const [pending, setPending] = useState<PendingImport | null>(null);
+  const [importing, setImporting] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const fetchData = useCallback(async () => {
+  const commerceId = useMemo(() => getCommerceId(user), [user]);
+
+  const loadSources = useCallback(async () => {
     if (!user) return;
-    setLoading(true);
+    setLoadingSources(true);
+    setError('');
     try {
-      const [ordersRes, productsRes] = await Promise.all([
-        supabase.from('commande').select('id, totalttc, email, tel, nomclient').eq('idvendeur', getCommerceId(user)),
-        supabase.from('product_items').select('id, stock').eq('idcommerce', getCommerceId(user)),
-      ]);
-      const orders = ordersRes.data || [];
-      const products = productsRes.data || [];
-      const revenue = orders.reduce((s, o) => s + (parseFloat(String(o.totalttc ?? '0')) || 0), 0);
-      const uniqueCustomers = new Set(orders.map((o) => o.email || o.tel || o.nomclient).filter(Boolean)).size;
+      const { data, error: err } = await supabase
+        .from('bi_datasets')
+        .select('id, name, filename, file_type, size_bytes, row_count, columns, created_at')
+        .eq('idcommerce', commerceId)
+        .order('created_at', { ascending: false });
+      if (err) throw err;
+      setSources((data as DatasetMeta[]) || []);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erreur de chargement des sources');
+    } finally {
+      setLoadingSources(false);
+    }
+  }, [user, commerceId]);
 
-      setKpis({
-        products: products.length,
-        orders: orders.length,
-        revenue,
-        customers: uniqueCustomers,
-        avgOrder: orders.length > 0 ? Math.round(revenue / orders.length) : 0,
-        lowStock: products.filter((p) => p.stock > 0 && p.stock <= 5).length,
+  useEffect(() => { loadSources(); }, [loadSources]);
+
+  const selectSource = async (id: number) => {
+    setSelectedId(id);
+    setLoadingData(true);
+    setDataset(null);
+    setError('');
+    try {
+      const { data, error: err } = await supabase
+        .from('bi_datasets')
+        .select('name, columns, rows')
+        .eq('id', id)
+        .maybeSingle();
+      if (err) throw err;
+      if (data) {
+        setDataset({ columns: (data.columns as ColumnMeta[]) || [], rows: (data.rows as Row[]) || [] });
+        setDatasetName(data.name as string);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erreur de chargement des données');
+    } finally {
+      setLoadingData(false);
+    }
+  };
+
+  const handleFiles = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    setError('');
+    try {
+      const file = files[0];
+      const parsed = await parseFile(file);
+      setPending({
+        name: file.name.replace(/\.[^.]+$/, ''),
+        filename: file.name,
+        fileType: fileTypeOf(file.name),
+        size: file.size,
+        parsed,
       });
-    } catch { /* silent */ }
-    setLoading(false);
-  }, [user]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Fichier illisible');
+    }
+  };
 
-  useEffect(() => { fetchData(); }, [fetchData]);
+  const savePending = async () => {
+    if (!pending || !user) return;
+    setImporting(true);
+    setError('');
+    try {
+      const { data, error: err } = await supabase
+        .from('bi_datasets')
+        .insert({
+          idcommerce: commerceId,
+          name: pending.name.trim() || pending.filename,
+          filename: pending.filename,
+          file_type: pending.fileType,
+          size_bytes: pending.size,
+          row_count: pending.parsed.rows.length,
+          columns: pending.parsed.columns,
+          rows: pending.parsed.rows,
+        })
+        .select('id')
+        .single();
+      if (err) throw err;
+      const newId = data?.id as number;
+      setPending(null);
+      await loadSources();
+      if (newId) void selectSource(newId);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erreur d’enregistrement de la source');
+    } finally {
+      setImporting(false);
+    }
+  };
 
-  const monaie = normalizeCurrency(user?.monaie || 'MAD');
-  const cards = [
-    { label: 'Produits', value: kpis.products, icon: 'ri-shopping-bag-3-line', color: 'bg-primary-50 text-primary-600' },
-    { label: 'Commandes', value: kpis.orders, icon: 'ri-file-list-3-line', color: 'bg-accent-50 text-accent-600' },
-    { label: 'CA Total', value: `${kpis.revenue.toLocaleString()} ${monaie}`, icon: 'ri-money-dollar-circle-line', color: 'bg-secondary-50 text-secondary-600' },
-    { label: 'Clients', value: kpis.customers, icon: 'ri-user-line', color: 'bg-background-200/60 text-foreground-600' },
-    { label: 'Panier Moy.', value: `${kpis.avgOrder.toLocaleString()} ${monaie}`, icon: 'ri-shopping-basket-2-line', color: 'bg-amber-50 text-amber-600' },
-    { label: 'Stock Faible', value: kpis.lowStock, icon: 'ri-alert-line', color: kpis.lowStock > 0 ? 'bg-red-50 text-red-500' : 'bg-accent-50 text-accent-600' },
-  ];
+  const deleteSource = async (id: number) => {
+    try {
+      await supabase.from('bi_datasets').delete().eq('id', id);
+      setSources((prev) => prev.filter((s) => s.id !== id));
+      if (selectedId === id) { setSelectedId(null); setDataset(null); }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erreur de suppression');
+    }
+  };
+
+  const fmtSize = (bytes: number | null) => {
+    if (!bytes) return '—';
+    if (bytes < 1024) return `${bytes} o`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} Ko`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} Mo`;
+  };
 
   return (
     <div className="p-4 md:p-6">
-      <div className="flex items-center justify-between mb-6">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-6">
         <div>
           <h2 className="text-xl md:text-2xl font-bold font-heading text-foreground-950">
-            <i className="ri-bar-chart-box-line mr-2 text-primary-500"></i>
-            ZifekBI
+            <i className="ri-bar-chart-box-line mr-2 text-primary-500"></i>Zifek BI
           </h2>
-          <p className="text-sm text-foreground-500 mt-1">Business Intelligence complète</p>
+          <p className="text-sm text-foreground-500 mt-1">Business Intelligence : importez vos données, analysez-les avec l’IA</p>
         </div>
-        <button onClick={fetchData} className="flex items-center gap-2 px-4 py-2.5 bg-background-50 border border-background-200/70 rounded-full text-sm text-foreground-600 cursor-pointer hover:bg-background-100">
-          <i className="ri-refresh-line"></i>
-          Actualiser
+        <button
+          onClick={() => fileInputRef.current?.click()}
+          className="flex items-center gap-2 px-5 py-2.5 bg-primary-500 text-background-50 rounded-full text-sm font-medium whitespace-nowrap hover:bg-primary-600 transition-colors cursor-pointer"
+        >
+          <i className="ri-upload-cloud-2-line"></i>Importer des données
         </button>
+        <input ref={fileInputRef} type="file" accept={ACCEPT} className="hidden" onChange={(e) => { void handleFiles(e.target.files); e.target.value = ''; }} />
       </div>
 
-      {loading ? (
-        <div className="flex items-center justify-center py-20"><i className="ri-loader-4-line animate-spin text-2xl text-primary-500"></i></div>
-      ) : (
-        <>
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mb-6">
-            {cards.map((card) => (
-              <div key={card.label} className="bg-background-50 border border-background-200/70 rounded-lg p-4">
-                <div className={`w-8 h-8 rounded-lg ${card.color} flex items-center justify-center mb-2`}>
-                  <i className={card.icon}></i>
-                </div>
-                <p className="text-[10px] text-foreground-400 uppercase tracking-wider">{card.label}</p>
-                <p className="text-base font-bold text-foreground-950">{card.value}</p>
-              </div>
-            ))}
+      {error && (
+        <div className="mb-4 px-4 py-3 rounded-lg bg-red-50 text-red-600 text-sm flex items-center gap-2">
+          <i className="ri-error-warning-line"></i>{error}
+          <button onClick={() => setError('')} className="ml-auto cursor-pointer"><i className="ri-close-line"></i></button>
+        </div>
+      )}
+
+      {/* Zone glisser-déposer */}
+      <div
+        onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
+        onDragLeave={() => setDragOver(false)}
+        onDrop={(e) => { e.preventDefault(); setDragOver(false); void handleFiles(e.dataTransfer.files); }}
+        className={`mb-6 rounded-xl border-2 border-dashed p-6 text-center transition-colors ${dragOver ? 'border-primary-400 bg-primary-50/50' : 'border-background-300/60 bg-background-50'}`}
+      >
+        <i className="ri-drag-drop-line text-2xl text-foreground-400"></i>
+        <p className="text-sm text-foreground-600 mt-2">Glissez-déposez un fichier ici, ou cliquez sur « Importer des données »</p>
+        <p className="text-xs text-foreground-400 mt-1">Formats acceptés : CSV, Excel (.xlsx/.xls), JSON</p>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-[280px_1fr] gap-5">
+        {/* Liste des sources */}
+        <div className="bg-background-50 border border-background-200/70 rounded-xl overflow-hidden h-fit">
+          <div className="px-4 py-3 border-b border-background-200/70 text-xs font-semibold text-foreground-500 uppercase tracking-wider">
+            Mes sources ({sources.length})
           </div>
-
-          {/* Charts section */}
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            <div className="lg:col-span-2 bg-background-50 border border-background-200/70 rounded-lg p-6">
-              <h3 className="text-sm font-semibold text-foreground-800 mb-4 flex items-center gap-2">
-                <i className="ri-line-chart-line text-primary-500"></i>
-                Évolution du CA
-              </h3>
-              <div className="h-48 flex items-end justify-between gap-2 px-2">
-                {['Jan', 'Fév', 'Mar', 'Avr', 'Mai', 'Juin'].map((month, i) => {
-                  const h = [35, 45, 55, 42, 62, 70][i];
-                  return (
-                    <div key={month} className="flex-1 flex flex-col items-center gap-1">
-                      <span className="text-[10px] text-foreground-400">{Math.round(kpis.revenue * h / 100 / (i + 1)).toLocaleString()}</span>
-                      <div className="w-full bg-primary-200/50 rounded-t-md" style={{ height: `${h}%` }}>
-                        <div className="w-full bg-primary-500 rounded-t-md transition-all" style={{ height: '100%' }}></div>
-                      </div>
-                      <span className="text-[10px] text-foreground-400">{month}</span>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="bg-background-50 border border-background-200/70 rounded-lg p-6">
-              <h3 className="text-sm font-semibold text-foreground-800 mb-4 flex items-center gap-2">
-                <i className="ri-pie-chart-line text-accent-500"></i>
-                Répartition
-              </h3>
-              <div className="space-y-3">
-                {[
-                  { label: 'Ventes directes', pct: 65, color: 'bg-primary-500' },
-                  { label: 'Commandes en ligne', pct: 25, color: 'bg-accent-500' },
-                  { label: 'Autres', pct: 10, color: 'bg-secondary-500' },
-                ].map((item) => (
-                  <div key={item.label}>
-                    <div className="flex justify-between text-xs mb-1">
-                      <span className="text-foreground-600">{item.label}</span>
-                      <span className="font-medium text-foreground-800">{item.pct}%</span>
-                    </div>
-                    <div className="w-full h-2 bg-background-100 rounded-full overflow-hidden">
-                      <div className={`h-full rounded-full ${item.color}`} style={{ width: `${item.pct}%` }}></div>
-                    </div>
+          {loadingSources ? (
+            <div className="flex items-center justify-center py-10"><i className="ri-loader-4-line animate-spin text-xl text-primary-500"></i></div>
+          ) : sources.length === 0 ? (
+            <p className="text-xs text-foreground-400 py-8 text-center px-4">Aucune source importée</p>
+          ) : (
+            <div className="divide-y divide-background-200/70 max-h-[520px] overflow-y-auto">
+              {sources.map((s) => (
+                <button
+                  key={s.id}
+                  onClick={() => void selectSource(s.id)}
+                  className={`w-full text-left px-4 py-3 transition-colors cursor-pointer ${selectedId === s.id ? 'bg-primary-50/60' : 'hover:bg-background-100'}`}
+                >
+                  <div className="flex items-center gap-2">
+                    <i className={`${s.file_type === 'json' ? 'ri-braces-line' : s.file_type === 'csv' ? 'ri-file-text-line' : 'ri-file-excel-2-line'} text-foreground-500`}></i>
+                    <span className="flex-1 min-w-0 text-sm text-foreground-800 truncate">{s.name}</span>
+                    <span
+                      onClick={(e) => { e.stopPropagation(); void deleteSource(s.id); }}
+                      className="text-foreground-300 hover:text-red-500 cursor-pointer flex-shrink-0"
+                    >
+                      <i className="ri-delete-bin-line text-xs"></i>
+                    </span>
                   </div>
+                  <div className="flex items-center gap-2 mt-1 text-[11px] text-foreground-400">
+                    <span>{(s.row_count || 0).toLocaleString('fr-FR')} lignes</span>
+                    <span>·</span>
+                    <span>{(s.columns?.length || 0)} colonnes</span>
+                    <span className="ml-auto">{fmtSize(s.size_bytes)}</span>
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Zone principale */}
+        <div>
+          {!selectedId ? (
+            <div className="bg-background-50 border border-background-200/70 rounded-xl flex flex-col items-center justify-center py-20 text-center">
+              <i className="ri-bar-chart-2-line text-4xl text-foreground-300 mb-3"></i>
+              <p className="text-sm text-foreground-600 font-medium">Sélectionnez une source de données</p>
+              <p className="text-xs text-foreground-400 mt-1">ou importez un fichier CSV / Excel / JSON pour commencer l’analyse</p>
+            </div>
+          ) : loadingData ? (
+            <div className="bg-background-50 border border-background-200/70 rounded-xl flex items-center justify-center py-20"><i className="ri-loader-4-line animate-spin text-2xl text-primary-500"></i></div>
+          ) : dataset ? (
+            <>
+              {/* Tabs */}
+              <div className="flex items-center gap-0.5 bg-background-100 rounded-full p-0.5 w-fit mb-5">
+                {([
+                  { key: 'preview', label: 'Aperçu', icon: 'ri-table-line' },
+                  { key: 'dashboard', label: 'Tableau de bord', icon: 'ri-dashboard-3-line' },
+                  { key: 'chat', label: 'Chat IA', icon: 'ri-robot-2-line' },
+                ] as const).map((t) => (
+                  <button
+                    key={t.key}
+                    onClick={() => setTab(t.key)}
+                    className={`flex items-center gap-1.5 px-4 py-1.5 rounded-full text-sm font-medium whitespace-nowrap transition-colors cursor-pointer ${tab === t.key ? 'bg-background-50 text-foreground-900 shadow-sm' : 'text-foreground-500 hover:text-foreground-700'}`}
+                  >
+                    <i className={t.icon}></i>{t.label}
+                  </button>
                 ))}
               </div>
-            </div>
-          </div>
 
-          {/* Recommendations */}
-          <div className="mt-6 bg-accent-50 border border-accent-200/50 rounded-lg p-5">
-            <h3 className="text-sm font-semibold text-accent-800 mb-2 flex items-center gap-2">
-              <i className="ri-lightbulb-line"></i>
-              Recommandations IA
-            </h3>
-            <ul className="space-y-1.5 text-xs text-accent-700">
-              <li>· {kpis.lowStock > 0 ? `Réapprovisionnez ${kpis.lowStock} produit(s) en stock faible` : 'Stocks à niveau satisfaisant'}</li>
-              <li>· {kpis.orders < 10 ? 'Augmentez votre visibilité pour attirer plus de commandes' : 'Bon volume de commandes, continuez !'}</li>
-              <li>· {kpis.avgOrder < 50 ? 'Proposez des offres groupées pour augmenter le panier moyen' : 'Panier moyen satisfaisant'}</li>
-            </ul>
+              {tab === 'preview' && <DataPreview columns={dataset.columns} rows={dataset.rows} datasetName={datasetName} />}
+              {tab === 'dashboard' && <AutoDashboard columns={dataset.columns} rows={dataset.rows} datasetName={datasetName} />}
+              {tab === 'chat' && <BiChat columns={dataset.columns} rows={dataset.rows} datasetName={datasetName} />}
+            </>
+          ) : null}
+        </div>
+      </div>
+
+      {/* Modale confirmation d'import */}
+      {pending && (
+        <>
+          <div className="fixed inset-0 bg-black/30 z-40" onClick={() => setPending(null)} />
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+            <div className="w-full max-w-lg bg-background-50 border border-background-200/70 rounded-xl overflow-hidden">
+              <div className="flex items-center justify-between px-5 h-14 border-b border-background-200/70">
+                <span className="text-sm font-semibold text-foreground-900 flex items-center gap-2"><i className="ri-file-add-line text-primary-500"></i>Nouvelle source de données</span>
+                <button onClick={() => setPending(null)} className="w-8 h-8 flex items-center justify-center rounded-md hover:bg-background-100 cursor-pointer"><i className="ri-close-line text-foreground-500"></i></button>
+              </div>
+              <div className="p-5 space-y-4">
+                <div>
+                  <label className="block text-xs font-medium text-foreground-600 mb-1">Nom de la source</label>
+                  <input
+                    value={pending.name}
+                    onChange={(e) => setPending({ ...pending, name: e.target.value })}
+                    className="w-full px-3 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm focus:outline-none focus:border-primary-300"
+                  />
+                </div>
+                <div className="grid grid-cols-3 gap-3 text-center">
+                  <div className="bg-background-100/50 rounded-lg p-3">
+                    <p className="text-lg font-bold text-foreground-950">{pending.parsed.rows.length.toLocaleString('fr-FR')}</p>
+                    <p className="text-[11px] text-foreground-500">lignes</p>
+                  </div>
+                  <div className="bg-background-100/50 rounded-lg p-3">
+                    <p className="text-lg font-bold text-foreground-950">{pending.parsed.columns.length}</p>
+                    <p className="text-[11px] text-foreground-500">colonnes</p>
+                  </div>
+                  <div className="bg-background-100/50 rounded-lg p-3">
+                    <p className="text-lg font-bold text-foreground-950">{fmtSize(pending.size)}</p>
+                    <p className="text-[11px] text-foreground-500">taille</p>
+                  </div>
+                </div>
+                <p className="text-xs text-foreground-500 flex items-center gap-1.5"><i className="ri-information-line"></i>Le fichier sera analysé et stocké dans vos sources BI.</p>
+                <div className="flex items-center gap-3">
+                  <button onClick={savePending} disabled={importing} className="flex-1 py-2.5 rounded-full bg-primary-500 text-background-50 text-sm font-medium hover:bg-primary-600 disabled:opacity-50 transition-colors cursor-pointer flex items-center justify-center gap-2">
+                    {importing ? <i className="ri-loader-4-line animate-spin"></i> : <i className="ri-check-line"></i>}
+                    Enregistrer la source
+                  </button>
+                  <button onClick={() => setPending(null)} className="px-5 py-2.5 rounded-full bg-background-100 text-sm font-medium hover:bg-background-200/70 transition-colors cursor-pointer">Annuler</button>
+                </div>
+              </div>
+            </div>
           </div>
         </>
       )}

@@ -20,6 +20,11 @@ import { fetchThemeReferenceFiles, getReferencePages, type ThemeReferenceFileRec
 import { THEME_BUSINESS_CATEGORIES, getBusinessCategory } from '@/lib/themeBusinessCategories';
 import ThemePreviewFrame from '@/components/feature/ThemePreviewFrame';
 import { buildThemePreviewDocument } from '@/lib/themePreviewRender';
+import ThemePreviewModal from './components/ThemePreviewModal';
+import { repairThemeTagsWithAi, countNonZifekTags } from '@/lib/themeTagRepair';
+import { findForeignThemeSyntax, findInvalidThemeTags } from '@/lib/themeTagValidation';
+import ThemeTagsDocModal from './components/ThemeTagsDocModal';
+import ThemeTrafficModal from './components/ThemeTrafficModal';
 
 // ============ TYPES ============
 interface ThemeCategory {
@@ -539,6 +544,15 @@ export default function ThemeBuilderPage() {
   const [bulkProgress, setBulkProgress] = useState('');
   const [bulkRegenMsg, setBulkRegenMsg] = useState('');
   const [deletingTheme, setDeletingTheme] = useState<Theme | null>(null);
+  const [previewTheme, setPreviewTheme] = useState<Theme | null>(null);
+  const [repairingId, setRepairingId] = useState<number | null>(null);
+  const [repairNotice, setRepairNotice] = useState('');
+  // Repérage global : nombre de balises non-Zifek par thème
+  const [repairCounts, setRepairCounts] = useState<Record<number, number>>({});
+  const [showTagsDoc, setShowTagsDoc] = useState(false);
+  const [showTraffic, setShowTraffic] = useState(false);
+  const [repairAllRunning, setRepairAllRunning] = useState(false);
+  const [repairAllProgress, setRepairAllProgress] = useState('');
 
   // Editor tab
   const [editorTab, setEditorTab] = useState<'params' | 'pages' | 'preview' | 'versions' | 'ai' | 'reference'>('params');
@@ -583,6 +597,7 @@ export default function ThemeBuilderPage() {
     fetchUserCommerceId();
     fetchApiKeys();
     fetchReferenceFiles();
+    scanRepairCounts();
   }, []);
 
   useEffect(() => {
@@ -636,6 +651,22 @@ export default function ThemeBuilderPage() {
     } catch { /* */ } finally {
       setLoading(false);
     }
+  };
+
+  /**
+   * Repérage global : parcourt les pages de TOUS les thèmes et compte les
+   * balises non-Zifek, pour afficher le badge « balises à réparer ».
+   */
+  const scanRepairCounts = async () => {
+    try {
+      const { data } = await supabase.from('sitewebthemepage').select('idtheme, content');
+      const counts: Record<number, number> = {};
+      (data || []).forEach((row: { idtheme: number; content: string }) => {
+        const c = countNonZifekTags(row.content || '');
+        if (c > 0) counts[row.idtheme] = (counts[row.idtheme] || 0) + c;
+      });
+      setRepairCounts(counts);
+    } catch { /* best-effort */ }
   };
 
   const getCategoryName = (typethemeId?: string): string => {
@@ -730,6 +761,13 @@ export default function ThemeBuilderPage() {
 
   const handleSavePage = async () => {
     if (!editingTheme || !selectedPageKey) return;
+    // Garde-fou : alerte si des balises non-Zifek sont encore présentes avant l'enregistrement.
+    const hasForeign = findForeignThemeSyntax(pageContent).length > 0;
+    const hasInvalid = findInvalidThemeTags(pageContent).length > 0;
+    if ((hasForeign || hasInvalid) && !confirm(
+      "⚠️ Ce contenu contient des balises non-Zifek (style 'merchant.' / '#bloc' / '{% %}') ou inconnues.\n\n"
+      + "Elles s'afficheront vides sur le site public.\n\nEnregistrer quand même ?",
+    )) return;
     setSavingPage(true);
     try {
       await supabase
@@ -1114,6 +1152,94 @@ export default function ThemeBuilderPage() {
         setEditorPageDefs(ref ? getReferencePages(ref.contenu) : PAGE_DEFS);
       }
     } catch { /* */ }
+  };
+
+  /** Ouvre l'aperçu public réel (header + accueil + footer) d'un thème. */
+  const handleOpenPreview = (theme: Theme) => {
+    setPreviewTheme(theme);
+  };
+
+  /** Répare par IA les balises d'un thème existant (reconversion vers les balises Zifek). */
+  const handleRepairTheme = async (theme: Theme) => {
+    setRepairingId(theme.id);
+    setRepairNotice('');
+    try {
+      const { data, error } = await supabase
+        .from('sitewebthemepage')
+        .select('page_key, title, content')
+        .eq('idtheme', theme.id);
+      if (error) throw new Error(error.message);
+      const rows = (data as { page_key: string; title: string; content: string }[]) || [];
+      const result = await repairThemeTagsWithAi(rows.map((r) => ({
+        page_key: r.page_key,
+        title: r.title || r.page_key,
+        content: r.content || '',
+      })));
+      if (result.pages.length === 0) {
+        setRepairNotice(result.warnings[0] || 'Aucune correction nécessaire.');
+        return;
+      }
+      for (const p of result.pages) {
+        await supabase
+          .from('sitewebthemepage')
+          .update({ content: p.content, updated_at: new Date().toISOString() })
+          .eq('idtheme', theme.id)
+          .eq('page_key', p.page_key);
+      }
+      await fetchThemes();
+      setRepairNotice(`✓ « ${theme.titre || 'Thème'} » réparé : ${result.changed.length} page(s) reconvertie(s) en balises Zifek.`);
+    } catch (e) {
+      setRepairNotice(`Erreur de réparation : ${e instanceof Error ? e.message : 'inconnue'}`);
+    } finally {
+      setRepairingId(null);
+    }
+  };
+
+  /** Réparation groupée : reconvertit par IA tous les thèmes ayant des balises à réparer. */
+  const handleRepairAllThemes = async () => {
+    const targets = themes.filter((t) => (repairCounts[t.id] || 0) > 0);
+    if (targets.length === 0) {
+      setRepairNotice('Aucune balise à réparer : tous les thèmes sont propres.');
+      setTimeout(() => setRepairNotice(''), 4000);
+      return;
+    }
+    setRepairAllRunning(true);
+    setRepairAllProgress(`0/${targets.length}`);
+    let done = 0;
+    let totalChanged = 0;
+    const failed: string[] = [];
+    for (const theme of targets) {
+      setRepairAllProgress(`${done}/${targets.length} — ${theme.titre || 'Thème'}`);
+      try {
+        const { data, error } = await supabase
+          .from('sitewebthemepage')
+          .select('page_key, title, content')
+          .eq('idtheme', theme.id);
+        if (error) throw new Error(error.message);
+        const rows = (data as { page_key: string; title: string; content: string }[]) || [];
+        const result = await repairThemeTagsWithAi(rows.map((r) => ({
+          page_key: r.page_key,
+          title: r.title || r.page_key,
+          content: r.content || '',
+        })));
+        for (const p of result.pages) {
+          await supabase
+            .from('sitewebthemepage')
+            .update({ content: p.content, updated_at: new Date().toISOString() })
+            .eq('idtheme', theme.id)
+            .eq('page_key', p.page_key);
+        }
+        totalChanged += result.changed.length;
+      } catch {
+        failed.push(theme.titre || `#${theme.id}`);
+      }
+      done += 1;
+    }
+    await scanRepairCounts();
+    await fetchThemes();
+    setRepairAllRunning(false);
+    setRepairAllProgress('');
+    setRepairNotice(`✓ Réparation groupée terminée : ${targets.length} thème(s) traité(s), ${totalChanged} page(s) reconvertie(s)${failed.length ? ` — échecs : ${failed.join(', ')}` : ''}.`);
   };
 
   const handleDeleteTheme = (theme: Theme) => {
@@ -1915,6 +2041,8 @@ Réponds UNIQUEMENT avec l'objet JSON, pas de texte avant ou après.`;
     return true;
   });
 
+  const themesToRepairCount = themes.filter((t) => (repairCounts[t.id] || 0) > 0).length;
+
   const currentProvider = AI_PROVIDERS.find((p) => p.id === aiProviderId);
 
   // ============ LOADING ============
@@ -1986,6 +2114,34 @@ Réponds UNIQUEMENT avec l'objet JSON, pas de texte avant ou après.`;
             )}
           </button>
           <button
+            onClick={() => setShowTagsDoc(true)}
+            className="flex items-center gap-2 px-4 py-2.5 bg-background-100 border border-background-200/70 text-foreground-700 rounded-full text-sm font-medium whitespace-nowrap hover:bg-background-200/70 hover:text-foreground-900 transition-colors cursor-pointer"
+            title="Consulter la documentation complète des balises Zifek"
+          >
+            <i className="ri-book-2-line"></i>
+            Documentation
+          </button>
+          <button
+            onClick={() => setShowTraffic(true)}
+            className="flex items-center gap-2 px-4 py-2.5 bg-background-100 border border-background-200/70 text-foreground-700 rounded-full text-sm font-medium whitespace-nowrap hover:bg-background-200/70 hover:text-foreground-900 transition-colors cursor-pointer"
+            title="Suivi du trafic des sites : visites, temps passé, IP des visiteurs"
+          >
+            <i className="ri-bar-chart-box-line"></i>
+            Trafic
+          </button>
+          <button
+            onClick={handleRepairAllThemes}
+            disabled={repairAllRunning}
+            className="flex items-center gap-2 px-4 py-2.5 bg-accent-500 text-background-50 dark:text-foreground-950 rounded-full text-sm font-medium whitespace-nowrap hover:bg-accent-600 transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+            title="Reconvertir par IA tous les thèmes contenant des balises à réparer"
+          >
+            {repairAllRunning ? (
+              <><i className="ri-loader-4-line animate-spin"></i>{repairAllProgress || 'Réparation...'}</>
+            ) : (
+              <><i className="ri-magic-line"></i>Réparer tous (IA)</>
+            )}
+          </button>
+          <button
             onClick={() => setShowNewModal(true)}
             className="flex items-center gap-2 px-4 py-2.5 bg-foreground-950 text-background-50 rounded-full text-sm font-medium whitespace-nowrap hover:bg-foreground-800 transition-colors cursor-pointer"
           >
@@ -2014,11 +2170,41 @@ Réponds UNIQUEMENT avec l'objet JSON, pas de texte avant ou après.`;
         ))}
       </div>
 
+      {themesToRepairCount > 0 && (
+        <div className="mb-4 px-4 py-3 rounded-lg bg-amber-50 border border-amber-100 text-sm flex items-center gap-2 flex-wrap">
+          <i className="ri-alert-line text-amber-600"></i>
+          <span className="flex-1 text-amber-800">
+            {themesToRepairCount} thème(s) contiennent des balises non-Zifek à réparer (repérage global).
+          </span>
+          <button
+            onClick={handleRepairAllThemes}
+            disabled={repairAllRunning}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-accent-500 text-background-50 dark:text-foreground-950 text-xs font-medium whitespace-nowrap hover:bg-accent-600 transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+          >
+            {repairAllRunning ? (
+              <><i className="ri-loader-4-line animate-spin"></i>{repairAllProgress}</>
+            ) : (
+              <><i className="ri-magic-line"></i>Réparer tous avec l'IA</>
+            )}
+          </button>
+        </div>
+      )}
+
       {bulkRegenMsg && (
         <div className={`mb-4 px-4 py-3 rounded-lg text-sm flex items-center gap-2 ${bulkRegenMsg.startsWith('✓') ? 'bg-accent-50 text-accent-800' : 'bg-secondary-50 text-secondary-800'}`}>
           <i className={`${bulkRegenMsg.startsWith('✓') ? 'ri-check-double-line' : 'ri-information-line'}`}></i>
           <span className="flex-1">{bulkRegenMsg}</span>
           <button onClick={() => setBulkRegenMsg('')} className="cursor-pointer hover:opacity-70">
+            <i className="ri-close-line"></i>
+          </button>
+        </div>
+      )}
+
+      {repairNotice && (
+        <div className={`mb-4 px-4 py-3 rounded-lg text-sm flex items-center gap-2 ${repairNotice.startsWith('✓') ? 'bg-accent-50 text-accent-800' : 'bg-secondary-50 text-secondary-800'}`}>
+          <i className={`${repairNotice.startsWith('✓') ? 'ri-magic-line' : 'ri-information-line'}`}></i>
+          <span className="flex-1">{repairNotice}</span>
+          <button onClick={() => setRepairNotice('')} className="cursor-pointer hover:opacity-70">
             <i className="ri-close-line"></i>
           </button>
         </div>
@@ -2114,6 +2300,15 @@ Réponds UNIQUEMENT avec l'objet JSON, pas de texte avant ou après.`;
                             <option key={r.id} value={r.id}>{r.titre}</option>
                           ))}
                         </select>
+                        {(repairCounts[theme.id] || 0) > 0 && (
+                          <span
+                            className="inline-flex items-center gap-1 text-[10px] font-medium px-1.5 py-0.5 rounded-full flex-shrink-0 bg-red-100 text-red-700"
+                            title="Balises non-Zifek détectées — utilise « Réparer » pour les reconvertir"
+                          >
+                            <i className="ri-tools-line text-[10px]"></i>
+                            {repairCounts[theme.id]} à réparer
+                          </span>
+                        )}
                       </>
                     );
                   })()}
@@ -2136,18 +2331,45 @@ Réponds UNIQUEMENT avec l'objet JSON, pas de texte avant ou après.`;
                     v{theme.version || '1.0'}
                   </span>
                 </div>
-                <button
-                  onClick={() => handleExportTheme(theme)}
-                  className="w-full mt-3 h-8 rounded-md bg-background-100 hover:bg-background-200/70 border border-background-200/70 flex items-center justify-center gap-1.5 text-[11px] font-medium text-foreground-600 hover:text-foreground-800 transition-colors cursor-pointer"
-                >
-                  <i className="ri-download-2-line text-xs"></i>
-                  Exporter ZIP
-                </button>
+                <div className="mt-3 grid grid-cols-3 gap-1.5">
+                  <button
+                    onClick={() => handleOpenPreview(theme)}
+                    className="h-8 rounded-md bg-background-100 hover:bg-background-200/70 border border-background-200/70 flex items-center justify-center gap-1.5 text-[11px] font-medium text-foreground-600 hover:text-foreground-800 transition-colors cursor-pointer"
+                    title="Aperçu public réel (header + accueil + footer)"
+                  >
+                    <i className="ri-eye-line text-xs"></i>
+                    <span className="truncate">Aperçu</span>
+                  </button>
+                  <button
+                    onClick={() => handleRepairTheme(theme)}
+                    disabled={repairingId === theme.id}
+                    className="h-8 rounded-md bg-background-100 hover:bg-background-200/70 border border-background-200/70 flex items-center justify-center gap-1.5 text-[11px] font-medium text-foreground-600 hover:text-foreground-800 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                    title="Réparer par IA : reconvertir les balises vers les vraies balises Zifek"
+                  >
+                    {repairingId === theme.id ? (
+                      <i className="ri-loader-4-line animate-spin text-xs"></i>
+                    ) : (
+                      <i className="ri-magic-line text-xs"></i>
+                    )}
+                    <span className="truncate">Réparer</span>
+                  </button>
+                  <button
+                    onClick={() => handleExportTheme(theme)}
+                    className="h-8 rounded-md bg-background-100 hover:bg-background-200/70 border border-background-200/70 flex items-center justify-center gap-1.5 text-[11px] font-medium text-foreground-600 hover:text-foreground-800 transition-colors cursor-pointer"
+                    title="Exporter en ZIP"
+                  >
+                    <i className="ri-download-2-line text-xs"></i>
+                    <span className="truncate">ZIP</span>
+                  </button>
+                </div>
               </div>
             </div>
           ))}
         </div>
       )}
+
+      {showTagsDoc && <ThemeTagsDocModal onClose={() => setShowTagsDoc(false)} />}
+      {showTraffic && <ThemeTrafficModal onClose={() => setShowTraffic(false)} />}
 
       {/* ========== EDITOR OVERLAY ========== */}
       {editingTheme && (
@@ -3082,6 +3304,16 @@ Réponds UNIQUEMENT avec l'objet JSON, pas de texte avant ou après.`;
             </div>
           </div>
         </>
+      )}
+
+      {/* ========== APERÇU PUBLIC MODAL ========== */}
+      {previewTheme && (
+        <ThemePreviewModal
+          themeId={previewTheme.id}
+          title={previewTheme.titre || 'Sans nom'}
+          stylesheet={previewTheme.stylesheet || ''}
+          onClose={() => setPreviewTheme(null)}
+        />
       )}
 
       {showNewModal && (

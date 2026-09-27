@@ -528,6 +528,54 @@ Avant, seuls le CSS du thème était injecté ; la structure des pages restait d
   - `src/lib/themeCategories.ts` : `fetchThemeCountsByCategory`.
 - **Fichiers clés** : `src/pages/superadmin/themes/components/ConvertThemeModal.tsx`, `src/pages/superadmin/themes/categories/page.tsx`, `src/pages/superadmin/themes/defaultPageContentCore.ts`, `src/pages/superadmin/themes/blueprintPageContent.ts`, `src/pages/superadmin/themes/page.tsx`
 
+### Phase 28 : Correctifs — rendu de thème robuste & persistance des catégories ✅
+- **Objectif** : Corriger deux bugs bloquants constatés en production : (A) le site public affichait les balises brutes `{{...}}` d'un thème généré, (B) l'enregistrement du fichier de référence d'une catégorie ne persistait pas.
+- **Livrables** :
+  - [x] **(A) Moteur de rendu durci** (`TemplateRenderer`) : les thèmes générés par l'IA contenaient une syntaxe d'un autre moteur (style Liquid/Shopify : `{{merchant.name}}`, `{{cart.item_count}}`, `{{#bloc}}…{{/bloc}}`, `{{routes.products}}`, `{% … %}`). Le moteur :
+    - neutralise les marqueurs de sections (`{{#…}}`, `{{/…}}`, `{{^…}}`, `{{else}}`, `{% … %}`),
+    - résout les balises pointées connues (`merchant.*`, `site.copyright`, `year`) via des alias,
+    - mappe les routes (`routes.products` → `/produits`, `routes.cart` → `/panier`…) pour les liens,
+    - **supprime silencieusement** toute balise inconnue (pointée ou non) → plus aucune balise brute à l'écran,
+    - supporte désormais les attributs à **guillemets simples** (`{{products limit='8'}}`) et pointés.
+  - [x] **Prompts IA verrouillés** (`themeAiGeneration`, `aiThemeConversion`) : interdiction explicite de toute syntaxe Liquid/pointée et des boucles manuelles ; obligation d'utiliser uniquement les balises Zifek listées. Prévention à la source pour les futurs thèmes.
+  - [x] **(B) RLS `typetheme`** : la table n'avait qu'une policy `SELECT` → les `UPDATE` touchaient 0 ligne **sans erreur** (l'UI affichait « Enregistré ! » à tort). Ajout des policies `INSERT` / `UPDATE` / `DELETE` → la sauvegarde du fichier de référence d'une catégorie persiste désormais.
+- **Fichiers clés** : `src/components/feature/TemplateRenderer.tsx` (réécrit), `src/lib/themeAiGeneration.ts`, `src/lib/aiThemeConversion.ts`
+
+### Phase 29 : Theme Builder — alerte balises non-Zifek, réparation IA, aperçu public réel & référentiel produits ✅
+- **Objectif** : Rendre le Theme Builder vérifiable et auto-réparant : prévenir les balises non-Zifek avant enregistrement, reconvertir les thèmes existants en un clic, prévisualiser réellement un thème depuis la liste, et fournir le référentiel complet des clés Zifek.
+- **Livrables** :
+  - [x] **Alerte balises non-Zifek dans l'éditeur** : détection (en plus des balises simples inconnues) de la syntaxe d'un autre moteur — balises **pointées** (`{{merchant.name}}`, `{{product.price}}`, `{{cart.item_count}}`), **marqueurs de section** (`{{#products}}…{{/products}}`, `{{else}}`) et **contrôles Liquid** (`{% if %}`). Affichage d'un bloc rouge dans l'éditeur de page, **et** confirmation bloquante avant l'enregistrement d'une page contaminée.
+  - [x] **Action « Réparer par IA » sur les thèmes existants** : bouton sur chaque carte de thème → l'IA (xAI Grok) reconvertit les pages contenant une syntaxe d'un autre moteur vers les **vraies balises Zifek** (sans toucher au design), avec garde-fou (on n'applique une correction que si elle réduit réellement les balises non-Zifek). Résumé affiché (« X page(s) reconvertie(s) »).
+  - [x] **Aperçu public réel depuis la page Thèmes** : bouton **« Aperçu »** sur chaque carte → modal affichant le rendu public (header + accueil + footer) à partir des pages réellement enregistrées en base, dans une iframe isolée, avec sélecteur de page et rafraîchissement.
+  - [x] **Référentiel « Vente de produits physiques » traduit en balises Zifek** : fichier `ZIFEK_THEME_REFERENCE_PRODUITS.md` (structure identique au fichier fourni, toutes les clés converties vers les balises Zifek) — à importer dans « Fichiers de référence ».
+  - [x] **Documentation complète des clés Zifek** : fichier `ZIFEK_TEMPLATE_TAGS.md` (toutes les balises simples / blocs / marketplace, attributs, pages obligatoires, usage par page, table de conversion depuis un autre moteur).
+- **Architecture** :
+  - `src/lib/themeTagValidation.ts` : `findForeignThemeSyntax`, `hasNonZifekSyntax`, suggestions de conversion (dotted → balise Zifek).
+  - `src/lib/themeTagRepair.ts` : `repairThemeTagsWithAi`, `themeNeedsRepair`, `countNonZifekTags`.
+  - `src/pages/superadmin/themes/components/ThemeTagGuard.tsx` : alerte rouge (non-Zifek) + ambre (balises inconnues).
+  - `src/pages/superadmin/themes/components/ThemePreviewModal.tsx` : aperçu public réel (chargement des pages + `buildThemePreviewDocument`).
+- **Fichiers clés** : `src/pages/superadmin/themes/page.tsx`, `src/lib/themeTagValidation.ts`, `src/lib/themeTagRepair.ts`, `src/pages/superadmin/themes/components/{ThemeTagGuard,ThemePreviewModal}.tsx`, `ZIFEK_THEME_REFERENCE_PRODUITS.md`, `ZIFEK_TEMPLATE_TAGS.md`
+
+### Phase 30 : Theme Builder — suivi de trafic par page, doc des balises in-app, correction déterministe, repérage global & import .md ✅
+- **Objectif** : Rendre le Theme Builder complètement auto-contrôlé et observé : corriger les balises hors-ligne, consulter la documentation des balises directement dans l'outil, importer une référence depuis un `.md`, repérer d'un coup d'œil les thèmes à réparer, réparer en masse, et suivre le trafic réel des pages publiques (compteur, temps passé, IP, comportement).
+- **Livrables** :
+  - [x] **Suivi de visites par page** : nouvelle table `theme_page_visits` (`boutique_id`, `session_id`, `page_key`, `path`, `ip`, `user_agent`, `referrer`, `country`, `event` view/leave/ping, `duration_seconds`, `created_at`) + RLS. Edge Function publique `theme-visit-track` qui **capte l'IP réelle côté serveur** (`x-forwarded-for` / `cf-connecting-ip`, indisponible dans le navigateur) et journalise chaque événement. Hook `useThemePageTracking` branché sur les pages publiques du thème (`TenantThemePage`, `TenantHome`) : vue à l'ouverture, **temps passé** à la sortie, pings de comportement toutes les 30 s.
+  - [x] **Panneau « Trafic »** (Super Admin → Thèmes) : vues totales, visiteurs uniques, IP distinctes, **compteur par page** + temps moyen, et **comportement des visiteurs** (date, IP, page, événement, durée, referrer).
+  - [x] **Documentation des balises dans le Theme Builder** : bouton **« Documentation »** ouvrant un viewer complet (balises simples / blocs / marketplace, pages obligatoires, table de conversion autre moteur → Zifek, bonnes pratiques) **et** téléchargement du fichier `ZIFEK_TEMPLATE_TAGS.md`. Source : `src/lib/themeTagsDoc.ts` (markdown généré depuis les données + téléchargement).
+  - [x] **Correction déterministe d'un fichier de référence** : bouton **« Corriger les balises »** dans le modal d'édition → convertit toutes les balises non-Zifek (`merchant.`, `{{#bloc}}`, `{% %}`) vers les balises Zifek par table de correspondance (`src/lib/themeTagConverter.ts`), remplace le contenu et affiche une note « Correction effectuée : X remplacées, Y supprimées ».
+  - [x] **Repérage global + badge « balises à réparer »** : au chargement, scan de toutes les pages de thèmes (`scanRepairCounts`) et badge **rouge compteur** sur chaque carte concernée + bandeau récapitulatif au-dessus de la liste.
+  - [x] **Réparation groupée IA** : bouton **« Réparer tous (IA) »** dans l'en-tête (et dans le bandeau) → reconvertit par IA tous les thèmes contenant des balises à réparer, avec **barre/texte de progression** (`done/total — Thème`) et résumé final.
+  - [x] **Import `.md`** : bouton **« Importer un .md »** sur la page Fichiers de référence → lit le fichier côté navigateur et ouvre le modal pré-rempli (titre = nom du fichier, contenu = texte).
+- **Édition avancée déjà disponible (rappel)** : un thème déjà généré reste entièrement éditable — page par page (onglet Pages), **code source** du thème (CSS dans l'onglet Paramètres, HTML de chaque page), et **export complet** en ZIP (`style.css` + `pages/*.html` + manifest + README).
+- **Architecture** :
+  - DB : table `theme_page_visits` (+ index + RLS select/insert).
+  - Edge Function : `supabase/functions/theme-visit-track/index.ts` (publique, `verify_jwt=false`).
+  - `src/lib/themeVisitTracking.ts`, `src/hooks/useThemePageTracking.ts` : suivi côté client.
+  - `src/lib/themeTagConverter.ts` : conversion déterministe hors-ligne.
+  - `src/lib/themeTagsDoc.ts` : contenu + génération/téléchargement du `.md`.
+  - `src/pages/superadmin/themes/components/{ThemeTagsDocModal,ThemeTrafficModal}.tsx`.
+- **Fichiers clés** : `supabase/functions/theme-visit-track/index.ts`, `src/lib/{themeTagConverter,themeTagsDoc,themeVisitTracking}.ts` + `src/lib/themeVisitTracking.ts`, `src/hooks/useThemePageTracking.ts`, `src/pages/superadmin/themes/components/{ThemeTagsDocModal,ThemeTrafficModal,ReferenceFileModal}.tsx`, `src/pages/superadmin/themes/references/page.tsx`, `src/pages/superadmin/themes/page.tsx`, `src/pages/tenant/{TenantThemePage,TenantHome}.tsx`
+
 ### Phase 22 : À planifier (backlog)
 - [ ] **Assistant IA public** (chat du site client) branché sur la recherche d'hébergement.
 - [ ] **Recherche client avancée hébergement** : filtres équipements/prix, carte, tri, pagination.
@@ -536,3 +584,82 @@ Avant, seuls le CSS du thème était injecté ; la structure des pages restait d
 - `src/hooks/useHebergement.ts` (données + CRUD + appels RPC)
 - `src/pages/dashboard/apps/hebergement/page.tsx` (+ `components/` : Overview, Properties, PropertyForm, Units, Calendar, Reservations, ReservationForm)
 - `src/router/config.tsx` (route `/dashboard/hebergement`), `src/components/feature/DashboardLayout.tsx` (app épinglable)
+
+### Phase 31 : Trafic marchand, remplissage IA produit & 8 apps réparées ✅
+
+#### A. Trafic par page dans les statistiques du marchand ✅
+- Nouveau `src/hooks/useThemeTraffic.ts` : lit `theme_page_visits` filtré par `boutique_id` (= id commerce), agrège vues, visiteurs uniques (IP), temps moyen, pages les plus vues, produits les plus consultés et comportement récent.
+- `src/pages/dashboard/analytics/components/TrafficByPage.tsx` intégré à la page Statistiques (sélecteur 7/30 jours).
+
+#### B. Isolation des données par commerce ✅
+- Décision produit : **isolation par commerce** (propriétaire + staff voient les données de leur boutique).
+- `dashboard/products/new` et `dashboard/products/edit` chargent désormais les catégories depuis `categorie` filtré par `idcommerce` (plus de fuite via la table miroir globale).
+- `dashboard/apps` et `dashboard/customers` utilisent `getCommerceId(user)` au lieu de `user.id`.
+
+#### C. Remplissage produit par IA + SEO ✅
+- Colonnes `seo_title`, `seo_description`, `seo_keywords` ajoutées à `product_items`.
+- Edge Function `product-ai-fill` (vision via clé IA superadmin) : analyse les images → nom, description + champs SEO.
+- UI dans `dashboard/products/new` (bouton « Remplir par IA » + bloc SEO) et `dashboard/products/edit` (bloc SEO).
+
+#### D. Chat Live ✅
+- Table `chat_live_config` (isolée par commerce).
+- Edge Function `chat-live` (publique) : catalogue + réponses IA + ids produits à afficher.
+- Widget public `src/components/feature/ChatLiveWidget.tsx` monté dans `TenantThemeShell` : questions, fiches produits (modal + ajout panier), récap panier + bouton Commander.
+- Page de config marchand `dashboard/apps/chat-live`.
+
+#### E. App SEO Optimizer ✅
+- `dashboard/apps/seo-optimizer` : audit des fiches produits (score), conseils, correction SEO par IA.
+
+#### F. Apps réparées (React réelles + persistance) ✅
+- `email-marketing` (`email_campaigns`), `gestion-stock` (`product_items` + `mouvementstock`), `reseaux-sociaux` (`social_accounts`/`social_analyses`), `sauvegarde-auto` (nouvelle table `product_backups`), `analytics-pro` (trafic + ventes), `fidelite-recompenses` (nouvelle table `loyalty_settings` + `pointfidelite`).
+- Toutes enregistrées dans `src/router/config.tsx` et `appRegistry.tsx`.
+
+#### G. Fichiers clés
+- `src/hooks/useThemeTraffic.ts`, `src/pages/dashboard/analytics/components/TrafficByPage.tsx`
+- `supabase/functions/product-ai-fill/index.ts`, `supabase/functions/chat-live/index.ts`
+- `src/components/feature/ChatLiveWidget.tsx`
+- `src/pages/dashboard/apps/{chat-live,seo-optimizer,email-marketing,gestion-stock,reseaux-sociaux,sauvegarde-auto,analytics-pro,fidelite-recompenses}/page.tsx`
+
+### Phase 32 : Isolation complète, récupération de mot de passe, espace Développeur, design→page IA, Formations & Chat conversations ✅
+
+#### A. Isolation par commerce étendue ✅
+- **Caisse** : produits et catégories filtrés par `getCommerceId(user)` (plus par `owner = user.id`).
+- **Finance** : `useFinance` scope désormais toutes ses tables par `getCommerceId(user)` (propriétaire + staff partagent les mêmes données).
+- **GestionPro** : création de projet tamponnée avec `getCommerceId(user)`.
+- **ZifekBI** : déjà scopé par commerce (vérifié).
+
+#### B. Encodage des textes côté logique ✅
+- Les chaînes **JavaScript** contenaient des entités HTML (`&eacute;`, `&apos;`…) non décodées par React (affichées brutes). Corrigé dans `useAuth` (messages « email déjà utilisé », « nom déjà pris », « erreur d'inscription/connexion ») et dans le champ **Ville** de l'inscription.
+
+#### C. Récupération de mot de passe ✅
+- Pages `/mot-de-passe-oublie` (création de jeton + email) et `/reinitialiser-mot-de-passe` (nouveau mot de passe). Table `password_resets` (RLS select/insert/update). Edge Function `send-password-reset` (Resend, secrets `RESEND_API_KEY`/`RESEND_FROM_DOMAIN`). Liens ajoutés sur les deux pages de connexion.
+
+#### D. App liée au superadmin : passage payant → gratuit ✅
+- **Cause** : la RLS d'`appstore` n'autorisait que le `SELECT` pour la clé publique → les `UPDATE` touchaient 0 ligne sans erreur. Ajout des policies `INSERT`/`UPDATE`/`DELETE` pour le rôle `anon`. Le passage à « Gratuit » persiste désormais.
+
+#### E. Chat Live — onglet Conversations ✅
+- Nouvelle table `chat_live_conversations` (`idcommerce`, `session_id`, `role`, `content`, `product_ids`, `page`). L'Edge Function `chat-live` journalise chaque échange ; le widget transmet un `sessionId` + la page. Nouvel onglet **Conversations** (liste des sessions, déroulé, **questions fréquentes**, KPI).
+
+#### F. Espace compte Développeur ✅
+- Les comptes `typecompte = 8` (« Developers ») sont redirigés vers `/developpeur` (layout dashboard, login pro/client). Page dédiée : liste des thèmes **créés par le dev** (`sitewebtheme.idauteur`), création de thème et **fixation libre du prix**. Aucun accès au reste du dashboard.
+
+#### G. Pages personnalisées — design → page par IA ✅
+- Dans l'éditeur de page : téléversement d'une image (maquette / export Photoshop-Figma / dessin à la main) + champ **instructions**, puis bouton **« Générer la page par IA »**. Edge Function `design-to-page` (vision via clé IA superadmin) renvoie le HTML Zifek fidèle au design.
+
+#### H. Espace Formation ✅
+- Superadmin (`/superadmin/formations`, nav) : gestion **Catégories → Sous-catégories → Cours** (titre, description, vidéo YouTube/fichier, PDF optionnel, image, prix, durée) + **statistiques d'inscription** par cours.
+- Colonnes `video_url`, `pdf_url`, `description_long` ajoutées à `formations`.
+- Marchand (`/dashboard/formation`) : nouvel onglet **Catalogue** (`CatalogTab`) — parcours des cours publiés, fiche (vidéo intégrée + support PDF) et **inscription** (`cours_access_requests`).
+
+#### I. Export de la documentation des balises ✅
+- Bouton **« Exporter la doc .md »** ajouté sur la page **Fichiers de référence** (téléchargement direct de `ZIFEK_TEMPLATE_TAGS.md` via `downloadZifekTagsDoc`).
+
+#### J. Fichiers clés
+- `src/hooks/useAuth.tsx`, `src/pages/auth/register/page.tsx`, `src/pages/auth/{login,login-client}/page.tsx`
+- `src/pages/auth/{forgot-password,reset-password}/page.tsx`, `supabase/functions/send-password-reset/index.ts`
+- `supabase/functions/{chat-live,design-to-page}/index.ts`
+- `src/pages/dashboard/apps/chat-live/components/ConversationsTab.tsx`
+- `src/pages/developpeur/page.tsx`, `src/components/feature/DashboardLayout.tsx`
+- `src/pages/dashboard/custom-pages/page.tsx`
+- `src/pages/superadmin/formations/page.tsx`, `src/pages/dashboard/apps/formation/components/CatalogTab.tsx`, `src/pages/dashboard/apps/formation/page.tsx`
+- `src/pages/superadmin/themes/references/page.tsx`

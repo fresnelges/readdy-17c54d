@@ -37,6 +37,9 @@ const TEMPLATE_TAGS_DOC = `🔤 Balises simples : {{site_name}} · {{site_descri
 🧩 Balises de blocs : {{products}} · {{products limit="N"}} · {{services}} · {{hero_banners}} · {{hebergements}} · {{blog_posts}} · {{partners}} · {{team}} · {{portfolio}} · {{testimonials}} · {{stats}} · {{contact_form}} · {{booking_form}} · {{faq}} · {{gallery}}
 🛒 Marketplace : {{marketplace_products}} · {{marketplace_sellers}} · {{marketplace_search}} · {{marketplace_categories}} · {{featured_products}}`;
 
+// Syntaxe d'un autre moteur (Liquid/Shopify) à ne JAMAIS utiliser.
+const FORBIDDEN_TAGS_PATTERNS = `{{merchant.name}}, {{merchant.email}}, {{cart.item_count}}, {{customer.name}}, {{product.name}}, {{product.price}}, {{category.name}}, {{post.title}}, {{routes.products}}, {{homepage.hero.title}}, {{#bloc}}…{{/bloc}}, {{else}}, {% … %}`;
+
 function buildSystemPrompt(
   reference: ThemeReferenceFileRecord,
   businessCategoryId: string,
@@ -63,13 +66,16 @@ ${business.promptBlock}
 ${referenceBlock}${userBlock}
 
 ⚠️ RÈGLES ABSOLUES
-1. N'utilise QUE les template tags Zifek existants :
+1. N'utilise QUE les template tags Zifek existants, écrits EXACTEMENT comme ci-dessous (sans point, sans préfixe, sans attribut autre que limit) :
 ${TEMPLATE_TAGS_DOC}
-2. JAMAIS de JavaScript, de fetch() ni d'appel API dans le HTML.
-3. Le HTML est purement structurel + template tags : AUCUN texte descriptif en dur (pas de lorem ipsum).
-4. Le CSS fait tout le style : design premium, responsive mobile-first (3 breakpoints), animations subtiles, palette sophistiquée.
-5. Pas de bleu ni de violet génériques. Typographie Google Fonts soignée (au moins 2 polices).
-6. Pages obligatoires à TOUJOURS générer : head, header, navmenu, footer.
+2. ⛔ INTERDIT : toute syntaxe d'un autre moteur de thèmes (style Liquid/Shopify). Exemples INTERDITS : ${FORBIDDEN_TAGS_PATTERNS}. N'invente AUCUNE balise pointée ou préfixée (merchant., cart., customer., product., routes., homepage., products_page., post., category., testimonial.…).
+3. ⛔ INTERDIT : les boucles et sections manuelles. N'écris PAS {{#products}} … {{/products}}, ni une répétition avec {{product.name}} à l'intérieur. Écris simplement la balise unique {{products}} (ou {{products limit="N"}}) : le moteur génère TOUTE la grille lui-même.
+4. JAMAIS de JavaScript, de fetch() ni d'appel API dans le HTML.
+5. Le HTML est purement structurel + template tags : AUCUN texte descriptif en dur (pas de lorem ipsum).
+6. Toute information dynamique passe UNIQUEMENT par une balise Zifek listée à la règle 1. Si une donnée n'a pas de balise correspondante, on ne l'affiche pas.
+7. Le CSS fait tout le style : design premium, responsive mobile-first (3 breakpoints), animations subtiles, palette sophistiquée.
+8. Pas de bleu ni de violet génériques. Typographie Google Fonts soignée (au moins 2 polices).
+9. Pages obligatoires à TOUJOURS générer : head, header, navmenu, footer.
 
 📤 FORMAT DE RÉPONSE EXIGÉ (JSON strict, sans markdown) :
 {

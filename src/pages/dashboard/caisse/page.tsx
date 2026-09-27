@@ -5,6 +5,7 @@ import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 import { enqueueOp, isOffline, isNetworkError, type SalePayload } from '@/lib/offlineQueue';
 import { normalizeCurrency } from '@/lib/currency';
+import { getCommerceId } from '@/lib/ownership';
 import { chargesVat, computeVat, VAT_RATE } from '@/lib/tax';
 
 interface ProductItem {
@@ -122,7 +123,7 @@ export default function CaissePage() {
         .from('product_items')
         .select('*, product_categories(id, name)')
         .eq('status', 'active')
-        .eq('owner', user.id)
+        .eq('idcommerce', getCommerceId(user))
         .order('name');
 
       if (categoryFilter) {
@@ -146,7 +147,7 @@ export default function CaissePage() {
       const { data } = await supabase
         .from('categorie')
         .select('id, nom, icon')
-        .eq('idcommerce', user.id)
+        .eq('idcommerce', getCommerceId(user))
         .order('nom');
       setCategories(data || []);
     } catch { /* silent */ }

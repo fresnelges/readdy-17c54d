@@ -9,6 +9,7 @@ import TemplateRenderer from '@/components/feature/TemplateRenderer';
 import TenantNavbar from './TenantNavbar';
 import TenantFooter from './TenantFooter';
 import TenantSidebar from './TenantSidebar';
+import ChatLiveWidget from '@/components/feature/ChatLiveWidget';
 
 // ── Correspondance chemins du thème → routes de l'application ────────
 // Les gabarits de thème utilisent des liens « classiques » (/produits,
@@ -147,7 +148,7 @@ export default function TenantThemeShell({ children }: TenantThemeShellProps) {
       {hasHeader && caps.products && cartCount > 0 && (
         <Link
           to="/cart"
-          className="fixed bottom-5 right-5 z-[70] flex items-center gap-2 px-4 h-12 rounded-full bg-primary-500 text-background-50 shadow-lg hover:bg-primary-600 transition-colors no-underline whitespace-nowrap"
+          className="fixed bottom-24 right-5 z-[70] flex items-center gap-2 px-4 h-12 rounded-full bg-primary-500 text-background-50 shadow-lg hover:bg-primary-600 transition-colors no-underline whitespace-nowrap"
           aria-label="Voir mon panier"
         >
           <i className="ri-shopping-cart-line text-lg"></i>
@@ -159,6 +160,9 @@ export default function TenantThemeShell({ children }: TenantThemeShellProps) {
 
       {/* Barre latérale : accès rapide aux sections (dont Hébergements) */}
       <TenantSidebar />
+
+      {/* Chat live du marchand (affiché seulement s'il l'a activé) */}
+      <ChatLiveWidget />
     </div>
   );
 }

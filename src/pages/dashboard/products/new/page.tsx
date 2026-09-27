@@ -6,6 +6,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { getCommerceId } from '@/lib/ownership';
 import { uploadMediaFile, formatFileSize, MEDIA_LIMITS, uploadDigitalFile, DIGITAL_FILE_LIMIT_LABEL } from '@/hooks/useUpload';
 import { normalizeCurrency } from '@/lib/currency';
+import { compressImageFile } from '@/lib/imageCompress';
 
 interface ProductCategory {
   id: number;
@@ -63,6 +64,11 @@ export default function NewProductPage() {
   const [additionalFiles, setAdditionalFiles] = useState<MediaFile[]>([]);
   const [videoFile, setVideoFile] = useState<MediaFile | null>(null);
   const [mediaError, setMediaError] = useState<string | null>(null);
+  const [seoTitle, setSeoTitle] = useState('');
+  const [seoDescription, setSeoDescription] = useState('');
+  const [seoKeywords, setSeoKeywords] = useState('');
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiMsg, setAiMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const [productType, setProductType] = useState<'physical' | 'digital'>('physical');
   const [digitalFile, setDigitalFile] = useState<MediaFile | null>(null);
@@ -75,11 +81,16 @@ export default function NewProductPage() {
 
   useEffect(() => {
     if (!user) return;
+    // Isolation par commerce : uniquement les catégories de la boutique du marchand.
     supabase
-      .from('product_categories')
-      .select('id, name')
-      .order('sort_order')
-      .then(({ data }) => setCategories(data || []));
+      .from('categorie')
+      .select('id, nom')
+      .eq('idcommerce', getCommerceId(user))
+      .order('sort_order', { ascending: true })
+      .order('nom', { ascending: true })
+      .then(({ data }) => {
+        setCategories((data || []).map((c: { id: number; nom: string }) => ({ id: c.id, name: c.nom })));
+      });
   }, [user]);
 
   const createPreview = useCallback((file: File): string => {
@@ -233,6 +244,54 @@ export default function NewProductPage() {
     setSkus((prev) => prev.map((s, i) => (i === index ? { ...s, [field]: value } : s)));
   };
 
+  const fileToCompressedDataUrl = async (file: File): Promise<string> => {
+    const compressed = await compressImageFile(file, { maxDimension: 1280, maxBytes: 320 * 1024 });
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = () => reject(new Error('Lecture de l’image impossible'));
+      reader.readAsDataURL(compressed);
+    });
+  };
+
+  // ── Remplissage par IA : analyse les images et remplit nom, description + SEO ──
+  const handleAiFill = async () => {
+    const files: File[] = [];
+    if (coverFile) files.push(coverFile.file);
+    additionalFiles.forEach((f) => files.push(f.file));
+    if (files.length === 0 && !name.trim()) {
+      setAiMsg({ type: 'error', text: "Ajoutez d'abord une image du produit (ou un nom) dans la section Médias." });
+      return;
+    }
+    setAiLoading(true);
+    setAiMsg(null);
+    try {
+      const images = await Promise.all(files.slice(0, 3).map(fileToCompressedDataUrl));
+      const { data, error } = await supabase.functions.invoke('product-ai-fill', {
+        body: {
+          images,
+          name: name.trim(),
+          category: categories.find((c) => String(c.id) === categoryId)?.name || '',
+          currency,
+        },
+      });
+      if (error) throw error;
+      const payload = data as { error?: string; result?: Record<string, string> } | null;
+      if (payload?.error) throw new Error(payload.error);
+      const r = payload?.result || {};
+      if (r.name && !name.trim()) setName(r.name);
+      if (r.description) setDescription(r.description);
+      if (r.seo_title) setSeoTitle(r.seo_title);
+      if (r.seo_description) setSeoDescription(r.seo_description);
+      if (r.seo_keywords) setSeoKeywords(r.seo_keywords);
+      setAiMsg({ type: 'success', text: 'Fiche produit générée par IA ✨ Vérifiez et ajustez si besoin avant d’enregistrer.' });
+    } catch (err: unknown) {
+      setAiMsg({ type: 'error', text: err instanceof Error ? err.message : 'Erreur lors du remplissage IA' });
+    } finally {
+      setAiLoading(false);
+    }
+  };
+
   const validate = (): boolean => {
     const errs: Record<string, string> = {};
     if (!name.trim()) errs.name = t('prf.name_required', { defaultValue: 'Le nom est requis' });
@@ -292,6 +351,9 @@ export default function NewProductPage() {
       const productPayload: Record<string, unknown> = {
         name: name.trim(),
         description: description.trim() || null,
+        seo_title: seoTitle.trim() || null,
+        seo_description: seoDescription.trim() || null,
+        seo_keywords: seoKeywords.trim() || null,
         category_id: categoryId ? parseInt(categoryId, 10) : null,
         status,
         price: parseFloat(price) || 0,
@@ -591,6 +653,73 @@ export default function NewProductPage() {
                   </div>
                 </>
               )}
+            </div>
+          </div>
+        </div>
+
+        {/* Assistant IA + SEO */}
+        <div className="bg-background-50 border border-background-200/70 rounded-xl p-6 space-y-5">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-full bg-primary-50 text-primary-600 flex items-center justify-center flex-shrink-0">
+              <i className="ri-sparkling-2-line text-lg"></i>
+            </div>
+            <div className="flex-1">
+              <h3 className="text-base font-bold font-heading text-foreground-900">Remplissage par IA</h3>
+              <p className="text-xs text-foreground-500 mt-0.5">
+                Téléversez d’abord l’image du produit ci-dessus, puis cliquez : l’IA analyse l’image et remplit le nom, la description et les champs SEO pour un meilleur référencement sur Google.
+              </p>
+              <button
+                type="button"
+                onClick={handleAiFill}
+                disabled={aiLoading}
+                className="mt-3 inline-flex items-center gap-2 px-4 py-2.5 bg-primary-500 text-background-50 rounded-full text-sm font-medium whitespace-nowrap hover:bg-primary-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
+              >
+                {aiLoading ? (<><i className="ri-loader-4-line animate-spin"></i>Analyse en cours...</>) : (<><i className="ri-magic-line"></i>Remplir par IA</>)}
+              </button>
+              {aiMsg && (
+                <div className={`mt-3 px-3 py-2 rounded-lg text-xs ${aiMsg.type === 'success' ? 'bg-accent-50 text-accent-700' : 'bg-red-50 text-red-600'}`}>
+                  {aiMsg.text}
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="pt-4 border-t border-background-200/70 space-y-4">
+            <h4 className="text-sm font-semibold text-foreground-800 flex items-center gap-2">
+              <i className="ri-google-line text-secondary-600"></i>
+              Référencement Google (SEO)
+            </h4>
+            <div>
+              <label className="block text-sm font-medium text-foreground-700 mb-1.5">Titre SEO <span className="text-foreground-400 font-normal">(60 car. max)</span></label>
+              <input
+                type="text"
+                value={seoTitle}
+                onChange={(e) => setSeoTitle(e.target.value)}
+                maxLength={70}
+                placeholder="Titre affiché dans les résultats Google"
+                className="w-full px-3 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300 transition-colors"
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-foreground-700 mb-1.5">Meta description <span className="text-foreground-400 font-normal">(160 car. max)</span></label>
+              <textarea
+                value={seoDescription}
+                onChange={(e) => setSeoDescription(e.target.value)}
+                maxLength={180}
+                rows={2}
+                placeholder="Résumé incitatif affiché sous le titre dans Google"
+                className="w-full px-3 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300 transition-colors resize-none"
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-foreground-700 mb-1.5">Mots-clés <span className="text-foreground-400 font-normal">(séparés par des virgules)</span></label>
+              <input
+                type="text"
+                value={seoKeywords}
+                onChange={(e) => setSeoKeywords(e.target.value)}
+                placeholder="Ex : t-shirt coton, vêtement homme, mode"
+                className="w-full px-3 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300 transition-colors"
+              />
             </div>
           </div>
         </div>

@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useTenant } from '@/hooks/useTenant';
+import { useThemePageTracking } from '@/hooks/useThemePageTracking';
 import TemplateRenderer from '@/components/feature/TemplateRenderer';
 
 interface ThemePage {
@@ -19,6 +20,9 @@ export default function TenantThemePage({ pageKey: forcedPageKey }: { pageKey?: 
   const [page, setPage] = useState<ThemePage | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  // Suivi de visite : compteur de vues, temps passé, IP (côté serveur)
+  useThemePageTracking(pageKey, tenant?.id ?? null, Boolean(pageKey && theme?.idtheme));
 
   useEffect(() => {
     if (!pageKey || !theme?.idtheme) {

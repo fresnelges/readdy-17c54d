@@ -1,9 +1,11 @@
-import { useMemo, useState } from 'react';
+import { useRef, useMemo, useState } from 'react';
 import { useAuth } from '@/hooks/useAuth';
 import { useCustomPages } from '@/hooks/useCustomPages';
 import { slugify, type MerchantCustomPage, type MerchantCustomPageInput } from '@/lib/customPages';
 import { buildSubdomain } from '@/lib/domain';
 import { getCommerceId } from '@/lib/ownership';
+import { supabase } from '@/lib/supabase';
+import { uploadMediaFile } from '@/hooks/useUpload';
 
 const EMPTY_FORM: MerchantCustomPageInput = {
   title: '',
@@ -30,6 +32,15 @@ export default function CustomPagesPage() {
   const [formError, setFormError] = useState('');
   const [copiedId, setCopiedId] = useState<number | null>(null);
 
+  // Design -> page par IA
+  const [designUrl, setDesignUrl] = useState('');
+  const [designPreview, setDesignPreview] = useState('');
+  const [designUploading, setDesignUploading] = useState(false);
+  const [aiInstructions, setAiInstructions] = useState('');
+  const [aiGenerating, setAiGenerating] = useState(false);
+  const [aiError, setAiError] = useState('');
+  const designInputRef = useRef<HTMLInputElement>(null);
+
   const siteBase = useMemo(
     () => (user?.user_name ? buildSubdomain(user.user_name).replace(/\/+$/, '') : ''),
     [user],
@@ -41,6 +52,10 @@ export default function CustomPagesPage() {
     setEditing(null);
     setForm(EMPTY_FORM);
     setFormError('');
+    setDesignUrl('');
+    setDesignPreview('');
+    setAiInstructions('');
+    setAiError('');
     setShowEditor(true);
   };
 
@@ -48,7 +63,52 @@ export default function CustomPagesPage() {
     setEditing(page);
     setForm({ title: page.title, slug: page.slug, content: page.content, published: page.published });
     setFormError('');
+    setDesignUrl('');
+    setDesignPreview('');
+    setAiInstructions('');
+    setAiError('');
     setShowEditor(true);
+  };
+
+  const handleDesignFile = async (file: File) => {
+    if (!file.type.startsWith('image/')) {
+      setAiError('Veuillez sélectionner une image (JPG, PNG, WebP).');
+      return;
+    }
+    setAiError('');
+    setDesignPreview(URL.createObjectURL(file));
+    setDesignUploading(true);
+    try {
+      const url = await uploadMediaFile(file, 'designs');
+      setDesignUrl(url);
+    } catch (err) {
+      setAiError(err instanceof Error ? err.message : "Erreur lors de l'upload du design");
+    } finally {
+      setDesignUploading(false);
+    }
+  };
+
+  const handleGenerateFromDesign = async () => {
+    if (!designUrl && !designPreview) {
+      setAiError('Téléversez d\'abord un design ou un dessin.');
+      return;
+    }
+    setAiError('');
+    setAiGenerating(true);
+    try {
+      const { data, error: fnErr } = await supabase.functions.invoke('design-to-page', {
+        body: { imageUrl: designUrl, instructions: aiInstructions, pageTitle: form.title },
+      });
+      if (fnErr) throw fnErr;
+      const payload = data as { html?: string; error?: string } | null;
+      if (payload?.error) throw new Error(payload.error);
+      if (!payload?.html) throw new Error('Aucun HTML généré.');
+      setForm((p) => ({ ...p, content: payload.html as string }));
+    } catch (err) {
+      setAiError(err instanceof Error ? err.message : 'Erreur lors de la génération IA.');
+    } finally {
+      setAiGenerating(false);
+    }
   };
 
   const handleTitleChange = (value: string) => {
@@ -233,6 +293,62 @@ export default function CustomPagesPage() {
             </div>
 
             <div className="overflow-y-auto p-5 flex-1 space-y-4">
+              {/* Design -> page par IA */}
+              <div className="rounded-lg border border-accent-200/60 bg-accent-50/40 p-4">
+                <div className="flex items-center gap-2 mb-2">
+                  <i className="ri-magic-line text-accent-600"></i>
+                  <span className="text-sm font-semibold text-foreground-800">Générer depuis un design (IA)</span>
+                </div>
+                <p className="text-xs text-foreground-500 mb-3">Téléversez une maquette, un export Photoshop/Figma ou un dessin à la main : l'IA le convertit en page HTML fidèle.</p>
+                <input
+                  ref={designInputRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  className="hidden"
+                  onChange={(e) => { const f = e.target.files?.[0]; if (f) void handleDesignFile(f); e.target.value = ''; }}
+                />
+                <div className="flex items-start gap-3">
+                  <button
+                    type="button"
+                    onClick={() => designInputRef.current?.click()}
+                    className="relative w-24 h-24 rounded-lg border-2 border-dashed border-background-300/60 bg-background-50 flex items-center justify-center overflow-hidden cursor-pointer flex-shrink-0"
+                  >
+                    {designPreview ? (
+                      <img src={designPreview} alt="Design" className="absolute inset-0 w-full h-full object-cover" />
+                    ) : designUploading ? (
+                      <i className="ri-loader-4-line animate-spin text-xl text-primary-500"></i>
+                    ) : (
+                      <span className="flex flex-col items-center gap-1 text-foreground-400">
+                        <i className="ri-image-add-line text-xl"></i>
+                        <span className="text-[10px]">Design</span>
+                      </span>
+                    )}
+                  </button>
+                  <div className="flex-1 space-y-2">
+                    <textarea
+                      value={aiInstructions}
+                      onChange={(e) => setAiInstructions(e.target.value)}
+                      rows={2}
+                      placeholder="Instructions (ex : garde le menu en haut, couleurs chaudes, section produits en grille…)"
+                      className="w-full px-3 py-2 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 focus:outline-none focus:border-primary-300 resize-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleGenerateFromDesign}
+                      disabled={aiGenerating || (!designUrl && !designPreview)}
+                      className="flex items-center gap-2 px-4 py-2 bg-accent-500 text-white rounded-full text-sm font-medium whitespace-nowrap hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                    >
+                      {aiGenerating ? (<><i className="ri-loader-4-line animate-spin"></i>Génération...</>) : (<><i className="ri-magic-line"></i>Générer la page par IA</>)}
+                    </button>
+                  </div>
+                </div>
+                {aiError && (
+                  <p className="mt-2 text-xs text-red-600 flex items-start gap-1.5">
+                    <i className="ri-error-warning-line mt-0.5 flex-shrink-0"></i>{aiError}
+                  </p>
+                )}
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-foreground-600 mb-1.5">Titre de la page</label>

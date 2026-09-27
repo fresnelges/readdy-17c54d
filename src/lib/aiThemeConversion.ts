@@ -138,10 +138,12 @@ function buildSystemPrompt(
    - Simples : {{site_name}} {{site_description}} {{site_logo}} {{site_phone}} {{site_email}} {{site_address}} {{site_about}} {{site_url}} {{year}}
    - Blocs : {{products}} {{products limit="6"}} {{services}} {{blog_posts}} {{partners}} {{team}} {{portfolio}} {{testimonials}} {{stats}} {{contact_form}} {{booking_form}} {{faq}} {{gallery}} {{hebergements}} {{hero_banners}}
    - Marketplace : {{marketplace_products}} {{marketplace_sellers}} {{marketplace_search}} {{marketplace_categories}} {{featured_products}}
-2. JAMAIS de JavaScript, de fetch, ni d'appels API dans le HTML.
-3. Le HTML est uniquement structurel + template tags : pas de paragraphe descriptif écrit en dur.
-4. Le CSS fait tout le travail visuel : design premium, responsive mobile-first (3 breakpoints), animations subtiles, palette sophistiquée (pas de bleu ni violet générique).
-5. Les pages obligatoires doivent toutes exister : head, header, navmenu, footer.
+2. ⛔ INTERDIT : toute syntaxe d'un autre moteur de thèmes (style Liquid/Shopify) : {{merchant.name}}, {{merchant.email}}, {{cart.item_count}}, {{customer.name}}, {{product.name}}, {{product.price}}, {{category.name}}, {{post.title}}, {{routes.products}}, {{homepage.hero.title}}, {{#bloc}}…{{/bloc}}, {{else}}, {% … %}. N'invente AUCUNE balise pointée ou préfixée.
+3. ⛔ INTERDIT : les boucles/sections manuelles. N'écris PAS {{#products}} … {{/products}} avec une répétition {{product.name}} à l'intérieur. Écris la balise unique {{products}} : le moteur génère toute la grille.
+4. JAMAIS de JavaScript, de fetch, ni d'appels API dans le HTML.
+5. Le HTML est uniquement structurel + template tags : pas de paragraphe descriptif écrit en dur. Toute donnée dynamique passe par une balise Zifek de la règle 1 (sinon on ne l'affiche pas).
+6. Le CSS fait tout le travail visuel : design premium, responsive mobile-first (3 breakpoints), animations subtiles, palette sophistiquée (pas de bleu ni violet générique).
+7. Les pages obligatoires doivent toutes exister : head, header, navmenu, footer.
 
 📤 FORMAT DE RÉPONSE EXIGÉ (JSON strict, sans markdown) :
 {

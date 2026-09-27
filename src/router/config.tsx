@@ -6,6 +6,8 @@ import LoginPage from "../pages/auth/login/page";
 import RegisterPage from "../pages/auth/register/page";
 import LoginClientPage from "../pages/auth/login-client/page";
 import RegisterClientPage from "../pages/auth/register-client/page";
+import ForgotPasswordPage from "../pages/auth/forgot-password/page";
+import ResetPasswordPage from "../pages/auth/reset-password/page";
 import ClientDashboardPage from "../pages/client/dashboard/page";
 import DashboardPage from "../pages/dashboard/page";
 import DashboardLayout from "../components/feature/DashboardLayout";
@@ -47,6 +49,13 @@ import FacebookPixelPage from "../pages/dashboard/apps/facebook-pixel/page";
 import IAReportingPage from "../pages/dashboard/apps/ia-reporting/page";
 import MaFidelitePage from "../pages/dashboard/apps/ma-fidelite/page";
 import FideliteRecompensesPage from "../pages/dashboard/apps/fidelite-recompenses/page";
+import SeoOptimizerPage from "../pages/dashboard/apps/seo-optimizer/page";
+import ChatLivePage from "../pages/dashboard/apps/chat-live/page";
+import EmailMarketingPage from "../pages/dashboard/apps/email-marketing/page";
+import GestionStockPage from "../pages/dashboard/apps/gestion-stock/page";
+import ReseauxSociauxPage from "../pages/dashboard/apps/reseaux-sociaux/page";
+import SauvegardeAutoPage from "../pages/dashboard/apps/sauvegarde-auto/page";
+import AnalyticsProPage from "../pages/dashboard/apps/analytics-pro/page";
 import MonAssistantPage from "../pages/dashboard/apps/mon-assistant/page";
 import PayPalPage from "../pages/dashboard/apps/paypal/page";
 import FileManagerPage from "../pages/dashboard/apps/file-manager/page";
@@ -81,6 +90,10 @@ import ExchangeRatesPage from "../pages/superadmin/rates/page";
 import TranslationsPage from "../pages/superadmin/translations/page";
 import SuperAdminSupport from "../pages/superadmin/support/page";
 import SuperAdminDomains from "../pages/superadmin/domains/page";
+import SuperAdminFormations from "../pages/superadmin/formations/page";
+import SuperAdminFormationDetail from "../pages/superadmin/formations/detail/page";
+import SuperAdminAiUsage from "../pages/superadmin/ai-usage/page";
+import ThemeDevPage from "../pages/developpeur/page";
 import ProduitsPublic from "../pages/public/ProduitsPage";
 import HebergementsPage from "../pages/public/HebergementsPage";
 import DetailHebergementPage from "../pages/public/DetailHebergementPage";
@@ -156,6 +169,14 @@ const routes: RouteObject[] = [
   {
     path: "/register-client",
     element: <RegisterClientPage />,
+  },
+  {
+    path: "/mot-de-passe-oublie",
+    element: <ForgotPasswordPage />,
+  },
+  {
+    path: "/reinitialiser-mot-de-passe",
+    element: <ResetPasswordPage />,
   },
   {
     path: "/mon-compte",
@@ -300,6 +321,13 @@ const routes: RouteObject[] = [
       { path: "ia-reporting", element: <IAReportingPage /> },
       { path: "ma-fidelite", element: <MaFidelitePage /> },
       { path: "fidelite-recompenses", element: <FideliteRecompensesPage /> },
+      { path: "seo-optimizer", element: <SeoOptimizerPage /> },
+      { path: "chat-live", element: <ChatLivePage /> },
+      { path: "email-marketing", element: <EmailMarketingPage /> },
+      { path: "gestion-stock", element: <GestionStockPage /> },
+      { path: "reseaux-sociaux", element: <ReseauxSociauxPage /> },
+      { path: "sauvegarde-auto", element: <SauvegardeAutoPage /> },
+      { path: "analytics-pro", element: <AnalyticsProPage /> },
       { path: "mon-assistant", element: <MonAssistantPage /> },
       { path: "paypal", element: <PayPalPage /> },
       { path: "file-manager", element: <FileManagerPage /> },
@@ -320,6 +348,14 @@ const routes: RouteObject[] = [
     ],
   },
   {
+    path: "/developpeur",
+    element: <ThemeDevPage />,
+  },
+  {
+    path: "/developpeur/*",
+    element: <ThemeDevPage />,
+  },
+  {
     path: "/superadmin",
     element: <SuperAdminLayout />,
     children: [
@@ -330,6 +366,9 @@ const routes: RouteObject[] = [
       { path: "themes/categories", element: <ThemeCategoriesPage /> },
       { path: "themes/references", element: <ThemeReferenceFilesPage /> },
       { path: "apps", element: <SuperAdminApps /> },
+      { path: "formations", element: <SuperAdminFormations /> },
+      { path: "formations/:id", element: <SuperAdminFormationDetail /> },
+      { path: "ai-usage", element: <SuperAdminAiUsage /> },
       { path: "apps/:id", element: <AppBuilderPage /> },
       { path: "logs", element: <SuperAdminLogs /> },
       { path: "settings", element: <SuperAdminSettings /> },

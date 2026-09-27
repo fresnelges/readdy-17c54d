@@ -14,6 +14,8 @@ const NAV_ITEMS = [
   { icon: 'ri-palette-line', label: 'Theme Builder', tkey: 'sa.themes', path: '/superadmin/themes' },
   { icon: 'ri-book-open-line', label: 'Catégories de thèmes', tkey: 'sa.themeCategories', path: '/superadmin/themes/categories' },
   { icon: 'ri-apps-2-line', label: 'App Builder', tkey: 'sa.apps', path: '/superadmin/apps' },
+  { icon: 'ri-graduation-cap-line', label: 'Formations', tkey: 'sa.formations', path: '/superadmin/formations' },
+  { icon: 'ri-coin-line', label: 'Usage IA & Coûts', tkey: 'sa.aiUsage', path: '/superadmin/ai-usage' },
   { icon: 'ri-home-8-line', label: "Page d'accueil", tkey: 'sa.homepage', path: '/superadmin/homepage' },
   { icon: 'ri-translate', label: 'Langues & Traductions', tkey: 'sa.translations', path: '/superadmin/translations' },
   { icon: 'ri-customer-service-2-line', label: 'Support client', tkey: 'sa.support', path: '/superadmin/support' },

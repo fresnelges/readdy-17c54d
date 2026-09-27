@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 import { useCredit } from '@/hooks/useCredit';
+import { getCommerceId } from '@/lib/ownership';
 import {
   DEFAULT_ALERT_PREFS,
   accountBalance,
@@ -62,7 +63,7 @@ export interface NewInvoiceInput {
 
 export function useFinance() {
   const { user } = useAuth();
-  const merchantId = user?.id ?? null;
+  const merchantId = getCommerceId(user);
   const credit = useCredit();
 
   const [accounts, setAccounts] = useState<FinanceAccount[]>([]);

@@ -11,6 +11,8 @@ import {
   Tooltip,
   ResponsiveContainer,
 } from 'recharts';
+import TrafficByPage from './components/TrafficByPage';
+import ChatLiveUsage from './components/ChatLiveUsage';
 
 interface VisitData {
   date: string;
@@ -263,6 +265,10 @@ export default function AnalyticsPage() {
           </button>
         </div>
       )}
+
+      <TrafficByPage />
+
+      <ChatLiveUsage />
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 md:gap-6">
         {/* Top Products */}

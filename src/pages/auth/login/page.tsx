@@ -20,6 +20,8 @@ export default function LoginPage() {
         navigate('/superadmin', { replace: true });
       } else if (user.typecompte === 6) {
         navigate('/mon-compte', { replace: true });
+      } else if (user.typecompte === 8) {
+        navigate('/developpeur', { replace: true });
       } else {
         navigate('/dashboard', { replace: true });
       }
@@ -41,6 +43,8 @@ export default function LoginPage() {
         navigate('/superadmin');
       } else if (result.user.typecompte === 6) {
         navigate('/mon-compte');
+      } else if (result.user.typecompte === 8) {
+        navigate('/developpeur');
       } else {
         navigate('/dashboard');
       }
@@ -129,6 +133,12 @@ export default function LoginPage() {
                   'Se connecter'
                 )}
               </button>
+
+              <div className="text-right">
+                <Link to="/mot-de-passe-oublie" className="text-xs text-foreground-500 hover:text-primary-600 font-medium transition-colors">
+                  Mot de passe oublié ?
+                </Link>
+              </div>
             </form>
 
             <div className="mt-6 text-center">

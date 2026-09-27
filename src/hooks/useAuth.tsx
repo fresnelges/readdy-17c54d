@@ -234,7 +234,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setSSOCookie(zifekUser.id, zifekUser.email);
       return { success: true, user: zifekUser };
     } catch (err: unknown) {
-      return { success: false, error: 'Erreur de connexion. Veuillez r&eacute;essayer.' };
+      return { success: false, error: 'Erreur de connexion. Veuillez réessayer.' };
     } finally {
       setLoading(false);
     }
@@ -256,7 +256,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         .eq('email', data.email);
 
       if (existing && existing.length > 0) {
-        return { success: false, error: 'Cet email est d&eacute;j&agrave; utilis&eacute;.' };
+        return { success: false, error: 'Cet email est déjà utilisé.' };
       }
 
       // Check if username already exists (insensible à la casse)
@@ -266,7 +266,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         .ilike('user_name', normalized);
 
       if (existingUser && existingUser.length > 0) {
-        return { success: false, error: 'Ce nom d&apos;utilisateur est d&eacute;j&agrave; pris.' };
+        return { success: false, error: "Ce nom d'utilisateur est déjà pris." };
       }
 
       // Get default theme from zifek settings
@@ -324,7 +324,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         .select('*');
 
       if (error) {
-        return { success: false, error: 'Erreur lors de l&apos;inscription. Veuillez r&eacute;essayer.' };
+        return { success: false, error: "Erreur lors de l'inscription. Veuillez réessayer." };
       }
 
       const newUser = newUsers?.[0];
@@ -356,7 +356,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       return { success: true };
     } catch (err: unknown) {
-      return { success: false, error: 'Erreur lors de l&apos;inscription. Veuillez r&eacute;essayer.' };
+      return { success: false, error: "Erreur lors de l'inscription. Veuillez réessayer." };
     } finally {
       setLoading(false);
     }
@@ -393,7 +393,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         .eq('email', data.email);
 
       if (existing && existing.length > 0) {
-        return { success: false, error: 'Cet email est d&eacute;j&agrave; utilis&eacute;.' };
+        return { success: false, error: 'Cet email est déjà utilisé.' };
       }
 
       // Check if username already exists (insensible à la casse)
@@ -403,7 +403,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         .ilike('user_name', normalized);
 
       if (existingUser && existingUser.length > 0) {
-        return { success: false, error: 'Ce nom d&apos;utilisateur est d&eacute;j&agrave; pris.' };
+        return { success: false, error: "Ce nom d'utilisateur est déjà pris." };
       }
 
       // Hash password with bcrypt
@@ -431,7 +431,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         .select('*');
 
       if (error) {
-        return { success: false, error: 'Erreur lors de l&apos;inscription. Veuillez r&eacute;essayer.' };
+        return { success: false, error: "Erreur lors de l'inscription. Veuillez réessayer." };
       }
 
       const newUser = newUsers?.[0];
@@ -444,7 +444,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       return { success: true };
     } catch (err: unknown) {
-      return { success: false, error: 'Erreur lors de l&apos;inscription. Veuillez r&eacute;essayer.' };
+      return { success: false, error: "Erreur lors de l'inscription. Veuillez réessayer." };
     } finally {
       setLoading(false);
     }
@@ -470,7 +470,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         .select('id')
         .eq('email', data.email);
       if (existingEmail && existingEmail.length > 0) {
-        return { success: false, error: 'Cet email est d&eacute;j&agrave; utilis&eacute;.' };
+        return { success: false, error: 'Cet email est déjà utilisé.' };
       }
 
       const { data: existingUser } = await supabase
@@ -478,7 +478,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         .select('id')
         .ilike('user_name', normalized);
       if (existingUser && existingUser.length > 0) {
-        return { success: false, error: 'Ce nom d&apos;utilisateur est d&eacute;j&agrave; pris.' };
+        return { success: false, error: "Ce nom d'utilisateur est déjà pris." };
       }
 
       const { default: bcrypt } = await import('bcryptjs');
@@ -507,7 +507,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         .select('*');
 
       if (error || !newUsers?.[0]) {
-        return { success: false, error: 'Erreur lors de l&apos;inscription. Veuillez r&eacute;essayer.' };
+        return { success: false, error: "Erreur lors de l'inscription. Veuillez réessayer." };
       }
 
       const newUser = newUsers[0];
@@ -531,7 +531,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       return { success: true };
     } catch (err: unknown) {
-      return { success: false, error: 'Erreur lors de l&apos;inscription. Veuillez r&eacute;essayer.' };
+      return { success: false, error: "Erreur lors de l'inscription. Veuillez réessayer." };
     } finally {
       setLoading(false);
     }

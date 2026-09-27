@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
+import { getCommerceId } from '@/lib/ownership';
 import { downloadCSV } from '@/lib/csv';
 
 interface ClientRecord {
@@ -36,7 +37,7 @@ export default function CustomersPage() {
       let query = supabase
         .from('clientshop')
         .select('*')
-        .eq('idshop', user.id)
+        .eq('idshop', getCommerceId(user))
         .order('date', { ascending: false });
 
       if (search) {

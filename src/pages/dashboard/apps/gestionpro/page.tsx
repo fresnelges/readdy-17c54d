@@ -76,7 +76,7 @@ export default function GestionProPage() {
         titre: newProject.titre, description: newProject.description || '', budget: '0',
         montantpaye: 0, montantrestant: 0, status: 1, date: now,
         datedebut: newProject.datedebut || now, datedefin: newProject.datedefin || now,
-        clientid: newProject.clientid || 0, owner: user.id,
+        clientid: newProject.clientid || 0, owner: getCommerceId(user),
       }).select('id').single();
       if (created && newProject.selectedUsers.length > 0) {
         await supabase.from('projet_utilisateurs').insert(

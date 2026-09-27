@@ -301,6 +301,13 @@ export default function DashboardLayout() {
     if (user) fetchNotifications();
   }, [user, fetchNotifications]);
 
+  // Les comptes « Développeurs » (typecompte 8) n'accèdent qu'à leur espace dédié.
+  useEffect(() => {
+    if (user && user.typecompte === 8) {
+      navigate('/developpeur', { replace: true });
+    }
+  }, [user, navigate]);
+
 
 
   const handleLogout = () => {

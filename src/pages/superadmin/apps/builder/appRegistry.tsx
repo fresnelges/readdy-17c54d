@@ -11,6 +11,13 @@ import FacebookPixelPage from '@/pages/dashboard/apps/facebook-pixel/page';
 import IAReportingPage from '@/pages/dashboard/apps/ia-reporting/page';
 import MaFidelitePage from '@/pages/dashboard/apps/ma-fidelite/page';
 import FideliteRecompensesPage from '@/pages/dashboard/apps/fidelite-recompenses/page';
+import SeoOptimizerPage from '@/pages/dashboard/apps/seo-optimizer/page';
+import ChatLivePage from '@/pages/dashboard/apps/chat-live/page';
+import EmailMarketingPage from '@/pages/dashboard/apps/email-marketing/page';
+import GestionStockPage from '@/pages/dashboard/apps/gestion-stock/page';
+import ReseauxSociauxPage from '@/pages/dashboard/apps/reseaux-sociaux/page';
+import SauvegardeAutoPage from '@/pages/dashboard/apps/sauvegarde-auto/page';
+import AnalyticsProPage from '@/pages/dashboard/apps/analytics-pro/page';
 import MonAssistantPage from '@/pages/dashboard/apps/mon-assistant/page';
 import PayPalPage from '@/pages/dashboard/apps/paypal/page';
 import FileManagerPage from '@/pages/dashboard/apps/file-manager/page';
@@ -177,6 +184,55 @@ export const APP_REGISTRY: Record<string, AppDef> = {
     icon: 'ri-vip-crown-line',
     pages: [
       { key: 'main', title: 'Fidélité & Récompenses', icon: 'ri-vip-crown-line', path: '/', Component: FideliteRecompensesPage },
+    ],
+  },
+  'seo-optimizer': {
+    label: 'SEO Optimizer',
+    icon: 'ri-search-eye-line',
+    pages: [
+      { key: 'main', title: 'SEO Optimizer', icon: 'ri-search-eye-line', path: '/', Component: SeoOptimizerPage },
+    ],
+  },
+  'chat-live': {
+    label: 'Chat Live',
+    icon: 'ri-chat-smile-2-line',
+    pages: [
+      { key: 'main', title: 'Chat Live', icon: 'ri-chat-smile-2-line', path: '/', Component: ChatLivePage },
+    ],
+  },
+  'email-marketing': {
+    label: 'Email Marketing',
+    icon: 'ri-mail-send-line',
+    pages: [
+      { key: 'main', title: 'Email Marketing', icon: 'ri-mail-send-line', path: '/', Component: EmailMarketingPage },
+    ],
+  },
+  'gestion-stock': {
+    label: 'Gestion Stock Avancée',
+    icon: 'ri-archive-line',
+    pages: [
+      { key: 'main', title: 'Gestion Stock Avancée', icon: 'ri-archive-line', path: '/', Component: GestionStockPage },
+    ],
+  },
+  'reseaux-sociaux': {
+    label: 'Réseaux Sociaux',
+    icon: 'ri-share-circle-line',
+    pages: [
+      { key: 'main', title: 'Réseaux Sociaux', icon: 'ri-share-circle-line', path: '/', Component: ReseauxSociauxPage },
+    ],
+  },
+  'sauvegarde-auto': {
+    label: 'Sauvegarde Auto',
+    icon: 'ri-database-2-line',
+    pages: [
+      { key: 'main', title: 'Sauvegarde Auto', icon: 'ri-database-2-line', path: '/', Component: SauvegardeAutoPage },
+    ],
+  },
+  'analytics-pro': {
+    label: 'Analytics Pro',
+    icon: 'ri-bar-chart-grouped-line',
+    pages: [
+      { key: 'main', title: 'Analytics Pro', icon: 'ri-bar-chart-grouped-line', path: '/', Component: AnalyticsProPage },
     ],
   },
   'mon-assistant': {

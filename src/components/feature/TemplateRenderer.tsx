@@ -28,8 +28,15 @@ import HeroBannersTag from '@/components/feature/template-tags/HeroBannersTag';
 // est remplacée par un emplacement vide dans lequel on monte le vrai
 // composant React correspondant (via un portail, pour préserver le contexte :
 // routeur, panier, tenant…).
+//
+// Robustesse : les thèmes générés par l'IA peuvent contenir une syntaxe
+// d'un autre moteur de templates (style Liquid/Shopify). On la neutralise
+// pour ne JAMAIS afficher de {{balise}} brute sur le site public :
+//   • marqueurs de sections {{#…}} / {{/…}} / {{^…}} / {{else}}, {% … %} → retirés,
+//   • balises pointées connues (merchant.name, routes.products…) → résolues,
+//   • toute autre balise inconnue (pointée ou non) → retirée silencieusement.
 
-const TAG_REGEX = /\{\{\s*([\w-]+)((?:\s+[\w-]+="[^"]*")*)\s*\}\}/g;
+const TAG_REGEX = /\{\{\s*([\w.-]+)((?:\s+[\w-]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s}]+))*)\s*\}\}/g;
 
 interface BlockRef {
   name: string;
@@ -41,12 +48,72 @@ interface BuiltHtml {
   blocks: BlockRef[];
 }
 
+/** Balises de blocs gérées par le moteur (mêmes clés que renderBlock). */
+const KNOWN_BLOCK_TAGS = new Set([
+  'products',
+  'services',
+  'blog_posts',
+  'partners',
+  'team',
+  'portfolio',
+  'contact_form',
+  'booking_form',
+  'testimonials',
+  'stats',
+  'marketplace_products',
+  'marketplace_sellers',
+  'marketplace_search',
+  'marketplace_categories',
+  'featured_products',
+  'faq',
+  'gallery',
+  'hebergements',
+  'hero_banners',
+]);
+
+/** Correspondance des balises de routes (style Liquid) vers les chemins du thème. */
+const ROUTE_ALIASES: Record<string, string> = {
+  'routes.root': '/',
+  'routes.home': '/',
+  'routes.products': '/produits',
+  'routes.all_products': '/produits',
+  'routes.collections': '/categories',
+  'routes.categories': '/categories',
+  'routes.services': '/services',
+  'routes.cart': '/panier',
+  'routes.checkout': '/commande',
+  'routes.contact': '/contact',
+  'routes.about': '/apropos',
+  'routes.blog': '/blog',
+  'routes.faq': '/faq',
+  'routes.gallery': '/galerie',
+  'routes.search': '/recherche',
+  'routes.portfolio': '/portfolio',
+  'routes.team': '/equipe',
+  'routes.partners': '/partenaires',
+  'routes.booking': '/booking',
+  'routes.account': '/connexion',
+};
+
+/** Retire les marqueurs d'un autre moteur de templates (Liquid/Shopify…). */
+function stripForeignMarkers(content: string): string {
+  return content
+    // Balises de contrôle {% … %} (Liquid)
+    .replace(/\{%[\s\S]*?%\}/g, '')
+    // Ouvertures/fermetures de section {{#bloc}} {{/bloc}} {{^bloc}}
+    .replace(/\{\{\s*[#/^][\w.-]*\s*\}\}/g, '')
+    // Inversions {{else}} / {{ else }}
+    .replace(/\{\{\s*else\s*\}\}/gi, '')
+    // Fermetures orphelines éventuelles {{/ … }}
+    .replace(/\{\{\s*\/[^}]*\}\}/g, '');
+}
+
 function parseAttrs(raw: string): Record<string, string> {
   const attrs: Record<string, string> = {};
-  const re = /([\w-]+)="([^"]*)"/g;
+  const re = /([\w-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s}]+))/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(raw)) !== null) {
-    attrs[m[1]] = m[2];
+    attrs[m[1]] = (m[2] ?? m[3] ?? m[4] ?? '').trim();
   }
   return attrs;
 }
@@ -66,13 +133,82 @@ interface TagContext {
   storePhone: string;
   storeEmail: string;
   storeAddress: string;
+  storeCity: string;
+  storeCountry: string;
   storeAbout: string;
   storeUrl: string;
   currentYear: number;
 }
 
+/**
+ * Résout les balises « pointées » (issues d'un autre moteur de templates).
+ * Renvoie une chaîne HTML si connue, ou '' pour les neutraliser.
+ */
+function dottedAlias(name: string, ctx: TagContext): string {
+  const lower = name.toLowerCase();
+
+  const route = ROUTE_ALIASES[lower];
+  if (route) return escapeHtml(route);
+
+  switch (lower) {
+    case 'merchant.name':
+    case 'merchant.store_name':
+    case 'merchant.shop_name':
+    case 'shop.name':
+    case 'store.name':
+    case 'shopify.shop_name':
+      return escapeHtml(ctx.storeName);
+    case 'merchant.description':
+    case 'shop.description':
+    case 'store.description':
+      return escapeHtml(ctx.storeDesc);
+    case 'merchant.about':
+    case 'merchant.about_us':
+    case 'merchant.about_title':
+    case 'shop.about':
+      return escapeHtml(ctx.storeAbout);
+    case 'merchant.email':
+    case 'shop.email':
+    case 'store.email':
+      return escapeHtml(ctx.storeEmail);
+    case 'merchant.phone':
+    case 'merchant.telephone':
+    case 'shop.phone':
+      return escapeHtml(ctx.storePhone);
+    case 'merchant.address':
+    case 'shop.address':
+      return escapeHtml(ctx.storeAddress);
+    case 'merchant.city':
+    case 'shop.city':
+      return escapeHtml(ctx.storeCity);
+    case 'merchant.country':
+    case 'shop.country':
+      return escapeHtml(ctx.storeCountry);
+    case 'merchant.logo':
+    case 'shop.logo':
+      return ctx.storeLogo
+        ? `<img src="${escapeHtml(ctx.storeLogo)}" alt="${escapeHtml(ctx.storeName)}" />`
+        : escapeHtml(ctx.storeName);
+    case 'site.copyright':
+    case 'shop.copyright':
+    case 'merchant.copyright':
+    case 'store.copyright':
+    case 'copyright':
+      return escapeHtml(`© ${ctx.currentYear} ${ctx.storeName}`);
+    case 'year':
+    case 'current_year':
+      return String(ctx.currentYear);
+    default:
+      // Balise pointée d'un autre moteur non reconnue → neutralisée.
+      return '';
+  }
+}
+
 /** Valeur HTML d'une balise simple (ou null si ce n'est pas une balise simple). */
 function simpleTagValue(name: string, ctx: TagContext): string | null {
+  // Balises pointées : jamais valides dans le moteur Zifek.
+  if (name.includes('.')) return dottedAlias(name, ctx);
+
   switch (name) {
     case 'site_name': return escapeHtml(ctx.storeName);
     case 'site_description': return escapeHtml(ctx.storeDesc);
@@ -93,12 +229,17 @@ function simpleTagValue(name: string, ctx: TagContext): string | null {
 
 function buildHtml(content: string, ctx: TagContext): BuiltHtml {
   const blocks: BlockRef[] = [];
-  const html = content.replace(TAG_REGEX, (_full, name: string, rawAttrs: string) => {
+  const cleaned = stripForeignMarkers(content || '');
+  const html = cleaned.replace(TAG_REGEX, (_full, name: string, rawAttrs: string) => {
     const simple = simpleTagValue(name, ctx);
     if (simple !== null) return simple;
-    const idx = blocks.length;
-    blocks.push({ name, attrs: parseAttrs(rawAttrs || '') });
-    return `<div class="zf-block" data-zf-block="${idx}"></div>`;
+    if (KNOWN_BLOCK_TAGS.has(name)) {
+      const idx = blocks.length;
+      blocks.push({ name, attrs: parseAttrs(rawAttrs || '') });
+      return `<div class="zf-block" data-zf-block="${idx}"></div>`;
+    }
+    // Balise inconnue → retirée pour ne jamais s'afficher brute.
+    return '';
   });
   return { html, blocks };
 }
@@ -179,6 +320,8 @@ export default function TemplateRenderer({ content }: TemplateRendererProps) {
       storePhone: tenant?.telephone || '',
       storeEmail: tenant?.email || '',
       storeAddress: [tenant?.adresse, tenant?.Quartier, tenant?.Ville, tenant?.Pays].filter(Boolean).join(', '),
+      storeCity: tenant?.Ville || '',
+      storeCountry: tenant?.Pays || '',
       storeAbout: htmlToText(tenant?.aboutus) || htmlToText(tenant?.description),
       storeUrl: typeof window !== 'undefined' ? window.location.origin : '',
       currentYear: new Date().getFullYear(),

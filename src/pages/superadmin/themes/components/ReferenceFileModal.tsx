@@ -1,9 +1,12 @@
 import { useState } from 'react';
 import type { ThemeReferenceFileRecord } from '@/lib/themeReferenceFiles';
 import { parseReferencePages } from '@/lib/themeReferenceFiles';
+import { convertToZifekTags, contentNeedsCorrection } from '@/lib/themeTagConverter';
 
 interface ReferenceFileModalProps {
   initial?: ThemeReferenceFileRecord | null;
+  /** Contenu pré-rempli pour une création (ex. import d'un fichier .md). */
+  seedDraft?: { titre: string; description: string; contenu: string } | null;
   onClose: () => void;
   onSave: (input: { titre: string; description: string; contenu: string }) => Promise<void>;
 }
@@ -26,14 +29,27 @@ Décris ici le ton, la palette, la typographie, l'ambiance attendue...
 # Notes techniques
 Les balises du moteur (ex. {{site_name}}, {{products}}, {{footer}}) sont autorisées.`;
 
-export default function ReferenceFileModal({ initial, onClose, onSave }: ReferenceFileModalProps) {
-  const [titre, setTitre] = useState(initial?.titre || '');
-  const [description, setDescription] = useState(initial?.description || '');
-  const [contenu, setContenu] = useState(initial?.contenu || '');
+export default function ReferenceFileModal({ initial, seedDraft, onClose, onSave }: ReferenceFileModalProps) {
+  const [titre, setTitre] = useState(initial?.titre || seedDraft?.titre || '');
+  const [description, setDescription] = useState(initial?.description || seedDraft?.description || '');
+  const [contenu, setContenu] = useState(initial?.contenu || seedDraft?.contenu || '');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [correctionNote, setCorrectionNote] = useState('');
 
   const detectedPages = parseReferencePages(contenu);
+  const hasCorrectionNeeded = contentNeedsCorrection(contenu);
+
+  /** Remplace toutes les balises non-Zifek par les balises Zifek (table de conversion). */
+  const handleCorrect = () => {
+    const result = convertToZifekTags(contenu);
+    if (result.detected === 0) {
+      setCorrectionNote('Aucune balise non-Zifek détectée — le fichier utilise déjà les balises Zifek.');
+      return;
+    }
+    setContenu(result.content);
+    setCorrectionNote(`Correction effectuée : ${result.replaced} balise(s) remplacée(s), ${result.removed} supprimée(s) sur ${result.detected} détectée(s).`);
+  };
 
   const handleSubmit = async () => {
     if (!titre.trim()) {
@@ -103,13 +119,25 @@ export default function ReferenceFileModal({ initial, onClose, onSave }: Referen
             <div>
               <div className="flex items-center justify-between mb-1.5">
                 <label className="text-xs font-semibold text-foreground-600">Contenu (instructions pour l&apos;IA)</label>
-                <button
-                  onClick={() => setContenu(CONTENT_TEMPLATE)}
-                  className="text-[11px] text-primary-600 hover:text-primary-700 font-medium cursor-pointer whitespace-nowrap flex items-center gap-1"
-                >
-                  <i className="ri-file-copy-line"></i>
-                  Insérer un modèle
-                </button>
+                <div className="flex items-center gap-3">
+                  <button
+                    onClick={handleCorrect}
+                    className={`text-[11px] font-medium cursor-pointer whitespace-nowrap flex items-center gap-1 ${
+                      hasCorrectionNeeded ? 'text-amber-600 hover:text-amber-700' : 'text-foreground-400 hover:text-foreground-600'
+                    }`}
+                    title="Convertir les balises non-Zifek (merchant., #bloc, {% %}) vers les balises Zifek officielles"
+                  >
+                    <i className="ri-magic-line"></i>
+                    Corriger les balises
+                  </button>
+                  <button
+                    onClick={() => setContenu(CONTENT_TEMPLATE)}
+                    className="text-[11px] text-primary-600 hover:text-primary-700 font-medium cursor-pointer whitespace-nowrap flex items-center gap-1"
+                  >
+                    <i className="ri-file-copy-line"></i>
+                    Insérer un modèle
+                  </button>
+                </div>
               </div>
               <textarea
                 value={contenu}
@@ -126,6 +154,18 @@ export default function ReferenceFileModal({ initial, onClose, onSave }: Referen
                 </p>
                 <span className="text-[10px] text-foreground-400 font-mono">{contenu.length} car.</span>
               </div>
+              {hasCorrectionNeeded && !correctionNote && (
+                <p className="text-[10px] text-amber-600 mt-1.5 flex items-center gap-1">
+                  <i className="ri-alert-line"></i>
+                  Des balises non-Zifek ont été détectées. Clique sur « Corriger les balises » pour les convertir.
+                </p>
+              )}
+              {correctionNote && (
+                <p className="text-[10px] text-accent-700 mt-1.5 flex items-center gap-1 bg-accent-50 border border-accent-100 rounded-md px-2 py-1.5">
+                  <i className="ri-check-line"></i>
+                  {correctionNote}
+                </p>
+              )}
             </div>
 
             {/* Pages détectées */}

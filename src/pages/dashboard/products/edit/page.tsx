@@ -3,6 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
+import { getCommerceId } from '@/lib/ownership';
 import { normalizeCurrency } from '@/lib/currency';
 import { uploadDigitalFile, DIGITAL_FILE_LIMIT_LABEL } from '@/hooks/useUpload';
 
@@ -29,6 +30,9 @@ interface ProductItem {
   digital_file_url: string | null;
   digital_file_name: string | null;
   digital_delivery_note: string | null;
+  seo_title?: string | null;
+  seo_description?: string | null;
+  seo_keywords?: string | null;
 }
 
 interface ExistingVariant {
@@ -88,6 +92,9 @@ export default function EditProductPage() {
   const [discountEnabled, setDiscountEnabled] = useState(false);
   const [discountPrice, setDiscountPrice] = useState('');
   const [mediaUrl, setMediaUrl] = useState('');
+  const [seoTitle, setSeoTitle] = useState('');
+  const [seoDescription, setSeoDescription] = useState('');
+  const [seoKeywords, setSeoKeywords] = useState('');
   const [productType, setProductType] = useState<'physical' | 'digital'>('physical');
   const [digitalUrl, setDigitalUrl] = useState('');
   const [digitalFileName, setDigitalFileName] = useState('');
@@ -107,8 +114,12 @@ export default function EditProductPage() {
     const load = async () => {
       setLoading(true);
       try {
-        const { data: cats } = await supabase.from('product_categories').select('id, name').order('name');
-        setCategories(cats || []);
+        const { data: cats } = await supabase
+          .from('categorie')
+          .select('id, nom')
+          .eq('idcommerce', getCommerceId(user))
+          .order('nom');
+        setCategories((cats || []).map((c: { id: number; nom: string }) => ({ id: c.id, name: c.nom })));
 
         const { data: product, error: prodErr } = await supabase.from('product_items').select('*').eq('id', productId).maybeSingle();
         if (prodErr || !product) { navigate('/dashboard/products'); return; }
@@ -123,6 +134,9 @@ export default function EditProductPage() {
         setDiscountEnabled(product.discount_enabled || false);
         setDiscountPrice(product.discount_price ? String(product.discount_price) : '');
         if (product.media && product.media.length > 0) setMediaUrl(product.media[0].url || '');
+        setSeoTitle(product.seo_title || '');
+        setSeoDescription(product.seo_description || '');
+        setSeoKeywords(product.seo_keywords || '');
         setProductType(product.product_type === 'digital' ? 'digital' : 'physical');
         setDigitalUrl(product.digital_file_url || '');
         setDigitalFileName(product.digital_file_name || '');
@@ -268,6 +282,9 @@ export default function EditProductPage() {
         discount_price: discountEnabled && discountPrice.trim() ? parseFloat(discountPrice) : null,
         pricing_mode: hasVariants ? (pricingMode === 'per_variant' ? 1 : 0) : 0,
         media: JSON.stringify(media),
+        seo_title: seoTitle.trim() || null,
+        seo_description: seoDescription.trim() || null,
+        seo_keywords: seoKeywords.trim() || null,
       }).eq('id', productId);
 
       // Handle variants: delete all, re-insert
@@ -572,6 +589,32 @@ export default function EditProductPage() {
               )}
             </>
           )}
+        </div>
+
+        {/* SEO */}
+        <div className="bg-background-50 border border-background-200/70 rounded-xl p-6 space-y-4">
+          <h3 className="text-base font-bold font-heading text-foreground-900 pb-3 border-b border-background-200/70 flex items-center gap-2">
+            <i className="ri-google-line text-secondary-600"></i>
+            Référencement Google (SEO)
+          </h3>
+          <div>
+            <label className="block text-sm font-medium text-foreground-700 mb-1.5">Titre SEO</label>
+            <input type="text" value={seoTitle} onChange={(e) => setSeoTitle(e.target.value)} maxLength={70}
+              placeholder="Titre affiché dans les résultats Google"
+              className="w-full px-3 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300 transition-colors" />
+          </div>
+          <div>
+            <label className="block text-sm font-medium text-foreground-700 mb-1.5">Meta description</label>
+            <textarea value={seoDescription} onChange={(e) => setSeoDescription(e.target.value)} maxLength={180} rows={2}
+              placeholder="Résumé incitatif affiché sous le titre dans Google"
+              className="w-full px-3 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300 transition-colors resize-none" />
+          </div>
+          <div>
+            <label className="block text-sm font-medium text-foreground-700 mb-1.5">Mots-clés (séparés par des virgules)</label>
+            <input type="text" value={seoKeywords} onChange={(e) => setSeoKeywords(e.target.value)}
+              placeholder="Ex : t-shirt coton, vêtement homme, mode"
+              className="w-full px-3 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300 transition-colors" />
+          </div>
         </div>
 
         <div className="flex items-center gap-3">

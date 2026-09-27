@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { useTenant } from '@/hooks/useTenant';
 import { useSectionContent } from '@/hooks/useSectionContent';
 import { useThemePages } from '@/hooks/useThemePages';
+import { useThemePageTracking } from '@/hooks/useThemePageTracking';
 import TemplateRenderer from '@/components/feature/TemplateRenderer';
 import HeroBannersTag from '@/components/feature/template-tags/HeroBannersTag';
 import { supabase } from '@/lib/supabase';
@@ -29,6 +30,9 @@ export default function TenantHome() {
   const [services, setServices] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const { pages: themePages, loading: themePagesLoading } = useThemePages(['home']);
+
+  // Suivi de visite de la page d'accueil (compteur, temps passé, IP)
+  useThemePageTracking('home', tenant?.id ?? null, Boolean(tenant));
 
   useEffect(() => {
     if (!tenant) return;

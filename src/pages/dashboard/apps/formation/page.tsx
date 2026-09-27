@@ -3,6 +3,7 @@ import { useNavigate, Link } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 import CategoryManager from './components/CategoryManager';
+import CatalogTab from './components/CatalogTab';
 
 interface Formation {
   id: number;
@@ -29,6 +30,7 @@ interface SubCategory {
 export default function FormationPage() {
   const { user } = useAuth();
   const navigate = useNavigate();
+  const [tab, setTab] = useState<'mine' | 'catalogue'>('mine');
   const [formations, setFormations] = useState<Formation[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [subs, setSubs] = useState<SubCategory[]>([]);
@@ -149,6 +151,25 @@ export default function FormationPage() {
 
   return (
     <div className="p-4 md:p-6">
+      {/* Tabs */}
+      <div className="flex items-center gap-0.5 bg-background-100 rounded-full p-1 w-fit mb-6">
+        <button
+          onClick={() => setTab('mine')}
+          className={`px-4 py-1.5 rounded-full text-sm font-medium whitespace-nowrap transition-colors cursor-pointer ${tab === 'mine' ? 'bg-background-50 text-foreground-900 shadow-sm' : 'text-foreground-500 hover:text-foreground-700'}`}
+        >
+          Mes formations
+        </button>
+        <button
+          onClick={() => setTab('catalogue')}
+          className={`px-4 py-1.5 rounded-full text-sm font-medium whitespace-nowrap transition-colors cursor-pointer ${tab === 'catalogue' ? 'bg-background-50 text-foreground-900 shadow-sm' : 'text-foreground-500 hover:text-foreground-700'}`}
+        >
+          Catalogue
+        </button>
+      </div>
+
+      {tab === 'catalogue' && <CatalogTab />}
+
+      {tab === 'mine' && (<>
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
         <div>
           <h2 className="text-xl md:text-2xl font-bold font-heading text-foreground-950">
@@ -292,6 +313,7 @@ export default function FormationPage() {
       {showCategories && user && (
         <CategoryManager userId={user.id} onClose={() => setShowCategories(false)} onChanged={fetchCategories} />
       )}
+      </>)}
     </div>
   );
 }

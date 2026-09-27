@@ -568,7 +568,7 @@ export default function RegisterPage() {
                             className={`${selectClass} disabled:opacity-50 disabled:cursor-not-allowed`}
                           >
                             <option value="">
-                              {villeList.length === 0 ? 'Choisissez un pays d\'abord' : 'S&eacute;lectionnez une ville'}
+                              {villeList.length === 0 ? 'Choisissez un pays d\'abord' : 'Sélectionnez une ville'}
                             </option>
                             {villeList.map((v) => (
                               <option key={v.id} value={v.nom_ville}>{v.nom_ville}</option>
