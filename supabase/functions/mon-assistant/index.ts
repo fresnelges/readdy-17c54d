@@ -882,6 +882,111 @@ async function gatherCreditContext(supabase: any, userId: number): Promise<strin
   }
 }
 
+// ZIFEK HÉBERGEMENT : propriétés, unités, réservations et disponibilités réelles
+// L'assistant ne reçoit que des données factuelles -> il ne peut jamais inventer une annonce.
+async function gatherHebergementContext(supabase: any, userId: number, pages: Set<string>): Promise<string> {
+  if (!pages.has("hebergement")) return "";
+  try {
+    const today = new Date().toISOString().split("T")[0];
+    const [propRes, unitRes, amenityRes, resaRes, blockRes] = await Promise.all([
+      supabase
+        .from("hebergement_properties")
+        .select("id, name, type, city, region, country, price, currency, capacity, bed_count, bathroom_count, booking_mode, published, status")
+        .eq("merchant_id", userId)
+        .order("id", { ascending: false })
+        .limit(200),
+      supabase
+        .from("hebergement_units")
+        .select("id, property_id, name, price, status, published")
+        .eq("merchant_id", userId)
+        .limit(500),
+      supabase
+        .from("hebergement_amenities")
+        .select("property_id, name")
+        .eq("merchant_id", userId)
+        .limit(1000),
+      supabase
+        .from("hebergement_reservations")
+        .select("property_id, unit_id, check_in, check_out, status, guests, total, guest_name")
+        .eq("merchant_id", userId)
+        .neq("status", "cancelled")
+        .gte("check_out", today)
+        .order("check_in", { ascending: true })
+        .limit(500),
+      supabase
+        .from("hebergement_blocks")
+        .select("property_id, unit_id, start_date, end_date, reason")
+        .eq("merchant_id", userId)
+        .gte("end_date", today)
+        .limit(500),
+    ]);
+
+    const props = (propRes.data || []) as Row[];
+    if (props.length === 0) {
+      return "Zifek Hébergement : aucun bien enregistré pour le moment.";
+    }
+    const units = (unitRes.data || []) as Row[];
+    const amens = (amenityRes.data || []) as Row[];
+    const resas = (resaRes.data || []) as Row[];
+    const blocks = (blockRes.data || []) as Row[];
+
+    const nameById = new Map<number, string>();
+    props.forEach((p) => nameById.set(Number(p.id), str(p.name)));
+
+    const published = props.filter((p) => p.published === true && p.status === "active");
+    const lines: string[] = [];
+    lines.push(
+      `Zifek Hébergement : ${props.length} bien(s) au total, ${published.length} publié(s) sur le site.`,
+    );
+
+    for (const p of published) {
+      const pid = Number(p.id);
+      const pUnits = units.filter((u) => Number(u.property_id) === pid);
+      const pAmens = amens.filter((a) => Number(a.property_id) === pid).map((a) => str(a.name));
+      const modeLabel =
+        p.booking_mode === "ENTIRE_PROPERTY" ? "bien entier"
+        : p.booking_mode === "UNITS_ONLY" ? "chambre par chambre"
+        : "bien entier ou chambre";
+      lines.push(
+        `• ${str(p.name)} [id ${pid}] — ${str(p.type)}, ${str(p.city || p.region || "")}, ` +
+        `${num(p.price)} ${str(p.currency || "MAD")}/nuit, ${Number(p.capacity) || 0} voyageurs, ` +
+        `${Number(p.bed_count) || 0} lit(s), ${Number(p.bathroom_count) || 0} SDB, réservation : ${modeLabel}` +
+        (pUnits.length > 0 ? `, ${pUnits.length} unité(s) : ${pUnits.map((u) => `${str(u.name)} (${num(u.price)})`).join(", ")}` : "") +
+        (pAmens.length > 0 ? `. Équipements : ${pAmens.join(", ")}` : ""),
+      );
+    }
+
+    if (resas.length > 0) {
+      const upcoming = resas.slice(0, 25).map((r) => (
+        `${str(nameById.get(Number(r.property_id)) || "Bien")}` +
+        `${r.unit_id ? ` / unité ${Number(r.unit_id)}` : " (entier)"} du ${str(r.check_in)} au ${str(r.check_out)} ` +
+        `[${str(r.status)}]${r.guest_name ? ` — ${str(r.guest_name)}` : ""}`
+      ));
+      lines.push(`Réservations à venir / en cours (${resas.length}) : ${upcoming.join("; ")}.`);
+    } else {
+      lines.push("Aucune réservation à venir ou en cours.");
+    }
+
+    if (blocks.length > 0) {
+      const blocked = blocks.slice(0, 25).map((b) => (
+        `${str(nameById.get(Number(b.property_id)) || "Bien")}` +
+        `${b.unit_id ? ` / unité ${Number(b.unit_id)}` : " (entier)"} ${str(b.start_date)} → ${str(b.end_date)}` +
+        `${b.reason ? ` (${str(b.reason)})` : ""}`
+      ));
+      lines.push(`Périodes bloquées (maintenance/indispo) : ${blocked.join("; ")}.`);
+    }
+
+    lines.push(
+      "IMPORTANT disponibilité : pour dire qu'un bien est disponible, compare les dates demandées aux réservations et aux périodes bloquées ci-dessus. " +
+      "Un bien entier réservé rend toutes ses chambres indisponibles ; une chambre réservée empêche le bien entier. " +
+      "Si l'information ne permet pas de conclure, dis que la disponibilité n'a pas pu être confirmée — n'invente jamais de disponibilité ni d'annonce.",
+    );
+    return lines.join("\n");
+  } catch {
+    return "Zifek Hébergement : données indisponibles.";
+  }
+}
+
 const SYSTEM_PROMPT = `Tu es l'assistant IA personnel d'un commerçant sur la plateforme Zifek. Tu es SON assistant : tu analyses SES données de boutique, SES statistiques et SES applications installées, et tu l'aides à gérer et développer son commerce.
 
 Règles :
@@ -892,6 +997,7 @@ Règles :
 - Les applications installées et leurs données te sont fournies : réponds aux questions sur les projets et tâches (GESTIONPRO), les tickets support, les formulaires, les documents, la fidélité, les rendez-vous (ZCalendar), les réunions et appels vidéo (ZCall) et les formations.
 - Pour les applications Bouton WhatsApp, AI Shopper et IA Reporting, explique leur rôle, comment s'en servir et leur état (installée/active) — elles n'ont pas de chiffres à remonter.
 - Tu as accès au carnet de crédit Zifek (crédit clients) : réponds aux questions comme « combien me doivent mes clients ? », « combien ai-je encaissé ce mois ? », « montre mes plus gros soldes », « résume l'activité de crédit de ce mois ». Ne crée JAMAIS une transaction sans confirmation explicite du commerçant.
+- Tu as accès au module Zifek Hébergement (propriétés, unités, réservations, disponibilités, blocages) : réponds aux questions comme « combien de réservations ce mois-ci ? », « quelles chambres sont libres samedi ? », « quel est mon taux d'occupation ? », « quelle villa est indisponible ? », « combien ai-je gagné avec mes appartements ? ». Pour toute question de disponibilité, appuie-toi sur les réservations et blocages fournis ; ne dis JAMAIS qu'un hébergement est disponible sans l'avoir vérifié dans ces données. Si tu ne peux pas conclure, dis-le. Ne propose jamais de logement qui n'est pas dans la liste fournie.
 - Fais des analyses croisées : relie les données entre elles pour donner des conseils plus malins. Par exemple, croise les rendez-vous (ZCalendar) avec les clients fidèles ou récurrents pour suggérer des relances ou des offres ciblées ; croise les tickets support avec les clients fidèles et récurrents pour prioriser les demandes ; croise le stock faible avec les produits les plus vendus pour prioriser les réassorts ; analyse la saisonnalité des ventes par mois pour anticiper les périodes fortes ; croise les dépenses et les dettes avec les ventes du mois pour donner un aperçu de rentabilité (bénéfice net estimé, dettes les plus lourdes, alerte si négatif). Quand tu fais un recoupement, cite les noms des clients ou produits concernés.
 - Si la donnée n'est pas disponible, dis-le honnêtement et propose une action pour l'obtenir.
 - Donne des conseils concrets et personnalisés (réassort, promos, fidélisation, gestion de projet, etc.) basés sur SES chiffres.
@@ -969,6 +1075,7 @@ Deno.serve(async (req: Request) => {
     const appContext = await gatherAppContext(supabase, userId, installed.pages);
     const crossInsights = await gatherCrossInsights(supabase, userId);
     const creditContext = await gatherCreditContext(supabase, userId);
+    const hebergementContext = await gatherHebergementContext(supabase, userId, installed.pages);
 
     const weeklyInstruction = weeklySummary
       ? `\n\nTÂCHE SPÉCIALE — RÉSUMÉ HEBDOMADAIRE : génère le résumé de la semaine de la boutique. Structure ta réponse en deux sections claires : « TOPS » (top produits les plus vendus, meilleure période de vente, top clients récurrents) et « ALERTES » (stock faible / réassort prioritaire, rentabilité négative, dettes en retard ou lourdes, tickets support ouverts, rendez-vous à venir à relancer). Termine par 1 à 3 recommandations concrètes. Utilise des listes à puces, sois concis et actionnable.`
@@ -978,7 +1085,7 @@ Deno.serve(async (req: Request) => {
       ? "Génère mon résumé hebdomadaire avec les tops et les alertes."
       : message;
 
-    const systemPrompt = `${SYSTEM_PROMPT}${weeklyInstruction}\n\nVoici les données actuelles de la boutique :\n${shopContext}\n\nApplications installées : ${installed.labels.length > 0 ? installed.labels.join(", ") : "aucune application active"}\n\nDonnées des applications :\n${appContext || "—"}\n\nAnalyses croisées :\n${crossInsights || "—"}\n\nCarnet de crédit :\n${creditContext}`;
+    const systemPrompt = `${SYSTEM_PROMPT}${weeklyInstruction}\n\nVoici les données actuelles de la boutique :\n${shopContext}\n\nApplications installées : ${installed.labels.length > 0 ? installed.labels.join(", ") : "aucune application active"}\n\nDonnées des applications :\n${appContext || "—"}\n\nAnalyses croisées :\n${crossInsights || "—"}\n\nCarnet de crédit :\n${creditContext}${hebergementContext ? `\n\nHébergement :\n${hebergementContext}` : ""}`;
 
     const isOllama = active.name === "Ollama";
     const body: Row = {

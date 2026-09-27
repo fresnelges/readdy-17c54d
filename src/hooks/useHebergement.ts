@@ -1,0 +1,467 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { supabase } from '@/lib/supabase';
+import { useAuth } from '@/hooks/useAuth';
+import { getCommerceId } from '@/lib/ownership';
+import { useMerchantCurrency } from '@/hooks/useMerchantCurrency';
+import {
+  nightsBetween,
+  computeTotal,
+  isAvailableClientSide,
+  todayISO,
+  type HebergementProperty,
+  type HebergementUnit,
+  type HebergementBlock,
+  type HebergementReservation,
+  type HebergementMedia,
+  type HebergementAmenity,
+  type ReservationStatus,
+  type PaymentStatus,
+  type PropertyStatus,
+} from '@/lib/hebergement';
+
+export interface ReservationDraft {
+  propertyId: number;
+  unitId: number | null;
+  customerId?: number | null;
+  guestName: string;
+  guestEmail?: string;
+  guestPhone?: string;
+  checkIn: string;
+  checkOut: string;
+  guests: number;
+  pricePerNight: number;
+  discount?: number;
+  fees?: number;
+  source?: string;
+  notes?: string;
+}
+
+interface OverviewStats {
+  arrivalsToday: number;
+  departuresToday: number;
+  currentGuests: number;
+  upcoming: number;
+  occupiedUnits: number;
+  availableUnits: number;
+  revenue: number;
+  pendingPayments: number;
+  occupancyRate: number;
+}
+
+const emptyStats: OverviewStats = {
+  arrivalsToday: 0, departuresToday: 0, currentGuests: 0, upcoming: 0,
+  occupiedUnits: 0, availableUnits: 0, revenue: 0, pendingPayments: 0, occupancyRate: 0,
+};
+
+export function useHebergement() {
+  const { user } = useAuth();
+  const merchantId = getCommerceId(user);
+  const currency = useMerchantCurrency();
+
+  const [properties, setProperties] = useState<HebergementProperty[]>([]);
+  const [units, setUnits] = useState<HebergementUnit[]>([]);
+  const [blocks, setBlocks] = useState<HebergementBlock[]>([]);
+  const [reservations, setReservations] = useState<HebergementReservation[]>([]);
+  const [media, setMedia] = useState<HebergementMedia[]>([]);
+  const [amenities, setAmenities] = useState<HebergementAmenity[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    if (!merchantId) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    try {
+      const [propRes, unitRes, blockRes, resaRes, mediaRes, amenityRes] = await Promise.all([
+        supabase.from('hebergement_properties').select('*').eq('merchant_id', merchantId).order('created_at', { ascending: false }),
+        supabase.from('hebergement_units').select('*').eq('merchant_id', merchantId).order('name', { ascending: true }),
+        supabase.from('hebergement_blocks').select('*').eq('merchant_id', merchantId).order('start_date', { ascending: true }),
+        supabase.from('hebergement_reservations').select('*').eq('merchant_id', merchantId).order('created_at', { ascending: false }),
+        supabase.from('hebergement_media').select('*').eq('merchant_id', merchantId).order('sort_order', { ascending: true }),
+        supabase.from('hebergement_amenities').select('*').eq('merchant_id', merchantId).order('name', { ascending: true }),
+      ]);
+      if (propRes.error) throw propRes.error;
+      if (unitRes.error) throw unitRes.error;
+      if (blockRes.error) throw blockRes.error;
+      if (resaRes.error) throw resaRes.error;
+      if (mediaRes.error) throw mediaRes.error;
+      if (amenityRes.error) throw amenityRes.error;
+
+      setProperties((propRes.data || []) as HebergementProperty[]);
+      setUnits((unitRes.data || []) as HebergementUnit[]);
+      setBlocks((blockRes.data || []) as HebergementBlock[]);
+      setReservations((resaRes.data || []) as HebergementReservation[]);
+      setMedia((mediaRes.data || []) as HebergementMedia[]);
+      setAmenities((amenityRes.data || []) as HebergementAmenity[]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erreur de chargement du module hébergement');
+    } finally {
+      setLoading(false);
+    }
+  }, [merchantId]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const unitsFor = useCallback(
+    (propertyId: number) => units.filter((u) => u.property_id === propertyId),
+    [units],
+  );
+
+  const propertyName = useCallback(
+    (id: number | null) => properties.find((p) => p.id === id)?.name || '—',
+    [properties],
+  );
+
+  const unitName = useCallback(
+    (id: number | null) => (id == null ? 'Bien entier' : units.find((u) => u.id === id)?.name || `Unité #${id}`),
+    [units],
+  );
+
+  // ── Propriétés ─────────────────────────────────────────────
+  const createProperty = useCallback(async (data: Partial<HebergementProperty>): Promise<HebergementProperty> => {
+    if (!merchantId) throw new Error('Non connecté');
+    const { data: inserted, error: insErr } = await supabase
+      .from('hebergement_properties')
+      .insert({
+        merchant_id: merchantId,
+        owner_id: user?.id ?? null,
+        name: data.name || 'Nouveau bien',
+        type: data.type || 'apartment',
+        description: data.description || null,
+        address: data.address || null,
+        city: data.city || null,
+        region: data.region || null,
+        country: data.country || null,
+        latitude: data.latitude ?? null,
+        longitude: data.longitude ?? null,
+        capacity: data.capacity ?? 2,
+        bed_count: data.bed_count ?? 1,
+        bathroom_count: data.bathroom_count ?? 1,
+        price: data.price ?? 0,
+        currency,
+        booking_mode: data.booking_mode || 'ENTIRE_PROPERTY',
+        status: data.status || 'draft',
+        published: data.published ?? false,
+        cover_image: data.cover_image || null,
+      })
+      .select('*')
+      .single();
+    if (insErr) throw insErr;
+    const property = inserted as HebergementProperty;
+    setProperties((prev) => [property, ...prev]);
+    return property;
+  }, [merchantId, user, currency]);
+
+  const updateProperty = useCallback(async (id: number, patch: Partial<HebergementProperty>) => {
+    const { error: updErr } = await supabase
+      .from('hebergement_properties')
+      .update({ ...patch, updated_at: new Date().toISOString() })
+      .eq('id', id);
+    if (updErr) throw updErr;
+    setProperties((prev) => prev.map((p) => (p.id === id ? { ...p, ...patch } : p)));
+  }, []);
+
+  const deleteProperty = useCallback(async (id: number) => {
+    const { error: delErr } = await supabase.from('hebergement_properties').delete().eq('id', id);
+    if (delErr) throw delErr;
+    await supabase.from('hebergement_units').delete().eq('property_id', id);
+    setProperties((prev) => prev.filter((p) => p.id !== id));
+    setUnits((prev) => prev.filter((u) => u.property_id !== id));
+  }, []);
+
+  // ── Unités ─────────────────────────────────────────────────
+  const createUnit = useCallback(async (data: Partial<HebergementUnit>): Promise<HebergementUnit> => {
+    if (!merchantId) throw new Error('Non connecté');
+    const { data: inserted, error: insErr } = await supabase
+      .from('hebergement_units')
+      .insert({
+        merchant_id: merchantId,
+        property_id: data.property_id,
+        name: data.name || 'Unité',
+        type: data.type || 'room',
+        description: data.description || null,
+        capacity: data.capacity ?? 2,
+        beds: data.beds ?? 1,
+        bathrooms: data.bathrooms ?? 1,
+        price: data.price ?? 0,
+        status: data.status || 'active',
+        published: data.published ?? false,
+      })
+      .select('*')
+      .single();
+    if (insErr) throw insErr;
+    const unit = inserted as HebergementUnit;
+    setUnits((prev) => [...prev, unit]);
+    return unit;
+  }, [merchantId]);
+
+  const updateUnit = useCallback(async (id: number, patch: Partial<HebergementUnit>) => {
+    const { error: updErr } = await supabase
+      .from('hebergement_units')
+      .update({ ...patch, updated_at: new Date().toISOString() })
+      .eq('id', id);
+    if (updErr) throw updErr;
+    setUnits((prev) => prev.map((u) => (u.id === id ? { ...u, ...patch } : u)));
+  }, []);
+
+  const deleteUnit = useCallback(async (id: number) => {
+    const { error: delErr } = await supabase.from('hebergement_units').delete().eq('id', id);
+    if (delErr) throw delErr;
+    setUnits((prev) => prev.filter((u) => u.id !== id));
+  }, []);
+
+  // ── Blocages ───────────────────────────────────────────────
+  const createBlock = useCallback(async (data: { propertyId: number; unitId: number | null; startDate: string; endDate: string; reason?: string }) => {
+    if (!merchantId) throw new Error('Non connecté');
+    const { data: inserted, error: insErr } = await supabase
+      .from('hebergement_blocks')
+      .insert({
+        merchant_id: merchantId,
+        property_id: data.propertyId,
+        unit_id: data.unitId,
+        start_date: data.startDate,
+        end_date: data.endDate,
+        reason: data.reason || null,
+        created_by: user?.id ?? null,
+      })
+      .select('*')
+      .single();
+    if (insErr) throw insErr;
+    setBlocks((prev) => [...prev, inserted as HebergementBlock]);
+  }, [merchantId, user]);
+
+  const deleteBlock = useCallback(async (id: number) => {
+    const { error: delErr } = await supabase.from('hebergement_blocks').delete().eq('id', id);
+    if (delErr) throw delErr;
+    setBlocks((prev) => prev.filter((b) => b.id !== id));
+  }, []);
+
+  // ── Disponibilité ──────────────────────────────────────────
+  const checkAvailability = useCallback(async (
+    propertyId: number,
+    unitId: number | null,
+    checkIn: string,
+    checkOut: string,
+  ): Promise<boolean> => {
+    // Aperçu instantané côté client, puis confirmation serveur.
+    const quick = isAvailableClientSide(propertyId, unitId, checkIn, checkOut, reservations, blocks);
+    if (!quick) return false;
+    try {
+      const { data, error: rpcErr } = await supabase.rpc('hebergement_check_availability', {
+        p_property_id: propertyId,
+        p_unit_id: unitId,
+        p_check_in: checkIn,
+        p_check_out: checkOut,
+      });
+      if (rpcErr) throw rpcErr;
+      return data === true;
+    } catch {
+      // En cas d'erreur réseau on garde l'aperçu client.
+      return quick;
+    }
+  }, [reservations, blocks]);
+
+  // ── Médias (galerie) ───────────────────────────────────────
+  const mediaFor = useCallback(
+    (propertyId: number) => media.filter((m) => m.property_id === propertyId),
+    [media],
+  );
+
+  const amenitiesFor = useCallback(
+    (propertyId: number) => amenities.filter((a) => a.property_id === propertyId),
+    [amenities],
+  );
+
+  /** Remplace les médias d'un bien (les unités non gérées ici). */
+  const savePropertyMedia = useCallback(async (
+    propertyId: number,
+    items: { url: string; type: string; caption?: string }[],
+  ) => {
+    if (!merchantId) throw new Error('Non connecté');
+    // Supprime les anciens médias du bien puis réinsère la liste ordonnée.
+    const { error: delErr } = await supabase
+      .from('hebergement_media')
+      .delete()
+      .eq('property_id', propertyId)
+      .is('unit_id', null);
+    if (delErr) throw delErr;
+    if (items.length > 0) {
+      const rows = items.map((it, i) => ({
+        merchant_id: merchantId,
+        property_id: propertyId,
+        unit_id: null,
+        url: it.url,
+        type: it.type || 'image',
+        caption: it.caption || null,
+        sort_order: i,
+        is_cover: i === 0,
+      }));
+      const { error: insErr } = await supabase.from('hebergement_media').insert(rows);
+      if (insErr) throw insErr;
+    }
+    await load();
+  }, [merchantId, load]);
+
+  const savePropertyAmenities = useCallback(async (propertyId: number, names: string[]) => {
+    if (!merchantId) throw new Error('Non connecté');
+    const { error: delErr } = await supabase
+      .from('hebergement_amenities')
+      .delete()
+      .eq('property_id', propertyId)
+      .is('unit_id', null);
+    if (delErr) throw delErr;
+    if (names.length > 0) {
+      const rows = names.map((name) => ({
+        merchant_id: merchantId,
+        property_id: propertyId,
+        unit_id: null,
+        name,
+      }));
+      const { error: insErr } = await supabase.from('hebergement_amenities').insert(rows);
+      if (insErr) throw insErr;
+    }
+    await load();
+  }, [merchantId, load]);
+
+  // ── Réservations ───────────────────────────────────────────
+  const createReservation = useCallback(async (draft: ReservationDraft): Promise<number> => {
+    if (!merchantId) throw new Error('Non connecté');
+    const { data, error: rpcErr } = await supabase.rpc('hebergement_create_reservation', {
+      p_merchant_id: merchantId,
+      p_property_id: draft.propertyId,
+      p_unit_id: draft.unitId,
+      p_customer_id: draft.customerId ?? null,
+      p_guest_name: draft.guestName,
+      p_guest_email: draft.guestEmail || null,
+      p_guest_phone: draft.guestPhone || null,
+      p_check_in: draft.checkIn,
+      p_check_out: draft.checkOut,
+      p_guests: draft.guests,
+      p_price_per_night: draft.pricePerNight,
+      p_discount: draft.discount ?? 0,
+      p_fees: draft.fees ?? 0,
+      p_currency: currency,
+      p_source: draft.source || 'manual',
+      p_notes: draft.notes || null,
+    });
+    if (rpcErr) {
+      if (/indisponible/i.test(rpcErr.message)) {
+        throw new Error('Ce bien (ou cette unité) est déjà réservé sur ces dates.');
+      }
+      if (/dates_invalides/i.test(rpcErr.message)) {
+        throw new Error('Dates invalides : la date de départ doit suivre la date d\u2019arrivée.');
+      }
+      throw rpcErr;
+    }
+    await load();
+    return data as number;
+  }, [merchantId, currency, load]);
+
+  const updateReservationStatus = useCallback(async (id: number, status: ReservationStatus) => {
+    const { error: updErr } = await supabase
+      .from('hebergement_reservations')
+      .update({ status, updated_at: new Date().toISOString() })
+      .eq('id', id);
+    if (updErr) throw updErr;
+    setReservations((prev) => prev.map((r) => (r.id === id ? { ...r, status } : r)));
+  }, []);
+
+  const updateReservationPayment = useCallback(async (id: number, paymentStatus: PaymentStatus) => {
+    const { error: updErr } = await supabase
+      .from('hebergement_reservations')
+      .update({ payment_status: paymentStatus, updated_at: new Date().toISOString() })
+      .eq('id', id);
+    if (updErr) throw updErr;
+    setReservations((prev) => prev.map((r) => (r.id === id ? { ...r, payment_status: paymentStatus } : r)));
+  }, []);
+
+  const deleteReservation = useCallback(async (id: number) => {
+    const { error: delErr } = await supabase.from('hebergement_reservations').delete().eq('id', id);
+    if (delErr) throw delErr;
+    setReservations((prev) => prev.filter((r) => r.id !== id));
+  }, []);
+
+  // ── Statistiques ───────────────────────────────────────────
+  const stats = useMemo<OverviewStats>(() => {
+    if (properties.length === 0 && reservations.length === 0) return emptyStats;
+    const today = todayISO();
+    const activeResa = reservations.filter((r) => r.status !== 'cancelled');
+
+    const arrivalsToday = activeResa.filter((r) => String(r.check_in).slice(0, 10) === today).length;
+    const departuresToday = activeResa.filter((r) => String(r.check_out).slice(0, 10) === today).length;
+    const currentGuests = activeResa
+      .filter((r) => String(r.check_in).slice(0, 10) <= today && String(r.check_out).slice(0, 10) > today)
+      .reduce((sum, r) => sum + (Number(r.guests) || 0), 0);
+    const upcoming = activeResa.filter((r) => String(r.check_in).slice(0, 10) > today).length;
+
+    const occupiedNow = activeResa.filter(
+      (r) => String(r.check_in).slice(0, 10) <= today && String(r.check_out).slice(0, 10) > today,
+    );
+    const occupiedUnits = new Set(occupiedNow.map((r) => r.unit_id ?? `p-${r.property_id}`)).size;
+
+    const bookableUnits = units.filter((u) => u.status === 'active').length
+      + properties.filter((p) => p.booking_mode !== 'UNITS_ONLY').length;
+    const availableUnits = Math.max(0, bookableUnits - occupiedUnits);
+
+    const revenue = activeResa.reduce((sum, r) => sum + (Number(r.total) || 0), 0);
+    const pendingPayments = activeResa
+      .filter((r) => r.payment_status === 'unpaid' || r.payment_status === 'partial')
+      .reduce((sum, r) => sum + (Number(r.total) || 0), 0);
+
+    const occupancyRate = bookableUnits > 0 ? Math.round((occupiedUnits / bookableUnits) * 100) : 0;
+
+    return { arrivalsToday, departuresToday, currentGuests, upcoming, occupiedUnits, availableUnits, revenue, pendingPayments, occupancyRate };
+  }, [properties, units, reservations]);
+
+  const upcomingReservations = useMemo(
+    () => reservations
+      .filter((r) => r.status !== 'cancelled' && String(r.check_in).slice(0, 10) >= todayISO())
+      .slice()
+      .sort((a, b) => String(a.check_in).localeCompare(String(b.check_in)))
+      .slice(0, 6),
+    [reservations],
+  );
+
+  return {
+    merchantId,
+    currency,
+    properties,
+    units,
+    blocks,
+    reservations,
+    media,
+    amenities,
+    loading,
+    error,
+    reload: load,
+    stats,
+    upcomingReservations,
+    unitsFor,
+    mediaFor,
+    amenitiesFor,
+    savePropertyMedia,
+    savePropertyAmenities,
+    propertyName,
+    unitName,
+    createProperty,
+    updateProperty,
+    deleteProperty,
+    createUnit,
+    updateUnit,
+    deleteUnit,
+    createBlock,
+    deleteBlock,
+    checkAvailability,
+    createReservation,
+    updateReservationStatus,
+    updateReservationPayment,
+    deleteReservation,
+    nightsBetween,
+    computeTotal,
+  };
+}

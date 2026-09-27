@@ -3,6 +3,7 @@ import { useTenant } from '@/hooks/useTenant';
 import { useSectionContent } from '@/hooks/useSectionContent';
 import { useThemePages } from '@/hooks/useThemePages';
 import TemplateRenderer from '@/components/feature/TemplateRenderer';
+import HeroBannersTag from '@/components/feature/template-tags/HeroBannersTag';
 import { supabase } from '@/lib/supabase';
 import { Link } from 'react-router-dom';
 import { getProductImage } from '@/lib/productMedia';
@@ -87,6 +88,9 @@ export default function TenantHome() {
 
   return (
     <div>
+      {/* Bannières d'accueil (slider) du marchand */}
+      <HeroBannersTag />
+
       {/* Hero Section */}
       <section className="relative py-16 md:py-28 overflow-hidden">
         <div className="absolute inset-0 bg-gradient-to-b from-background-100/50 to-transparent"></div>

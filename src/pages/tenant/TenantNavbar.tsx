@@ -76,7 +76,7 @@ export default function TenantNavbar() {
   const { count: cartCount } = useCart();
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
-  const [navCounts, setNavCounts] = useState({ products: 0, services: 0 });
+  const [navCounts, setNavCounts] = useState({ products: 0, services: 0, hebergements: 0 });
   const userMenuRef = useRef<HTMLDivElement>(null);
 
   // ── Close user menu on outside click ────────────────────────
@@ -137,11 +137,12 @@ export default function TenantNavbar() {
     let cancelled = false;
     (async () => {
       try {
-        const [prodRes, svcRes] = await Promise.all([
+        const [prodRes, svcRes, hebRes] = await Promise.all([
           supabase.from('product_items').select('id', { count: 'exact', head: true }).eq('idcommerce', tenant.id).eq('status', 'active'),
           supabase.from('nospartenairesservices').select('id', { count: 'exact', head: true }).eq('idcommerce', tenant.id),
+          supabase.from('hebergement_properties').select('id', { count: 'exact', head: true }).eq('merchant_id', tenant.id).eq('published', true).eq('status', 'active'),
         ]);
-        if (!cancelled) setNavCounts({ products: prodRes.count || 0, services: svcRes.count || 0 });
+        if (!cancelled) setNavCounts({ products: prodRes.count || 0, services: svcRes.count || 0, hebergements: hebRes.count || 0 });
       } catch { /* silent */ }
     })();
     return () => { cancelled = true; };
@@ -166,6 +167,10 @@ export default function TenantNavbar() {
   }
   if (caps.services && navCounts.services > 0) {
     allLinks.push({ key: 'services', path: '/services', label: 'Nos services', icon: 'ri-service-line', isExternal: false });
+  }
+  // Section hébergement : visible dès que le marchand a publié au moins un bien
+  if (navCounts.hebergements > 0) {
+    allLinks.push({ key: 'hebergements', path: '/hebergements', label: 'Hébergements', icon: 'ri-hotel-bed-line', isExternal: false });
   }
   // Sur une marketplace : catégories + vendeurs, et l'espace vendeur si connecté en tant que vendeur
   if (isMarketplaceTheme(theme)) {

@@ -169,7 +169,7 @@ export default function ReferenceThemesPanel({
       )}
 
       <p className="text-[11px] text-foreground-400 mb-3">
-        Sélectionne plusieurs fichiers <code className="font-mono bg-background-100 px-1 rounded">.php</code>, <code className="font-mono bg-background-100 px-1 rounded">.html</code> ou <code className="font-mono bg-background-100 px-1 rounded">.css</code> pour t'en servir comme base de génération.
+        Sélectionne plusieurs fichiers (<code className="font-mono bg-background-100 px-1 rounded">.html</code>, <code className="font-mono bg-background-100 px-1 rounded">.php</code> ou <code className="font-mono bg-background-100 px-1 rounded">.css</code>) pour t'en servir comme base de génération.
       </p>
 
       {/* List */}
@@ -209,7 +209,7 @@ export default function ReferenceThemesPanel({
                       <span className="inline-flex items-center px-1.5 py-0.5 rounded-full bg-secondary-100 text-secondary-900 text-[9px] font-medium whitespace-nowrap">
                         {ref.type || 'Autre'}
                       </span>
-                      <span className="text-[10px] text-foreground-400 whitespace-nowrap">{phpCount} PHP</span>
+                      <span className="text-[10px] text-foreground-400 whitespace-nowrap">{phpCount} fichiers source</span>
                       <span className="text-[10px] text-foreground-300">·</span>
                       <span className="text-[10px] text-foreground-400 whitespace-nowrap">{cssCount} CSS</span>
                       <span className="text-[10px] text-foreground-300">·</span>

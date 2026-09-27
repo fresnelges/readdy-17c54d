@@ -320,10 +320,14 @@ export default function FileManagerPage() {
         ),
       );
       setActiveDocument((prev) => (prev ? { ...prev, name, content } : prev));
+      setError(null);
     } catch (err) {
-      setError('Erreur lors de la sauvegarde du document');
+      const detail = err instanceof Error && err.message ? ` : ${err.message}` : '';
+      setError(`Erreur lors de la sauvegarde du document${detail}`);
+      throw err;
+    } finally {
+      setSavingDoc(false);
     }
-    setSavingDoc(false);
   };
 
   const handleDeleteDocument = async () => {

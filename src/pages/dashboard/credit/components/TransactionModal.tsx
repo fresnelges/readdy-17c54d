@@ -14,6 +14,7 @@ interface Props {
 const MODE_META: Record<CreditTxType, { icon: string; accent: string; titleKey: string; hintKey: string }> = {
   credit: { icon: 'ri-arrow-down-line', accent: 'bg-primary-500', titleKey: 'crf.tx_add_credit', hintKey: 'crf.tx_hint_credit' },
   payment: { icon: 'ri-arrow-up-line', accent: 'bg-accent-500', titleKey: 'crf.tx_record_payment', hintKey: 'crf.tx_hint_payment' },
+  deposit: { icon: 'ri-wallet-3-line', accent: 'bg-accent-500', titleKey: 'crf.tx_deposit', hintKey: 'crf.tx_hint_deposit' },
   adjustment: { icon: 'ri-equalizer-line', accent: 'bg-secondary-500', titleKey: 'crf.tx_adjustment', hintKey: 'crf.tx_hint_adjustment' },
 };
 
@@ -21,7 +22,7 @@ export default function TransactionModal({ mode, customer, currency, balance, on
   const { t } = useTranslation();
   const [amount, setAmount] = useState('');
   const [description, setDescription] = useState('');
-  const [paymentMethod, setPaymentMethod] = useState(mode === 'payment' ? PAYMENT_METHODS[0] : '');
+  const [paymentMethod, setPaymentMethod] = useState(mode === 'payment' || mode === 'deposit' ? PAYMENT_METHODS[0] : '');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
@@ -34,7 +35,9 @@ export default function TransactionModal({ mode, customer, currency, balance, on
 
   const quickAmounts = mode === 'payment' && balance > 0
     ? [balance, Math.round(balance / 2), 100, 50].filter((v, i, arr) => v > 0 && arr.indexOf(v) === i)
-    : [50, 100, 200, 500];
+    : mode === 'deposit'
+      ? [100, 200, 500, 1000]
+      : [50, 100, 200, 500];
 
   const handleConfirm = async () => {
     if (!valid) {
@@ -55,7 +58,7 @@ export default function TransactionModal({ mode, customer, currency, balance, on
 
   const newBalance =
     mode === 'credit' ? balance + (numericAmount || 0)
-      : mode === 'payment' ? balance - (numericAmount || 0)
+      : mode === 'payment' || mode === 'deposit' ? balance - (numericAmount || 0)
         : balance + (numericAmount || 0);
 
   return (
@@ -131,7 +134,7 @@ export default function TransactionModal({ mode, customer, currency, balance, on
               />
             </div>
 
-            {mode === 'payment' && (
+            {(mode === 'payment' || mode === 'deposit') && (
               <div>
                 <label className="block text-xs font-semibold text-foreground-600 mb-1.5">{t('crf.payment_method', { defaultValue: 'Moyen de paiement' })}</label>
                 <div className="flex flex-wrap gap-2">

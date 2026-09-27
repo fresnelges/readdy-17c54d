@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import {
   docTypeMeta,
   getDocumentRole,
@@ -66,6 +66,9 @@ export default function DocumentEditorModal({
   const [dirty, setDirty] = useState(false);
   const onSaveRef = useRef(onSave);
   const firstRenderRef = useRef(true);
+  const savingRef = useRef(false);
+  const pendingRef = useRef(false);
+  const lastSavedRef = useRef(JSON.stringify({ content: document.content || {}, name: document.name }));
 
   const isOwner = document.user_id === String(currentUser.id);
   const canEdit = role === 'owner' || role === 'editor';
@@ -91,20 +94,52 @@ export default function DocumentEditorModal({
     onSaveRef.current = onSave;
   }, [onSave]);
 
+  // Enregistrement sérialisé : jamais deux sauvegardes en parallèle, et aucune
+  // écriture inutile quand le contenu est identique au dernier enregistré.
+  const runSave = useCallback(
+    async (nextContent: Record<string, unknown>, nextName: string) => {
+      const snapshot = JSON.stringify({ content: nextContent, name: nextName });
+      if (snapshot === lastSavedRef.current) {
+        setDirty(false);
+        return;
+      }
+      if (savingRef.current) {
+        pendingRef.current = true;
+        return;
+      }
+      savingRef.current = true;
+      setDirty(true);
+      try {
+        await onSaveRef.current(nextContent, nextName);
+        lastSavedRef.current = snapshot;
+        setSaved(true);
+        setTimeout(() => setSaved(false), 2000);
+      } catch {
+        /* l'erreur est déjà affichée par le parent ; on garde la main */
+      } finally {
+        savingRef.current = false;
+        setDirty(false);
+        if (pendingRef.current) {
+          pendingRef.current = false;
+          void runSave(nextContent, nextName);
+        }
+      }
+    },
+    [],
+  );
+
   // Sauvegarde avec Ctrl/Cmd + S
   useEffect(() => {
     if (!canEdit) return;
     const handler = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
-        onSave(content, name);
-        setSaved(true);
-        setTimeout(() => setSaved(false), 2000);
+        void runSave(content, name);
       }
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [content, name, onSave, canEdit]);
+  }, [content, name, canEdit, runSave]);
 
   // Auto-sauvegarde : dès qu'une modification survient, on enregistre après un court délai
   useEffect(() => {
@@ -115,18 +150,13 @@ export default function DocumentEditorModal({
     }
     setDirty(true);
     const timer = setTimeout(() => {
-      onSaveRef.current(content, name);
-      setDirty(false);
-      setSaved(true);
-      setTimeout(() => setSaved(false), 2000);
-    }, 1200);
+      void runSave(content, name);
+    }, 1400);
     return () => clearTimeout(timer);
-  }, [content, name, canEdit]);
+  }, [content, name, canEdit, runSave]);
 
   const handleSave = () => {
-    onSave(content, name);
-    setSaved(true);
-    setTimeout(() => setSaved(false), 2000);
+    void runSave(content, name);
   };
 
   const downloadPdf = () => {

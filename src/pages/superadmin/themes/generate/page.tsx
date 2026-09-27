@@ -1,43 +1,25 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
 import { supabase } from '@/lib/supabase';
-import {
-  fetchThemeReferences,
-  uploadReferenceTheme,
-  deleteThemeReference,
-  type ThemeReference,
-} from '@/lib/themeReference';
-import ReferenceThemesPanel from './components/ReferenceThemesPanel';
+import ReferenceSelectorPanel, { useGenerateContext } from './components/ReferenceSelectorPanel';
 import GenerationPanel from './components/GenerationPanel';
 
 export default function ThemeGeneratePage() {
   const navigate = useNavigate();
   const { user } = useAuth();
+  const { categories, referenceFiles, loading, error } = useGenerateContext();
 
-  const [references, setReferences] = useState<ThemeReference[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [selectedRefId, setSelectedRefId] = useState<number | null>(null);
   const [userIdcommerce, setUserIdcommerce] = useState<string>('');
 
   const userIdInt = user?.id ? (() => { const p = parseInt(String(user.id), 10); return Number.isNaN(p) ? 1 : p; })() : 1;
 
-  const loadReferences = useCallback(async () => {
-    setLoading(true);
-    try {
-      const data = await fetchThemeReferences();
-      setReferences(data);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erreur de chargement');
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
   useEffect(() => {
-    loadReferences();
-  }, [loadReferences]);
+    if (selectedRefId == null && referenceFiles.length > 0) {
+      setSelectedRefId(referenceFiles[0].id);
+    }
+  }, [referenceFiles, selectedRefId]);
 
   useEffect(() => {
     if (!user) return;
@@ -52,23 +34,6 @@ export default function ThemeGeneratePage() {
       .catch(() => setUserIdcommerce(String(user.id)));
   }, [user]);
 
-  const handleUpload = async (
-    files: File[],
-    type: string,
-    name: string,
-    onProgress?: (current: number, total: number, label: string) => void,
-  ) => {
-    const created = await uploadReferenceTheme(files, type, name, onProgress);
-    await loadReferences();
-    setSelectedId(created.id);
-  };
-
-  const handleDelete = async (id: number) => {
-    await deleteThemeReference(id);
-    if (selectedId === id) setSelectedId(null);
-    await loadReferences();
-  };
-
   return (
     <div className="p-4 md:p-6">
       {/* Header */}
@@ -82,10 +47,17 @@ export default function ThemeGeneratePage() {
             Retour aux thèmes
           </button>
           <h2 className="text-xl md:text-2xl font-bold font-heading text-foreground-950">Génération de thèmes IA</h2>
-          <p className="text-sm text-foreground-500 mt-1">
-            Importe un thème PHP de référence, puis génère un nouveau thème en conservant le code dynamique et en changeant uniquement le design.
+          <p className="text-sm text-foreground-500 mt-1 max-w-2xl">
+            Sélectionne un <strong className="text-foreground-700">fichier de référence</strong>, la <strong className="text-foreground-700">catégorie d&apos;activité</strong> et le <strong className="text-foreground-700">type de thème</strong> — l&apos;IA génère un thème complet et enregistré.
           </p>
         </div>
+        <button
+          onClick={() => navigate('/superadmin/themes/references')}
+          className="flex items-center gap-2 px-4 py-2.5 bg-background-100 border border-background-200/70 text-foreground-700 rounded-full text-sm font-medium whitespace-nowrap hover:bg-background-200/70 hover:text-foreground-900 transition-colors cursor-pointer"
+        >
+          <i className="ri-book-open-line"></i>
+          Gérer les fichiers de référence
+        </button>
       </div>
 
       {error && (
@@ -97,24 +69,21 @@ export default function ThemeGeneratePage() {
 
       {/* Deux colonnes */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Colonne gauche : thèmes de référence */}
         <div className="bg-background-50 border border-background-200/70 rounded-lg p-4">
-          <ReferenceThemesPanel
-            references={references}
-            selectedId={selectedId}
+          <ReferenceSelectorPanel
+            referenceFiles={referenceFiles}
+            selectedId={selectedRefId}
+            onSelect={setSelectedRefId}
             loading={loading}
-            onSelect={setSelectedId}
-            onUpload={handleUpload}
-            onDelete={handleDelete}
+            error={error}
           />
         </div>
 
-        {/* Colonne droite : génération */}
         <div className="bg-background-50 border border-background-200/70 rounded-lg p-4">
           <GenerationPanel
-            references={references}
-            selectedId={selectedId}
-            onSelect={setSelectedId}
+            referenceFiles={referenceFiles}
+            selectedRefId={selectedRefId}
+            categories={categories}
             userId={userIdInt}
             userIdcommerce={userIdcommerce}
           />

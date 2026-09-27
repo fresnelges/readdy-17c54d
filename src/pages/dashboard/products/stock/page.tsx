@@ -27,6 +27,7 @@ export default function StockPage() {
   const navigate = useNavigate();
   const [movements, setMovements] = useState<StockMovement[]>([]);
   const [products, setProducts] = useState<ProductItem[]>([]);
+  const [typeFilter, setTypeFilter] = useState<'all' | 'physical' | 'digital'>('all');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -94,6 +95,10 @@ export default function StockPage() {
   useEffect(() => {
     fetchData();
   }, [fetchData]);
+
+  const visibleMovements = typeFilter === 'all'
+    ? movements
+    : movements.filter((m) => (typeFilter === 'digital' ? m.product_type === 'digital' : m.product_type !== 'digital'));
 
   const handleAddMovement = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -168,6 +173,28 @@ export default function StockPage() {
         <p className="text-sm text-foreground-500 mt-1">Suivez les mouvements de stock de vos produits</p>
       </div>
 
+      {/* Filtre type */}
+      <div className="flex items-center gap-2 mb-4 flex-wrap">
+        <span className="text-xs text-foreground-400 flex items-center gap-1"><i className="ri-filter-3-line"></i>Type :</span>
+        {([
+          { key: 'all', label: 'Tous types' },
+          { key: 'physical', label: 'Physique' },
+          { key: 'digital', label: 'Digital' },
+        ] as const).map((f) => (
+          <button
+            key={f.key}
+            onClick={() => setTypeFilter(f.key)}
+            className={`px-3.5 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+              typeFilter === f.key
+                ? 'bg-primary-500 text-background-50'
+                : 'bg-background-50 border border-background-200/70 text-foreground-600 hover:bg-background-100'
+            }`}
+          >
+            {f.key === 'digital' && <i className="ri-download-cloud-2-line mr-1"></i>}{f.label}
+          </button>
+        ))}
+      </div>
+
       {/* Stock Summary Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
         <div className="bg-background-50 border border-background-200/70 rounded-lg p-4">
@@ -218,7 +245,7 @@ export default function StockPage() {
             Réessayer
           </button>
         </div>
-      ) : movements.length === 0 ? (
+      ) : visibleMovements.length === 0 ? (
         <div className="flex flex-col items-center justify-center py-20 bg-background-50 border border-background-200/70 rounded-lg">
           <div className="w-16 h-16 rounded-full bg-background-100 flex items-center justify-center mb-4">
             <i className="ri-swap-line text-2xl text-foreground-400"></i>
@@ -244,7 +271,7 @@ export default function StockPage() {
           </div>
 
           <div className="divide-y divide-background-200/70">
-            {movements.map((m) => (
+            {visibleMovements.map((m) => (
               <div key={m.id} className="grid grid-cols-1 md:grid-cols-12 gap-3 md:gap-4 px-5 py-3.5 items-center hover:bg-background-50/50 transition-colors">
                 <div className="md:col-span-3 flex items-center gap-2 flex-wrap">
                   <span className="text-sm font-semibold text-foreground-900">{m.product_name}</span>
@@ -274,9 +301,9 @@ export default function StockPage() {
         </div>
       )}
 
-      {movements.length > 0 && (
+      {visibleMovements.length > 0 && (
         <div className="flex items-center justify-between mt-4 text-sm text-foreground-500">
-          <span>{movements.length} mouvement{movements.length > 1 ? 's' : ''}</span>
+          <span>{visibleMovements.length} mouvement{visibleMovements.length > 1 ? 's' : ''}</span>
         </div>
       )}
 

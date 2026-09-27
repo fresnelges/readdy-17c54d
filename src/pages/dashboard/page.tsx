@@ -170,6 +170,27 @@ export default function DashboardPage() {
 
   return (
     <div className="p-4 md:p-6">
+      {/* Récap devise */}
+      <div className="flex items-center justify-between gap-3 mb-5 px-4 py-3 rounded-lg border border-background-200/70 bg-background-50">
+        <div className="flex items-center gap-3 min-w-0">
+          <span className="w-9 h-9 rounded-lg bg-secondary-100 text-secondary-700 flex items-center justify-center flex-shrink-0">
+            <i className="ri-money-dollar-circle-line"></i>
+          </span>
+          <div className="min-w-0">
+            <p className="text-xs text-foreground-500">Devise de votre compte</p>
+            <p className="text-sm font-semibold text-foreground-900 truncate">
+              {user.monaie} <span className="font-normal text-foreground-500">— utilisée partout : boutique, apps et factures</span>
+            </p>
+          </div>
+        </div>
+        <Link
+          to="/dashboard/settings?tab=profile"
+          className="flex items-center gap-1.5 px-4 py-2 rounded-full text-sm font-medium bg-secondary-500 text-background-50 hover:bg-secondary-600 transition-colors cursor-pointer whitespace-nowrap flex-shrink-0"
+        >
+          <i className="ri-edit-line"></i>Modifier
+        </Link>
+      </div>
+
       {/* Welcome */}
       <div className="mb-6 md:mb-8">
         <h2 className="text-xl md:text-2xl font-bold font-heading text-foreground-950 mb-1">

@@ -24,7 +24,7 @@ import QrModal from './components/QrModal';
 import QrScannerModal from '@/components/feature/QrScannerModal';
 
 type Tab = 'carnet' | 'clients' | 'rapports' | 'reglages';
-type PickerPurpose = 'credit' | 'payment' | 'statement';
+type PickerPurpose = 'credit' | 'payment' | 'deposit' | 'statement';
 
 const TABS: { key: Tab; label: string; icon: string }[] = [
   { key: 'carnet', label: 'Carnet', icon: 'ri-book-2-line' },
@@ -67,6 +67,7 @@ function CreditPageInner() {
     const { mode, customer } = txModal;
     if (mode === 'credit') await credit.addCredit(customer.id, amount, description, paymentMethod);
     else if (mode === 'payment') await credit.recordPayment(customer.id, amount, description, paymentMethod);
+    else if (mode === 'deposit') await credit.addDeposit(customer.id, amount, description, paymentMethod);
     else await credit.addAdjustment(customer.id, amount, description);
   };
 
@@ -104,6 +105,7 @@ function CreditPageInner() {
     const purpose = picker;
     setPicker(null);
     if (purpose === 'statement') navigate(`/dashboard/credit/customer/${c.id}?statement=1`);
+    else if (purpose === 'deposit') setTxModal({ mode: 'deposit', customer: c });
     else if (purpose) setTxModal({ mode: purpose === 'credit' ? 'credit' : 'payment', customer: c });
   };
 
@@ -145,9 +147,10 @@ function CreditPageInner() {
       </div>
 
       {/* Quick actions */}
-      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2.5 mb-5">
+      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-7 gap-2.5 mb-5">
         {[
           { label: 'Enregistrer un paiement', tkey: 'cr.qa_payment', icon: 'ri-hand-coin-line', action: () => setPicker('payment') },
+          { label: 'Déposer des fonds', tkey: 'cr.qa_deposit', icon: 'ri-wallet-3-line', action: () => setPicker('deposit') },
           { label: 'Ajouter un client', tkey: 'cr.qa_add_client', icon: 'ri-user-add-line', action: () => setCustomerModal({}) },
           { label: 'Importer par photo', tkey: 'cr.qa_import_photo', icon: 'ri-camera-lens-line', action: () => setImportOpen(true) },
           { label: 'Inviter un client', tkey: 'cr.qa_invite', icon: 'ri-user-follow-line', action: () => setPicker('statement') },
@@ -365,6 +368,7 @@ function CustomerPickerModal({
   const titleMap: Record<PickerPurpose, string> = {
     credit: 'Ajouter un crédit — choisir le client',
     payment: 'Enregistrer un paiement — choisir le client',
+    deposit: 'Déposer des fonds — choisir le client',
     statement: 'Générer un relevé — choisir le client',
   };
   const filtered = customers.filter((c) => !q.trim() || (c.full_name || '').toLowerCase().includes(q.trim().toLowerCase()));

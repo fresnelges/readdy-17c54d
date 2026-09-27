@@ -57,6 +57,8 @@ const BASE_NAV_ITEMS: BaseNavItem[] = [
   { icon: 'ri-wallet-3-line', label: 'Portefeuille', tkey: 'dash.wallet', path: '/dashboard/wallet' },
   { icon: 'ri-store-2-line', label: 'Ma boutique', tkey: 'dash.store', path: '/dashboard/store' },
   { icon: 'ri-edit-line', label: 'Contenu du site', tkey: 'dash.site_content', path: '/dashboard/site-content' },
+  { icon: 'ri-gallery-view-2', label: "Bannières d'accueil", tkey: 'dash.banners', path: '/dashboard/banners' },
+  { icon: 'ri-pages-line', label: 'Pages personnalisées', tkey: 'dash.custom_pages', path: '/dashboard/custom-pages' },
   { icon: 'ri-image-line', label: 'Médias', tkey: 'dash.media', path: '/dashboard/media' },
   { icon: 'ri-file-text-line', label: 'Documents', tkey: 'dash.documents', path: '/dashboard/documents' },
   { icon: 'ri-database-2-line', label: 'Stockage', tkey: 'dash.storage', path: '/dashboard/storage' },
@@ -86,6 +88,7 @@ const INSTALLABLE_APPS: AppLink[] = [
   { nompage: 'gestionpro', label: 'GESTIONPRO', icon: 'ri-projector-line' },
   { nompage: 'zcall', label: 'ZCall', icon: 'ri-vidicon-line' },
   { nompage: 'formation', label: 'Formation', icon: 'ri-graduation-cap-line' },
+  { nompage: 'hebergement', label: 'Hébergement', icon: 'ri-hotel-line' },
 ];
 
 type PreviewDevice = 'mobile' | 'tablet' | 'desktop';

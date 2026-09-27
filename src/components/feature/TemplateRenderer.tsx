@@ -19,6 +19,8 @@ import MarketplaceCategoriesTag from '@/components/feature/template-tags/Marketp
 import FeaturedProductsTag from '@/components/feature/template-tags/FeaturedProductsTag';
 import FaqTag from '@/components/feature/template-tags/FaqTag';
 import GalleryTag from '@/components/feature/template-tags/GalleryTag';
+import HebergementsTag from '@/components/feature/template-tags/HebergementsTag';
+import HeroBannersTag from '@/components/feature/template-tags/HeroBannersTag';
 
 // ── Moteur de rendu des pages de thème ──────────────────────────────
 // Le HTML du thème est injecté d'un seul bloc (donc les sections, grilles
@@ -144,6 +146,17 @@ function renderBlock(block: BlockRef, key: string): ReactNode {
       return <FaqTag key={key} />;
     case 'gallery':
       return <GalleryTag key={key} limit={parseLimit(attrs.limit)} />;
+    case 'hebergements':
+      return <HebergementsTag key={key} limit={parseLimit(attrs.limit)} />;
+    case 'hero_banners':
+      return (
+        <HeroBannersTag
+          key={key}
+          limit={parseLimit(attrs.limit)}
+          index={parseLimit(attrs.index)}
+          banner={parseLimit(attrs.banner)}
+        />
+      );
     default:
       return null;
   }

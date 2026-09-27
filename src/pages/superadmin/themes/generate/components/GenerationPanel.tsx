@@ -1,26 +1,31 @@
-import { useState, useEffect } from 'react';
-import type { ThemeReference } from '@/lib/themeReference';
-import {
-  fetchXaiKey,
-  generateRedesignedFiles,
-  convertAndSaveZifekTheme,
-  downloadFilesZip,
-  type GenerationResult,
-} from '@/lib/themeReference';
+import { useEffect, useMemo, useState } from 'react';
+import { fetchXaiKey } from '@/lib/themeReference';
+import { getReferencePages, type ThemeReferenceFileRecord } from '@/lib/themeReferenceFiles';
+import { THEME_BUSINESS_CATEGORIES } from '@/lib/themeBusinessCategories';
+import { generateThemeFromReference } from '@/lib/themeAiGeneration';
+
+interface ThemeCategoryLite {
+  id: number;
+  titre: string;
+}
 
 export default function GenerationPanel({
-  references,
-  selectedId,
-  onSelect,
+  referenceFiles,
+  selectedRefId,
+  categories,
   userId,
   userIdcommerce,
+  onGenerated,
 }: {
-  references: ThemeReference[];
-  selectedId: number | null;
-  onSelect: (id: number) => void;
+  referenceFiles: ThemeReferenceFileRecord[];
+  selectedRefId: number | null;
+  categories: ThemeCategoryLite[];
   userId: number;
   userIdcommerce: string;
+  onGenerated?: () => void;
 }) {
+  const [businessCategoryId, setBusinessCategoryId] = useState('mixed');
+  const [themeTypeId, setThemeTypeId] = useState<string>('');
   const [themeName, setThemeName] = useState('');
   const [instructions, setInstructions] = useState(() => {
     try { return localStorage.getItem('theme-generator-instructions') || ''; } catch { return ''; }
@@ -30,48 +35,52 @@ export default function GenerationPanel({
   const [generating, setGenerating] = useState(false);
   const [progress, setProgress] = useState('');
   const [error, setError] = useState('');
-
-  const [result, setResult] = useState<GenerationResult | null>(null);
   const [savedInfo, setSavedInfo] = useState<{ themeId: number; pageCount: number } | null>(null);
-  const [conversionWarnings, setConversionWarnings] = useState<string[]>([]);
-  const [downloading, setDownloading] = useState(false);
 
-  const selected = references.find((r) => r.id === selectedId) || null;
+  const selectedRef = useMemo(
+    () => referenceFiles.find((r) => r.id === selectedRefId) || null,
+    [referenceFiles, selectedRefId],
+  );
+  const selectedTypeName = useMemo(
+    () => categories.find((c) => String(c.id) === themeTypeId)?.titre || '',
+    [categories, themeTypeId],
+  );
+
+  const detectedPages = useMemo(
+    () => (selectedRef ? getReferencePages(selectedRef.contenu) : []),
+    [selectedRef],
+  );
+
+  useEffect(() => { fetchXaiKey().then((key) => setHasApiKey(!!key)); }, []);
 
   useEffect(() => {
-    fetchXaiKey().then((key) => setHasApiKey(!!key));
-  }, []);
+    if (categories.length > 0 && !themeTypeId) setThemeTypeId(String(categories[0].id));
+  }, [categories, themeTypeId]);
 
-  // Pré-remplir le nom quand on sélectionne un thème
   useEffect(() => {
-    if (selected && !themeName) {
-      setThemeName(`${selected.name} — Redesign`);
-    }
-  }, [selected, themeName]);
+    if (selectedRef && !themeName) setThemeName(`${selectedRef.titre} — IA`);
+  }, [selectedRef, themeName]);
 
   const handleGenerate = async () => {
-    if (!selected) return;
+    if (!selectedRef) return;
     setError('');
-    setResult(null);
     setSavedInfo(null);
-    setConversionWarnings([]);
-
     setGenerating(true);
+    setProgress('');
     try {
-      const generation = await generateRedesignedFiles(selected, instructions, setProgress);
-      setResult(generation);
-
-      setProgress('Sauvegarde du thème Zifek...');
-      const saved = await convertAndSaveZifekTheme(
-        generation.files,
-        themeName.trim() || `${selected.name} — Redesign`,
+      const res = await generateThemeFromReference({
+        reference: selectedRef,
+        businessCategoryId,
+        themeTypeName: selectedTypeName,
+        themeName,
+        instructions,
         userId,
         userIdcommerce,
-        setProgress,
-      );
-      setSavedInfo({ themeId: saved.themeId, pageCount: saved.pageCount });
-      setConversionWarnings(saved.warnings);
+        onProgress: setProgress,
+      });
+      setSavedInfo({ themeId: res.themeId, pageCount: res.pageCount });
       setProgress('');
+      onGenerated?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erreur inconnue');
       setProgress('');
@@ -80,25 +89,14 @@ export default function GenerationPanel({
     }
   };
 
-  const handleDownload = async () => {
-    if (!result) return;
-    setDownloading(true);
-    try {
-      await downloadFilesZip(result.files, themeName.trim() || 'theme');
-    } finally {
-      setDownloading(false);
-    }
-  };
-
   return (
     <div className="flex flex-col h-full">
-      {/* Header */}
       <div className="flex items-center gap-2 mb-4">
         <i className="ri-robot-line text-foreground-500"></i>
         <h3 className="text-sm font-semibold text-foreground-900">Générer un nouveau thème</h3>
       </div>
 
-      {/* Clé API status */}
+      {/* Clé API */}
       <div className={`mb-4 px-3 py-2 rounded-md flex items-start gap-2 ${
         hasApiKey === null
           ? 'bg-background-100 border border-background-200/70'
@@ -124,36 +122,47 @@ export default function GenerationPanel({
             ? 'Vérification de la clé API Grok...'
             : hasApiKey
               ? 'Clé API xAI Grok configurée. La génération est prête.'
-              : 'Aucune clé API xAI Grok configurée. Va dans les paramètres de la plateforme pour l\'ajouter.'}
+              : 'Aucune clé API xAI Grok configurée. Ajoute-la dans les paramètres de la plateforme.'}
         </span>
       </div>
 
-      {/* Sélection du thème de référence */}
-      <label className="block text-xs font-semibold text-foreground-600 mb-1.5">Thème de référence</label>
-      {references.length === 0 ? (
-        <div className="h-10 px-3 rounded-md border border-background-200/70 bg-background-100 flex items-center">
-          <span className="text-xs text-foreground-400">Importe d'abord un thème de référence à gauche</span>
-        </div>
-      ) : (
+      {/* Catégorie métier */}
+      <label className="block text-xs font-semibold text-foreground-600 mb-1.5">Catégorie (activité)</label>
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+        {THEME_BUSINESS_CATEGORIES.map((bc) => (
+          <button
+            key={bc.id}
+            type="button"
+            onClick={() => setBusinessCategoryId(bc.id)}
+            title={bc.description}
+            className={`flex items-center gap-1.5 px-2.5 py-2 rounded-md text-[11px] font-medium text-left transition-colors cursor-pointer border ${
+              businessCategoryId === bc.id
+                ? 'bg-accent-100 border-accent-300 text-accent-800'
+                : 'bg-background-50 border-background-200/70 text-foreground-600 hover:text-foreground-900'
+            }`}
+          >
+            <i className={`${bc.icon} text-sm flex-shrink-0`}></i>
+            <span className="truncate">{bc.shortLabel}</span>
+          </button>
+        ))}
+      </div>
+
+      {/* Type de thème */}
+      <div className="mt-4">
+        <label className="block text-xs font-semibold text-foreground-600 mb-1.5">Type de thème</label>
         <select
-          value={selectedId ?? ''}
-          onChange={(e) => onSelect(e.target.value ? Number(e.target.value) : null)}
-          className="w-full h-10 px-3 rounded-md border border-background-200/70 bg-background-50 text-sm text-foreground-950 focus:outline-none focus:border-primary-300 focus:ring-1 focus:ring-primary-300"
+          value={themeTypeId}
+          onChange={(e) => setThemeTypeId(e.target.value)}
+          className="w-full h-10 px-3 rounded-md border border-background-200/70 bg-background-50 text-sm text-foreground-950 focus:outline-none focus:border-primary-300 focus:ring-1 focus:ring-primary-300 cursor-pointer"
         >
-          <option value="">— Choisir un thème —</option>
-          {references.map((r) => (
-            <option key={r.id} value={r.id}>{r.name}{r.type ? ` (${r.type})` : ''}</option>
+          <option value="">— Choisir un type —</option>
+          {categories.map((c) => (
+            <option key={c.id} value={String(c.id)}>{c.titre}</option>
           ))}
         </select>
-      )}
+      </div>
 
-      {selected && (
-        <p className="text-[10px] text-foreground-400 mt-1.5">
-          {selected.type ? `${selected.type} · ` : ''}{selected.files.filter((f) => f.type === 'php').length} fichiers PHP · {selected.files.filter((f) => f.type === 'css').length} fichiers CSS seront traités par l'IA.
-        </p>
-      )}
-
-      {/* Nom du nouveau thème */}
+      {/* Nom */}
       <div className="mt-4">
         <label className="block text-xs font-semibold text-foreground-600 mb-1.5">Nom du nouveau thème</label>
         <input
@@ -165,10 +174,10 @@ export default function GenerationPanel({
         />
       </div>
 
-      {/* Instructions de design */}
+      {/* Instructions */}
       <div className="mt-4">
         <div className="flex items-center justify-between mb-1.5">
-          <label className="text-xs font-semibold text-foreground-600">Directives de design</label>
+          <label className="text-xs font-semibold text-foreground-600">Directives de design (optionnel)</label>
           {instructions.trim() && (
             <button
               onClick={() => { setInstructions(''); try { localStorage.removeItem('theme-generator-instructions'); } catch { /* */ } }}
@@ -181,19 +190,32 @@ export default function GenerationPanel({
         <textarea
           value={instructions}
           onChange={(e) => { setInstructions(e.target.value); try { localStorage.setItem('theme-generator-instructions', e.target.value); } catch { /* */ } }}
-          placeholder={'Décris le nouveau design souhaité. L\'IA gardera tout le code PHP dynamique (produits, nom du site, listes...) et ne changera que l\'apparence.\n\nExemples :\n- Design minimaliste, beaucoup de blanc, accents terracotta\n- Thème sombre élégant avec typographie serif premium\n- Style moderne avec cartes arrondies et dégradés chauds'}
-          rows={6}
+          placeholder={'Décris le design souhaité. Ces directives s\'ajoutent au fichier de référence, à la catégorie et au type de thème.\n\nEx : design minimaliste, accents terracotta, typographie serif premium'}
+          rows={4}
           className="w-full px-3 py-2 rounded-md border border-background-200/70 bg-background-50 text-sm text-foreground-950 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300 focus:ring-1 focus:ring-primary-300 resize-none"
         />
-        <p className="text-[10px] text-foreground-400 mt-1">
-          Le code dynamique PHP est <strong className="text-foreground-500">préservé à l'identique</strong>. Seul le design change.
-        </p>
       </div>
 
-      {/* Bouton générer */}
+      {/* Récap */}
+      {selectedRef && (
+        <div className="mt-3 px-3 py-2.5 rounded-md bg-background-100 border border-background-200/70">
+          <div className="flex items-center gap-2 mb-1">
+            <i className="ri-information-line text-foreground-400 text-xs"></i>
+            <span className="text-[11px] font-semibold text-foreground-600">
+              {detectedPages.length} page(s) seront générées
+            </span>
+          </div>
+          <p className="text-[10px] text-foreground-500 leading-relaxed">
+            {detectedPages.slice(0, 6).map((p) => p.label).join(' · ')}
+            {detectedPages.length > 6 ? ` … +${detectedPages.length - 6}` : ''}
+          </p>
+        </div>
+      )}
+
+      {/* Bouton */}
       <button
         onClick={handleGenerate}
-        disabled={generating || !selected || hasApiKey === false}
+        disabled={generating || !selectedRef || hasApiKey === false}
         className="w-full h-11 mt-4 bg-foreground-950 text-background-50 rounded-full text-sm font-semibold whitespace-nowrap hover:bg-foreground-800 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
       >
         {generating ? (
@@ -203,7 +225,6 @@ export default function GenerationPanel({
         )}
       </button>
 
-      {/* Progression */}
       {generating && progress && (
         <div className="mt-3 flex items-center gap-2 px-3 py-2.5 rounded-md bg-background-100 border border-background-200/70">
           <i className="ri-loader-4-line animate-spin text-foreground-500"></i>
@@ -211,7 +232,6 @@ export default function GenerationPanel({
         </div>
       )}
 
-      {/* Erreur */}
       {error && !generating && (
         <div className="mt-3 px-3 py-2.5 rounded-md bg-red-50 border border-red-100 flex items-start gap-2">
           <i className="ri-error-warning-line text-red-500 text-sm flex-shrink-0 mt-0.5"></i>
@@ -219,71 +239,15 @@ export default function GenerationPanel({
         </div>
       )}
 
-      {/* Résultat */}
-      {result && savedInfo && !generating && (
-        <div className="mt-4 space-y-3">
-          <div className="px-3 py-3 rounded-md bg-accent-50 border border-accent-100">
-            <div className="flex items-center gap-2 mb-2">
-              <i className="ri-check-double-line text-accent-600"></i>
-              <span className="text-xs font-semibold text-accent-800">Thème généré et sauvegardé !</span>
-            </div>
-            <div className="grid grid-cols-3 gap-2">
-              <div className="bg-white rounded-md p-2 text-center">
-                <div className="text-base font-bold text-foreground-900">{savedInfo.pageCount}</div>
-                <div className="text-[9px] text-foreground-500">pages</div>
-              </div>
-              <div className="bg-white rounded-md p-2 text-center">
-                <div className="text-base font-bold text-foreground-900">{result.phpCount}</div>
-                <div className="text-[9px] text-foreground-500">PHP redesignés</div>
-              </div>
-              <div className="bg-white rounded-md p-2 text-center">
-                <div className="text-base font-bold text-foreground-900">{result.cssCount}</div>
-                <div className="text-[9px] text-foreground-500">CSS redesignés</div>
-              </div>
-            </div>
+      {savedInfo && !generating && (
+        <div className="mt-4 px-3 py-3 rounded-md bg-accent-50 border border-accent-100">
+          <div className="flex items-center gap-2 mb-1">
+            <i className="ri-check-double-line text-accent-600"></i>
+            <span className="text-xs font-semibold text-accent-800">Thème généré et enregistré !</span>
           </div>
-
-          {/* Warnings IA */}
-          {result.warnings.length > 0 && (
-            <div className="space-y-1">
-              {result.warnings.map((w, i) => (
-                <div key={i} className="flex items-start gap-2 px-2.5 py-1.5 rounded-md bg-amber-50 border border-amber-100">
-                  <i className="ri-alert-line text-amber-500 text-xs flex-shrink-0 mt-0.5"></i>
-                  <span className="text-[10px] text-amber-800 leading-relaxed">{w}</span>
-                </div>
-              ))}
-            </div>
-          )}
-
-          {/* Warnings conversion */}
-          {conversionWarnings.length > 0 && (
-            <details className="px-3 py-2 rounded-md bg-background-100 border border-background-200/70">
-              <summary className="text-[11px] text-foreground-500 cursor-pointer">Avertissements de conversion ({conversionWarnings.length})</summary>
-              <div className="mt-2 space-y-1">
-                {conversionWarnings.map((w, i) => (
-                  <p key={i} className="text-[10px] text-foreground-500 leading-relaxed">• {w}</p>
-                ))}
-              </div>
-            </details>
-          )}
-
-          {/* Actions */}
-          <div className="flex flex-col gap-2">
-            <button
-              onClick={handleDownload}
-              disabled={downloading}
-              className="w-full h-10 bg-accent-600 text-background-50 rounded-full text-sm font-semibold whitespace-nowrap hover:bg-accent-700 transition-colors cursor-pointer disabled:opacity-50 flex items-center justify-center gap-2"
-            >
-              {downloading ? (
-                <><i className="ri-loader-4-line animate-spin text-xs"></i>Préparation...</>
-              ) : (
-                <><i className="ri-download-2-line"></i>Télécharger le ZIP PHP redesigné</>
-              )}
-            </button>
-            <p className="text-[10px] text-foreground-400 text-center">
-              Le thème Zifek est enregistré dans la liste des thèmes. Le ZIP contient les fichiers PHP redesignés (design changé, code dynamique intact).
-            </p>
-          </div>
+          <p className="text-[11px] text-accent-700 leading-relaxed">
+            {savedInfo.pageCount} page(s) avec contenu. Le thème est disponible dans la liste (brouillon). Ouvre-le depuis l&apos;éditeur pour l&apos;affiner.
+          </p>
         </div>
       )}
     </div>

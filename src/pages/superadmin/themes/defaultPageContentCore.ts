@@ -3,6 +3,9 @@
 
 export function homeTemplate(): string {
   return [
+    '<!-- Bannières d\'accueil (slider automatique) -->',
+    '{{hero_banners}}',
+    '',
     '<!-- Hero -->',
     '<section class="hero">',
     '  <div class="hero-overlay"></div>',

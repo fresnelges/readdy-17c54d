@@ -4,7 +4,7 @@
 // Chaque opération est scopée par `merchant_id` (isolation multi-tenant).
 // ─────────────────────────────────────────────────────────────
 
-export type CreditTxType = 'credit' | 'payment' | 'adjustment';
+export type CreditTxType = 'credit' | 'payment' | 'deposit' | 'adjustment';
 export type CreditChannel = 'inapp' | 'sms' | 'whatsapp' | 'email';
 
 export interface CreditCustomer {
@@ -80,15 +80,16 @@ export const CREDIT_CURRENCIES = ['MAD', 'EUR', 'USD', 'XOF', 'XAF', 'DZD', 'TND
 export const TX_TYPE_META: Record<CreditTxType, { label: string; icon: string; className: string }> = {
   credit: { label: 'Crédit', icon: 'ri-arrow-down-line', className: 'bg-primary-100 text-primary-700' },
   payment: { label: 'Paiement', icon: 'ri-arrow-up-line', className: 'bg-accent-100 text-accent-700' },
+  deposit: { label: 'Dépôt de fonds', icon: 'ri-wallet-3-line', className: 'bg-accent-100 text-accent-700' },
   adjustment: { label: 'Ajustement', icon: 'ri-equalizer-line', className: 'bg-secondary-100 text-secondary-700' },
 };
 
 export const PAYMENT_METHODS = ['Espèces', 'Carte', 'Virement', 'Chèque', 'Mobile', 'Autre'];
 
-/** Montant signé d'une transaction : + dette, - paiement, ajustement signé. */
+/** Montant signé d'une transaction : + dette, - paiement/dépôt, ajustement signé. */
 export function txSignedAmount(tx: Pick<CreditTransaction, 'type' | 'amount'>): number {
   const amount = Number(tx.amount) || 0;
-  if (tx.type === 'payment') return -amount;
+  if (tx.type === 'payment' || tx.type === 'deposit') return -amount;
   if (tx.type === 'adjustment') return amount; // peut être négatif pour corriger
   return amount; // credit augmente la dette
 }
@@ -177,7 +178,8 @@ export function buildStatement(input: StatementInput): string {
     .slice()
     .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
     .forEach((tx) => {
-      const sign = tx.type === 'payment' ? '-' : tx.type === 'adjustment' ? (Number(tx.amount) < 0 ? '-' : '+') : '+';
+      const signed = txSignedAmount(tx);
+      const sign = signed < 0 ? '-' : '+';
       lines.push(
         `${formatDate(tx.created_at)} | ${TX_TYPE_META[tx.type].label} | ${sign}${formatMoney(Math.abs(Number(tx.amount)), input.currency)}${tx.description ? ` | ${tx.description}` : ''}`
       );

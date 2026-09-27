@@ -8,6 +8,7 @@ import { getStoreCapabilities } from '@/lib/accountType';
 import TemplateRenderer from '@/components/feature/TemplateRenderer';
 import TenantNavbar from './TenantNavbar';
 import TenantFooter from './TenantFooter';
+import TenantSidebar from './TenantSidebar';
 
 // ── Correspondance chemins du thème → routes de l'application ────────
 // Les gabarits de thème utilisent des liens « classiques » (/produits,
@@ -155,6 +156,9 @@ export default function TenantThemeShell({ children }: TenantThemeShellProps) {
       )}
 
       {hasFooter ? <TemplateRenderer content={pages.footer.content} /> : <TenantFooter />}
+
+      {/* Barre latérale : accès rapide aux sections (dont Hébergements) */}
+      <TenantSidebar />
     </div>
   );
 }

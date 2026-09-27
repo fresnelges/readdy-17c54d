@@ -60,6 +60,7 @@ export default function CreditCustomerPage() {
     if (!txModal) return;
     if (txModal.mode === 'credit') await credit.addCredit(customerId, amount, description, paymentMethod);
     else if (txModal.mode === 'payment') await credit.recordPayment(customerId, amount, description, paymentMethod);
+    else if (txModal.mode === 'deposit') await credit.addDeposit(customerId, amount, description, paymentMethod);
     else await credit.addAdjustment(customerId, amount, description, txModal.reversesId ?? null);
   };
 
@@ -146,6 +147,9 @@ export default function CreditCustomerPage() {
           <button onClick={() => setTxModal({ mode: 'payment' })} className="flex items-center gap-2 px-4 py-2.5 bg-accent-500 text-background-50 rounded-full text-sm font-semibold whitespace-nowrap hover:bg-accent-600 transition-colors cursor-pointer">
             <i className="ri-hand-coin-line"></i>Paiement
           </button>
+          <button onClick={() => setTxModal({ mode: 'deposit' })} className="flex items-center gap-2 px-4 py-2.5 bg-secondary-500 text-background-50 rounded-full text-sm font-semibold whitespace-nowrap hover:bg-secondary-600 transition-colors cursor-pointer">
+            <i className="ri-wallet-3-line"></i>Dépôt
+          </button>
           <button onClick={() => setTxModal({ mode: 'adjustment' })} title="Ajustement" className="w-10 h-10 rounded-full bg-background-100 border border-background-200/70 text-foreground-600 flex items-center justify-center hover:bg-background-200/70 transition-colors cursor-pointer">
             <i className="ri-equalizer-line"></i>
           </button>
@@ -195,7 +199,7 @@ export default function CreditCustomerPage() {
         <div className="bg-background-50 border border-background-200/70 rounded-lg divide-y divide-background-200/70 overflow-hidden">
           {transactions.map((tx) => {
             const meta = TX_TYPE_META[tx.type];
-            const sign = tx.type === 'payment' ? '-' : Number(tx.amount) < 0 ? '-' : '+';
+            const sign = tx.type === 'payment' || tx.type === 'deposit' ? '-' : Number(tx.amount) < 0 ? '-' : '+';
             return (
               <div key={tx.id} className="flex items-center gap-3 px-4 py-3">
                 <div className={`w-9 h-9 rounded-full ${meta.className} flex items-center justify-center flex-shrink-0`}>
@@ -210,7 +214,7 @@ export default function CreditCustomerPage() {
                     {formatDateTime(tx.created_at)}{tx.payment_method ? ` · ${tx.payment_method}` : ''}
                   </div>
                 </div>
-                <div className={`text-sm font-bold flex-shrink-0 ${tx.type === 'payment' ? 'text-accent-600' : tx.type === 'credit' ? 'text-primary-700' : 'text-secondary-600'}`}>
+                <div className={`text-sm font-bold flex-shrink-0 ${tx.type === 'payment' || tx.type === 'deposit' ? 'text-accent-600' : tx.type === 'credit' ? 'text-primary-700' : 'text-secondary-600'}`}>
                   {sign}{formatMoney(Math.abs(Number(tx.amount)), currency)}
                 </div>
                 <button onClick={() => setTxModal({ mode: 'adjustment', reversesId: tx.id })} title="Corriger"

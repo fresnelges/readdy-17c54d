@@ -396,3 +396,143 @@ Avant, seuls le CSS du thème était injecté ; la structure des pages restait d
 - [x] Carte **cliquable** dans l'aperçu du compte client (compteur de fichiers numériques + raccourci direct vers l'onglet « Mes téléchargements »).
 - [x] Logique de téléchargements factorisée dans le hook partagé `useDigitalDownloads`, réutilisé par l'aperçu (compteur) et l'onglet dédié (liste).
 - **Fichiers clés** : `src/hooks/useDigitalDownloads.ts`, `src/pages/client/dashboard/components/{OverviewTab,DownloadsTab}.tsx`
+
+### Phase 18 : Zifek Hébergement — Module natif hôtellerie & location 🚧 (vague 1 livrée)
+- **Objectif** : Un module natif Zifek (installable depuis l'AppStore, `nompage = hebergement`) pour gérer et louer des hébergements : hôtels, riads, maisons d'hôtes, appartements, villas, maisons, studios, chambres. Database-first : **rien d'important ne vit uniquement côté front**.
+- **Principes respectés** : module intégré à l'existant (comptes marchands/clients, site Zifek, Finance, devise unique), **pas** de base isolée, **pas** de données statiques, **anti-double-booking côté serveur**.
+
+#### A. Base de données (schéma persisté) ✅
+- **Tables créées** (toutes scopées par `merchant_id`, RLS activée, policies permissives alignées sur le reste de la plateforme) :
+  - `hebergement_properties` — id, merchant_id, owner_id, name, type, description, adresse, city, region, country, latitude/longitude, capacity, bed_count, bathroom_count, price, currency, `booking_mode`, status, published, cover_image.
+  - `hebergement_units` — chambres/unités optionnelles rattachées à une propriété (type, capacité, lits, SDB, prix, statut).
+  - `hebergement_media` — photos/vidéos liées à `property_id` ou `unit_id` (ordre, légende, couverture).
+  - `hebergement_amenities` — équipements (piscine, parking, Wi-Fi…).
+  - `hebergement_blocks` — blocages de dates (maintenance, usage perso, rénovation) par bien et/ou unité.
+  - `hebergement_reservations` — merchant_id, property_id, unit_id (nullable), customer_id, infos voyageur, check_in/check_out, guests, status, prix, nuits, sous-total, remise, frais, total, devise, payment_status, source.
+  - `hebergement_reservation_payments` — paiements d'une réservation (méthode, fournisseur, id).
+  - `hebergement_cancellation_policies` — politiques d'annulation (préparation).
+- **Modes de réservation** (`booking_mode`) : `ENTIRE_PROPERTY` (bien entier, ex. Villa — réservable sans aucune chambre), `UNITS_ONLY` (chambre par chambre), `ENTIRE_PROPERTY_AND_UNITS` (les deux). Règle : un bien peut exister **sans unité**.
+
+#### B. Moteur de disponibilité & anti-double-booking (côté serveur) ✅
+- `hebergement_check_availability(property_id, unit_id, check_in, check_out)` — vérifie les réservations actives (`pending/confirmed/checked_in`) et les blocages. Logique de conflit : bien entier ⇒ conflit avec **toute** réservation/blocage du bien ; unité ⇒ conflit avec **cette unité OU** le bien entier.
+- `hebergement_create_reservation(...)` — **verrou transactionnel** (`pg_advisory_xact_lock` par bien), re-vérification de disponibilité **dans la transaction**, puis insertion. Rejette `indisponible` en cas de chevauchement. ⇒ la double réservation est **impossible**, même en concurrence.
+- Le front dispose d'un miroir (`isAvailableClientSide`) pour l'aperçu instantané ; **la vérité reste la fonction serveur** appelée à l'enregistrement.
+
+#### C. AppStore & dashboard marchand ✅
+- App **« Zifek Hébergement »** référencée dans `appstore` (`nompage = hebergement`, gratuite, type `booking`) → installable / activable / désactivable comme les autres apps.
+- Route dédiée `/dashboard/hebergement` + entrée épinglable dans le menu (`DashboardLayout`).
+- Interface marchand (mobile-friendly) avec onglets :
+  - **Vue d'ensemble** : taux d'occupation, arrivées/départs du jour, voyageurs présents, réservations à venir, unités libres/occupées, revenus, paiements en attente.
+  - **Mes propriétés** : grille de biens, création/édition (type, localisation, capacité, lits, SDB, prix, image, **mode de réservation**, publication), publier/dépublier, supprimer.
+  - **Chambres / unités** : unités par bien (optionnel), CRUD, publication.
+  - **Calendrier & dispo** : calendrier mensuel par bien/unité (réservé / bloqué / libre), sélection de dates, vérification de disponibilité, **blocage de dates**, réservation rapide.
+  - **Réservations** : liste filtrable/recherchable, cycle de statut (En attente → Confirmée → Arrivée → Partie), statut de paiement (Non payé → Partiel → Payé), annulation, suppression.
+
+#### D. Site public, galerie & IA (vague 2 livrée) ✅
+- [x] **Galerie médias (upload multiple)** : dans la fiche du bien, ajout de plusieurs photos ET vidéos (images ≤ 1 Mo, vidéos ≤ 15 Mo via `uploadMediaFile`), définition de la couverture, suppression, persistance dans `hebergement_media` (ordre + `is_cover`).
+- [x] **Équipements** : sélection multi-choix (piscine, parking, Wi-Fi, climatisation…) persistés dans `hebergement_amenities`.
+- [x] **Site public — liste** (`/hebergements`) : hébergements **publiés** du marchand, recherche par ville/nom, filtre type, nombre de voyageurs et dates ; la disponibilité est vérifiée **en temps réel** via le moteur serveur `hebergement_check_availability` (aucune donnée de réservation n'est exposée au navigateur).
+- [x] **Site public — fiche détaillée** (`/hebergement/:id`) : galerie photos/vidéos, équipements, capacité/lits/SDB, description, et **formulaire de réservation** (dates, voyageurs, coordonnées) qui vérifie la disponibilité puis crée la réservation via `hebergement_create_reservation` (`source = zifek_website`, anti-double-booking conservé).
+- [x] **Reconnaissance du type de réservation** : si le bien propose bien entier + chambres, le client choisit ce qu'il réserve (prix/unité adaptés).
+- [x] **Assistant IA (marchand)** branché sur l'hébergement : contexte réel injecté (propriétés publiées, unités, réservations à venir, blocages) → l'IA ne peut **jamais inventer** une annonce ni affirmer une disponibilité sans l'avoir vérifiée dans les données fournies.
+
+#### E. Reste à faire (vagues suivantes)
+- [x] **Balise `{{hebergements}}` du site public** : bloc de thème listant les hébergements publiés/actifs du marchand (avec `limit="N"`), réutilisable dans n'importe quelle page de thème.
+- [ ] **Recherche client avancée** : filtres équipements/prix, carte, tri, pagination.
+- [ ] **Assistant IA public** (chat du site client) branché sur la recherche d'hébergement (aujourd'hui : assistant marchand).
+- [ ] **Fonctions IA dédiées** `search_accommodations` / `get_property_details` (architecture function-calling) si l'on souhaite des réponses multi-étapes.
+- [ ] **Intégration Finance** (revenus de réservation) & **notifications** (client + marchand).
+- [ ] Rapports dédiés (occupation, performance par bien/unité, annulations) & préparation OTA/iCal.
+
+#### F. Fichiers clés (vague 2)
+- `src/pages/public/HebergementsPage.tsx` (liste publique + filtres + dispo)
+- `src/pages/public/DetailHebergementPage.tsx` (fiche + galerie + équipements + réservation)
+- `src/pages/dashboard/apps/hebergement/components/PropertyFormModal.tsx` (galerie + équipements)
+- `src/hooks/useHebergement.ts` (`mediaFor`, `amenitiesFor`, `savePropertyMedia`, `savePropertyAmenities`)
+- `src/pages/tenant/TenantStore.tsx` + `src/router/config.tsx` (routes `/hebergements`, `/hebergement/:id`)
+- `supabase/functions/mon-assistant/index.ts` (`gatherHebergementContext`)
+
+### Phase 19 : Réglages transverses & encarts marchand ✅
+- **Objectif** : rendre la devise centrale visible partout et donner au marchand plus de visibilité sur les fichiers numériques de ses clients et sur le type de ses produits en stock.
+- **Livrables** :
+  - [x] **Récap devise en haut du dashboard marchand** : bandeau affichant la devise de référence (`users.monaie`) avec un bouton **« Modifier »** qui ouvre **Paramètres → Profil** (`/dashboard/settings?tab=profile`).
+  - [x] **Encart « Téléchargements » dans la fiche client (côté marchand)** : nouvel onglet + compteur dans l'en-tête, listant les **fichiers numériques achetés** par le client (`order_headers.customer_id` → `order_items` → `product_items.product_type = 'digital'`) avec commande d'origine, date et bouton de téléchargement.
+  - [x] **Filtre Physique / Digital dans la gestion de stock** : sélecteur de type qui filtre les mouvements de stock (un produit sans type = physique), badge « Digital » conservé.
+- **Fichiers clés** : `src/pages/dashboard/page.tsx`, `src/pages/dashboard/apps/customers-manager/detail/page.tsx`, `src/pages/dashboard/products/stock/page.tsx`
+
+### Phase 21 : Crédit — dépôts de fonds, lien Hébergements & UX Super Admin ✅
+- **Objectif** : permettre au commerçant de détenir des fonds avancés par un client (dépôt) puis déduits au fil de ses achats, rendre la section hébergement accessible depuis la boutique, et corriger le modal Super Admin.
+- **Livrables** :
+  - [x] **Nouveau type de transaction `deposit`** dans le carnet de crédit : un dépôt réduit le solde (comme un paiement) → le solde négatif représente les **fonds disponibles du client chez ce vendeur**. Chaque dépôt est ensuite déduit automatiquement par les prises (`credit`).
+  - [x] **UI marchand** : action rapide « Déposer des fonds » (choix du client + montant + raccourcis + moyen de paiement) ; bouton « Dépôt » ajouté à la fiche client ; carte statistique **« Fonds clients déposés »**.
+  - [x] **Zifek Crédit activable/désactivable depuis l'AppStore** : app référencée (`appstore.nompage = 'credit'`) et page `/dashboard/credit` protégée par `AppGate`.
+  - [x] **Lien « Hébergements » dans la navigation publique** : affiché automatiquement dès que le marchand a au moins un bien publié → `/hebergements`.
+  - [x] **Correction du modal « Nouveau thème »** (Super Admin → Thèmes) : hauteur max + zone scrollable + en-tête/pied figés → plus jamais coupé sur petit écran.
+- **Fichiers clés** : `src/lib/credit.ts`, `src/hooks/useCredit.tsx`, `src/pages/dashboard/credit/page.tsx`, `src/pages/dashboard/credit/customer/page.tsx`, `src/pages/dashboard/credit/components/{TransactionModal,CreditStatCards}.tsx`, `src/pages/tenant/TenantNavbar.tsx`, `src/pages/superadmin/themes/page.tsx`
+
+### Phase 23 : Éditeur de thème — garde-fou, doc & balise hébergement ✅
+- **Objectif** : sécuriser la rédaction des thèmes (balises valides uniquement), documenter les balises de façon permanente, brancher le module Hébergement à la surface publique des thèmes, et fiabiliser l'enregistrement des documents.
+- **Livrables** :
+  - [x] **Correction de la sauvegarde des documents** (`/dashboard/apps/file-manager`) : sauvegarde **sérialisée** (jamais deux en parallèle), **anti-doublon** (aucune écriture si le contenu n'a pas changé), l'insertion d'historique ne bloque plus la sauvegarde, et le **vrai message d'erreur** est remonté à l'écran au lieu d'un message générique.
+  - [x] **Balise `{{hebergements}}`** ajoutée au moteur (`TemplateRenderer`) et au catalogue (`themeTags.ts`) : composant `HebergementsTag` qui liste les biens publiés du marchand avec lien vers la fiche de réservation, `limit="N"` supporté, aucune donnée fictive (rendu vide si rien de publié).
+  - [x] **Fichier de référence `TEMPLATE_TAGS.md`** à la racine du projet (catégories, usages par page, notes, correspondances de noms).
+  - [x] **Garde-fou des balises invalides** dans l'éditeur de thème (`/superadmin/themes`) : détection des balises `{{...}}` inconnues ou mal orthographiées, avec **suggestion de correction** (distance de Levenshtein) affichée sous la zone de contenu HTML.
+- **Fichiers clés** : `src/lib/documents.ts`, `src/pages/dashboard/apps/file-manager/components/DocumentEditorModal.tsx`, `src/pages/dashboard/apps/file-manager/page.tsx`, `src/components/feature/template-tags/HebergementsTag.tsx`, `src/components/feature/TemplateRenderer.tsx`, `src/lib/themeTags.ts`, `src/lib/themeTagValidation.ts`, `src/pages/superadmin/themes/components/ThemeTagGuard.tsx`, `TEMPLATE_TAGS.md`
+
+### Phase 24 : Éditeur de site marchand — bannières hero, pages personnalisées & barre latérale publique ✅
+- **Objectif** : Donner au marchand les moyens de personnaliser réellement son site public (bannières, pages libres) et rendre toutes les sections accessibles depuis une barre latérale.
+- **Livrables** :
+  - [x] **Bannières hero multiples (slider)** : nouvel éditeur `/dashboard/banners` (image, titre, petit paragraphe, petite description, bouton optionnel, activation, ordre). Stockage dans la table existante `accueil_bannieres` (`zone = 'hero'`), scopé par `idcommerce`. Le marchand peut tout laisser vide sauf l'image. Une bannière = statique, plusieurs = diaporama automatique (pastilles + flèches, 6 s). Aperçu en direct dans l'éditeur.
+  - [x] **Balise `{{hero_banners}}`** ajoutée au moteur (`TemplateRenderer`) et au catalogue (`themeTags.ts`) pour placer le slider n'importe où dans un thème. Il est aussi rendu automatiquement en tête de l'accueil public (repli hors thème).
+  - [x] **Pages personnalisées** : table `merchant_custom_pages` (idcommerce, title, slug, content, published, UNIQUE(idcommerce, slug)), éditeur `/dashboard/custom-pages` (titre + slug auto, contenu HTML avec balises, publication ou brouillon, copie du lien de partage). Rendu public via la route `/p/:slug` (`CustomPage` + `TemplateRenderer`, donc les balises `{{...}}` fonctionnent).
+  - [x] **Barre latérale de la boutique publique** (`TenantSidebar`) : bouton flottant en bas à gauche qui ouvre un menu latéral listant les sections réellement disponibles — dont les **Hébergements** dès qu'un bien est publié — plus les pages publiées et le panier. Aucun lien mort.
+- **Fichiers clés** : `src/lib/heroBanners.ts`, `src/hooks/useHeroBanners.tsx`, `src/components/feature/HeroBannerSlider.tsx`, `src/components/feature/template-tags/HeroBannersTag.tsx`, `src/pages/dashboard/banners/page.tsx`, `src/lib/customPages.ts`, `src/hooks/useCustomPages.tsx`, `src/pages/dashboard/custom-pages/page.tsx`, `src/pages/public/CustomPage.tsx`, `src/pages/tenant/TenantSidebar.tsx`, `src/pages/tenant/TenantThemeShell.tsx`, `src/pages/tenant/TenantStore.tsx`, `src/pages/tenant/TenantHome.tsx`, `src/router/config.tsx`, `src/components/feature/DashboardLayout.tsx`
+- **Reste à faire** : _(traité en Phase 25)_
+
+### Phase 25 : Theme Builder — conversion IA pilotée par catégorie + fichier de référence ✅
+- **Objectif** : Refaire la manière de générer les thèmes. La conversion n'est plus un simple parseur de ZIP : elle est pilotée par l'IA, en fonction du **type de thème (catégorie)** et du **fichier de référence** attaché à cette catégorie (les instructions transmises à l'IA avec le thème à convertir).
+- **Livrables** :
+  - [x] **Table `typetheme` enrichie** (non destructif) : `reference_instructions` (texte des instructions), `reference_file_name` (nom du fichier de référence importé), `source_language` (`auto`/`html`/`php`/`php+html`).
+  - [x] **Page Super Admin « Catégories de thèmes »** (`/superadmin/themes/categories`, entrée dans la nav Super Admin + raccourci dans l'en-tête du Theme Builder) : créer/renommer/supprimer une catégorie, **importer un fichier de référence** (.txt/.md/.html/.json, lu côté navigateur) ou écrire les instructions, choisir la langue source. Lien direct vers la table des catégories `typetheme`.
+  - [x] **Refonte du modal « Convertir un thème »** (`ConvertThemeModal`) : sélection de la **catégorie** (aperçu du fichier de référence associé), **upload multi-fichiers** acceptant `index.html` / `index.php` / `.phtml` / **ZIP** (plusieurs fichiers à la fois), la conversion est réalisée **par l'IA** (xAI Grok) selon la catégorie + le fichier de référence, puis le thème est enregistré automatiquement.
+  - [x] **Moteur de conversion IA** (`src/lib/aiThemeConversion.ts`) : construit un ZIP unifié à partir des fichiers reçus, exécute la conversion automatique de structure (réutilise `convertPhpZipToTheme`) comme **base fiable**, puis une **passe IA** applique la charte de la catégorie et le fichier de référence. Repli automatique sur la conversion automatique si la clé IA est absente (aucune perte de fonctionnalité).
+  - [x] **Nettoyage des mentions « .php »** dans l'interface du générateur (le moteur traite indifféremment HTML / PHP / ZIP).
+  - [x] **Bannière précise sur une page** : la balise `{{hero_banners}}` accepte désormais `limit="N"`, `index="N"` (position, 1-based) et `banner="ID"` (id précis). Les ids des bannières sont affichés dans l'éditeur marchand.
+- **Fichiers clés** : `src/lib/themeCategories.ts`, `src/lib/aiThemeConversion.ts`, `src/pages/superadmin/themes/categories/page.tsx`, `src/pages/superadmin/themes/components/ConvertThemeModal.tsx`, `src/components/feature/template-tags/HeroBannersTag.tsx`, `src/components/feature/TemplateRenderer.tsx`, `src/lib/themeTags.ts`, `src/pages/dashboard/banners/page.tsx`, `src/router/config.tsx`, `src/components/feature/SuperAdminLayout.tsx`, `TEMPLATE_TAGS.md`
+
+### Phase 26 : Theme Builder — bibliothèque de fichiers de référence, catégorie d'activité & pages dynamiques ✅
+- **Objectif** : Introduire les « fichiers de référence » comme entité autonome (bibliothèque), piloter toute la génération/conversion par trois dimensions (fichier de référence + catégorie d'activité + type de thème), et faire que la liste des pages d'un thème provienne du fichier de référence au lieu d'une liste figée.
+- **Livrables** :
+  - [x] **Table `theme_reference_files`** (`id`, `titre`, `description`, `contenu`, `created_at`) + RLS. Chaque fichier porte ses instructions et une **section « Pages »** (`- clé : Libellé`) qui définit les pages générées.
+  - [x] **Colonnes `sitewebtheme`** (non destructif) : `reference_file_id` (fichier de référence utilisé) et `business_category` (catégorie d'activité).
+  - [x] **Page Super Admin « Fichiers de référence »** (`/superadmin/themes/references`, bouton dans l'en-tête du Theme Builder) : liste, **modal de création/édition** (titre, description, contenu + modèle), aperçu, suppression, détection des pages. Bouton « Gérer les fichiers de référence ».
+  - [x] **Catégorie d'activité** (`src/lib/themeBusinessCategories.ts`) : liste fixe **Produits / Services / Mixte**, chacune injectant un bloc de prompt dédié dans l'instruction IA.
+  - [x] **`themes/generate` refondu** : sélection du **fichier de référence** (colonne gauche) puis **Catégorie (activité)** + **Type de thème** (catégories `typetheme`) + directives (colonne droite). Génération pilotée par ces trois dimensions, enregistrée comme thème brouillon.
+  - [x] **Modal « Convertir un thème »** : ajout des sélecteurs **Catégorie (activité)** + **Fichier de référence** (en plus du type de thème = catégorie) ; le fichier choisi est prioritaire sur les instructions de la catégorie. Le moteur `aiThemeConversion` prend en compte les trois dimensions.
+  - [x] **Modal « Nouveau thème »** : remplace le type de commerce par la **Catégorie (activité)** + un sélecteur de **Fichier de référence**. Si un fichier est choisi, la liste des pages du thème en découle.
+  - [x] **Éditeur de thème — pages dynamiques** : les onglets **Pages** et **Aperçu** utilisent la liste de pages du fichier de référence sélectionné (repli sur la liste complète par défaut). Nouvel encart dans l'onglet **IA Générer** pour choisir le fichier de référence et la catégorie d'activité ; le prompt IA intègre désormais le fichier de référence, la catégorie et le type de thème.
+- **Fichiers clés** : `src/lib/themeReferenceFiles.ts`, `src/lib/themeBusinessCategories.ts`, `src/lib/themePageDefs.ts`, `src/lib/themeAiGeneration.ts`, `src/lib/aiThemeConversion.ts`, `src/pages/superadmin/themes/references/page.tsx`, `src/pages/superadmin/themes/components/ReferenceFileModal.tsx`, `src/pages/superadmin/themes/generate/page.tsx` + `components/{ReferenceSelectorPanel,GenerationPanel}.tsx`, `src/pages/superadmin/themes/components/ConvertThemeModal.tsx`, `src/pages/superadmin/themes/page.tsx`, `src/router/config.tsx`
+
+### Phase 27 : Theme Builder — aperçus, comptage par catégorie, `{{hero_banners}}` par défaut & gestion de référence inline ✅
+- **Objectif** : Fiabiliser et rendre plus visuel le Theme Builder : valider le rendu avant enregistrement, mesurer les thèmes par catégorie, garantir les bannières sur l'accueil public par défaut, tester une génération IA à blanc, et attacher une référence directement depuis chaque thème.
+- **Livrables** :
+  - [x] **Aperçu visuel avant/après dans le modal « Convertir un thème »** : le moteur renvoie désormais `previewBefore` (conversion automatique de structure) et `previewAfter` (rendu final après la passe IA). Le modal affiche un sélecteur **Avant / Après (IA)** avec un rendu iframe isolé (`ThemePreviewFrame`), pour valider le rendu avant de terminer.
+  - [x] **Compteur de thèmes par catégorie + badge « Référence manquante »** sur la page **Catégories de thèmes** : chaque catégorie affiche le nombre de thèmes rattachés (`sitewebtheme.typetheme`) et un badge ambre lorsqu'aucune instruction de référence n'est définie (dans la liste et dans l'en-tête d'édition).
+  - [x] **Balise `{{hero_banners}}` dans les gabarits par défaut** : insérée en tête de la page d'accueil, à la fois dans le gabarit générique (`defaultPageContentCore`) et dans le gabarit par blueprint (`blueprintPageContent`). Les bannières apparaissent donc automatiquement sur l'accueil public des thèmes (générés ou régénérés).
+  - [x] **Test de génération à blanc dans l'éditeur** : nouveau bouton **« Test à blanc »** à côté de l'envoi dans l'onglet IA. La génération IA s'exécute, affiche un **aperçu plein cadre** du thème (home + header + footer + CSS) **sans rien enregistrer** — l'utilisateur peut ensuite cliquer sur « Appliquer » ou relancer.
+  - [x] **Fichier de référence attaché depuis chaque thème** : sur chaque carte de thème, un badge (**Réf.** / **Réf. manquante**) et un **sélecteur en 1 clic** permettent d'attacher ou de changer `reference_file_id` directement depuis la liste (mise à jour immédiate et synchronisation de l'éditeur si ouvert).
+- **Architecture** :
+  - `src/lib/themePreviewRender.tsx` : `renderPreviewContent` (template tags → rendu d'exemple) + `buildThemePreviewDocument` (assemblage head + header + page + footer).
+  - `src/components/feature/ThemePreviewFrame.tsx` : iframe d'aperçu isolée (`sandbox`).
+  - `src/lib/aiThemeConversion.ts` : retourne les instantanés avant/après.
+  - `src/lib/themeCategories.ts` : `fetchThemeCountsByCategory`.
+- **Fichiers clés** : `src/pages/superadmin/themes/components/ConvertThemeModal.tsx`, `src/pages/superadmin/themes/categories/page.tsx`, `src/pages/superadmin/themes/defaultPageContentCore.ts`, `src/pages/superadmin/themes/blueprintPageContent.ts`, `src/pages/superadmin/themes/page.tsx`
+
+### Phase 22 : À planifier (backlog)
+- [ ] **Assistant IA public** (chat du site client) branché sur la recherche d'hébergement.
+- [ ] **Recherche client avancée hébergement** : filtres équipements/prix, carte, tri, pagination.
+- [ ] **Intégration Finance hébergement** (revenus de réservation) & notifications.
+- `src/lib/hebergement.ts` (types, statuts, modes, calculs de dispo/nuits/total)
+- `src/hooks/useHebergement.ts` (données + CRUD + appels RPC)
+- `src/pages/dashboard/apps/hebergement/page.tsx` (+ `components/` : Overview, Properties, PropertyForm, Units, Calendar, Reservations, ReservationForm)
+- `src/router/config.tsx` (route `/dashboard/hebergement`), `src/components/feature/DashboardLayout.tsx` (app épinglable)

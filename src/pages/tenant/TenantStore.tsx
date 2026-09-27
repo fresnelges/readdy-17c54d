@@ -8,6 +8,8 @@ import { THEME_BASE_CSS } from '@/lib/themeBaseCss';
 import TenantThemeShell from './TenantThemeShell';
 import TenantHome from './TenantHome';
 import ProduitsPublic from '@/pages/public/ProduitsPage';
+import HebergementsPage from '@/pages/public/HebergementsPage';
+import DetailHebergementPage from '@/pages/public/DetailHebergementPage';
 import DetailProduitPage from '@/pages/public/DetailProduitPage';
 import DetailServicePage from '@/pages/public/DetailServicePage';
 import RecherchePublic from '@/pages/public/RecherchePage';
@@ -29,6 +31,7 @@ import VendeurEspacePage from './vendeur/page';
 import FacebookPixel from '@/components/feature/FacebookPixel';
 import TenantVisitTracker, { ProductViewTracker } from '@/components/feature/TenantVisitTracker';
 import { getStoreCapabilities } from '@/lib/accountType';
+import CustomPage from '@/pages/public/CustomPage';
 
 // Pages gérées par le thème (rendues depuis sitewebthemepage) accessibles
 // via leurs propres chemins « classiques » utilisés par les gabarits.
@@ -149,6 +152,8 @@ export default function TenantStore() {
             <Route path="/search" element={<RecherchePublic />} />
             {caps.products && <Route path="/products" element={<ProduitsPublic />} />}
             <Route path="/produits" element={<ProduitsPublic />} />
+            <Route path="/hebergements" element={<HebergementsPage />} />
+            <Route path="/hebergement/:id" element={<DetailHebergementPage />} />
             {caps.products && <Route path="/product/:id" element={<><ProductViewTracker /><DetailProduitPage /></>} />}
             {caps.products && <Route path="/cart" element={<PanierPublic />} />}
             {caps.products && <Route path="/checkout" element={<CommandePublic />} />}
@@ -165,6 +170,7 @@ export default function TenantStore() {
             <Route path="/call/:roomId" element={<ZCallRoomPage />} />
             <Route path="/zcall/:slug" element={<ZCallRoomPage />} />
             <Route path="/page/:pageKey" element={<TenantThemePage />} />
+            <Route path="/p/:slug" element={<CustomPage />} />
             {THEME_ALIAS_PAGES.map((alias) => (
               <Route key={alias.path} path={alias.path} element={<TenantThemePage pageKey={alias.key} />} />
             ))}

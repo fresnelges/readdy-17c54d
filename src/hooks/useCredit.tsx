@@ -33,6 +33,7 @@ export interface CreditStats {
   creditsThisMonth: number;
   paymentsThisMonth: number;
   needingAttention: number;
+  totalDeposits: number;
 }
 
 const emptyStats: CreditStats = {
@@ -41,6 +42,7 @@ const emptyStats: CreditStats = {
   creditsThisMonth: 0,
   paymentsThisMonth: 0,
   needingAttention: 0,
+  totalDeposits: 0,
 };
 
 function isSameMonth(iso: string, ref: Date): boolean {
@@ -138,6 +140,7 @@ export function useCredit() {
     let totalOutstanding = 0;
     let customersWithCredit = 0;
     let needingAttention = 0;
+    let totalDeposits = 0;
     customers.forEach((c) => {
       const bal = balances[c.id] || 0;
       if (bal > 0) {
@@ -146,6 +149,9 @@ export function useCredit() {
         if (c.credit_limit != null && c.credit_limit > 0 && bal >= c.credit_limit) {
           needingAttention += 1;
         }
+      } else if (bal < 0) {
+        // Solde négatif = fonds avancés par le client, détenus chez le vendeur.
+        totalDeposits += -bal;
       }
     });
     let creditsThisMonth = 0;
@@ -155,7 +161,7 @@ export function useCredit() {
       if (tx.type === 'credit') creditsThisMonth += Number(tx.amount) || 0;
       if (tx.type === 'payment') paymentsThisMonth += Number(tx.amount) || 0;
     });
-    return { totalOutstanding, customersWithCredit, creditsThisMonth, paymentsThisMonth, needingAttention };
+    return { totalOutstanding, customersWithCredit, creditsThisMonth, paymentsThisMonth, needingAttention, totalDeposits };
   }, [customers, transactions, balances]);
 
   const transactionsFor = useCallback(
@@ -340,6 +346,14 @@ export function useCredit() {
     [addTransaction]
   );
 
+  // Dépôt de fonds : le client avance de l'argent au commerçant. Ce montant est
+  // ensuite déduit automatiquement au fil des prises (crédits) chez ce vendeur.
+  const addDeposit = useCallback(
+    (customerId: number, amount: number, description?: string, paymentMethod?: string) =>
+      addTransaction({ customerId, type: 'deposit', amount, description, paymentMethod }),
+    [addTransaction]
+  );
+
   const addAdjustment = useCallback(
     (customerId: number, amount: number, description?: string, reversesTransactionId?: number | null) =>
       addTransaction({ customerId, type: 'adjustment', amount, description, reversesTransactionId }),
@@ -493,6 +507,7 @@ export function useCredit() {
     deleteCustomer,
     addCredit,
     recordPayment,
+    addDeposit,
     addAdjustment,
     ensureSettings,
     saveSettings,

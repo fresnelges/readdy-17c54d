@@ -63,6 +63,9 @@ const TAG_SECTION: Record<string, { cls: string; body: string }> = {
 function homeForBlueprint(bp: ThemeBlueprint): string {
   const sections: string[] = [];
 
+  // Bannières d'accueil (slider) — toujours en tête de la page d'accueil.
+  sections.push('<section class="hero-banners">{{hero_banners}}</section>');
+
   sections.push(
     `<section class="hero"><div class="hero-content"><h1>{{site_name}}</h1><p class="hero-subtitle">{{site_description}}</p><div class="hero-actions"><a href="/produits" class="btn btn-primary">Découvrir</a><a href="/contact" class="btn btn-outline">Nous contacter</a></div></div></section>`,
   );

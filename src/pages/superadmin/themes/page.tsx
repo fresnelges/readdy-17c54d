@@ -9,12 +9,17 @@ import ImportThemeModal from './components/ImportThemeModal';
 import ConvertThemeModal from './components/ConvertThemeModal';
 import LivePreviewPanel from './components/LivePreviewPanel';
 import ThemeTagsReference from './components/ThemeTagsReference';
+import ThemeTagGuard from './components/ThemeTagGuard';
 import VersionHistory from './components/VersionHistory';
 import ThemeImageField from './components/ThemeImageField';
 import { getDefaultPageContent } from './defaultPageContent';
 import { getBlueprintPageContent, blueprintNavTitle } from './blueprintPageContent';
 import { THEME_BLUEPRINTS, buildBlueprintPromptBlock, getBlueprintBadge, inferBlueprintIdFromCategory } from '@/lib/themeBlueprints';
 import { regenerateThemePages, bulkRegenerateActiveThemes } from './regenerateThemeContent';
+import { fetchThemeReferenceFiles, getReferencePages, type ThemeReferenceFileRecord } from '@/lib/themeReferenceFiles';
+import { THEME_BUSINESS_CATEGORIES, getBusinessCategory } from '@/lib/themeBusinessCategories';
+import ThemePreviewFrame from '@/components/feature/ThemePreviewFrame';
+import { buildThemePreviewDocument } from '@/lib/themePreviewRender';
 
 // ============ TYPES ============
 interface ThemeCategory {
@@ -38,6 +43,8 @@ interface Theme {
   modedev?: number;
   is_imported?: boolean;
   blueprint?: string;
+  reference_file_id?: number | null;
+  business_category?: string | null;
 }
 
 interface ThemePage {
@@ -511,6 +518,10 @@ export default function ThemeBuilderPage() {
   const [showImportModal, setShowImportModal] = useState(false);
   const [showConvertModal, setShowConvertModal] = useState(false);
   const [userIdcommerce, setUserIdcommerce] = useState<string>('');
+  const [referenceFileOptions, setReferenceFileOptions] = useState<ThemeReferenceFileRecord[]>([]);
+  const [editorReferenceId, setEditorReferenceId] = useState<number | null>(null);
+  const [editorBusinessCategory, setEditorBusinessCategory] = useState<string>('mixed');
+  const [editorPageDefs, setEditorPageDefs] = useState<PageDef[]>(PAGE_DEFS);
 
   // Theme info form state
   const [formTitre, setFormTitre] = useState('');
@@ -550,6 +561,7 @@ export default function ThemeBuilderPage() {
   const [aiProgress, setAiProgress] = useState('');
   const [aiMessages, setAiMessages] = useState<AiMessage[]>([]);
   const [aiGeneratedTheme, setAiGeneratedTheme] = useState<GeneratedTheme | null>(null);
+  const [aiDryRunPreview, setAiDryRunPreview] = useState<{ stylesheet: string; pages: Record<string, string> } | null>(null);
   const [aiError, setAiError] = useState('');
   const [apiKeys, setApiKeys] = useState<ApiKeys>({ xai: '', openrouter: '', ollama: '', openai: '', ollama_endpoint: '' });
   const [customInstructions, setCustomInstructions] = useState(() => {
@@ -570,6 +582,7 @@ export default function ThemeBuilderPage() {
     fetchCategories();
     fetchUserCommerceId();
     fetchApiKeys();
+    fetchReferenceFiles();
   }, []);
 
   useEffect(() => {
@@ -608,6 +621,13 @@ export default function ThemeBuilderPage() {
     } catch { /* */ }
   };
 
+  const fetchReferenceFiles = async () => {
+    try {
+      const data = await fetchThemeReferenceFiles();
+      setReferenceFileOptions(data);
+    } catch { /* */ }
+  };
+
   const fetchThemes = async () => {
     setLoading(true);
     try {
@@ -630,18 +650,21 @@ export default function ThemeBuilderPage() {
     return getBlueprintBadge(bpId);
   };
 
+  const findPageDef = (key: string): PageDef | undefined =>
+    editorPageDefs.find((p) => p.key === key) || PAGE_DEFS.find((p) => p.key === key);
+
   const getPageLabel = (key: string): string => {
-    const def = PAGE_DEFS.find((p) => p.key === key);
+    const def = findPageDef(key);
     return def ? def.label : key;
   };
 
   const getPageIcon = (key: string): string => {
-    const def = PAGE_DEFS.find((p) => p.key === key);
+    const def = findPageDef(key);
     return def ? def.icon : 'ri-file-line';
   };
 
   const getPageDesc = (key: string): string => {
-    const def = PAGE_DEFS.find((p) => p.key === key);
+    const def = findPageDef(key);
     return def ? def.description : '';
   };
 
@@ -677,7 +700,7 @@ export default function ThemeBuilderPage() {
 
   const ensureThemeHasAllPages = async (themeId: number) => {
     const existingKeys = new Set(themePages.map((p) => p.page_key));
-    const missingDefs = PAGE_DEFS.filter((d) => !existingKeys.has(d.key));
+    const missingDefs = editorPageDefs.filter((d) => !existingKeys.has(d.key));
     if (missingDefs.length === 0) return;
 
     const inserts = missingDefs.map((d) => ({
@@ -743,9 +766,20 @@ export default function ThemeBuilderPage() {
     setPageDirty(false);
     setPageSaved(false);
     setAiGeneratedTheme(null);
+    setAiDryRunPreview(null);
     setAiMessages([]);
     setAiPrompt('');
     setAiError('');
+
+    let refs = referenceFileOptions;
+    if (refs.length === 0) {
+      try { refs = await fetchThemeReferenceFiles(); setReferenceFileOptions(refs); } catch { /* */ }
+    }
+    const refId = theme.reference_file_id ?? null;
+    setEditorReferenceId(refId);
+    setEditorBusinessCategory(theme.business_category || 'mixed');
+    const ref = refId != null ? refs.find((r) => r.id === refId) : null;
+    setEditorPageDefs(ref ? getReferencePages(ref.contenu) : PAGE_DEFS);
 
     await fetchThemePages(theme.id);
     await fetchThemeContenuParamettre(theme.id);
@@ -762,6 +796,7 @@ export default function ThemeBuilderPage() {
     setSelectedPageKey('');
     setPageDirty(false);
     setAiGeneratedTheme(null);
+    setAiDryRunPreview(null);
     fetchThemes();
   };
 
@@ -955,9 +990,20 @@ export default function ThemeBuilderPage() {
     }
   };
 
-  const handleCreateTheme = async (name: string, desc: string, categoryId: string, imageCouverture: string, blueprintId?: string): Promise<boolean> => {
+  const handleCreateTheme = async (
+    name: string,
+    desc: string,
+    categoryId: string,
+    imageCouverture: string,
+    blueprintId?: string,
+    opts?: { referenceFileId?: number | null; businessCategoryId?: string },
+  ): Promise<boolean> => {
     if (!name.trim()) return false;
     try {
+      const refFile = opts?.referenceFileId != null
+        ? referenceFileOptions.find((r) => r.id === opts.referenceFileId) || null
+        : null;
+      const pageDefs = refFile ? getReferencePages(refFile.contenu) : PAGE_DEFS;
       const dossierSlug = name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
       const authorIdInt = user?.id ? (() => { const parsed = parseInt(String(user.id), 10); return Number.isNaN(parsed) ? 1 : parsed; })() : 1;
       const safeTypetheme = categoryId || (categories.length > 0 ? String(categories[0].id) : '1');
@@ -967,6 +1013,8 @@ export default function ThemeBuilderPage() {
         description: desc.trim(),
         typetheme: safeTypetheme,
         blueprint: blueprintId || null,
+        reference_file_id: opts?.referenceFileId ?? null,
+        business_category: opts?.businessCategoryId ?? null,
         version: '1.0',
         prix: '0',
         stylesheet: DEFAULT_STYLESHEET,
@@ -998,11 +1046,11 @@ export default function ThemeBuilderPage() {
       const newThemeId = newTheme.id;
 
       // Create pages — pré-remplies selon le type de commerce (blueprint)
-      const pageInserts = PAGE_DEFS.map((d) => ({
+      const pageInserts = pageDefs.map((d) => ({
         idtheme: newThemeId,
         page_key: d.key,
         title: d.label,
-        content: getBlueprintPageContent(d.key, blueprintId),
+        content: refFile ? '' : getBlueprintPageContent(d.key, blueprintId),
       }));
 
       const { error: pagesError } = await supabase.from('sitewebthemepage').insert(pageInserts);
@@ -1055,6 +1103,19 @@ export default function ThemeBuilderPage() {
     } catch { /* */ }
   };
 
+  /** Attache / change le fichier de référence d'un thème en 1 clic. */
+  const handleChangeThemeReference = async (theme: Theme, refId: number | null) => {
+    try {
+      await supabase.from('sitewebtheme').update({ reference_file_id: refId }).eq('id', theme.id);
+      setThemes((prev) => prev.map((t) => (t.id === theme.id ? { ...t, reference_file_id: refId } : t)));
+      if (editingTheme?.id === theme.id) {
+        setEditorReferenceId(refId);
+        const ref = refId != null ? referenceFileOptions.find((r) => r.id === refId) : null;
+        setEditorPageDefs(ref ? getReferencePages(ref.contenu) : PAGE_DEFS);
+      }
+    } catch { /* */ }
+  };
+
   const handleDeleteTheme = (theme: Theme) => {
     setDeletingTheme(theme);
   };
@@ -1090,6 +1151,9 @@ export default function ThemeBuilderPage() {
           titre: `${theme.titre || 'Sans nom'} (copie)`,
           description: theme.description || '',
           typetheme: theme.typetheme || '',
+          blueprint: theme.blueprint || null,
+          reference_file_id: theme.reference_file_id ?? null,
+          business_category: theme.business_category ?? null,
           version: theme.version || '1.0',
           prix: theme.prix || '0',
           stylesheet: theme.stylesheet || DEFAULT_STYLESHEET,
@@ -1333,13 +1397,18 @@ Développé avec [Zifek Theme Builder](${getMainSiteUrl()})
 
   // ============ AI GENERATION ============
   const buildAiSystemPrompt = (): string => {
-    const pageDescriptions = PAGE_DEFS.map((p) => `- ${p.key}: ${p.description}`).join('\n');
+    const pageDescriptions = editorPageDefs.map((p) => `- ${p.key}: ${p.description}`).join('\n');
+    const refFile = editorReferenceId != null ? referenceFileOptions.find((r) => r.id === editorReferenceId) : null;
+    const referenceBlock = refFile && refFile.contenu.trim()
+      ? `\n\n📚 FICHIER DE RÉFÉRENCE « ${refFile.titre} » (À RESPECTER IMPÉRATIVEMENT)\n${refFile.contenu.trim()}`
+      : '';
+    const businessBlock = `\n\n${getBusinessCategory(editorBusinessCategory).promptBlock}`;
     const instructionsBlock = customInstructions.trim()
       ? `\n\n📐 DIRECTIVES DE DESIGN PERSONNALISÉES (prioritaires sur tout le reste)\n${customInstructions.trim()}\n\n⚠️ Ces directives sont LA LOI. Tout le design, l'UX et la structure doivent les respecter en priorité absolue.`
       : '';
     const blueprintBlock = buildBlueprintPromptBlock(blueprintId);
 
-    return `Tu es un Designer UI/UX Senior spécialisé dans la création de sites web premium. Tu travailles pour des clients exigeants qui attendent un niveau de qualité comparable à Stripe, Linear, Vercel ou Airbnb. Ton code HTML/CSS doit être IRRÉPROCHABLE.${instructionsBlock}${blueprintBlock}
+    return `Tu es un Designer UI/UX Senior spécialisé dans la création de sites web premium. Tu travailles pour des clients exigeants qui attendent un niveau de qualité comparable à Stripe, Linear, Vercel ou Airbnb. Ton code HTML/CSS doit être IRRÉPROCHABLE.${instructionsBlock}${blueprintBlock}${businessBlock}${referenceBlock}
 
 🎯 TA MISSION
 Générer un thème web complet dont la qualité visuelle est ta PRIORITÉ ABSOLUE. Chaque pixel compte. Chaque espacement est intentionnel. Chaque animation a un sens. Aucun design daté, basique ou générique n'est acceptable.
@@ -1442,7 +1511,7 @@ NE génère JAMAIS de scripts, de fetch() ou d'appels API dans les pages. Le mot
 📤 FORMAT DE RÉPONSE EXIGÉ
 
 Tu dois générer UNIQUEMENT cet objet JSON (pas de markdown, pas de texte avant/après).
-ATTENTION : tu dois générer EXACTEMENT ${PAGE_DEFS.length} pages — ni plus, ni moins. Chaque clé ci-dessous DOIT être présente :
+ATTENTION : tu dois générer EXACTEMENT ${editorPageDefs.length} pages — ni plus, ni moins. Chaque clé ci-dessous DOIT être présente :
 
 {
   "stylesheet": "CSS MINIMUM 150 LIGNES. Design premium, responsive mobile-first, animations subtiles, typographie Google Fonts, palette sophistiquée, système de classes complet et cohérent. Chaque section du site doit avoir son style défini. JAMAIS de variables CSS custom properties — utilise des classes concrètes.",
@@ -1452,7 +1521,7 @@ ATTENTION : tu dois générer EXACTEMENT ${PAGE_DEFS.length} pages — ni plus, 
     "navmenu": { "title": "Nav Menu", "content": "<nav class=\"navmenu\">...</nav>" },
     "home": { "title": "Accueil — NomDuSite", "content": "HTML minimal structurant UNIQUEMENT les template tags dans des wrappers sémantiques stylés par le CSS" },
     "footer": { "title": "Footer", "content": "<footer class=\"site-footer\">...{{year}} {{site_name}}...</footer>" },
-    ...TOUTES les autres pages listées ci-dessous (${PAGE_DEFS.length} pages au TOTAL)
+    ...TOUTES les autres pages listées ci-dessous (${editorPageDefs.length} pages au TOTAL)
   },
   "contenu": {
     "titrenavmenudefaut": "Accueil | Services | À propos | Contact",
@@ -1574,7 +1643,7 @@ ${pageDescriptions}
 Réponds UNIQUEMENT avec l'objet JSON, pas de texte avant ou après.`;
   };
 
-  const handleAiGenerate = async () => {
+  const handleAiGenerate = async (dryRun = false) => {
     if (!aiPrompt.trim() || !editingTheme) return;
 
     const providerDef = AI_PROVIDERS.find((p) => p.id === aiProviderId);
@@ -1662,9 +1731,20 @@ Réponds UNIQUEMENT avec l'objet JSON, pas de texte avant ou après.`;
         throw new Error('Réponse IA incomplète (stylesheet ou pages manquants)');
       }
 
-      setAiGeneratedTheme(parsed);
-
       const generatedCount = Object.keys(parsed.pages).length;
+
+      if (dryRun) {
+        // Test à blanc : aperçu visuel SANS rien enregistrer en base.
+        const pagesMap: Record<string, string> = {};
+        Object.entries(parsed.pages).forEach(([key, value]) => {
+          pagesMap[key] = typeof value === 'string' ? value : (value?.content || '');
+        });
+        setAiDryRunPreview({ stylesheet: parsed.stylesheet, pages: pagesMap });
+        setAiMessages((prev) => [...prev, { role: 'assistant', content: `🧪 Test à blanc : ${generatedCount} page(s), ${parsed.stylesheet.length.toLocaleString()} caractères de CSS. Aperçu affiché — rien n'a été enregistré.` }]);
+        return;
+      }
+
+      setAiGeneratedTheme(parsed);
       const assistantMsg: AiMessage = {
         role: 'assistant',
         content: `✅ Thème généré avec succès !\n- **${generatedCount} pages** créées\n- **CSS** : ${parsed.stylesheet.length.toLocaleString()} caractères\n\nClique sur \"Appliquer le thème généré\" pour tout enregistrer.`,
@@ -1725,7 +1805,7 @@ Réponds UNIQUEMENT avec l'objet JSON, pas de texte avant ou après.`;
 
       // 3. CRITICAL: Auto-fill any pages that the AI forgot to generate
       //    (head, header, navmenu, footer are MANDATORY for the theme to work)
-      const allPageKeys = PAGE_DEFS.map((d) => d.key);
+      const allPageKeys = editorPageDefs.map((d) => d.key);
       const missingPages = allPageKeys.filter((key) => !generatedPageKeys.has(key));
       
       if (missingPages.length > 0) {
@@ -1864,6 +1944,22 @@ Réponds UNIQUEMENT avec l'objet JSON, pas de texte avant ou après.`;
             Générer un thème
           </button>
           <button
+            onClick={() => navigate('/superadmin/themes/categories')}
+            className="flex items-center gap-2 px-4 py-2.5 bg-background-100 border border-background-200/70 text-foreground-700 rounded-full text-sm font-medium whitespace-nowrap hover:bg-background-200/70 hover:text-foreground-900 transition-colors cursor-pointer"
+            title="Gérer les catégories de thèmes et leurs fichiers de référence"
+          >
+            <i className="ri-book-open-line"></i>
+            Catégories
+          </button>
+          <button
+            onClick={() => navigate('/superadmin/themes/references')}
+            className="flex items-center gap-2 px-4 py-2.5 bg-background-100 border border-background-200/70 text-foreground-700 rounded-full text-sm font-medium whitespace-nowrap hover:bg-background-200/70 hover:text-foreground-900 transition-colors cursor-pointer"
+            title="Bibliothèque des fichiers de référence"
+          >
+            <i className="ri-file-text-line"></i>
+            Fichiers de référence
+          </button>
+          <button
             onClick={() => setShowImportModal(true)}
             className="flex items-center gap-2 px-4 py-2.5 bg-background-100 border border-background-200/70 text-foreground-700 rounded-full text-sm font-medium whitespace-nowrap hover:bg-background-200/70 hover:text-foreground-900 transition-colors cursor-pointer"
           >
@@ -1995,6 +2091,33 @@ Réponds UNIQUEMENT avec l'objet JSON, pas de texte avant ou après.`;
                   <span className={`w-2 h-2 rounded-full flex-shrink-0 ${theme.active === 1 ? 'bg-accent-500' : 'bg-foreground-300'}`}></span>
                 </div>
                 <p className="text-xs text-foreground-500 line-clamp-2 mb-3">{theme.description || 'Aucune description'}</p>
+                <div className="flex items-center gap-1.5 mb-2">
+                  {(() => {
+                    const ref = theme.reference_file_id != null ? referenceFileOptions.find((r) => r.id === theme.reference_file_id) : null;
+                    return (
+                      <>
+                        <span
+                          className={`inline-flex items-center gap-1 text-[10px] font-medium px-1.5 py-0.5 rounded-full flex-shrink-0 ${ref ? 'bg-accent-100 text-accent-700' : 'bg-amber-100 text-amber-700'}`}
+                          title={ref ? `Fichier de référence : ${ref.titre}` : 'Aucun fichier de référence attaché'}
+                        >
+                          <i className={ref ? 'ri-book-open-line text-[10px]' : 'ri-alert-line text-[10px]'}></i>
+                          {ref ? 'Réf.' : 'Réf. manquante'}
+                        </span>
+                        <select
+                          value={theme.reference_file_id ?? ''}
+                          onChange={(e) => handleChangeThemeReference(theme, e.target.value ? Number(e.target.value) : null)}
+                          title="Changer le fichier de référence"
+                          className="flex-1 min-w-0 h-7 px-1.5 rounded-md border border-background-200/70 bg-background-50 text-[10px] text-foreground-700 focus:outline-none focus:border-primary-300 cursor-pointer"
+                        >
+                          <option value="">— Aucune référence —</option>
+                          {referenceFileOptions.map((r) => (
+                            <option key={r.id} value={r.id}>{r.titre}</option>
+                          ))}
+                        </select>
+                      </>
+                    );
+                  })()}
+                </div>
                 <div className="flex items-center justify-between gap-2">
                   {(() => {
                     const badge = getThemeBadge(theme);
@@ -2392,7 +2515,7 @@ Réponds UNIQUEMENT avec l'objet JSON, pas de texte avant ou après.`;
                         <div className="text-[10px] uppercase tracking-wider text-foreground-400 font-semibold px-2 py-1.5">
                           Pages du thème
                         </div>
-                        {PAGE_DEFS.map((def) => {
+                        {editorPageDefs.map((def) => {
                           const exists = themePages.some((p) => p.page_key === def.key && p.content);
                           const isSelected = selectedPageKey === def.key;
                           return (
@@ -2463,6 +2586,7 @@ Réponds UNIQUEMENT avec l'objet JSON, pas de texte avant ou après.`;
                               style={{ tabSize: 2 }}
                               placeholder="<section>...</section>"
                             />
+                            <ThemeTagGuard content={pageContent} />
                           </div>
 
                           <button
@@ -2495,7 +2619,7 @@ Réponds UNIQUEMENT avec l'objet JSON, pas de texte avant ou après.`;
                   <LivePreviewPanel
                     stylesheet={formStylesheet}
                     pages={themePages}
-                    pageDefs={PAGE_DEFS}
+                    pageDefs={editorPageDefs}
                   />
                 ) : editorTab === 'versions' ? (
                   /* ===== VERSIONS TAB ===== */
@@ -2559,6 +2683,54 @@ Réponds UNIQUEMENT avec l'objet JSON, pas de texte avant ou après.`;
                               </button>
                             ))}
                           </div>
+                        )}
+
+                        {/* Fichier de référence + catégorie (activité) */}
+                        <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <div>
+                            <label className="block text-[11px] font-semibold text-foreground-500 uppercase tracking-wider mb-1">Fichier de référence</label>
+                            <select
+                              value={editorReferenceId ?? ''}
+                              onChange={(e) => {
+                                const id = e.target.value ? Number(e.target.value) : null;
+                                setEditorReferenceId(id);
+                                const chosen = id != null ? referenceFileOptions.find((r) => r.id === id) : null;
+                                setEditorPageDefs(chosen ? getReferencePages(chosen.contenu) : PAGE_DEFS);
+                              }}
+                              className="w-full h-9 px-2.5 rounded-md border border-background-200/70 bg-background-50 text-xs text-foreground-950 focus:outline-none focus:border-primary-300 focus:ring-1 focus:ring-primary-300 cursor-pointer"
+                            >
+                              <option value="">— Aucun —</option>
+                              {referenceFileOptions.map((r) => (
+                                <option key={r.id} value={r.id}>{r.titre}</option>
+                              ))}
+                            </select>
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-semibold text-foreground-500 uppercase tracking-wider mb-1">Catégorie (activité)</label>
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              {THEME_BUSINESS_CATEGORIES.map((bc) => (
+                                <button
+                                  key={bc.id}
+                                  onClick={() => setEditorBusinessCategory(bc.id)}
+                                  title={bc.description}
+                                  className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                                    editorBusinessCategory === bc.id
+                                      ? 'bg-secondary-500 text-background-50'
+                                      : 'bg-background-50 text-foreground-600 border border-background-200/70 hover:text-foreground-900'
+                                  }`}
+                                >
+                                  <i className={`${bc.icon} text-sm`}></i>
+                                  {bc.shortLabel}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        </div>
+                        {editorPageDefs.length !== PAGE_DEFS.length && (
+                          <p className="text-[10px] text-accent-700 mt-1.5">
+                            <i className="ri-information-line mr-1"></i>
+                            {editorPageDefs.length} page(s) définies par le fichier de référence.
+                          </p>
                         )}
 
                         {/* Blueprint — type de commerce (structure recommandée) */}
@@ -2754,7 +2926,16 @@ Réponds UNIQUEMENT avec l'objet JSON, pas de texte avant ou après.`;
                             className="flex-1 px-3 py-2 rounded-md border border-background-200/70 bg-background-50 text-sm text-foreground-950 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300 focus:ring-1 focus:ring-primary-300 resize-none disabled:opacity-50"
                           />
                           <button
-                            onClick={handleAiGenerate}
+                            onClick={() => handleAiGenerate(true)}
+                            disabled={aiGenerating || !aiPrompt.trim()}
+                            title="Test à blanc : génère un aperçu sans rien enregistrer"
+                            className="h-10 px-3 flex-shrink-0 rounded-full bg-background-100 border border-background-200/70 text-foreground-700 text-xs font-medium hover:bg-background-200/70 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5 whitespace-nowrap"
+                          >
+                            <i className="ri-flask-line text-sm"></i>
+                            <span className="hidden sm:inline">Test à blanc</span>
+                          </button>
+                          <button
+                            onClick={() => handleAiGenerate()}
                             disabled={aiGenerating || !aiPrompt.trim()}
                             className="h-10 w-10 flex-shrink-0 rounded-full bg-foreground-950 text-background-50 flex items-center justify-center hover:bg-foreground-800 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                           >
@@ -2766,7 +2947,7 @@ Réponds UNIQUEMENT avec l'objet JSON, pas de texte avant ou après.`;
                           </button>
                         </div>
                         <p className="text-[10px] text-foreground-400 mt-2 text-center">
-                          Entrée pour envoyer &bull; L&apos;IA va générer le CSS complet + le contenu des {PAGE_DEFS.length} pages
+                          Entrée pour envoyer &bull; L&apos;IA va générer le CSS complet + le contenu des {editorPageDefs.length} pages
                         </p>
                       </div>
                     </div>
@@ -2787,7 +2968,7 @@ Réponds UNIQUEMENT avec l'objet JSON, pas de texte avant ou après.`;
                       <div className="text-[10px] uppercase tracking-wider text-foreground-400 font-semibold mb-2 px-1">
                         Pages qui seront générées
                       </div>
-                      {PAGE_DEFS.map((def) => (
+                      {editorPageDefs.map((def) => (
                         <div key={def.key} className="px-2 py-1.5 mb-1 rounded-md hover:bg-background-100/50 transition-colors">
                           <div className="flex items-center gap-1.5">
                             <i className={`${def.icon} text-xs text-foreground-400`}></i>
@@ -2868,9 +3049,45 @@ Réponds UNIQUEMENT avec l'objet JSON, pas de texte avant ou après.`;
       )}
 
       {/* New Theme Modal */}
+      {/* ========== DRY-RUN PREVIEW MODAL ========== */}
+      {aiDryRunPreview && (
+        <>
+          <div className="fixed inset-0 bg-black/40 z-[60]" onClick={() => setAiDryRunPreview(null)} />
+          <div className="fixed inset-0 z-[61] flex items-center justify-center p-4">
+            <div className="w-full max-w-5xl h-[88vh] bg-background-50 rounded-lg border border-background-200/70 flex flex-col overflow-hidden shadow-xl">
+              <div className="flex items-center justify-between px-4 h-12 border-b border-background-200/70 flex-shrink-0">
+                <div className="flex items-center gap-2 min-w-0">
+                  <i className="ri-flask-line text-accent-600"></i>
+                  <span className="text-sm font-semibold text-foreground-900 truncate">Test à blanc — aperçu (non enregistré)</span>
+                </div>
+                <div className="flex items-center gap-3">
+                  <span className="text-[10px] text-foreground-400 hidden sm:inline">{aiDryRunPreview.stylesheet.length.toLocaleString()} car. CSS</span>
+                  <button
+                    onClick={() => setAiDryRunPreview(null)}
+                    className="w-7 h-7 flex items-center justify-center rounded-md hover:bg-background-100 transition-colors cursor-pointer"
+                  >
+                    <i className="ri-close-line text-foreground-500"></i>
+                  </button>
+                </div>
+              </div>
+              <div className="flex-1 overflow-hidden">
+                <ThemePreviewFrame
+                  documentHtml={buildThemePreviewDocument({
+                    stylesheet: aiDryRunPreview.stylesheet,
+                    pages: aiDryRunPreview.pages,
+                    title: 'Test à blanc',
+                  })}
+                />
+              </div>
+            </div>
+          </div>
+        </>
+      )}
+
       {showNewModal && (
         <NewThemeModal
           categories={categories}
+          referenceFiles={referenceFileOptions}
           onClose={() => setShowNewModal(false)}
           onCreate={handleCreateTheme}
         />
@@ -2880,16 +3097,18 @@ Réponds UNIQUEMENT avec l'objet JSON, pas de texte avant ou après.`;
 }
 
 // ============ NEW THEME MODAL ============
-function NewThemeModal({ categories, onClose, onCreate }: {
+function NewThemeModal({ categories, referenceFiles, onClose, onCreate }: {
   categories: ThemeCategory[];
+  referenceFiles: ThemeReferenceFileRecord[];
   onClose: () => void;
-  onCreate: (name: string, desc: string, categoryId: string, imageCouverture: string, blueprintId?: string) => Promise<boolean>;
+  onCreate: (name: string, desc: string, categoryId: string, imageCouverture: string, blueprintId?: string, opts?: { referenceFileId?: number | null; businessCategoryId?: string }) => Promise<boolean>;
 }) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [name, setName] = useState('');
   const [desc, setDesc] = useState('');
   const [category, setCategory] = useState(categories.length > 0 ? String(categories[0].id) : '');
-  const [blueprint, setBlueprint] = useState('boutique');
+  const [businessCategory, setBusinessCategory] = useState('mixed');
+  const [referenceFileId, setReferenceFileId] = useState<number | null>(null);
   const [imageCouverture, setImageCouverture] = useState('');
   const [showImageInput, setShowImageInput] = useState(false);
   const [imageTab, setImageTab] = useState<'url' | 'upload'>('url');
@@ -2927,7 +3146,8 @@ function NewThemeModal({ categories, onClose, onCreate }: {
     setSaving(true);
     setError('');
     try {
-      const success = await onCreate(name.trim(), desc.trim(), category, imageCouverture.trim(), blueprint);
+      const blueprintId = businessCategory === 'products' ? 'boutique' : businessCategory === 'services' ? 'services' : 'mixte';
+      const success = await onCreate(name.trim(), desc.trim(), category, imageCouverture.trim(), blueprintId, { referenceFileId, businessCategoryId: businessCategory });
       if (!success) {
         setError("Erreur lors de la création du thème. Vérifie la console pour plus de détails.");
       }
@@ -2942,8 +3162,9 @@ function NewThemeModal({ categories, onClose, onCreate }: {
   return (
     <>
       <div className="fixed inset-0 bg-black/30 z-50" onClick={saving ? undefined : onClose} />
-      <div className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-full max-w-md bg-background-50 rounded-lg border border-background-200/70 p-6 shadow-xl">
-        <div className="flex items-center justify-between mb-5">
+      <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4">
+        <div className="w-full max-w-md max-h-[92vh] bg-background-50 rounded-lg border border-background-200/70 shadow-xl flex flex-col">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-background-200/70 flex-shrink-0">
           <h3 className="text-base font-semibold text-foreground-950">Nouveau thème</h3>
           <button
             onClick={onClose}
@@ -2954,6 +3175,7 @@ function NewThemeModal({ categories, onClose, onCreate }: {
           </button>
         </div>
 
+        <div className="overflow-y-auto flex-1 px-5 py-4">
         <div className="space-y-4">
           <div>
             <label className="block text-xs font-semibold text-foreground-600 mb-1.5">
@@ -2981,7 +3203,7 @@ function NewThemeModal({ categories, onClose, onCreate }: {
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-foreground-600 mb-1.5">Catégorie</label>
+            <label className="block text-xs font-semibold text-foreground-600 mb-1.5">Type de thème</label>
             {categories.length > 0 ? (
               <select
                 value={category}
@@ -3001,27 +3223,42 @@ function NewThemeModal({ categories, onClose, onCreate }: {
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-foreground-600 mb-1.5">Type de commerce</label>
-            <p className="text-[10px] text-foreground-400 mb-2">
-              Le thème sera pré-rempli selon ce type (sections, navigation) — utilisable immédiatement.
-            </p>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              {THEME_BLUEPRINTS.map((bp) => (
+            <label className="block text-xs font-semibold text-foreground-600 mb-1.5">Catégorie (activité)</label>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              {THEME_BUSINESS_CATEGORIES.map((bc) => (
                 <button
-                  key={bp.id}
+                  key={bc.id}
                   type="button"
-                  onClick={() => setBlueprint(bp.id)}
+                  onClick={() => setBusinessCategory(bc.id)}
+                  title={bc.description}
                   className={`flex items-center gap-2 px-3 py-2 rounded-md text-xs font-medium text-left transition-colors cursor-pointer border ${
-                    blueprint === bp.id
+                    businessCategory === bc.id
                       ? 'bg-accent-50 border-accent-300 text-accent-800'
                       : 'bg-background-50 border-background-200/70 text-foreground-600 hover:text-foreground-900'
                   }`}
                 >
-                  <i className={`${bp.icon} text-base flex-shrink-0`}></i>
-                  <span className="truncate">{bp.label}</span>
+                  <i className={`${bc.icon} text-base flex-shrink-0`}></i>
+                  <span className="truncate">{bc.shortLabel}</span>
                 </button>
               ))}
             </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-foreground-600 mb-1.5">Fichier de référence</label>
+            <select
+              value={referenceFileId ?? ''}
+              onChange={(e) => setReferenceFileId(e.target.value ? Number(e.target.value) : null)}
+              className="w-full h-10 px-3 rounded-md border border-background-200/70 bg-background-50 text-sm text-foreground-950 focus:outline-none focus:border-primary-300 focus:ring-1 focus:ring-primary-300 cursor-pointer"
+            >
+              <option value="">— Aucun (pages par défaut) —</option>
+              {referenceFiles.map((r) => (
+                <option key={r.id} value={r.id}>{r.titre}</option>
+              ))}
+            </select>
+            <p className="text-[10px] text-foreground-400 mt-1">
+              La liste des pages du thème sera tirée du fichier de référence.
+            </p>
           </div>
 
           {/* Image de couverture */}
@@ -3126,7 +3363,7 @@ function NewThemeModal({ categories, onClose, onCreate }: {
                       </div>
                     )}
                     <p className="text-[10px] text-foreground-400">
-                      Formats acceptés : JPG, PNG, WebP, GIF — 1 Mo max. Stocké sur Supabase Storage.
+                      Formats acceptés : JPG, PNG, WebP, GIF — 1 Mo max. Stocké sur le stockage du Backend.
                     </p>
                   </div>
                 )}
@@ -3159,8 +3396,9 @@ function NewThemeModal({ categories, onClose, onCreate }: {
             <span className="text-xs text-red-700">{error}</span>
           </div>
         )}
+        </div>
 
-        <div className="flex items-center justify-end gap-3 mt-5">
+        <div className="flex items-center justify-end gap-3 px-5 py-4 border-t border-background-200/70 flex-shrink-0">
           <button
             onClick={onClose}
             disabled={saving}
@@ -3185,6 +3423,7 @@ function NewThemeModal({ categories, onClose, onCreate }: {
               </>
             )}
           </button>
+        </div>
         </div>
       </div>
     </>

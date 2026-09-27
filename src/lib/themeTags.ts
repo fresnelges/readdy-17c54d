@@ -48,6 +48,8 @@ export const THEME_TAGS: ThemeTagDef[] = [
   { name: 'booking_form', category: 'block', usage: '{{booking_form}}', description: 'Formulaire de réservation de rendez-vous' },
   { name: 'faq', category: 'block', usage: '{{faq}}', description: 'Foire aux questions dépliable', supportsLimit: true },
   { name: 'gallery', category: 'block', usage: '{{gallery limit="12"}}', description: "Galerie d'images avec visionneuse", supportsLimit: true },
+  { name: 'hebergements', category: 'block', usage: '{{hebergements limit="6"}}', description: "Hébergements publiés du marchand (villas, riads, chambres…) avec lien vers la fiche de réservation", supportsLimit: true },
+  { name: 'hero_banners', category: 'block', usage: '{{hero_banners}}', description: "Bannières d'accueil du marchand (slider automatique si plusieurs, ou simple image). Cible une bannière précise avec index=\"N\" (position) ou banner=\"ID\".", supportsLimit: true, extraAttrs: ['index', 'banner'] },
 
   // ── Balises Marketplace ──
   { name: 'marketplace_products', category: 'marketplace', usage: '{{marketplace_products}}', description: 'Toutes les annonces de la marketplace', supportsLimit: true },

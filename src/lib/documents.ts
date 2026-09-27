@@ -283,15 +283,23 @@ export async function updateDocument(
   if (name !== undefined) patch.name = name;
   if (actor) patch.last_modified_by = actor.name;
   const { error } = await supabase.from('documents').update(patch).eq('id', id);
-  if (error) throw error;
+  if (error) {
+    throw new Error(error.message || 'La mise à jour du document a échoué');
+  }
 
+  // L'historique ne doit JAMAIS faire échouer l'enregistrement du document :
+  // si l'insertion de la version échoue, on l'ignore silencieusement.
   if (actor) {
-    await supabase.from('document_versions').insert({
-      document_id: id,
-      user_id: String(actor.id),
-      user_name: actor.name,
-      content,
-    });
+    try {
+      await supabase.from('document_versions').insert({
+        document_id: id,
+        user_id: String(actor.id),
+        user_name: actor.name,
+        content,
+      });
+    } catch {
+      /* historique best-effort */
+    }
   }
 }
 

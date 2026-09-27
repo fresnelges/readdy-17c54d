@@ -113,7 +113,15 @@ interface ClientInfo {
   address: string;
 }
 
-type TabKey = 'orders' | 'transactions' | 'visits' | 'cart' | 'contacts' | 'fidelite' | 'finances' | 'notes';
+interface DigitalDownload {
+  order_id: number;
+  product_name: string;
+  file_name: string | null;
+  file_url: string | null;
+  date: string;
+}
+
+type TabKey = 'orders' | 'transactions' | 'visits' | 'cart' | 'contacts' | 'fidelite' | 'downloads' | 'finances' | 'notes';
 
 const tabs: { key: TabKey; label: string; icon: string }[] = [
   { key: 'orders', label: 'Commandes', icon: 'ri-file-list-3-line' },
@@ -122,6 +130,7 @@ const tabs: { key: TabKey; label: string; icon: string }[] = [
   { key: 'cart', label: 'Panier', icon: 'ri-shopping-cart-line' },
   { key: 'contacts', label: 'Messages', icon: 'ri-message-3-line' },
   { key: 'fidelite', label: 'Fidélité', icon: 'ri-star-line' },
+  { key: 'downloads', label: 'Téléchargements', icon: 'ri-download-cloud-2-line' },
   { key: 'finances', label: 'Finances', icon: 'ri-bank-line' },
   { key: 'notes', label: 'Notes', icon: 'ri-sticky-note-line' },
 ];
@@ -155,6 +164,7 @@ export default function CustomerDetailPage({ initialTab = 'orders' }: { initialT
   const [creances, setCreances] = useState<Creance[]>([]);
   const [factures, setFactures] = useState<Facture[]>([]);
   const [devis, setDevis] = useState<Devis[]>([]);
+  const [digitalDownloads, setDigitalDownloads] = useState<DigitalDownload[]>([]);
 
   const fetchAll = useCallback(async () => {
     if (!user || !customerId) return;
@@ -263,6 +273,49 @@ export default function CustomerDetailPage({ initialTab = 'orders' }: { initialT
         .eq('user_id', customerId)
         .order('created_at', { ascending: false });
       setContactMessages((contactData || []) as ContactMessage[]);
+
+      // Téléchargements digitaux achetés par ce client
+      const { data: orderHeaders } = await supabase
+        .from('order_headers')
+        .select('id, created_at')
+        .eq('customer_id', customerId);
+      if (orderHeaders && orderHeaders.length > 0) {
+        const orderIds = orderHeaders.map((o) => o.id);
+        const orderDateMap = new Map<number, string>();
+        orderHeaders.forEach((o) => orderDateMap.set(o.id, o.created_at));
+
+        const { data: orderItems } = await supabase
+          .from('order_items')
+          .select('order_id, product_id, product_name')
+          .in('order_id', orderIds);
+        const items = orderItems || [];
+        const productIds = [...new Set(items.map((it) => parseInt(it.product_id, 10)).filter((n) => !Number.isNaN(n)))];
+
+        const digitalMap = new Map<number, { name: string; url: string | null; file: string | null }>();
+        if (productIds.length > 0) {
+          const { data: prods } = await supabase
+            .from('product_items')
+            .select('id, name, product_type, digital_file_url, digital_file_name')
+            .in('id', productIds)
+            .eq('product_type', 'digital');
+          (prods || []).forEach((p) => digitalMap.set(p.id, { name: p.name, url: p.digital_file_url, file: p.digital_file_name }));
+        }
+
+        const downloads: DigitalDownload[] = [];
+        for (const it of items) {
+          const prod = digitalMap.get(parseInt(it.product_id, 10));
+          if (!prod) continue;
+          downloads.push({
+            order_id: it.order_id,
+            product_name: prod.name || it.product_name,
+            file_name: prod.file,
+            file_url: prod.url,
+            date: orderDateMap.get(it.order_id) || '',
+          });
+        }
+        downloads.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+        setDigitalDownloads(downloads);
+      }
 
       // Fidélité
       if (hasIntId) {
@@ -403,6 +456,10 @@ export default function CustomerDetailPage({ initialTab = 'orders' }: { initialT
               <p className="text-xs text-foreground-500">Points fidélité</p>
               <p className="text-lg font-bold text-accent-600">{fidelitePoints}</p>
             </div>
+            <div className="bg-background-100 rounded-lg px-4 py-2">
+              <p className="text-xs text-foreground-500">Téléchargements</p>
+              <p className="text-lg font-bold text-secondary-700">{digitalDownloads.length}</p>
+            </div>
             <div className="flex flex-col gap-2">
               <button
                 onClick={() => navigate(`/dashboard/orders/new?customerId=${customerId}`)}
@@ -512,6 +569,9 @@ export default function CustomerDetailPage({ initialTab = 'orders' }: { initialT
         )}
         {activeTab === 'fidelite' && (
           <FideliteTab points={fidelitePoints} transactions={fideliteTrans} formatDate={formatDate} />
+        )}
+        {activeTab === 'downloads' && (
+          <DownloadsTab downloads={digitalDownloads} formatDate={formatDate} />
         )}
         {activeTab === 'finances' && (
           <FinancesTab creances={creances} factures={factures} devis={devis} formatDate={formatDate} />
@@ -925,6 +985,58 @@ function FinancesTab({ creances, factures, devis, formatDate }: { creances: Crea
             </table>
           </div>
         )}
+      </div>
+    </div>
+  );
+}
+
+/* ──────────────── Downloads Tab ──────────────── */
+function DownloadsTab({ downloads, formatDate }: { downloads: DigitalDownload[]; formatDate: (d: string) => string }) {
+  if (downloads.length === 0) {
+    return (
+      <div className="py-14 text-center text-foreground-500 text-sm">
+        <i className="ri-download-cloud-2-line text-3xl text-foreground-300 block mb-2"></i>
+        Ce client n&apos;a acheté aucun fichier numérique pour le moment.
+      </div>
+    );
+  }
+  return (
+    <div>
+      <div className="px-4 pt-4 flex items-center gap-2 text-sm font-semibold text-foreground-800">
+        <i className="ri-download-cloud-2-line text-secondary-600"></i>
+        {downloads.length} fichier{downloads.length > 1 ? 's' : ''} numérique{downloads.length > 1 ? 's' : ''} acheté{downloads.length > 1 ? 's' : ''}
+      </div>
+      <div className="divide-y divide-background-200/70 mt-2">
+        {downloads.map((d, i) => (
+          <div key={`${d.order_id}-${i}`} className="flex items-center gap-3 px-4 py-3 hover:bg-background-50/50">
+            <span className="w-10 h-10 rounded-lg bg-secondary-100 text-secondary-700 flex items-center justify-center flex-shrink-0">
+              <i className="ri-file-download-line"></i>
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-semibold text-foreground-900 truncate">{d.product_name}</p>
+              <p className="text-xs text-foreground-500 truncate">
+                {d.file_name || 'Fichier'} · Commande #{d.order_id}
+              </p>
+            </div>
+            <div className="flex items-center gap-3 flex-shrink-0">
+              <span className="text-xs text-foreground-400 whitespace-nowrap hidden sm:block">{formatDate(d.date)}</span>
+              {d.file_url ? (
+                <a
+                  href={d.file_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium bg-primary-500 text-background-50 hover:bg-primary-600 transition-colors no-underline whitespace-nowrap"
+                >
+                  <i className="ri-download-line"></i>Télécharger
+                </a>
+              ) : (
+                <span className="px-3 py-1.5 rounded-full text-xs font-medium bg-background-100 text-foreground-400 whitespace-nowrap">
+                  Lien en préparation
+                </span>
+              )}
+            </div>
+          </div>
+        ))}
       </div>
     </div>
   );

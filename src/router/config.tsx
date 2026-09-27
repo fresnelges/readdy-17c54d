@@ -29,6 +29,8 @@ import PaymentsPage from "../pages/dashboard/payments/page";
 import WalletPage from "../pages/dashboard/wallet/page";
 import StorePage from "../pages/dashboard/store/page";
 import SiteContentPage from "../pages/dashboard/site-content/page";
+import BannersPage from "../pages/dashboard/banners/page";
+import CustomPagesPage from "../pages/dashboard/custom-pages/page";
 import MediaPage from "../pages/dashboard/media/page";
 import AnalyticsPage from "../pages/dashboard/analytics/page";
 import SettingsPage from "../pages/dashboard/settings/page";
@@ -59,6 +61,7 @@ import GestionProDetailPage from "../pages/dashboard/apps/gestionpro/detail/page
 import ZCallPage from "../pages/dashboard/apps/zcall/page";
 import FormationAppPage from "../pages/dashboard/apps/formation/page";
 import FormationDetailPage from "../pages/dashboard/apps/formation/detail/page";
+import HebergementPage from "../pages/dashboard/apps/hebergement/page";
 import DashboardStoragePage from "../pages/dashboard/storage/page";
 import DynamicAppPage from "../pages/dashboard/app/dynamic/page";
 import SuperAdminLayout from "../components/feature/SuperAdminLayout";
@@ -66,6 +69,8 @@ import SuperAdminDashboard from "../pages/superadmin/page";
 import SuperAdminUsers from "../pages/superadmin/users/page";
 import SuperAdminThemes from "../pages/superadmin/themes/page";
 import ThemeGeneratePage from "../pages/superadmin/themes/generate/page";
+import ThemeCategoriesPage from "../pages/superadmin/themes/categories/page";
+import ThemeReferenceFilesPage from "../pages/superadmin/themes/references/page";
 import SuperAdminApps from "../pages/superadmin/apps/page";
 import AppBuilderPage from "../pages/superadmin/apps/builder/page";
 import SuperAdminLogs from "../pages/superadmin/logs/page";
@@ -77,6 +82,8 @@ import TranslationsPage from "../pages/superadmin/translations/page";
 import SuperAdminSupport from "../pages/superadmin/support/page";
 import SuperAdminDomains from "../pages/superadmin/domains/page";
 import ProduitsPublic from "../pages/public/ProduitsPage";
+import HebergementsPage from "../pages/public/HebergementsPage";
+import DetailHebergementPage from "../pages/public/DetailHebergementPage";
 import DetailProduitPage from "../pages/public/DetailProduitPage";
 import DetailServicePage from "../pages/public/DetailServicePage";
 import ServicesPublic from "../pages/public/ServicesPage";
@@ -175,6 +182,14 @@ const routes: RouteObject[] = [
     element: <ProduitsPublic />,
   },
   {
+    path: "/hebergements",
+    element: <HebergementsPage />,
+  },
+  {
+    path: "/hebergement/:id",
+    element: <DetailHebergementPage />,
+  },
+  {
     path: "/product/:id",
     element: <DetailProduitPage />,
   },
@@ -266,6 +281,8 @@ const routes: RouteObject[] = [
       { path: "wallet", element: <WalletPage /> },
       { path: "store", element: <StorePage /> },
       { path: "site-content", element: <SiteContentPage /> },
+      { path: "banners", element: <BannersPage /> },
+      { path: "custom-pages", element: <CustomPagesPage /> },
       { path: "media", element: <MediaPage /> },
       { path: "analytics", element: <AnalyticsPage /> },
       { path: "settings", element: <SettingsPage /> },
@@ -298,6 +315,7 @@ const routes: RouteObject[] = [
       { path: "zcall", element: <ZCallPage /> },
       { path: "formation", element: <FormationAppPage /> },
       { path: "formation/:id", element: <FormationDetailPage /> },
+      { path: "hebergement", element: <HebergementPage /> },
       { path: "*", element: <DynamicAppPage /> },
     ],
   },
@@ -309,6 +327,8 @@ const routes: RouteObject[] = [
       { path: "users", element: <SuperAdminUsers /> },
       { path: "themes", element: <SuperAdminThemes /> },
       { path: "themes/generate", element: <ThemeGeneratePage /> },
+      { path: "themes/categories", element: <ThemeCategoriesPage /> },
+      { path: "themes/references", element: <ThemeReferenceFilesPage /> },
       { path: "apps", element: <SuperAdminApps /> },
       { path: "apps/:id", element: <AppBuilderPage /> },
       { path: "logs", element: <SuperAdminLogs /> },
