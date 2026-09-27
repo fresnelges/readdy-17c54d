@@ -42,7 +42,7 @@ Deno.serve(async (req: Request) => {
       .maybeSingle();
 
     let provider: { name: string; apiKey: string; endpoint: string; model: string } | null = null;
-    if (cfg?.xai_api_key) provider = { name: 'xAI', apiKey: cfg.xai_api_key, endpoint: 'https://api.x.ai/v1/chat/completions', model: 'grok-2-vision-1212' };
+    if (cfg?.xai_api_key) provider = { name: 'xAI', apiKey: cfg.xai_api_key, endpoint: 'https://api.x.ai/v1/chat/completions', model: 'grok-4.6' };
     else if (cfg?.openrouter_api_key) provider = { name: 'OpenRouter', apiKey: cfg.openrouter_api_key, endpoint: 'https://openrouter.ai/api/v1/chat/completions', model: 'openai/gpt-4o' };
     else if (cfg?.openai_api_key) provider = { name: 'OpenAI', apiKey: cfg.openai_api_key, endpoint: 'https://api.openai.com/v1/chat/completions', model: 'gpt-4o' };
 

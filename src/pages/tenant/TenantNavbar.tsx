@@ -151,7 +151,10 @@ export default function TenantNavbar() {
   if (!tenant) return null;
 
   const storeName = resolveStoreName(tenant, theme);
-  const storeLogo = theme?.navImage || tenant.image;
+  // Le logo provient d'abord des réglages de la boutique (Tableau de bord →
+  // Ma boutique), puis seulement du thème : ainsi le changement de logo est
+  // immédiatement visible sur le site public.
+  const storeLogo = tenant.image || theme?.navImage;
 
   // Le type de compte du marchand détermine les sections réellement proposées.
   const caps = getStoreCapabilities(tenant.type);

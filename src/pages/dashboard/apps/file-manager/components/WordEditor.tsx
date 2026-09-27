@@ -745,7 +745,7 @@ export default function WordEditor({
   const hasFooter = Boolean(content.footer && content.footer.trim());
 
   return (
-    <div ref={wrapperRef} className="relative flex flex-col h-full bg-background-50 overflow-hidden">
+    <div ref={wrapperRef} className="relative flex flex-col h-full bg-white overflow-hidden">
       <div className="flex items-center gap-1 border-b border-background-200/70 px-2 py-1 bg-background-50">
         <WordMenuBar groups={groups} />
         <div className="ml-auto mr-1 flex items-center gap-1">
@@ -822,7 +822,7 @@ export default function WordEditor({
             onResume={() => setTrackChanges(false)}
           />
         ) : (
-          <div className="h-full overflow-auto bg-background-100">
+          <div className="h-full overflow-auto bg-white">
             <div
               className={
                 pagination

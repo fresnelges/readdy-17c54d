@@ -191,11 +191,6 @@ export default function PropertyFormModal({ initial, initialMedia, initialAmenit
               <input type="text" value={country} onChange={(e) => setCountry(e.target.value)} placeholder="Maroc"
                 className="w-full px-3 py-2.5 rounded-lg border border-background-200/70 bg-background-50 text-sm text-foreground-950 focus:outline-none focus:border-primary-300" />
             </div>
-            <div>
-              <label className="block text-xs font-semibold text-foreground-600 mb-1.5">Image de couverture (URL)</label>
-              <input type="text" value={coverImage} onChange={(e) => setCoverImage(e.target.value)} placeholder="https://…"
-                className="w-full px-3 py-2.5 rounded-lg border border-background-200/70 bg-background-50 text-sm text-foreground-950 focus:outline-none focus:border-primary-300" />
-            </div>
           </div>
 
           {/* Caractéristiques */}

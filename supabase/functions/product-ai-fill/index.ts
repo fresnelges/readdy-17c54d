@@ -33,13 +33,19 @@ function extractJson(text: string): Record<string, unknown> | null {
 
 const SYSTEM_PROMPT =
   "Tu es un expert e-commerce et SEO spécialisé dans la rédaction de fiches produits. " +
-  "Analyse la ou les images fournies (et le nom indicatif s'il est donné) et rédige en FRANÇAIS une fiche produit optimisée pour la conversion et le référencement Google. " +
-  "Réponds UNIQUEMENT par un objet JSON valide, sans texte autour, avec exactement ces clés : " +
+  "Analyse la ou les images fournies (et le nom/catégorie indicatifs s'ils sont donnés) et rédige en FRANÇAIS une fiche produit complète, optimisée pour la conversion et le référencement Google. " +
+  "Réponds UNIQUEMENT par un objet JSON valide, sans texte autour, avec EXACTEMENT ces clés : " +
   '"name" (nom produit court et vendeur, 60 caractères max), ' +
-  '"description" (description convaincante de 2 à 4 phrases décrivant le produit, ses matériaux, son usage et ses avantages), ' +
+  '"short_description" (accroche courte de 1 phrase, 120 caractères max), ' +
+  '"description" (description convaincante de 3 à 5 phrases décrivant le produit, ses matériaux, son usage et ses avantages), ' +
+  '"category" (nom de la catégorie la plus probable, ex : "Vêtements", "Électronique", "Maison"…), ' +
+  '"tags" (5 à 8 mots-clés courts séparés par des virgules), ' +
+  '"price" (prix de vente conseillé en nombre entier, sans symbole ni devise — estimation réaliste du marché), ' +
+  '"stock" (stock conseillé pour un lancement, nombre entier, ex : 20), ' +
+  '"cost_price" (coût de revient estimé, nombre entier, généralement 45-60% du prix de vente), ' +
   '"seo_title" (balise title SEO, 55-60 caractères), ' +
   '"seo_description" (meta description SEO, 150-160 caractères, incitative au clic), ' +
-  '"seo_keywords" (5 à 8 mots-clés pertinents séparés par des virgules).';
+  '"seo_keywords" (5 à 8 mots-clés SEO pertinents séparés par des virgules).';
 
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
@@ -133,7 +139,13 @@ Deno.serve(async (req: Request) => {
     const parsed = extractJson(raw) || {};
     const result = {
       name: (parsed.name as string) || name || '',
+      short_description: (parsed.short_description as string) || '',
       description: (parsed.description as string) || '',
+      category: (parsed.category as string) || '',
+      tags: (parsed.tags as string) || '',
+      price: parsed.price != null ? String(parsed.price) : '',
+      stock: parsed.stock != null ? String(parsed.stock) : '',
+      cost_price: parsed.cost_price != null ? String(parsed.cost_price) : '',
       seo_title: (parsed.seo_title as string) || '',
       seo_description: (parsed.seo_description as string) || '',
       seo_keywords: (parsed.seo_keywords as string) || '',

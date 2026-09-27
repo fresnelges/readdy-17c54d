@@ -5,6 +5,7 @@ import { getMainSiteUrl } from '@/lib/domain';
 import { resolveStoreName } from '@/lib/display';
 import { isMarketplaceTheme } from '@/lib/marketplace';
 import { THEME_BASE_CSS } from '@/lib/themeBaseCss';
+import { isStyledTheme } from '@/lib/themeUsability';
 import TenantThemeShell from './TenantThemeShell';
 import TenantHome from './TenantHome';
 import ProduitsPublic from '@/pages/public/ProduitsPage';
@@ -117,7 +118,7 @@ export default function TenantStore() {
 
   // Si le thème fournit sa propre feuille de style, on laisse le thème gérer
   // le fond (body) ; sinon on applique le fond clair par défaut.
-  const hasThemeStylesheet = Boolean(theme?.stylesheet && theme.stylesheet.trim());
+  const hasThemeStylesheet = isStyledTheme(theme?.stylesheet);
 
   return (
     <BrowserRouter basename={__BASE_PATH__}>

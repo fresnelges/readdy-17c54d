@@ -258,3 +258,123 @@ export function buildDataSummary(datasetName: string, columns: ColumnMeta[], row
   }
   return lines.join('\n');
 }
+
+// ── Relations entre sources (colonnes communes) ──────────────
+
+export interface BiSourceMeta {
+  id: number;
+  name: string;
+  columns: ColumnMeta[];
+}
+
+export interface BiRelation {
+  id: string;
+  sourceId: number;
+  sourceName: string;
+  sourceColumn: string;
+  targetId: number;
+  targetName: string;
+  targetColumn: string;
+  /** Type de la colonne commune (nombre / texte / date). */
+  type: ColumnType;
+}
+
+function normalizeColumn(c: string): string {
+  return c.toLowerCase().replace(/[\s_-]+/g, '');
+}
+
+/**
+ * Détecte automatiquement les colonnes communes entre plusieurs sources.
+ * Utilisé pour proposer des relations entre fichiers (style BI).
+ */
+export function detectRelations(sources: BiSourceMeta[]): BiRelation[] {
+  const relations: BiRelation[] = [];
+  const seen = new Set<string>();
+  for (let i = 0; i < sources.length; i += 1) {
+    for (let j = i + 1; j < sources.length; j += 1) {
+      const a = sources[i];
+      const b = sources[j];
+      a.columns.forEach((ca) => {
+        const match = b.columns.find((cb) => normalizeColumn(cb.name) === normalizeColumn(ca.name));
+        if (!match) return;
+        // Évite les faux positifs sur colonnes trop génériques ou vides.
+        if (ca.uniqueCount <= 1 && match.uniqueCount <= 1) return;
+        const key = `${a.id}:${ca.name}->${b.id}:${match.name}`;
+        if (seen.has(key)) return;
+        seen.add(key);
+        relations.push({
+          id: key,
+          sourceId: a.id,
+          sourceName: a.name,
+          sourceColumn: ca.name,
+          targetId: b.id,
+          targetName: b.name,
+          targetColumn: match.name,
+          type: ca.type,
+        });
+      });
+    }
+  }
+  return relations;
+}
+
+// ── Champs calculés ──────────────────────────────────────────
+
+const NUMERIC_OP_RE = /^[\d\s+\-*/().]+$/;
+
+/**
+ * Transforme une formule utilisateur en expression JS sûre.
+ * Les noms de colonnes sont remplacés par un accès numérique à la ligne.
+ * Renvoie null si la formule contient des caractères interdits.
+ */
+export function buildFormulaExpression(expression: string, columnNames: string[]): string | null {
+  let out = expression;
+  [...columnNames]
+    .sort((a, b) => b.length - a.length)
+    .forEach((cn) => {
+      const escaped = cn.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      out = out.replace(new RegExp(`\\b${escaped}\\b`, 'g'), `Number(row[${JSON.stringify(cn)}] || 0)`);
+    });
+  const stripped = out.replace(/Number\(row\["[^"]*"\] \|\| 0\)/g, '1');
+  if (!NUMERIC_OP_RE.test(stripped)) return null;
+  return out;
+}
+
+/** Évalue une formule pour chaque ligne et renvoie les nouvelles données. */
+export function computeCalculatedField(
+  rows: Row[],
+  columnNames: string[],
+  name: string,
+  expression: string,
+): { rows: Row[]; column: ColumnMeta } | null {
+  const expr = buildFormulaExpression(expression, columnNames);
+  if (!expr || !name.trim()) return null;
+  let fn: (row: Row) => number;
+  try {
+    // eslint-disable-next-line no-new-func
+    fn = new Function('row', `return (${expr});`) as (row: Row) => number;
+  } catch {
+    return null;
+  }
+  const newName = name.trim();
+  const newRows: Row[] = rows.map((r) => {
+    let value: number;
+    try {
+      const v = fn(r);
+      value = Number.isFinite(v) ? Math.round(v * 100) / 100 : 0;
+    } catch {
+      value = 0;
+    }
+    return { ...r, [newName]: value };
+  });
+  const values = newRows.map((r) => r[newName]);
+  const nonNull = values.filter((v) => v !== null && v !== undefined && v !== '');
+  const column: ColumnMeta = {
+    name: newName,
+    type: 'number',
+    nullCount: values.length - nonNull.length,
+    uniqueCount: new Set(nonNull.map(String)).size,
+    sampleValues: Array.from(new Set(nonNull.map(String))).slice(0, 3),
+  };
+  return { rows: newRows, column };
+}

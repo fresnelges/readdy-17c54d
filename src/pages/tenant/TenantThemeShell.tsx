@@ -10,6 +10,7 @@ import TenantNavbar from './TenantNavbar';
 import TenantFooter from './TenantFooter';
 import TenantSidebar from './TenantSidebar';
 import ChatLiveWidget from '@/components/feature/ChatLiveWidget';
+import { isStyledTheme } from '@/lib/themeUsability';
 
 // ── Correspondance chemins du thème → routes de l'application ────────
 // Les gabarits de thème utilisent des liens « classiques » (/produits,
@@ -80,10 +81,14 @@ export default function TenantThemeShell({ children }: TenantThemeShellProps) {
   const wrapperRef = useRef<HTMLDivElement>(null);
 
   const caps = getStoreCapabilities(tenant?.type);
-  const hasThemeStylesheet = Boolean(theme?.stylesheet && theme.stylesheet.trim());
-  const hasHeader = Boolean(pages.header?.content?.trim());
-  const hasNavmenu = Boolean(pages.navmenu?.content?.trim());
-  const hasFooter = Boolean(pages.footer?.content?.trim());
+  // Un thème « échantillon » (feuille de style quasi vide) ne doit pas être
+  // rendu tel quel : on retombe sur la vitrine dynamique intégrée (navbar,
+  // bannière, produits, charte) qui reflète réellement la boutique.
+  const themeUsable = isStyledTheme(theme?.stylesheet);
+  const hasThemeStylesheet = themeUsable;
+  const hasHeader = themeUsable && Boolean(pages.header?.content?.trim());
+  const hasNavmenu = hasHeader && Boolean(pages.navmenu?.content?.trim());
+  const hasFooter = themeUsable && Boolean(pages.footer?.content?.trim());
 
   // Interception des liens du thème : navigation SPA + ouverture du menu mobile
   useEffect(() => {

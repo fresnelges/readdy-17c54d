@@ -10,6 +10,7 @@ import { Link } from 'react-router-dom';
 import { getProductImage } from '@/lib/productMedia';
 import { htmlToText, resolveStoreName } from '@/lib/display';
 import { useDisplayCurrency } from '@/hooks/useDisplayCurrency';
+import { isUsableThemePage } from '@/lib/themeUsability';
 
 interface StatsData {
   productCount: number;
@@ -71,7 +72,7 @@ export default function TenantHome() {
   // Si le thème du marchand définit une page d'accueil, on l'affiche telle
   // quelle (mêmes sections, même design que l'aperçu du thème).
   const themeHomeContent = themePages.home?.content;
-  if (!themePagesLoading && themeHomeContent && themeHomeContent.trim()) {
+  if (!themePagesLoading && themeHomeContent && themeHomeContent.trim() && isUsableThemePage(themeHomeContent, theme?.stylesheet)) {
     return <TemplateRenderer content={themeHomeContent} />;
   }
 
@@ -97,6 +98,17 @@ export default function TenantHome() {
 
       {/* Hero Section */}
       <section className="relative py-16 md:py-28 overflow-hidden">
+        {tenant.imageaboutus && (
+          <>
+            <img
+              src={tenant.imageaboutus}
+              alt={storeName}
+              className="absolute inset-0 w-full h-full object-cover"
+              onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }}
+            />
+            <div className="absolute inset-0 bg-black/45"></div>
+          </>
+        )}
         <div className="absolute inset-0 bg-gradient-to-b from-background-100/50 to-transparent"></div>
         <div className="relative w-full px-4 md:px-6 max-w-7xl mx-auto text-center">
           {tenant?.image && (
@@ -109,11 +121,11 @@ export default function TenantHome() {
               />
             </div>
           )}
-          <h1 className="text-3xl md:text-5xl font-bold font-heading text-foreground-950 mb-3">
+          <h1 className={`text-3xl md:text-5xl font-bold font-heading mb-3 ${tenant.imageaboutus ? 'text-white drop-shadow' : 'text-foreground-950'}`}>
             {storeName}
           </h1>
           {storeDescription && (
-            <p className="text-sm md:text-base text-foreground-500 max-w-2xl mx-auto leading-relaxed">
+            <p className={`text-sm md:text-base max-w-2xl mx-auto leading-relaxed ${tenant.imageaboutus ? 'text-white/85' : 'text-foreground-500'}`}>
               {storeDescription}
             </p>
           )}

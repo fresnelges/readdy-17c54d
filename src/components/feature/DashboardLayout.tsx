@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { Link, useNavigate, useLocation, Outlet } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '@/hooks/useAuth';
+import { isSuperAdmin } from '@/hooks/useAuth';
 import { useBrand } from '@/hooks/useBrand';
 import { supabase } from '@/lib/supabase';
 import { buildSubdomain } from '@/lib/domain';
@@ -741,6 +742,16 @@ export default function DashboardLayout() {
               </div>
               <LanguageSwitcher className="mr-1" />
               <CurrencySwitcher nativeCurrency={user.monaie || 'MAD'} className="mr-1" />
+              {isSuperAdmin(user.typecompte) && (
+                <Link
+                  to="/superadmin"
+                  className="flex items-center gap-1.5 px-2 py-1.5 md:px-3 rounded-full text-sm text-foreground-600 hover:text-foreground-900 hover:bg-background-100 transition-colors cursor-pointer whitespace-nowrap"
+                  title="Revenir à l'espace SuperAdmin"
+                >
+                  <i className="ri-shield-keyhole-line"></i>
+                  <span className="hidden md:inline">SuperAdmin</span>
+                </Link>
+              )}
               <button
                 onClick={() => setPreviewOpen(!previewOpen)}
                 className={`flex items-center gap-1.5 px-2 py-1.5 md:px-3 rounded-full text-sm whitespace-nowrap transition-colors cursor-pointer ${

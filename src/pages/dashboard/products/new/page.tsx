@@ -281,10 +281,21 @@ export default function NewProductPage() {
       const r = payload?.result || {};
       if (r.name && !name.trim()) setName(r.name);
       if (r.description) setDescription(r.description);
+      if (r.price && !price.trim()) setPrice(r.price);
+      if (r.cost_price && !costPrice.trim()) setCostPrice(r.cost_price);
+      if (r.stock && (!stock.trim() || stock === '0')) setStock(r.stock);
+      if (r.category && !categoryId) {
+        const wanted = String(r.category).toLowerCase();
+        const match = categories.find(
+          (c) => c.name.toLowerCase().includes(wanted) || wanted.includes(c.name.toLowerCase()),
+        );
+        if (match) setCategoryId(String(match.id));
+      }
       if (r.seo_title) setSeoTitle(r.seo_title);
       if (r.seo_description) setSeoDescription(r.seo_description);
-      if (r.seo_keywords) setSeoKeywords(r.seo_keywords);
-      setAiMsg({ type: 'success', text: 'Fiche produit générée par IA ✨ Vérifiez et ajustez si besoin avant d’enregistrer.' });
+      const keywords = r.seo_keywords || r.tags || '';
+      if (keywords) setSeoKeywords(keywords);
+      setAiMsg({ type: 'success', text: 'Fiche produit complétée par IA ✨ (nom, description, catégorie, prix, stock et SEO). Vérifiez et ajustez si besoin avant d’enregistrer.' });
     } catch (err: unknown) {
       setAiMsg({ type: 'error', text: err instanceof Error ? err.message : 'Erreur lors du remplissage IA' });
     } finally {
@@ -666,7 +677,7 @@ export default function NewProductPage() {
             <div className="flex-1">
               <h3 className="text-base font-bold font-heading text-foreground-900">Remplissage par IA</h3>
               <p className="text-xs text-foreground-500 mt-0.5">
-                Téléversez d’abord l’image du produit ci-dessus, puis cliquez : l’IA analyse l’image et remplit le nom, la description et les champs SEO pour un meilleur référencement sur Google.
+                Téléversez d’abord les images du produit ci-dessus, puis cliquez : l’IA analyse les images et remplit automatiquement le nom, la description, la catégorie, le prix conseillé, le stock, le coût d’achat et tous les champs SEO pour un meilleur référencement sur Google.
               </p>
               <button
                 type="button"

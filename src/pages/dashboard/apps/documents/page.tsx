@@ -451,7 +451,7 @@ export default function DocumentsPage() {
                         onClick={() => setActiveDocument(doc)}
                         className="w-full cursor-pointer"
                       >
-                        <div className="aspect-square bg-background-100 flex items-center justify-center relative">
+                        <div className="aspect-square bg-white flex items-center justify-center relative">
                           <i className={`${meta.icon} text-4xl ${meta.iconClass}`}></i>
                         </div>
                         <div className="p-2.5 text-left">

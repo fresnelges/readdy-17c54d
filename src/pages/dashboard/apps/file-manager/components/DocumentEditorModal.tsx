@@ -231,9 +231,9 @@ export default function DocumentEditorModal({
   const exportOptions = buildExportOptions();
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col bg-background-50">
+    <div className="fixed inset-0 z-50 flex flex-col bg-white">
       {/* En-tête */}
-      <div className="flex items-center justify-between gap-4 px-5 py-3 border-b border-background-200/70 bg-background-50">
+      <div className="flex items-center justify-between gap-4 px-5 py-3 border-b border-background-200/70 bg-white">
         <div className="flex items-center gap-3 min-w-0 flex-1">
           <i className={`${meta.icon} text-2xl ${meta.iconClass} flex-shrink-0`}></i>
           <div className="flex flex-col min-w-0">

@@ -316,7 +316,7 @@ export default function TemplateRenderer({ content }: TemplateRendererProps) {
     const ctx: TagContext = {
       storeName: resolveStoreName(tenant, theme),
       storeDesc: htmlToText(tenant?.description || tenant?.aboutus),
-      storeLogo: theme?.navImage || tenant?.image || '',
+      storeLogo: tenant?.image || theme?.navImage || '',
       storePhone: tenant?.telephone || '',
       storeEmail: tenant?.email || '',
       storeAddress: [tenant?.adresse, tenant?.Quartier, tenant?.Ville, tenant?.Pays].filter(Boolean).join(', '),

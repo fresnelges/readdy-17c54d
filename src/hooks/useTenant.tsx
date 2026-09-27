@@ -20,6 +20,8 @@ export interface TenantUser {
   active: number;
   description: string;
   image: string;
+  /** Image d'identité / bannière de la boutique (hero du site public). */
+  imageaboutus: string;
   telephone: string;
   Pays: string;
   Ville: string;
@@ -209,6 +211,7 @@ export function TenantProvider({ children }: { children: ReactNode }) {
             active: u.active,
             description: u.description,
             image: u.image,
+            imageaboutus: u.imageaboutus || '',
             telephone: u.telephone,
             Pays: u.Pays,
             Ville: u.Ville,
@@ -266,6 +269,7 @@ export function TenantProvider({ children }: { children: ReactNode }) {
               active: u.active,
               description: u.description,
               image: u.image,
+              imageaboutus: u.imageaboutus || '',
               telephone: u.telephone,
               Pays: u.Pays,
               Ville: u.Ville,

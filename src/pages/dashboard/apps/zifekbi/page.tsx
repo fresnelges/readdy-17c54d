@@ -6,6 +6,7 @@ import { parseFile, type ColumnMeta, type ParsedDataset, type Row } from '@/lib/
 import DataPreview from './components/DataPreview';
 import AutoDashboard from './components/AutoDashboard';
 import BiChat from './components/BiChat';
+import { DashboardBuilder, BiModelPanel } from './components/DashboardBuilder';
 
 // ============================================================
 // Zifek BI — Business Intelligence pour les commerçants.
@@ -26,7 +27,7 @@ interface DatasetMeta {
   created_at: string;
 }
 
-type Tab = 'preview' | 'dashboard' | 'chat';
+type Tab = 'preview' | 'dashboard' | 'builder' | 'model' | 'chat';
 
 interface PendingImport {
   name: string;
@@ -264,6 +265,8 @@ export default function ZifekBIPage() {
                 {([
                   { key: 'preview', label: 'Aperçu', icon: 'ri-table-line' },
                   { key: 'dashboard', label: 'Tableau de bord', icon: 'ri-dashboard-3-line' },
+                  { key: 'builder', label: 'Builder', icon: 'ri-layout-grid-line' },
+                  { key: 'model', label: 'Modèle', icon: 'ri-links-line' },
                   { key: 'chat', label: 'Chat IA', icon: 'ri-robot-2-line' },
                 ] as const).map((t) => (
                   <button
@@ -278,6 +281,28 @@ export default function ZifekBIPage() {
 
               {tab === 'preview' && <DataPreview columns={dataset.columns} rows={dataset.rows} datasetName={datasetName} />}
               {tab === 'dashboard' && <AutoDashboard columns={dataset.columns} rows={dataset.rows} datasetName={datasetName} />}
+              {tab === 'builder' && (
+                <DashboardBuilder
+                  columns={dataset.columns}
+                  rows={dataset.rows}
+                  datasetId={selectedId}
+                  datasetName={datasetName}
+                  commerceId={commerceId}
+                />
+              )}
+              {tab === 'model' && (
+                <BiModelPanel
+                  sources={sources.map((s) => ({ id: s.id, name: s.name, columns: s.columns || [] }))}
+                  columns={dataset.columns}
+                  rows={dataset.rows}
+                  onApplyField={(_name, newRows, newColumn) => {
+                    setDataset((prev) => prev ? {
+                      columns: [...prev.columns.filter((c) => c.name !== newColumn.name), newColumn],
+                      rows: newRows,
+                    } : prev);
+                  }}
+                />
+              )}
               {tab === 'chat' && <BiChat columns={dataset.columns} rows={dataset.rows} datasetName={datasetName} />}
             </>
           ) : null}
