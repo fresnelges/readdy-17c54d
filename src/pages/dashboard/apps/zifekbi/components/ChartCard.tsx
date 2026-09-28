@@ -53,12 +53,21 @@ export default function ChartCard({
   chartType,
   points,
   height = 260,
+  onSelect,
 }: {
   title: string;
   chartType: 'bar' | 'line' | 'pie';
   points: ChartPoint[];
   height?: number;
+  onSelect?: (label: string) => void;
 }) {
+  const handleSelect = (data: unknown) => {
+    if (!onSelect) return;
+    const d = data as { label?: string; name?: string; payload?: { label?: string } };
+    const label = d?.payload?.label ?? d?.label ?? d?.name;
+    if (label !== undefined && label !== null && label !== '') onSelect(String(label));
+  };
+
   if (!points || points.length === 0) {
     return (
       <div className="bg-background-50 border border-background-200/70 rounded-xl p-5">
@@ -71,11 +80,11 @@ export default function ChartCard({
   return (
     <div className="bg-background-50 border border-background-200/70 rounded-xl p-5">
       <p className="text-sm font-semibold text-foreground-800 mb-3 truncate">{title}</p>
-      <div style={{ height }} className="w-full">
+      <div style={{ height, cursor: onSelect ? 'pointer' : 'default' }} className="w-full">
         <ResponsiveContainer width="100%" height="100%">
           {chartType === 'pie' ? (
             <PieChart>
-              <Pie data={points} dataKey="value" nameKey="label" cx="50%" cy="50%" outerRadius={height / 2 - 30} label={(e: { label?: string }) => e.label || ''}>
+              <Pie data={points} dataKey="value" nameKey="label" cx="50%" cy="50%" outerRadius={height / 2 - 30} label={(e: { label?: string }) => e.label || ''} onClick={handleSelect}>
                 {points.map((_, i) => (
                   <Cell key={i} fill={PIE_COLORS[i % PIE_COLORS.length]} />
                 ))}
@@ -97,7 +106,7 @@ export default function ChartCard({
               <XAxis dataKey="label" {...axisProps} axisLine={{ stroke: 'oklch(var(--foreground-200) / 0.4)' }} />
               <YAxis {...axisProps} axisLine={false} />
               <Tooltip contentStyle={tooltipStyle} cursor={{ fill: 'oklch(var(--foreground-200) / 0.2)' }} />
-              <Bar dataKey="value" fill="oklch(var(--primary-500))" radius={[6, 6, 0, 0]} maxBarSize={56} />
+              <Bar dataKey="value" fill="oklch(var(--primary-500))" radius={[6, 6, 0, 0]} maxBarSize={56} onClick={handleSelect} />
             </BarChart>
           )}
         </ResponsiveContainer>

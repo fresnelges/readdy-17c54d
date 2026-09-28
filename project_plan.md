@@ -663,3 +663,36 @@ Avant, seuls le CSS du thème était injecté ; la structure des pages restait d
 - `src/pages/dashboard/custom-pages/page.tsx`
 - `src/pages/superadmin/formations/page.tsx`, `src/pages/dashboard/apps/formation/components/CatalogTab.tsx`, `src/pages/dashboard/apps/formation/page.tsx`
 - `src/pages/superadmin/themes/references/page.tsx`
+
+### Phase 33 : Version plateforme, accès SuperAdmin, boutique test Développeur, aperçu thème validé, filtres ZifekBI & menu client ✅
+
+#### A. Accès SuperAdmin & bouton de bascule ✅
+- Le bouton **SuperAdmin** est désormais placé dans la barre latérale du dashboard marchand, **juste avant « Déconnexion »** (visible aussi sur mobile). Le lien d'en-tête existait déjà ; les deux cohabitent.
+- **Accès superadmin fiabilisé** : le motif de chemins « application » (`APP_PATH_RE` dans `App.tsx`) inclut maintenant `dashboard`, `superadmin`, `developpeur`, `mon-compte`, `mon-planning` → ces routes s'ouvrent toujours dans l'application, même lorsqu'elles sont atteintes depuis un sous-domaine/domaine marchand (au lieu d'afficher la boutique du tenant).
+
+#### B. Version de la plateforme au pied des menus ✅
+- Nouveau `src/lib/platformVersion.ts` (`ZIFEK_VERSION` + identifiant de build injecté au build) et composant `PlatformVersionBadge`.
+- Affiché au pied du menu **SuperAdmin**, du dashboard **marchand** et de l'espace **client** (`/mon-compte`), juste après le bouton Déconnexion. L'identifiant de build **change automatiquement à chaque mise à jour déployée** (rebuild) → la version visible suit les mises à jour récupérées depuis GitHub.
+
+#### C. Espace Développeur — boutique test + aperçu ✅
+- Section **« Boutique test »** en tête de `/developpeur` : sélection d'un thème + bouton **« Ouvrir »** lançant un aperçu public réel (header + accueil + footer) via `ThemePreviewModal`.
+- Bouton **« Prévisualiser »** ajouté sur chaque carte de thème du développeur (en plus de la suppression).
+
+#### D. Éditeur de thème superadmin — validation en direct ✅
+- Le panneau d'aperçu live (`LivePreviewPanel`) affiche désormais un **badge de validation des balises** (« Balises valides » ou « N balise(s) à corriger ») calculé sur l'ensemble des pages, en plus de l'aperçu live et du `ThemeTagGuard` déjà présents dans l'éditeur de page.
+
+#### E. ZifekBI — filtres/date + cross-filtering ✅
+- Nouveau `src/lib/biFilters.ts` : état de filtres (attributs + plage de dates), périodes prédéfinies (aujourd'hui → année précédente), application aux lignes.
+- Nouveau composant `FiltersPanel` et onglet **« Filtres & dates »** dans `/dashboard/zifekbi`.
+- **Cross-filtering** : cliquer sur une barre ou une part de graphique ajoute un filtre appliqué à **tous** les graphiques (aperçu, tableau de bord, builder, chat IA), avec bandeau « lignes après filtres » et bouton d'effacement.
+
+#### F. Menu de l'espace client ✅
+- Dans `/mon-compte`, la section **Compte** (Mon profil, Chat IA, Mes achats) est remontée **en premier**, avant Espace et Agenda.
+
+#### G. Fichiers clés
+- `src/lib/platformVersion.ts`, `src/components/feature/PlatformVersionBadge.tsx`
+- `src/App.tsx`, `src/components/feature/{DashboardLayout,SuperAdminLayout}.tsx`
+- `src/pages/developpeur/page.tsx`
+- `src/pages/superadmin/themes/components/LivePreviewPanel.tsx`
+- `src/lib/biFilters.ts`, `src/pages/dashboard/apps/zifekbi/components/{FiltersPanel,ChartCard,AutoDashboard}.tsx`, `src/pages/dashboard/apps/zifekbi/page.tsx`
+- `src/pages/client/dashboard/page.tsx`

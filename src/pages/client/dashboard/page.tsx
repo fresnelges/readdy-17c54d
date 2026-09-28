@@ -12,6 +12,7 @@ import LookDuJour from './components/LookDuJour';
 import OverviewTab from './components/OverviewTab';
 import DownloadsTab from './components/DownloadsTab';
 import CreditRemindersBanner from '@/components/feature/CreditRemindersBanner';
+import PlatformVersionBadge from '@/components/feature/PlatformVersionBadge';
 
 function formatDate(dateStr: string): string {
   if (!dateStr) return '';
@@ -146,8 +147,33 @@ export default function ClientDashboardPage() {
                 </div>
               </div>
 
+              {/* Section: Compte (remonté en premier) */}
+              <div className="px-4 mt-2 mb-1">
+                <span className="text-[10px] font-semibold text-foreground-400 tracking-[0.12em] uppercase px-2">Compte</span>
+              </div>
+              <div className="px-2 flex flex-col gap-0.5">
+                {[
+                  { id: 'profile' as const, icon: 'ri-user-settings-line', label: 'Mon profil' },
+                  { id: 'chat' as const, icon: 'ri-robot-2-line', label: 'Chat IA' },
+                  { id: 'orders' as const, icon: 'ri-shopping-bag-3-line', label: 'Mes achats' },
+                ].map((item) => (
+                  <button
+                    key={item.id}
+                    onClick={() => { setActiveTab(item.id); setMobileMenuOpen(false); }}
+                    className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all cursor-pointer whitespace-nowrap ${
+                      activeTab === item.id
+                        ? 'bg-foreground-100/60 text-foreground-900'
+                        : 'text-foreground-500 hover:text-foreground-700 hover:bg-background-100'
+                    }`}
+                  >
+                    <i className={`${item.icon} text-base`}></i>
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+
               {/* Section: Espace */}
-              <div className="px-4 mb-1">
+              <div className="px-4 mt-2 mb-1">
                 <span className="text-[10px] font-semibold text-foreground-400 tracking-[0.12em] uppercase px-2">Espace</span>
               </div>
               <div className="px-2 flex flex-col gap-0.5">
@@ -194,31 +220,6 @@ export default function ClientDashboardPage() {
                 </Link>
               </div>
 
-              {/* Section: Compte */}
-              <div className="px-4 mt-2 mb-1">
-                <span className="text-[10px] font-semibold text-foreground-400 tracking-[0.12em] uppercase px-2">Compte</span>
-              </div>
-              <div className="px-2 flex flex-col gap-0.5">
-                {[
-                  { id: 'profile' as const, icon: 'ri-user-settings-line', label: 'Mon profil' },
-                  { id: 'chat' as const, icon: 'ri-robot-2-line', label: 'Chat IA' },
-                  { id: 'orders' as const, icon: 'ri-shopping-bag-3-line', label: 'Mes achats' },
-                ].map((item) => (
-                  <button
-                    key={item.id}
-                    onClick={() => { setActiveTab(item.id); setMobileMenuOpen(false); }}
-                    className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all cursor-pointer whitespace-nowrap ${
-                      activeTab === item.id
-                        ? 'bg-foreground-100/60 text-foreground-900'
-                        : 'text-foreground-500 hover:text-foreground-700 hover:bg-background-100'
-                    }`}
-                  >
-                    <i className={`${item.icon} text-base`}></i>
-                    {item.label}
-                  </button>
-                ))}
-              </div>
-
               {/* Bottom actions */}
               <div className="px-4 py-3 mt-2 border-t border-background-200/40">
                 <Link
@@ -236,6 +237,9 @@ export default function ClientDashboardPage() {
                   <i className="ri-logout-box-line text-sm"></i>
                   Déconnexion
                 </button>
+                <div className="pt-3 mt-1 flex justify-center">
+                  <PlatformVersionBadge />
+                </div>
               </div>
             </div>
           )}
@@ -257,6 +261,46 @@ export default function ClientDashboardPage() {
                   <p className="text-[11px] text-foreground-500 truncate">@{user.user_name}</p>
                 </div>
               </div>
+            </div>
+
+            {/* Section: Compte (remonté en premier) */}
+            <div className="px-5 mb-1">
+              <span className="text-[10px] font-semibold text-foreground-400 tracking-[0.12em] uppercase">Compte</span>
+            </div>
+            <div className="px-3 flex flex-col gap-0.5 mb-3">
+              <button
+                onClick={() => setActiveTab('profile')}
+                className={`group flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all cursor-pointer whitespace-nowrap border-l-[3px] ${
+                  activeTab === 'profile'
+                    ? 'bg-foreground-100/60 text-foreground-900 border-l-foreground-900'
+                    : 'text-foreground-500 border-l-transparent hover:text-foreground-700 hover:bg-background-100 hover:border-l-foreground-200'
+                }`}
+              >
+                <i className={`ri-user-settings-line text-base ${activeTab === 'profile' ? 'text-foreground-800' : ''}`}></i>
+                Mon profil
+              </button>
+              <button
+                onClick={() => setActiveTab('chat')}
+                className={`group flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all cursor-pointer whitespace-nowrap border-l-[3px] ${
+                  activeTab === 'chat'
+                    ? 'bg-foreground-100/60 text-foreground-900 border-l-foreground-900'
+                    : 'text-foreground-500 border-l-transparent hover:text-foreground-700 hover:bg-background-100 hover:border-l-foreground-200'
+                }`}
+              >
+                <i className={`ri-robot-2-line text-base ${activeTab === 'chat' ? 'text-foreground-800' : ''}`}></i>
+                Chat IA
+              </button>
+              <button
+                onClick={() => setActiveTab('orders')}
+                className={`group flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all cursor-pointer whitespace-nowrap border-l-[3px] ${
+                  activeTab === 'orders'
+                    ? 'bg-foreground-100/60 text-foreground-900 border-l-foreground-900'
+                    : 'text-foreground-500 border-l-transparent hover:text-foreground-700 hover:bg-background-100 hover:border-l-foreground-200'
+                }`}
+              >
+                <i className={`ri-shopping-bag-3-line text-base ${activeTab === 'orders' ? 'text-foreground-800' : ''}`}></i>
+                Mes achats
+              </button>
             </div>
 
             {/* Section: Espace */}
@@ -345,46 +389,6 @@ export default function ClientDashboardPage() {
               </Link>
             </div>
 
-            {/* Section: Compte */}
-            <div className="px-5 mb-1">
-              <span className="text-[10px] font-semibold text-foreground-400 tracking-[0.12em] uppercase">Compte</span>
-            </div>
-            <div className="px-3 flex flex-col gap-0.5 mb-3">
-              <button
-                onClick={() => setActiveTab('profile')}
-                className={`group flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all cursor-pointer whitespace-nowrap border-l-[3px] ${
-                  activeTab === 'profile'
-                    ? 'bg-foreground-100/60 text-foreground-900 border-l-foreground-900'
-                    : 'text-foreground-500 border-l-transparent hover:text-foreground-700 hover:bg-background-100 hover:border-l-foreground-200'
-                }`}
-              >
-                <i className={`ri-user-settings-line text-base ${activeTab === 'profile' ? 'text-foreground-800' : ''}`}></i>
-                Mon profil
-              </button>
-              <button
-                onClick={() => setActiveTab('chat')}
-                className={`group flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all cursor-pointer whitespace-nowrap border-l-[3px] ${
-                  activeTab === 'chat'
-                    ? 'bg-foreground-100/60 text-foreground-900 border-l-foreground-900'
-                    : 'text-foreground-500 border-l-transparent hover:text-foreground-700 hover:bg-background-100 hover:border-l-foreground-200'
-                }`}
-              >
-                <i className={`ri-robot-2-line text-base ${activeTab === 'chat' ? 'text-foreground-800' : ''}`}></i>
-                Chat IA
-              </button>
-              <button
-                onClick={() => setActiveTab('orders')}
-                className={`group flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all cursor-pointer whitespace-nowrap border-l-[3px] ${
-                  activeTab === 'orders'
-                    ? 'bg-foreground-100/60 text-foreground-900 border-l-foreground-900'
-                    : 'text-foreground-500 border-l-transparent hover:text-foreground-700 hover:bg-background-100 hover:border-l-foreground-200'
-                }`}
-              >
-                <i className={`ri-shopping-bag-3-line text-base ${activeTab === 'orders' ? 'text-foreground-800' : ''}`}></i>
-                Mes achats
-              </button>
-            </div>
-
             {/* Spacer */}
             <div className="flex-1"></div>
 
@@ -404,6 +408,9 @@ export default function ClientDashboardPage() {
                 <i className="ri-logout-box-line text-sm"></i>
                 Déconnexion
               </button>
+              <div className="pt-3 mt-1 flex justify-center">
+                <PlatformVersionBadge />
+              </div>
             </div>
           </aside>
 

@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import { SIMPLE_TAG_SAMPLES, THEME_TAGS } from '@/lib/themeTags';
+import { findInvalidThemeTags, findForeignThemeSyntax } from '@/lib/themeTagValidation';
 
 interface PageDef {
   key: string;
@@ -159,6 +160,17 @@ export default function LivePreviewPanel({ stylesheet, pages, pageDefs }: LivePr
   const pagesWithContent = pages.filter((p) => p.content);
   const displayPages = pagesWithContent.length > 0 ? pagesWithContent : pageDefs;
 
+  // Validation en direct des balises sur l'ensemble des pages du thème.
+  const tagIssues = useMemo(() => {
+    let invalid = 0;
+    let foreign = 0;
+    pages.forEach((p) => {
+      invalid += findInvalidThemeTags(p.content || '').length;
+      foreign += findForeignThemeSyntax(p.content || '').length;
+    });
+    return { invalid, foreign, total: invalid + foreign };
+  }, [pages]);
+
   const deviceWidth = device === 'desktop' ? '100%' : device === 'tablet' ? '768px' : '390px';
 
   return (
@@ -207,6 +219,20 @@ export default function LivePreviewPanel({ stylesheet, pages, pageDefs }: LivePr
             </span>
           </div>
           <div className="flex items-center gap-2">
+            {/* Validation des balises */}
+            {tagIssues.total === 0 ? (
+              <span className="hidden sm:flex items-center gap-1 text-[10px] font-medium text-accent-700 bg-accent-100 px-2 py-0.5 rounded-full" title="Toutes les balises sont valides">
+                <i className="ri-check-double-line text-xs"></i>Balises valides
+              </span>
+            ) : (
+              <span
+                className="hidden sm:flex items-center gap-1 text-[10px] font-medium text-red-700 bg-red-100 px-2 py-0.5 rounded-full"
+                title={`${tagIssues.invalid} balise(s) inconnue(s), ${tagIssues.foreign} balise(s) non-Zifek — elles s'afficheront vides sur le site public`}
+              >
+                <i className="ri-error-warning-line text-xs"></i>
+                {tagIssues.total} balise(s) à corriger
+              </span>
+            )}
             {/* Device switcher */}
             <div className="flex items-center bg-background-200/60 rounded-full p-0.5">
               {([

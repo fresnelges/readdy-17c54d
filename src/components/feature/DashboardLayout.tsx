@@ -17,6 +17,7 @@ import { buildAccountQrData } from '@/lib/accountQr';
 import { usePwa } from '@/components/feature/PwaProvider';
 import ErrorBoundary from '@/components/feature/ErrorBoundary';
 import SortableNavApp from '@/components/feature/SortableNavApp';
+import PlatformVersionBadge from '@/components/feature/PlatformVersionBadge';
 import { DndContext, closestCenter, PointerSensor, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
 import { SortableContext, verticalListSortingStrategy, arrayMove } from '@dnd-kit/sortable';
 
@@ -537,7 +538,18 @@ export default function DashboardLayout() {
           </nav>
 
           {/* User section - fixed at bottom */}
-          <div className="flex-shrink-0 p-3 pt-2 border-t border-background-200/70 flex justify-center">
+          <div className="flex-shrink-0 p-3 pt-2 border-t border-background-200/70 flex flex-col gap-0.5">
+            {isSuperAdmin(user.typecompte) && (
+              <Link
+                to="/superadmin"
+                onClick={() => setMobileMenuOpen(false)}
+                className="flex items-center gap-2 px-3 py-2 rounded-md text-sm font-medium text-foreground-700 hover:bg-background-100 hover:text-foreground-950 transition-colors cursor-pointer whitespace-nowrap"
+                title="Revenir à l'espace SuperAdmin"
+              >
+                <i className="ri-shield-keyhole-line text-lg"></i>
+                <span>SuperAdmin</span>
+              </Link>
+            )}
             <button
               onClick={handleLogout}
               className="flex items-center gap-2 px-3 py-2 rounded-md text-sm text-foreground-500 hover:text-foreground-800 hover:bg-background-100 transition-colors cursor-pointer whitespace-nowrap"
@@ -546,6 +558,9 @@ export default function DashboardLayout() {
               <i className="ri-logout-box-r-line text-lg"></i>
               <span>Déconnexion</span>
             </button>
+            <div className="pt-1">
+              <PlatformVersionBadge />
+            </div>
           </div>
         </div>
       </aside>

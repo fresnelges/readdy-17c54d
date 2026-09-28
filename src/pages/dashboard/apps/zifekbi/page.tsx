@@ -7,6 +7,8 @@ import DataPreview from './components/DataPreview';
 import AutoDashboard from './components/AutoDashboard';
 import BiChat from './components/BiChat';
 import { DashboardBuilder, BiModelPanel } from './components/DashboardBuilder';
+import FiltersPanel from './components/FiltersPanel';
+import { applyBiFilters, EMPTY_FILTERS, filterKey, type BiFilterState } from '@/lib/biFilters';
 
 // ============================================================
 // Zifek BI — Business Intelligence pour les commerçants.
@@ -27,7 +29,7 @@ interface DatasetMeta {
   created_at: string;
 }
 
-type Tab = 'preview' | 'dashboard' | 'builder' | 'model' | 'chat';
+type Tab = 'preview' | 'dashboard' | 'builder' | 'model' | 'filters' | 'chat';
 
 interface PendingImport {
   name: string;
@@ -56,9 +58,23 @@ export default function ZifekBIPage() {
   const [pending, setPending] = useState<PendingImport | null>(null);
   const [importing, setImporting] = useState(false);
   const [dragOver, setDragOver] = useState(false);
+  const [filterState, setFilterState] = useState<BiFilterState>(EMPTY_FILTERS);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const commerceId = useMemo(() => getCommerceId(user), [user]);
+
+  const filteredRows = useMemo(
+    () => applyBiFilters(dataset?.rows || [], filterState),
+    [dataset, filterState],
+  );
+
+  const handleCrossFilter = (column: string, value: string) => {
+    setFilterState((prev) => {
+      const id = filterKey(column, value);
+      if (prev.filters.some((f) => f.id === id)) return prev;
+      return { ...prev, filters: [...prev.filters, { id, column, value }] };
+    });
+  };
 
   const loadSources = useCallback(async () => {
     if (!user) return;
@@ -83,6 +99,7 @@ export default function ZifekBIPage() {
 
   const selectSource = async (id: number) => {
     setSelectedId(id);
+    setFilterState(EMPTY_FILTERS);
     setLoadingData(true);
     setDataset(null);
     setError('');
@@ -266,6 +283,7 @@ export default function ZifekBIPage() {
                   { key: 'preview', label: 'Aperçu', icon: 'ri-table-line' },
                   { key: 'dashboard', label: 'Tableau de bord', icon: 'ri-dashboard-3-line' },
                   { key: 'builder', label: 'Builder', icon: 'ri-layout-grid-line' },
+                  { key: 'filters', label: 'Filtres & dates', icon: 'ri-filter-3-line' },
                   { key: 'model', label: 'Modèle', icon: 'ri-links-line' },
                   { key: 'chat', label: 'Chat IA', icon: 'ri-robot-2-line' },
                 ] as const).map((t) => (
@@ -279,15 +297,38 @@ export default function ZifekBIPage() {
                 ))}
               </div>
 
-              {tab === 'preview' && <DataPreview columns={dataset.columns} rows={dataset.rows} datasetName={datasetName} />}
-              {tab === 'dashboard' && <AutoDashboard columns={dataset.columns} rows={dataset.rows} datasetName={datasetName} />}
+              {(filterState.filters.length > 0 || filterState.date) && tab !== 'filters' && (
+                <div className="mb-4 px-4 py-2.5 rounded-lg bg-primary-50 border border-primary-200/60 text-xs text-primary-800 flex items-center gap-2 flex-wrap">
+                  <i className="ri-filter-3-line"></i>
+                  <span>{filteredRows.length.toLocaleString('fr-FR')} / {dataset.rows.length.toLocaleString('fr-FR')} lignes après filtres</span>
+                  <button
+                    onClick={() => setFilterState(EMPTY_FILTERS)}
+                    className="ml-auto flex items-center gap-1 px-2.5 py-1 rounded-full bg-background-50 text-primary-700 font-medium hover:bg-background-100 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <i className="ri-close-circle-line"></i>Effacer les filtres
+                  </button>
+                </div>
+              )}
+
+              {tab === 'preview' && <DataPreview columns={dataset.columns} rows={filteredRows} datasetName={datasetName} />}
+              {tab === 'dashboard' && <AutoDashboard columns={dataset.columns} rows={filteredRows} datasetName={datasetName} onCrossFilter={handleCrossFilter} />}
               {tab === 'builder' && (
                 <DashboardBuilder
                   columns={dataset.columns}
-                  rows={dataset.rows}
+                  rows={filteredRows}
                   datasetId={selectedId}
                   datasetName={datasetName}
                   commerceId={commerceId}
+                />
+              )}
+              {tab === 'filters' && (
+                <FiltersPanel
+                  columns={dataset.columns}
+                  rows={dataset.rows}
+                  state={filterState}
+                  onChange={setFilterState}
+                  filteredCount={filteredRows.length}
+                  totalCount={dataset.rows.length}
                 />
               )}
               {tab === 'model' && (
@@ -303,7 +344,7 @@ export default function ZifekBIPage() {
                   }}
                 />
               )}
-              {tab === 'chat' && <BiChat columns={dataset.columns} rows={dataset.rows} datasetName={datasetName} />}
+              {tab === 'chat' && <BiChat columns={dataset.columns} rows={filteredRows} datasetName={datasetName} />}
             </>
           ) : null}
         </div>

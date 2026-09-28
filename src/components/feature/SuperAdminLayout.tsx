@@ -7,6 +7,7 @@ import LanguageSwitcher from '@/components/feature/LanguageSwitcher';
 import CurrencySwitcher from '@/components/feature/CurrencySwitcher';
 import DomainAlertBanner from '@/components/feature/DomainAlertBanner';
 import useDomainMonitor from '@/hooks/useDomainMonitor';
+import PlatformVersionBadge from '@/components/feature/PlatformVersionBadge';
 
 const NAV_ITEMS = [
   { icon: 'ri-dashboard-line', label: 'Tableau de bord', tkey: 'sa.dashboard', path: '/superadmin' },
@@ -154,6 +155,9 @@ export default function SuperAdminLayout() {
               <i className="ri-logout-box-r-line w-5 h-5 flex items-center justify-center flex-shrink-0"></i>
               Déconnexion
             </button>
+            <div className="pt-3 mt-1 border-t border-background-200/60">
+              <PlatformVersionBadge />
+            </div>
           </div>
         </div>
       </aside>

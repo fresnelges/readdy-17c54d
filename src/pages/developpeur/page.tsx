@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
+import ThemePreviewModal from '@/pages/superadmin/themes/components/ThemePreviewModal';
 
 // ============================================================
 // Espace « Développeur » (typecompte 8).
@@ -19,6 +20,7 @@ interface DevTheme {
   active: number | null;
   version: string | null;
   imagecouverture: string | null;
+  stylesheet: string | null;
 }
 
 const EMPTY_FORM = { titre: '', description: '', typetheme: 'Boutique', prix: '0' };
@@ -33,6 +35,8 @@ export default function ThemeDevPage() {
   const [showForm, setShowForm] = useState(false);
   const [saving, setSaving] = useState(false);
   const [editingPrice, setEditingPrice] = useState<{ id: number; value: string } | null>(null);
+  const [previewTheme, setPreviewTheme] = useState<DevTheme | null>(null);
+  const [testThemeId, setTestThemeId] = useState<number | null>(null);
 
   const load = useCallback(async () => {
     if (!user) return;
@@ -41,7 +45,7 @@ export default function ThemeDevPage() {
     try {
       const { data, error: fetchErr } = await supabase
         .from('sitewebtheme')
-        .select('id, titre, description, typetheme, prix, active, version, imagecouverture')
+        .select('id, titre, description, typetheme, prix, active, version, imagecouverture, stylesheet')
         .eq('idauteur', user.id)
         .order('id', { ascending: false });
       if (fetchErr) throw fetchErr;
@@ -107,6 +111,12 @@ export default function ThemeDevPage() {
 
   const inputClass = 'w-full px-3 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-950 focus:outline-none focus:border-primary-300 transition-colors';
 
+  const openTestShop = () => {
+    if (themes.length === 0) return;
+    const chosen = themes.find((t) => t.id === testThemeId) || themes[0];
+    setPreviewTheme(chosen);
+  };
+
   return (
     <div className="min-h-screen bg-background-100">
       {/* Header */}
@@ -149,6 +159,35 @@ export default function ThemeDevPage() {
             <i className="ri-error-warning-line"></i>{error}
           </div>
         )}
+
+        {/* Boutique test : prévisualisation en direct d'un thème */}
+        <div className="mb-6 bg-accent-50/70 border border-accent-200/60 rounded-xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center gap-4">
+          <div className="w-11 h-11 rounded-xl bg-accent-100 text-accent-700 flex items-center justify-center flex-shrink-0">
+            <i className="ri-store-3-line text-xl"></i>
+          </div>
+          <div className="flex-1 min-w-0">
+            <p className="text-sm font-semibold text-foreground-900">Boutique test</p>
+            <p className="text-xs text-foreground-500 mt-0.5">Prévisualisez le rendu réel d&apos;un de vos thèmes sur une boutique de démonstration, avant de le publier.</p>
+          </div>
+          <div className="flex items-center gap-2 flex-shrink-0">
+            <select
+              value={testThemeId ?? ''}
+              onChange={(e) => setTestThemeId(e.target.value ? Number(e.target.value) : null)}
+              disabled={themes.length === 0}
+              className="h-10 px-3 rounded-lg border border-background-200/70 bg-background-50 text-xs text-foreground-700 focus:outline-none focus:border-primary-300 cursor-pointer disabled:opacity-50 max-w-[180px]"
+            >
+              {themes.length === 0 && <option value="">Aucun thème</option>}
+              {themes.map((t) => <option key={t.id} value={t.id}>{t.titre}</option>)}
+            </select>
+            <button
+              onClick={openTestShop}
+              disabled={themes.length === 0}
+              className="flex items-center gap-2 px-4 py-2.5 bg-accent-500 text-background-50 rounded-full text-sm font-medium whitespace-nowrap hover:bg-accent-600 disabled:opacity-50 transition-colors cursor-pointer"
+            >
+              <i className="ri-eye-line"></i>Ouvrir
+            </button>
+          </div>
+        </div>
 
         {showForm && (
           <div className="bg-background-50 border border-background-200/70 rounded-xl p-5 mb-6 space-y-4">
@@ -238,6 +277,13 @@ export default function ThemeDevPage() {
                   </div>
 
                   <button
+                    onClick={() => setPreviewTheme(t)}
+                    className="mt-2 flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-medium text-foreground-600 bg-background-100 hover:bg-background-200/70 transition-colors cursor-pointer"
+                  >
+                    <i className="ri-eye-line"></i>Prévisualiser
+                  </button>
+
+                  <button
                     onClick={() => handleDelete(t.id)}
                     className="mt-2 flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs text-foreground-400 hover:text-red-500 hover:bg-red-50 transition-colors cursor-pointer"
                   >
@@ -254,6 +300,15 @@ export default function ThemeDevPage() {
           Espace réservé aux comptes Développeurs : création de thèmes et fixation des prix uniquement.
         </p>
       </main>
+
+      {previewTheme && (
+        <ThemePreviewModal
+          themeId={previewTheme.id}
+          title={previewTheme.titre}
+          stylesheet={previewTheme.stylesheet || ''}
+          onClose={() => setPreviewTheme(null)}
+        />
+      )}
     </div>
   );
 }

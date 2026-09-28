@@ -23,10 +23,12 @@ export default function AutoDashboard({
   columns,
   rows,
   datasetName,
+  onCrossFilter,
 }: {
   columns: ColumnMeta[];
   rows: Row[];
   datasetName: string;
+  onCrossFilter?: (column: string, value: string) => void;
 }) {
   const auto = useMemo(() => buildAutoDashboard(columns, rows), [columns, rows]);
 
@@ -114,7 +116,13 @@ export default function AutoDashboard({
       {auto.charts.length > 0 && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           {auto.charts.map((c) => (
-            <ChartCard key={c.title} title={c.title} chartType={c.chartType} points={c.points} />
+            <ChartCard
+              key={c.title}
+              title={c.title}
+              chartType={c.chartType}
+              points={c.points}
+              onSelect={onCrossFilter ? (label) => onCrossFilter(c.dimension, label) : undefined}
+            />
           ))}
         </div>
       )}
@@ -164,6 +172,7 @@ export default function AutoDashboard({
               title={`${agg} de ${agg === 'COUNT' ? dimension : measure} par ${dimension}`}
               chartType={chartType}
               points={manualPoints}
+              onSelect={onCrossFilter ? (label) => onCrossFilter(dimension, label) : undefined}
             />
           </div>
         )}

@@ -18,7 +18,7 @@ import TenantNotFound from "./pages/tenant/TenantNotFound";
 // Chemins qui doivent toujours ouvrir l'application (dashboard marchand /
 // espace client), même lorsqu'on est sur le domaine personnalisé d'un marchand
 // (ex: https://nomdedomaine.com/admin ou https://nomdedomaine.com/client).
-const APP_PATH_RE = /^\/(admin|client)(\/|$)/;
+const APP_PATH_RE = /^\/(admin|client|dashboard|superadmin|developpeur|mon-compte|mon-planning)(\/|$)/;
 
 function AppShell() {
   const { isTenant, loading, unknownDomain } = useTenant();
