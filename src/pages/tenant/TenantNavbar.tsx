@@ -3,11 +3,9 @@ import { Link, useLocation } from 'react-router-dom';
 import { useEffect, useState, useRef } from 'react';
 import { useAuth } from '@/hooks/useAuth';
 import { useCart } from '@/hooks/useCart';
-import { getMainSiteUrl } from '@/lib/domain';
 import { supabase } from '@/lib/supabase';
 import { resolveStoreName } from '@/lib/display';
 import { isMarketplaceTheme, TYPE_COMPTE_VENDEUR } from '@/lib/marketplace';
-import StoreSearchBar from '@/components/feature/StoreSearchBar';
 import LanguageSwitcher from '@/components/feature/LanguageSwitcher';
 import CurrencySwitcher from '@/components/feature/CurrencySwitcher';
 import { getStoreCapabilities } from '@/lib/accountType';
@@ -75,7 +73,6 @@ export default function TenantNavbar() {
   const { user, logout } = useAuth(); // Get logged-in user (if any)
   const { count: cartCount } = useCart();
   const [userMenuOpen, setUserMenuOpen] = useState(false);
-  const [searchOpen, setSearchOpen] = useState(false);
   const [navCounts, setNavCounts] = useState({ products: 0, services: 0, hebergements: 0 });
   const userMenuRef = useRef<HTMLDivElement>(null);
 
@@ -238,20 +235,6 @@ export default function TenantNavbar() {
 
             {/* Navigation links + User menu */}
             <div className="flex items-center gap-0.5 flex-wrap">
-              {/* Search — desktop */}
-              <div className="hidden lg:block w-44 mr-1">
-                <StoreSearchBar />
-              </div>
-
-              {/* Search toggle — mobile */}
-              <button
-                onClick={() => setSearchOpen((v) => !v)}
-                className="lg:hidden flex items-center justify-center w-9 h-9 rounded-full text-foreground-600 hover:text-foreground-900 hover:bg-background-100 transition-colors cursor-pointer"
-                aria-label="Rechercher"
-              >
-                <i className="ri-search-line text-base"></i>
-              </button>
-
               {allLinks.map((link) => (
                 link.isExternal ? (
                   <a
@@ -329,14 +312,14 @@ export default function TenantNavbar() {
                           <p className="text-[10px] text-foreground-500 truncate">{user.email}</p>
                         </div>
                         <a
-                          href={`${getMainSiteUrl()}/mon-compte`}
+                          href="/mon-compte"
                           className="flex items-center gap-2 px-3 py-2 text-xs text-foreground-700 hover:bg-background-100 cursor-pointer no-underline transition-colors"
                         >
                           <i className="ri-dashboard-line text-sm text-accent-500"></i>
                           Mon espace Zifek
                         </a>
                         <a
-                          href={`${getMainSiteUrl()}/mon-compte`}
+                          href="/mon-compte"
                           className="flex items-center gap-2 px-3 py-2 text-xs text-foreground-700 hover:bg-background-100 cursor-pointer no-underline transition-colors"
                         >
                           <i className="ri-t-shirt-line text-sm text-accent-500"></i>
@@ -359,23 +342,17 @@ export default function TenantNavbar() {
                   </>
                 ) : (
                   <a
-                    href={`${getMainSiteUrl()}/login-client`}
+                    href="/login-client"
                     className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium cursor-pointer transition-colors whitespace-nowrap no-underline bg-accent-500 text-background-50 hover:bg-accent-600"
                   >
                     <i className="ri-user-line text-sm"></i>
-                    <span className="hidden md:inline">Mon compte Zifek</span>
+                    <span className="hidden md:inline">Mon compte</span>
                   </a>
                 )}
               </div>
             </div>
           </div>
 
-          {/* Mobile search row */}
-          {searchOpen && (
-            <div className="lg:hidden pb-3">
-              <StoreSearchBar onSubmitted={() => setSearchOpen(false)} />
-            </div>
-          )}
         </div>
       </nav>
     </>

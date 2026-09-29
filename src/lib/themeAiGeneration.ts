@@ -1,5 +1,6 @@
 import { supabase } from '@/lib/supabase';
 import { fetchXaiKey } from '@/lib/themeReference';
+import { logAiUsage, readUsage } from '@/lib/aiUsageLog';
 import { getBusinessCategory } from '@/lib/themeBusinessCategories';
 import { getReferencePages, type ThemeReferenceFileRecord } from '@/lib/themeReferenceFiles';
 import type { ThemePageDef } from '@/lib/themePageDefs';
@@ -98,7 +99,7 @@ interface AiThemeJson {
   pages?: Record<string, string | { title?: string; content?: string }>;
 }
 
-async function callAi(system: string, userContent: string, apiKey: string): Promise<AiThemeJson> {
+async function callAi(system: string, userContent: string, apiKey: string): Promise<{ json: AiThemeJson; usage: { requestTokens: number; responseTokens: number } }> {
   const response = await fetch(XAI_ENDPOINT, {
     method: 'POST',
     headers: {
@@ -126,13 +127,15 @@ async function callAi(system: string, userContent: string, apiKey: string): Prom
   const content: string = result?.choices?.[0]?.message?.content || '';
   if (!content) throw new Error('Réponse vide de l\'IA');
 
+  let json: AiThemeJson;
   try {
-    return JSON.parse(content) as AiThemeJson;
+    json = JSON.parse(content) as AiThemeJson;
   } catch {
     const match = content.match(/```(?:json)?\s*([\s\S]*?)```/);
     if (!match) throw new Error('Impossible de lire la réponse JSON de l\'IA');
-    return JSON.parse(match[1].trim()) as AiThemeJson;
+    json = JSON.parse(match[1].trim()) as AiThemeJson;
   }
+  return { json, usage: readUsage(result?.usage) };
 }
 
 async function insertRowWithRetry(table: string, row: Record<string, unknown>, maxAttempts = 5): Promise<void> {
@@ -176,7 +179,19 @@ export async function generateThemeFromReference(
   const userContent = `Génère un thème premium nommé « ${cleanName} » (type : ${themeTypeName || 'général'}). Renvoie le JSON { "stylesheet": "...", "pages": {...} } avec TOUTES les pages demandées.`;
 
   onProgress('Génération par l\'IA (cela peut prendre un moment)...');
-  const aiResult = await callAi(system, userContent, apiKey);
+  const startedAt = Date.now();
+  const aiResponse = await callAi(system, userContent, apiKey);
+  const aiResult = aiResponse.json;
+  await logAiUsage({
+    provider: 'xai',
+    model: XAI_MODEL,
+    endpoint: XAI_ENDPOINT,
+    requestTokens: aiResponse.usage.requestTokens,
+    responseTokens: aiResponse.usage.responseTokens,
+    durationMs: Date.now() - startedAt,
+    status: 'success',
+    userId,
+  });
 
   if (!aiResult.stylesheet || aiResult.stylesheet.trim().length < 100) {
     throw new Error('L\'IA n\'a pas renvoyé de CSS exploitable.');

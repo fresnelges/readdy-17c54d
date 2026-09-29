@@ -22,6 +22,43 @@ function json(body: unknown, status = 200) {
 
 interface Msg { role: string; content: string; }
 
+// Journalise l'usage IA (tokens + utilisateur) pour le suivi des coûts.
+async function logAiUsage(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  supabase: any,
+  providerId: string,
+  model: string,
+  endpoint: string,
+  usage: { prompt_tokens?: number; completion_tokens?: number } | undefined,
+  durationMs: number,
+  userId: number | null,
+): Promise<void> {
+  try {
+    await supabase.from('zifek_api_logs').insert({
+      provider: providerId,
+      model,
+      endpoint,
+      request_tokens: usage?.prompt_tokens || 0,
+      response_tokens: usage?.completion_tokens || 0,
+      duration_ms: durationMs,
+      status: 'success',
+      user_id: userId,
+    });
+  } catch { /* best-effort */ }
+}
+
+function userIdFromAuth(req: Request): number | null {
+  const auth = req.headers.get('authorization') || '';
+  const token = auth.replace(/^Bearer\s+/i, '');
+  const parts = token.split('.');
+  if (parts.length < 2) return null;
+  try {
+    const payload = JSON.parse(atob(parts[1].replace(/-/g, '+').replace(/_/g, '/')));
+    const n = Number(payload?.sub);
+    return Number.isFinite(n) ? n : null;
+  } catch { return null; }
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
 
@@ -46,10 +83,10 @@ Deno.serve(async (req: Request) => {
       .limit(1)
       .maybeSingle();
 
-    let provider: { name: string; apiKey: string; endpoint: string; model: string } | null = null;
-    if (cfg?.xai_api_key) provider = { name: 'xAI', apiKey: cfg.xai_api_key, endpoint: 'https://api.x.ai/v1/chat/completions', model: 'grok-4.6' };
-    else if (cfg?.openrouter_api_key) provider = { name: 'OpenRouter', apiKey: cfg.openrouter_api_key, endpoint: 'https://openrouter.ai/api/v1/chat/completions', model: 'openai/gpt-4o-mini' };
-    else if (cfg?.openai_api_key) provider = { name: 'OpenAI', apiKey: cfg.openai_api_key, endpoint: 'https://api.openai.com/v1/chat/completions', model: 'gpt-4o-mini' };
+    let provider: { id: string; name: string; apiKey: string; endpoint: string; model: string } | null = null;
+    if (cfg?.xai_api_key) provider = { id: 'xai', name: 'xAI', apiKey: cfg.xai_api_key, endpoint: 'https://api.x.ai/v1/chat/completions', model: 'grok-4.6' };
+    else if (cfg?.openrouter_api_key) provider = { id: 'openrouter', name: 'OpenRouter', apiKey: cfg.openrouter_api_key, endpoint: 'https://openrouter.ai/api/v1/chat/completions', model: 'openai/gpt-4o-mini' };
+    else if (cfg?.openai_api_key) provider = { id: 'openai', name: 'OpenAI', apiKey: cfg.openai_api_key, endpoint: 'https://api.openai.com/v1/chat/completions', model: 'gpt-4o-mini' };
 
     if (!provider) return json({ error: 'Aucune clé IA configurée.', reply: "L'assistant IA n'est pas configuré." });
 
@@ -76,6 +113,7 @@ Deno.serve(async (req: Request) => {
       if (messages.length === 1) messages.push({ role: 'user', content: 'Bonjour' });
     }
 
+    const startedAt = Date.now();
     const res = await fetch(provider.endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${provider.apiKey}` },
@@ -88,6 +126,9 @@ Deno.serve(async (req: Request) => {
     }
     const data = await res.json();
     const reply: string = data?.choices?.[0]?.message?.content || "Je n'ai pas pu analyser les données.";
+
+    const callerUserId = userIdFromAuth(req) ?? (Number.isFinite(Number(body?.userId)) ? Number(body.userId) : null);
+    await logAiUsage(supabase, provider.id, provider.model, provider.endpoint, data?.usage, Date.now() - startedAt, callerUserId);
 
     if (mode === 'insights') {
       let insights: { title: string; detail: string }[] = [];

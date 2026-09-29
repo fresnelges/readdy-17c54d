@@ -329,6 +329,9 @@ export default function ZifekBIPage() {
                   onChange={setFilterState}
                   filteredCount={filteredRows.length}
                   totalCount={dataset.rows.length}
+                  datasetId={selectedId}
+                  datasetName={datasetName}
+                  commerceId={commerceId}
                 />
               )}
               {tab === 'model' && (

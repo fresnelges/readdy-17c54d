@@ -11,7 +11,44 @@ const corsHeaders = {
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 };
 
-interface Provider { name: string; apiKey: string; endpoint: string; model: string; }
+interface Provider { id: string; name: string; apiKey: string; endpoint: string; model: string; }
+
+// Journalise l'usage IA (tokens + coût estimable + utilisateur).
+// Best-effort : n'échoue jamais la requête.
+async function logAiUsage(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  supabase: any,
+  provider: Provider,
+  usage: { prompt_tokens?: number; completion_tokens?: number } | undefined,
+  durationMs: number,
+  userId: number | null,
+): Promise<void> {
+  try {
+    await supabase.from('zifek_api_logs').insert({
+      provider: provider.id,
+      model: provider.model,
+      endpoint: provider.endpoint,
+      request_tokens: usage?.prompt_tokens || 0,
+      response_tokens: usage?.completion_tokens || 0,
+      duration_ms: durationMs,
+      status: 'success',
+      user_id: userId,
+    });
+  } catch { /* best-effort */ }
+}
+
+// Récupère l'id utilisateur depuis le JWT (sub), sans vérifier la signature.
+function userIdFromAuth(req: Request): number | null {
+  const auth = req.headers.get('authorization') || '';
+  const token = auth.replace(/^Bearer\s+/i, '');
+  const parts = token.split('.');
+  if (parts.length < 2) return null;
+  try {
+    const payload = JSON.parse(atob(parts[1].replace(/-/g, '+').replace(/_/g, '/')));
+    const n = Number(payload?.sub);
+    return Number.isFinite(n) ? n : null;
+  } catch { return null; }
+}
 
 function stripFences(text: string): string {
   let c = text.trim();
@@ -76,11 +113,11 @@ Deno.serve(async (req: Request) => {
 
     let provider: Provider | null = null;
     if (config?.xai_api_key) {
-      provider = { name: 'xAI', apiKey: config.xai_api_key, endpoint: 'https://api.x.ai/v1/chat/completions', model: 'grok-4.6' };
+      provider = { id: 'xai', name: 'xAI', apiKey: config.xai_api_key, endpoint: 'https://api.x.ai/v1/chat/completions', model: 'grok-4.6' };
     } else if (config?.openrouter_api_key) {
-      provider = { name: 'OpenRouter', apiKey: config.openrouter_api_key, endpoint: 'https://openrouter.ai/api/v1/chat/completions', model: 'openai/gpt-4o-mini' };
+      provider = { id: 'openrouter', name: 'OpenRouter', apiKey: config.openrouter_api_key, endpoint: 'https://openrouter.ai/api/v1/chat/completions', model: 'openai/gpt-4o-mini' };
     } else if (config?.openai_api_key) {
-      provider = { name: 'OpenAI', apiKey: config.openai_api_key, endpoint: 'https://api.openai.com/v1/chat/completions', model: 'gpt-4o-mini' };
+      provider = { id: 'openai', name: 'OpenAI', apiKey: config.openai_api_key, endpoint: 'https://api.openai.com/v1/chat/completions', model: 'gpt-4o-mini' };
     }
 
     if (!provider) {
@@ -102,7 +139,7 @@ Deno.serve(async (req: Request) => {
       userContent.push({ type: 'image_url', image_url: { url } });
     });
 
-    async function callWithImages(withImages: boolean): Promise<string> {
+    async function callWithImages(withImages: boolean): Promise<{ text: string; usage?: { prompt_tokens?: number; completion_tokens?: number } }> {
       const content = withImages ? userContent : `Rédige la fiche produit à partir de ces informations.${contextText}`;
       const res = await fetch(provider!.endpoint, {
         method: 'POST',
@@ -124,16 +161,25 @@ Deno.serve(async (req: Request) => {
       const data = await res.json();
       const text = data?.choices?.[0]?.message?.content;
       if (!text) throw new Error('Réponse IA vide');
-      return text as string;
+      return { text: text as string, usage: data?.usage };
     }
 
+    const startedAt = Date.now();
+    const callerUserId = userIdFromAuth(req);
     let raw: string;
     try {
-      raw = await callWithImages(images.length > 0);
+      const r = await callWithImages(images.length > 0);
+      raw = r.text;
+      await logAiUsage(supabase, provider, r.usage, Date.now() - startedAt, callerUserId);
     } catch (e) {
       // Repli sans images (ex : modèle sans vision)
-      if (images.length > 0) raw = await callWithImages(false);
-      else throw e;
+      if (images.length > 0) {
+        const r = await callWithImages(false);
+        raw = r.text;
+        await logAiUsage(supabase, provider, r.usage, Date.now() - startedAt, callerUserId);
+      } else {
+        throw e;
+      }
     }
 
     const parsed = extractJson(raw) || {};

@@ -25,6 +25,8 @@ import { repairThemeTagsWithAi, countNonZifekTags } from '@/lib/themeTagRepair';
 import { findForeignThemeSyntax, findInvalidThemeTags } from '@/lib/themeTagValidation';
 import ThemeTagsDocModal from './components/ThemeTagsDocModal';
 import ThemeTrafficModal from './components/ThemeTrafficModal';
+import CodeEditor from '@/components/feature/CodeEditor';
+import PageGeneratorModal from './components/PageGeneratorModal';
 
 // ============ TYPES ============
 interface ThemeCategory {
@@ -565,6 +567,7 @@ export default function ThemeBuilderPage() {
   const [savingPage, setSavingPage] = useState(false);
   const [pageSaved, setPageSaved] = useState(false);
   const [pageDirty, setPageDirty] = useState(false);
+  const [showPageGen, setShowPageGen] = useState(false);
 
   // AI state
   const [aiProviderId, setAiProviderId] = useState('openai');
@@ -1886,6 +1889,7 @@ Réponds UNIQUEMENT avec l'objet JSON, pas de texte avant ou après.`;
         response_tokens: result.usage?.completion_tokens || 0,
         duration_ms: 0,
         status: 'success',
+        user_id: user?.id ?? null,
       });
 
     } catch (err: unknown) {
@@ -2795,20 +2799,34 @@ Réponds UNIQUEMENT avec l'objet JSON, pas de texte avant ou après.`;
                           <div>
                             <div className="flex items-center justify-between mb-1.5">
                               <label className="text-xs font-semibold text-foreground-600">Contenu HTML</label>
-                              <span className="text-[10px] text-foreground-400 font-mono bg-background-100 px-1.5 py-0.5 rounded">
-                                {pageContent.length} car.
-                              </span>
+                              <button
+                                onClick={() => setShowPageGen(true)}
+                                className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-accent-500 text-background-50 dark:text-foreground-950 text-[11px] font-medium whitespace-nowrap hover:bg-accent-600 transition-colors cursor-pointer"
+                              >
+                                <i className="ri-magic-line"></i>Générer cette page par IA
+                              </button>
                             </div>
-                            <textarea
+                            <CodeEditor
                               value={pageContent}
-                              onChange={(e) => { setPageContent(e.target.value); setPageDirty(true); }}
+                              onChange={(v) => { setPageContent(v); setPageDirty(true); }}
+                              language="html"
                               rows={20}
-                              spellCheck={false}
-                              className="w-full px-3 py-2 rounded-md border border-background-200/70 bg-background-100 text-xs text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300 focus:ring-1 focus:ring-primary-300 resize-none font-mono leading-relaxed"
-                              style={{ tabSize: 2 }}
                               placeholder="<section>...</section>"
                             />
                             <ThemeTagGuard content={pageContent} />
+                            {showPageGen && (
+                              <PageGeneratorModal
+                                themeId={editingTheme.id}
+                                pageDefs={editorPageDefs}
+                                existingKeys={themePages.filter((p) => p.content && p.content.trim()).map((p) => p.page_key)}
+                                referenceContent={(editorReferenceId != null ? referenceFileOptions.find((r) => r.id === editorReferenceId)?.contenu : '') || ''}
+                                businessCategory={editorBusinessCategory}
+                                homeContent={themePages.find((p) => p.page_key === 'home')?.content || ''}
+                                userId={user?.id != null ? Number(user.id) : null}
+                                onClose={() => setShowPageGen(false)}
+                                onDone={() => { void fetchThemePages(editingTheme.id); }}
+                              />
+                            )}
                           </div>
 
                           <button

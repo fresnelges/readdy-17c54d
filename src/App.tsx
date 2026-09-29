@@ -18,7 +18,9 @@ import TenantNotFound from "./pages/tenant/TenantNotFound";
 // Chemins qui doivent toujours ouvrir l'application (dashboard marchand /
 // espace client), même lorsqu'on est sur le domaine personnalisé d'un marchand
 // (ex: https://nomdedomaine.com/admin ou https://nomdedomaine.com/client).
-const APP_PATH_RE = /^\/(admin|client|dashboard|superadmin|developpeur|mon-compte|mon-planning)(\/|$)/;
+// On inclut aussi les routes d'authentification client afin qu'un visiteur
+// puisse se connecter à son compte Zifek SANS quitter le domaine du marchand.
+const APP_PATH_RE = /^\/(admin|client|dashboard|superadmin|developpeur|mon-compte|mon-planning|abonnement|credit|login-client|register-client|mot-de-passe-oublie|reinitialiser-mot-de-passe)(\/|$)/;
 
 function AppShell() {
   const { isTenant, loading, unknownDomain } = useTenant();
