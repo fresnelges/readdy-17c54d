@@ -97,6 +97,7 @@ Deno.serve(async (req: Request) => {
 
     const lastUser = [...rawMessages].reverse().find((m) => m && m.role === 'user')?.content || '';
 
+    const startedAt = Date.now();
     const res = await fetch(provider.endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${provider.apiKey}` },
@@ -114,6 +115,23 @@ Deno.serve(async (req: Request) => {
     }
     const data = await res.json();
     let reply: string = data?.choices?.[0]?.message?.content || "Je suis désolé, je n'ai pas pu répondre.";
+
+    // Journalisation de l'usage IA (tokens, coût, utilisateur) pour le superadmin.
+    try {
+      const usage = data?.usage || {};
+      await supabase.from('zifek_api_logs').insert({
+        provider: provider.name,
+        model: provider.model,
+        endpoint: provider.endpoint,
+        request_tokens: usage.prompt_tokens || usage.input_tokens || 0,
+        response_tokens: usage.completion_tokens || usage.output_tokens || 0,
+        duration_ms: Date.now() - startedAt,
+        status: 'success',
+        user_id: boutiqueId,
+      });
+    } catch (logErr) {
+      console.error('[chat-live] usage log failed', logErr);
+    }
 
     // Extraction des ids produits demandés à l'affichage
     const productIds: number[] = [];

@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useFinance } from '@/hooks/useFinance';
+import { useMerchantClients } from '@/hooks/useMerchantClients';
 import {
   computeFinanceAlerts,
   formatMoney,
@@ -10,6 +11,7 @@ import {
   type FinanceAlert,
   type Period,
 } from '@/lib/finance';
+import { REVENUE_SOURCE_META } from '@/lib/financeSync';
 import { FinanceStatCard, FinanceSection, FinanceEmpty, PeriodFilter } from './components/FinanceUI';
 
 /** Petit graphique à barres (revenus vs dépenses) sans dépendance externe. */
@@ -46,6 +48,7 @@ function BarChart({ data, currency }: { data: { label: string; revenue: number; 
 
 export default function FinanceOverviewPage() {
   const finance = useFinance();
+  const { clients: merchantClients } = useMerchantClients();
   const { currency, loading, error, transactions, expenses, totalCash, receivables, payables, accountBalances } = finance;
 
   const [period, setPeriod] = useState<Period>('month');
@@ -96,6 +99,26 @@ export default function FinanceOverviewPage() {
   const pendingPayments = useMemo(
     () => finance.invoices.filter((i) => i.status === 'sent' || i.status === 'partially_paid').reduce((s, i) => s + Math.max(0, i.total - i.amount_paid), 0),
     [finance.invoices]
+  );
+
+  // Revenus du mois en cours, regroupés par source (produits, digital,
+  // services, formations, rendez-vous, hébergement…).
+  const monthRevenueBySource = useMemo(() => {
+    const now = new Date();
+    const start = new Date(now.getFullYear(), now.getMonth(), 1);
+    const map: Record<string, number> = {};
+    transactions
+      .filter((t) => t.direction === 'in' && (t.source === 'order' || t.source === 'reservation') && new Date(t.occurred_at) >= start)
+      .forEach((t) => {
+        const label = t.category || 'Autres revenus';
+        map[label] = (map[label] || 0) + Number(t.amount);
+      });
+    return map;
+  }, [transactions]);
+
+  const monthRevenueTotal = useMemo(
+    () => Object.values(monthRevenueBySource).reduce((s, v) => s + v, 0),
+    [monthRevenueBySource]
   );
 
   if (loading) {
@@ -172,6 +195,34 @@ export default function FinanceOverviewPage() {
         <FinanceStatCard label="Trésorerie prévue" value={formatMoney(totalCash + pendingPayments + receivables - payables, currency)} icon="ri-funds-line" tone="primary" hint="Projection simple" />
       </div>
 
+      {/* Revenus du mois par source */}
+      <FinanceSection
+        title="Revenus du mois par source"
+        icon="ri-pie-chart-2-line"
+        action={<span className="text-sm font-bold text-primary-700 whitespace-nowrap">{formatMoney(monthRevenueTotal, currency)}</span>}
+      >
+        {monthRevenueTotal <= 0 ? (
+          <FinanceEmpty icon="ri-money-dollar-circle-line" title="Aucun revenu ce mois" hint="Les revenus payés de vos modules apparaîtront ici automatiquement." />
+        ) : (
+          <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">
+            {REVENUE_SOURCE_META.map((meta) => {
+              const amount = monthRevenueBySource[meta.label] || 0;
+              return (
+                <div key={meta.key} className="bg-background-50 border border-background-200/70 rounded-lg p-3.5 flex items-center gap-3">
+                  <span className={`w-9 h-9 rounded-lg flex items-center justify-center flex-shrink-0 ${meta.color}`}>
+                    <i className={meta.icon}></i>
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-xs text-foreground-500 truncate">{meta.label}</p>
+                    <p className="text-sm font-bold text-foreground-950">{formatMoney(amount, currency)}</p>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </FinanceSection>
+
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         <FinanceSection title="Revenus vs Dépenses (6 derniers mois)" icon="ri-bar-chart-2-line">
           {series.some((s) => s.revenue || s.expense) ? (
@@ -228,6 +279,31 @@ export default function FinanceOverviewPage() {
               );
             })}
           </div>
+        </FinanceSection>
+
+        <FinanceSection
+          title="Meilleurs clients"
+          icon="ri-trophy-line"
+          action={<Link to="/dashboard/finance/clients" className="text-xs text-primary-600 hover:text-primary-700 font-medium cursor-pointer whitespace-nowrap">Voir tous</Link>}
+        >
+          {merchantClients.length === 0 ? (
+            <FinanceEmpty icon="ri-user-line" title="Aucun client" hint="Vos meilleurs clients apparaîtront ici dès leurs premières commandes." />
+          ) : (
+            <div className="divide-y divide-background-200/70">
+              {merchantClients.slice(0, 5).map((c, i) => (
+                <div key={c.clientId} className="flex items-center gap-3 py-2.5">
+                  <span className="w-5 text-xs font-bold text-foreground-400">{i + 1}</span>
+                  <span className="w-8 h-8 rounded-full bg-accent-100 text-accent-700 flex items-center justify-center text-xs font-bold flex-shrink-0">
+                    {(c.name || '?').charAt(0).toUpperCase()}
+                  </span>
+                  <span className="flex-1 min-w-0 text-sm text-foreground-800 truncate">
+                    {c.name || (c.clientId.startsWith('guest:') ? c.clientId.slice(6) : `Client #${c.clientId}`)}
+                  </span>
+                  <span className="text-sm font-semibold text-primary-700 whitespace-nowrap">{formatMoney(c.totalSpent, currency)}</span>
+                </div>
+              ))}
+            </div>
+          )}
         </FinanceSection>
 
         <FinanceSection

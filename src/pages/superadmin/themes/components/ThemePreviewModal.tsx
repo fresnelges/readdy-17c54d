@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import ThemePreviewFrame from '@/components/feature/ThemePreviewFrame';
 import { buildThemePreviewDocument } from '@/lib/themePreviewRender';
@@ -10,18 +10,28 @@ interface ThemePreviewModalProps {
   onClose: () => void;
 }
 
+interface PageEntry {
+  key: string;
+  title: string;
+}
+
+/** Pages de structure à afficher seules (sans header/footer autour). */
+const LAYOUT_PAGES = new Set(['head', 'header', 'navmenu', 'footer', 'head_tags']);
+
 /**
- * Aperçu public réel d'un thème : assemble header + page d'accueil + footer
- * (et le reste des pages selon le sélecteur) à partir des pages réellement
- * enregistrées en base, dans une iframe isolée.
+ * Aperçu public réel d'un thème avec NAVIGATION MULTI-PAGES :
+ * une liste latérale permet de parcourir toutes les pages du thème
+ * (accueil, produits, contact…), avec boutons précédent/suivant,
+ * rechargement et sélecteur de largeur d'écran.
  */
 export default function ThemePreviewModal({ themeId, title, stylesheet, onClose }: ThemePreviewModalProps) {
   const [pages, setPages] = useState<Record<string, string>>({});
-  const [homeKey, setHomeKey] = useState<'home' | string>('home');
+  const [pageList, setPageList] = useState<PageEntry[]>([]);
+  const [activeKey, setActiveKey] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [reloadKey, setReloadKey] = useState(0);
-  const [pageList, setPageList] = useState<string[]>([]);
+  const [device, setDevice] = useState<'desktop' | 'tablet' | 'mobile'>('desktop');
 
   useEffect(() => {
     let active = true;
@@ -31,21 +41,21 @@ export default function ThemePreviewModal({ themeId, title, stylesheet, onClose 
       try {
         const { data, error: err } = await supabase
           .from('sitewebthemepage')
-          .select('page_key, content')
+          .select('page_key, title, content')
           .eq('idtheme', themeId);
         if (err) throw new Error(err.message);
         const map: Record<string, string> = {};
-        const keys: string[] = [];
-        (data || []).forEach((row: { page_key: string; content: string }) => {
+        const list: PageEntry[] = [];
+        (data || []).forEach((row: { page_key: string; title: string | null; content: string | null }) => {
           if (row.content && row.content.trim()) {
             map[row.page_key] = row.content;
-            keys.push(row.page_key);
+            list.push({ key: row.page_key, title: row.title || row.page_key });
           }
         });
         if (active) {
           setPages(map);
-          setPageList(keys);
-          setHomeKey(map.home !== undefined ? 'home' : (keys[0] || 'home'));
+          setPageList(list);
+          setActiveKey((prev) => (prev && map[prev] !== undefined ? prev : (map.home !== undefined ? 'home' : (list[0]?.key || ''))));
         }
       } catch (e) {
         if (active) setError(e instanceof Error ? e.message : 'Erreur de chargement');
@@ -57,12 +67,20 @@ export default function ThemePreviewModal({ themeId, title, stylesheet, onClose 
     return () => { active = false; };
   }, [themeId, reloadKey]);
 
-  const documentHtml = buildThemePreviewDocument({
-    stylesheet: stylesheet || '',
-    pages,
-    homeKey,
-    title: `Aperçu — ${title}`,
-  });
+  // Reconstruit le document uniquement quand la page active change (perf).
+  const documentHtml = useMemo(() => {
+    if (!activeKey || pages[activeKey] === undefined) return '';
+    if (LAYOUT_PAGES.has(activeKey)) {
+      return buildThemePreviewDocument({ stylesheet: stylesheet || '', pages: { home: pages[activeKey] }, homeKey: 'home', title: `Aperçu — ${title}` });
+    }
+    return buildThemePreviewDocument({ stylesheet: stylesheet || '', pages, homeKey: activeKey, title: `Aperçu — ${title}` });
+  }, [activeKey, pages, stylesheet, title]);
+
+  const currentIndex = pageList.findIndex((p) => p.key === activeKey);
+  const goPrev = () => { if (currentIndex > 0) setActiveKey(pageList[currentIndex - 1].key); };
+  const goNext = () => { if (currentIndex >= 0 && currentIndex < pageList.length - 1) setActiveKey(pageList[currentIndex + 1].key); };
+
+  const deviceWidth = device === 'desktop' ? '100%' : device === 'tablet' ? '768px' : '390px';
 
   return (
     <>
@@ -73,23 +91,43 @@ export default function ThemePreviewModal({ themeId, title, stylesheet, onClose 
           <div className="flex items-center justify-between px-4 h-12 border-b border-background-200/70 flex-shrink-0 gap-3">
             <div className="flex items-center gap-2 min-w-0">
               <i className="ri-eye-line text-accent-600"></i>
-              <span className="text-sm font-semibold text-foreground-900 truncate">
-                Aperçu public — {title}
-              </span>
+              <span className="text-sm font-semibold text-foreground-900 truncate">Aperçu public — {title}</span>
             </div>
             <div className="flex items-center gap-2 flex-shrink-0">
-              {pageList.length > 0 && (
-                <select
-                  value={homeKey}
-                  onChange={(e) => setHomeKey(e.target.value)}
-                  className="h-7 px-2 rounded-md border border-background-200/70 bg-background-50 text-[11px] text-foreground-700 focus:outline-none focus:border-primary-300 cursor-pointer max-w-[160px]"
-                  title="Choisir la page à afficher"
-                >
-                  {pageList.map((k) => (
-                    <option key={k} value={k}>{k}</option>
-                  ))}
-                </select>
+              {pageList.length > 1 && (
+                <div className="hidden sm:flex items-center gap-1">
+                  <button onClick={goPrev} disabled={currentIndex <= 0} title="Page précédente"
+                    className="w-7 h-7 flex items-center justify-center rounded-md hover:bg-background-100 transition-colors cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed">
+                    <i className="ri-arrow-left-s-line text-foreground-500"></i>
+                  </button>
+                  <span className="text-[10px] text-foreground-400 tabular-nums min-w-[42px] text-center">
+                    {currentIndex >= 0 ? `${currentIndex + 1}/${pageList.length}` : '—'}
+                  </span>
+                  <button onClick={goNext} disabled={currentIndex >= pageList.length - 1} title="Page suivante"
+                    className="w-7 h-7 flex items-center justify-center rounded-md hover:bg-background-100 transition-colors cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed">
+                    <i className="ri-arrow-right-s-line text-foreground-500"></i>
+                  </button>
+                </div>
               )}
+              {/* Device switcher */}
+              <div className="flex items-center bg-background-100 rounded-full p-0.5">
+                {([
+                  { key: 'desktop', icon: 'ri-computer-line' },
+                  { key: 'tablet', icon: 'ri-tablet-line' },
+                  { key: 'mobile', icon: 'ri-smartphone-line' },
+                ] as const).map((d) => (
+                  <button
+                    key={d.key}
+                    onClick={() => setDevice(d.key)}
+                    title={d.key}
+                    className={`w-6 h-6 flex items-center justify-center rounded-full transition-colors cursor-pointer ${
+                      device === d.key ? 'bg-background-50 text-foreground-900 shadow-sm' : 'text-foreground-400 hover:text-foreground-700'
+                    }`}
+                  >
+                    <i className={`${d.icon} text-xs`}></i>
+                  </button>
+                ))}
+              </div>
               <button
                 onClick={() => setReloadKey((k) => k + 1)}
                 className="w-7 h-7 flex items-center justify-center rounded-md hover:bg-background-100 transition-colors cursor-pointer"
@@ -107,13 +145,13 @@ export default function ThemePreviewModal({ themeId, title, stylesheet, onClose 
           </div>
 
           {/* Body */}
-          <div className="flex-1 overflow-hidden bg-background-100">
+          <div className="flex-1 overflow-hidden flex">
             {loading ? (
-              <div className="h-full flex items-center justify-center">
+              <div className="h-full w-full flex items-center justify-center">
                 <i className="ri-loader-4-line animate-spin text-2xl text-primary-500"></i>
               </div>
             ) : error ? (
-              <div className="h-full flex items-center justify-center">
+              <div className="h-full w-full flex items-center justify-center">
                 <div className="text-center max-w-sm px-4">
                   <i className="ri-error-warning-line text-3xl text-red-500 mb-2 block"></i>
                   <p className="text-sm text-foreground-700 mb-3">{error}</p>
@@ -126,7 +164,7 @@ export default function ThemePreviewModal({ themeId, title, stylesheet, onClose 
                 </div>
               </div>
             ) : pageList.length === 0 ? (
-              <div className="h-full flex items-center justify-center">
+              <div className="h-full w-full flex items-center justify-center">
                 <div className="text-center max-w-sm px-4">
                   <i className="ri-file-list-3-line text-3xl text-foreground-300 mb-2 block"></i>
                   <p className="text-sm text-foreground-600">Ce thème n&apos;a encore aucune page avec du contenu.</p>
@@ -134,7 +172,43 @@ export default function ThemePreviewModal({ themeId, title, stylesheet, onClose 
                 </div>
               </div>
             ) : (
-              <ThemePreviewFrame documentHtml={documentHtml} title={`Aperçu — ${title}`} />
+              <>
+                {/* Navigation multi-pages */}
+                <div className="w-[130px] sm:w-[200px] border-r border-background-200/70 bg-background-100/50 overflow-y-auto flex-shrink-0">
+                  <div className="p-2">
+                    <div className="text-[10px] uppercase tracking-wider text-foreground-400 font-semibold px-2 py-1.5">
+                      Pages ({pageList.length})
+                    </div>
+                    {pageList.map((p) => {
+                      const isSelected = p.key === activeKey;
+                      return (
+                        <button
+                          key={p.key}
+                          onClick={() => setActiveKey(p.key)}
+                          className={`w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-xs transition-colors cursor-pointer mb-0.5 ${
+                            isSelected ? 'bg-foreground-950 text-background-50' : 'text-foreground-600 hover:bg-background-100 hover:text-foreground-900'
+                          }`}
+                          title={p.title}
+                        >
+                          <i className={`${LAYOUT_PAGES.has(p.key) ? 'ri-layout-line' : 'ri-file-line'} text-sm flex-shrink-0`}></i>
+                          <span className="truncate text-left">{p.title}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Iframe */}
+                <div className="flex-1 bg-background-100 overflow-auto flex justify-center">
+                  <div className="bg-background-50 h-full transition-all" style={{ width: deviceWidth, maxWidth: '100%' }}>
+                    <ThemePreviewFrame
+                      key={`${activeKey}-${device}-${reloadKey}`}
+                      documentHtml={documentHtml}
+                      title={`Aperçu — ${title}`}
+                    />
+                  </div>
+                </div>
+              </>
             )}
           </div>
         </div>

@@ -122,7 +122,7 @@ async function callProvider(
   provider: AiProvider,
   systemPrompt: string,
   userMessage: string,
-): Promise<string> {
+): Promise<{ text: string; usage: Record<string, number> }> {
   const isOllama = provider.name === "Ollama";
   const body: Record<string, unknown> = {
     model: provider.model,
@@ -148,7 +148,8 @@ async function callProvider(
   const data = await response.json() as Record<string, unknown>;
   const text = extractText(data);
   if (!text) throw new Error("Réponse vide de l'assistant IA");
-  return text;
+  const usage = (data.usage || {}) as Record<string, number>;
+  return { text, usage };
 }
 
 Deno.serve(async (req: Request) => {
@@ -163,6 +164,7 @@ Deno.serve(async (req: Request) => {
     const instruction: string = (payload?.instruction || "").toString();
     const targetLang: string = (payload?.targetLang || "anglais").toString();
     const targetTone: string = (payload?.targetTone || "professionnel").toString();
+    const userId = parseInt(String(payload?.userId || "0"), 10) || null;
 
     if (action !== "write" && action !== "outline" && !text.trim()) {
       return new Response(
@@ -227,10 +229,25 @@ Deno.serve(async (req: Request) => {
     }
 
     const systemPrompt = buildSystemPrompt(action, action === "translate" || action === "tone" ? undefined : instruction);
-    const result = await callProvider(active, systemPrompt, userMessage);
+    const startedAt = Date.now();
+    const { text: rawResult, usage } = await callProvider(active, systemPrompt, userMessage);
+
+    // Journalisation de l'usage IA (tokens, durée, utilisateur) pour le superadmin.
+    try {
+      await supabase.from("zifek_api_logs").insert({
+        provider: active.name,
+        model: active.model,
+        endpoint: active.endpoint,
+        request_tokens: usage.prompt_tokens || usage.input_tokens || 0,
+        response_tokens: usage.completion_tokens || usage.output_tokens || 0,
+        duration_ms: Date.now() - startedAt,
+        status: "success",
+        user_id: userId,
+      });
+    } catch { /* best-effort */ }
 
     return new Response(
-      JSON.stringify({ result: stripFences(result), provider: active.name }),
+      JSON.stringify({ result: stripFences(rawResult), provider: active.name }),
       { headers: { ...corsHeaders, "Content-Type": "application/json" } },
     );
   } catch (err: unknown) {

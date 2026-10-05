@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useTenant } from '@/hooks/useTenant';
 import { htmlToText, resolveStoreName } from '@/lib/display';
+import { parseBlockSchema } from '@/lib/themeBlocks';
+import ThemeBlockRenderer from '@/components/feature/ThemeBlockRenderer';
 import ProductsTag from '@/components/feature/template-tags/ProductsTag';
 import ServicesTag from '@/components/feature/template-tags/ServicesTag';
 import BlogPostsTag from '@/components/feature/template-tags/BlogPostsTag';
@@ -312,7 +314,12 @@ export default function TemplateRenderer({ content }: TemplateRendererProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [mounts, setMounts] = useState<{ idx: number; node: Element }[]>([]);
 
+  // Moteur « React » : si le contenu de la page est un schéma de blocs JSON,
+  // on le rend avec de vrais composants React au lieu du HTML classique.
+  const blockSchema = useMemo(() => parseBlockSchema(content || ''), [content]);
+
   const built = useMemo<BuiltHtml>(() => {
+    if (blockSchema) return { html: '', blocks: [] };
     const ctx: TagContext = {
       storeName: resolveStoreName(tenant, theme),
       storeDesc: htmlToText(tenant?.description || tenant?.aboutus),
@@ -328,7 +335,7 @@ export default function TemplateRenderer({ content }: TemplateRendererProps) {
     };
     return buildHtml(content || '', ctx);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [content, tenant, theme]);
+  }, [content, tenant, theme, blockSchema]);
 
   // Après injection du HTML, on repère les emplacements de blocs et on y
   // monte les composants React correspondants.
@@ -343,6 +350,10 @@ export default function TemplateRenderer({ content }: TemplateRendererProps) {
       nodes.map((node) => ({ idx: Number((node as HTMLElement).dataset.zfBlock), node })),
     );
   }, [built.html]);
+
+  if (blockSchema) {
+    return <ThemeBlockRenderer schema={blockSchema} />;
+  }
 
   return (
     <>

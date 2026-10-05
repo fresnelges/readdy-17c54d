@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { useTenant } from '@/hooks/useTenant';
+import { supabase } from '@/lib/supabase';
 
 const FORM_URL = 'https://readdy.ai/api/form/d8tsr0cuatl81q3tfot0';
 
@@ -15,7 +16,7 @@ export default function ContactFormTag() {
     const form = e.currentTarget;
     const formData = new FormData(form);
 
-    // Honeypot check
+    // Honeypot — les bots remplissent ce champ caché.
     const honeypot = formData.get('website_alt') as string;
     if (honeypot?.trim()) {
       setStatus('success');
@@ -25,29 +26,45 @@ export default function ContactFormTag() {
     }
     formData.delete('website_alt');
 
+    const name = String(formData.get('name') || '').trim();
+    const email = String(formData.get('email') || '').trim();
+    const phone = String(formData.get('phone') || '').trim();
+    const subject = String(formData.get('subject') || '').trim();
+    const body = String(formData.get('message') || '').trim();
+
     try {
-      const params = new URLSearchParams();
-      formData.forEach((value, key) => {
-        params.append(key, value as string);
-      });
-
-      const res = await fetch(FORM_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: params.toString(),
-      });
-
-      if (res.ok) {
-        setStatus('success');
-        setMessage('Message envoyé avec succès !');
-        form.reset();
-      } else {
-        setStatus('error');
-        setMessage("Erreur lors de l'envoi. Veuillez réessayer.");
+      // 1. Enregistre le message pour le marchand (visible dans le dashboard).
+      if (tenant?.id) {
+        const { error: insertError } = await supabase.from('contact_messages').insert({
+          user_id: Number(tenant.id),
+          name: name || null,
+          email: email || null,
+          subject: subject || null,
+          message: phone ? `${body}\n\nTéléphone : ${phone}` : body,
+          statusdemande: 0,
+        });
+        if (insertError) throw insertError;
       }
+
+      // 2. Envoi best-effort vers le formulaire Readdy (notification e-mail).
+      try {
+        const params = new URLSearchParams();
+        formData.forEach((value, key) => params.append(key, value as string));
+        await fetch(FORM_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: params.toString(),
+        });
+      } catch {
+        /* l'enregistrement en base suffit */
+      }
+
+      setStatus('success');
+      setMessage('Message envoyé avec succès !');
+      form.reset();
     } catch {
       setStatus('error');
-      setMessage("Erreur réseau. Vérifiez votre connexion.");
+      setMessage("Erreur lors de l'envoi. Veuillez réessayer.");
     }
   };
 

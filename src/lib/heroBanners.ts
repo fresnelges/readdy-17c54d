@@ -1,8 +1,8 @@
 // ── Bannières hero d'une boutique ─────────────────────────────────────
 // On réutilise la table existante `accueil_bannieres` (zone = "hero").
 // Chaque bannière = une image, un titre, un petit paragraphe, une
-// description, et un bouton optionnel. Une ou plusieurs bannières
-// forment le slider de la page d'accueil du site public.
+// description, un bouton optionnel, et une plage de dates optionnelle
+// pour l'activer automatiquement sur une période de promo.
 
 export interface HeroBanner {
   id: number;
@@ -15,6 +15,10 @@ export interface HeroBanner {
   image: string;
   order: number;
   active: boolean;
+  /** Début de la période d'activation (ISO, vide = pas de début). */
+  startDate: string;
+  /** Fin de la période d'activation (ISO, vide = pas de fin). */
+  endDate: string;
 }
 
 /** Bannière prête à l'affichage dans le slider public. */
@@ -38,7 +42,11 @@ export interface HeroBannerInput {
   ctaUrl: string;
   image: string;
   active: boolean;
+  startDate: string;
+  endDate: string;
 }
+
+export type BannerScheduleState = 'none' | 'scheduled' | 'live' | 'expired';
 
 export function mapHeroBannerRow(row: Record<string, unknown>): HeroBanner {
   return {
@@ -52,6 +60,8 @@ export function mapHeroBannerRow(row: Record<string, unknown>): HeroBanner {
     image: (row.image as string) || '',
     order: row.ordre != null ? Number(row.ordre) : 0,
     active: Number(row.statut) === 1,
+    startDate: (row.date_debut as string) || '',
+    endDate: (row.date_fin as string) || '',
   };
 }
 
@@ -67,7 +77,53 @@ export function heroBannerToItem(banner: HeroBanner): HeroBannerItem {
   };
 }
 
-/** Une bannière est affichable dès qu'elle a une image ou un titre. */
+/**
+ * Une bannière est-elle dans sa plage de dates ?
+ * - Pas de début → active dès maintenant.
+ * - Pas de fin → active sans limite.
+ */
+export function isBannerWithinSchedule(
+  banner: { startDate: string; endDate: string },
+  now: Date = new Date(),
+): boolean {
+  const t = now.getTime();
+  if (banner.startDate) {
+    const s = new Date(banner.startDate).getTime();
+    if (!Number.isNaN(s) && t < s) return false;
+  }
+  if (banner.endDate) {
+    const e = new Date(banner.endDate).getTime();
+    if (!Number.isNaN(e) && t > e) return false;
+  }
+  return true;
+}
+
+/** État de planification d'une bannière (pour l'affichage admin). */
+export function getBannerScheduleState(
+  banner: { startDate: string; endDate: string },
+  now: Date = new Date(),
+): BannerScheduleState {
+  if (!banner.startDate && !banner.endDate) return 'none';
+  const t = now.getTime();
+  if (banner.startDate) {
+    const s = new Date(banner.startDate).getTime();
+    if (!Number.isNaN(s) && t < s) return 'scheduled';
+  }
+  if (banner.endDate) {
+    const e = new Date(banner.endDate).getTime();
+    if (!Number.isNaN(e) && t > e) return 'expired';
+  }
+  return 'live';
+}
+
+/**
+ * Une bannière est affichable dès qu'elle a une image ou un titre,
+ * qu'elle est active ET dans sa plage de dates.
+ */
 export function isBannerVisible(banner: HeroBanner): boolean {
-  return banner.active && Boolean(banner.image.trim() || banner.title.trim());
+  return (
+    banner.active &&
+    Boolean(banner.image.trim() || banner.title.trim()) &&
+    isBannerWithinSchedule(banner)
+  );
 }

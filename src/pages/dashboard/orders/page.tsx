@@ -4,6 +4,7 @@ import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 import { useDisplayCurrency } from '@/hooks/useDisplayCurrency';
 import { getCommerceId } from '@/lib/ownership';
+import { grantDigitalAccess, searchZifekClients, type ZifekClient } from '@/lib/digitalAccess';
 
 interface CommandeRow {
   id: number;
@@ -23,6 +24,11 @@ interface CommandeRow {
   statut_com_vendeur: string | null;
   statut_com_client: string | null;
   date_time: string | null;
+  user_id: string | null;
+  product_id: number | null;
+  sommepayee: string | null;
+  restant: string | null;
+  items_json: Array<{ id: number; name: string; quantity: number; product_type?: string }> | null;
 }
 
 const STATUS_CONFIG: Record<string, { label: string; className: string }> = {
@@ -53,6 +59,14 @@ export default function OrdersPage() {
   const [error, setError] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [expandedOrder, setExpandedOrder] = useState<number | null>(null);
+  const [validatingId, setValidatingId] = useState<number | null>(null);
+  const [actionMsg, setActionMsg] = useState<string | null>(null);
+  const [accessOrder, setAccessOrder] = useState<CommandeRow | null>(null);
+  const [guestQuery, setGuestQuery] = useState('');
+  const [guestResults, setGuestResults] = useState<ZifekClient[]>([]);
+  const [guestSearching, setGuestSearching] = useState(false);
+  const [granting, setGranting] = useState(false);
+  const [grantMsg, setGrantMsg] = useState<string | null>(null);
   const { equivalence } = useDisplayCurrency(user?.monaie || 'MAD');
 
   const commerceId = getCommerceId(user);
@@ -94,6 +108,122 @@ export default function OrdersPage() {
     if (!updateError) fetchOrders();
   };
 
+  /** Produits digitaux présents dans une commande. */
+  const digitalItemsOf = (order: CommandeRow) =>
+    (Array.isArray(order.items_json) ? order.items_json : []).filter(
+      (it) => (it.product_type || 'physical') === 'digital',
+    );
+
+  // Recherche debouncée de clients Zifek (accès express).
+  useEffect(() => {
+    const q = guestQuery.trim();
+    if (q.length < 2) {
+      setGuestResults([]);
+      return;
+    }
+    let cancelled = false;
+    setGuestSearching(true);
+    const timer = setTimeout(async () => {
+      try {
+        const res = await searchZifekClients(q, 8);
+        if (!cancelled) setGuestResults(res);
+      } catch {
+        if (!cancelled) setGuestResults([]);
+      } finally {
+        if (!cancelled) setGuestSearching(false);
+      }
+    }, 300);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [guestQuery]);
+
+  const openAccessModal = (order: CommandeRow) => {
+    setAccessOrder(order);
+    setGuestQuery('');
+    setGuestResults([]);
+    setGrantMsg(null);
+  };
+
+  const closeAccessModal = () => {
+    setAccessOrder(null);
+    setGuestQuery('');
+    setGuestResults([]);
+    setGrantMsg(null);
+  };
+
+  const handleExpressGrant = async (client: ZifekClient) => {
+    if (!accessOrder) return;
+    const items = digitalItemsOf(accessOrder);
+    if (items.length === 0) return;
+    setGranting(true);
+    setGrantMsg(null);
+    try {
+      for (const it of items) {
+        await grantDigitalAccess({
+          productId: Number(it.id),
+          productName: it.name,
+          userId: client.id,
+          merchantId: commerceId,
+          orderId: accessOrder.id,
+          source: 'manual',
+        });
+      }
+      setGrantMsg(`Accès accordé à ${client.name} pour ${items.length} produit(s) digital(aux).`);
+      setGuestQuery('');
+      setGuestResults([]);
+    } catch (err: unknown) {
+      setGrantMsg(err instanceof Error ? err.message : "Erreur lors de l'attribution de l'accès.");
+    } finally {
+      setGranting(false);
+    }
+  };
+  const handleValidatePayment = async (order: CommandeRow) => {
+    setValidatingId(order.id);
+    setActionMsg(null);
+    try {
+      const total = toAmount(order.totalttc);
+      const { error: updError } = await supabase
+        .from('commande')
+        .update({ statut_com_vendeur: 'Livrée', sommepayee: String(total), restant: '0' })
+        .eq('id', order.id);
+      if (updError) throw updError;
+
+      const digital = (Array.isArray(order.items_json) ? order.items_json : [])
+        .filter((it) => (it.product_type || 'physical') === 'digital');
+      const rawUser = String(order.user_id ?? '').trim();
+      const buyerUid = /^\d+$/.test(rawUser) ? Number(rawUser) : null;
+
+      let granted = 0;
+      if (digital.length > 0 && buyerUid) {
+        for (const it of digital) {
+          await grantDigitalAccess({
+            productId: Number(it.id),
+            productName: it.name,
+            userId: buyerUid,
+            merchantId: commerceId,
+            orderId: order.id,
+            source: 'payment',
+          });
+          granted += 1;
+        }
+      }
+
+      if (digital.length > 0 && !buyerUid) {
+        setActionMsg(
+          `Paiement validé. Commande passée par un invité : accordez l'accès digital manuellement depuis la page du produit (${digital.map((d) => d.name).join(', ')}).`,
+        );
+      } else if (granted > 0) {
+        setActionMsg(`Paiement validé — accès à ${granted} produit(s) digital(aux) accordé(s) automatiquement.`);
+      } else {
+        setActionMsg('Paiement validé.');
+      }
+      fetchOrders();
+    } catch (err: unknown) {
+      setActionMsg(err instanceof Error ? err.message : 'Erreur lors de la validation du paiement.');
+    } finally {
+      setValidatingId(null);
+    }
+  };
+
   return (
     <div className="p-4 md:p-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
@@ -121,6 +251,15 @@ export default function OrdersPage() {
       </div>
 
       {/* Content */}
+      {actionMsg && (
+        <div className="mb-4 px-4 py-3 rounded-lg bg-accent-50 text-accent-700 text-sm flex items-start gap-2">
+          <i className="ri-information-line mt-0.5 flex-shrink-0"></i>
+          <span className="flex-1">{actionMsg}</span>
+          <button onClick={() => setActionMsg(null)} className="cursor-pointer text-accent-700 hover:text-accent-900">
+            <i className="ri-close-line"></i>
+          </button>
+        </div>
+      )}
       {loading ? (
         <div className="flex items-center justify-center py-20">
           <i className="ri-loader-4-line animate-spin text-2xl text-primary-500"></i>
@@ -188,6 +327,41 @@ export default function OrdersPage() {
 
                 {isExpanded && (
                   <div className="px-5 py-4 border-t border-background-200/70 bg-background-50/50">
+                    <div className="flex flex-wrap items-center gap-2 mb-4">
+                      <button
+                        onClick={() => handleValidatePayment(order)}
+                        disabled={validatingId === order.id}
+                        className="flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold bg-accent-500 text-background-50 hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        {validatingId === order.id ? (
+                          <>
+                            <i className="ri-loader-4-line animate-spin"></i>Validation...
+                          </>
+                        ) : (
+                          <>
+                            <i className="ri-check-double-line"></i>Valider le paiement
+                          </>
+                        )}
+                      </button>
+                      {digitalItemsOf(order).length > 0 && (
+                        <button
+                          onClick={() => openAccessModal(order)}
+                          className="flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold bg-secondary-500 text-background-50 hover:bg-secondary-600 transition-colors cursor-pointer whitespace-nowrap"
+                        >
+                          <i className="ri-key-2-line"></i>Donner accès à un client
+                        </button>
+                      )}
+                      {toAmount(order.sommepayee) > 0 && (
+                        <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-medium bg-accent-50 text-accent-700">
+                          <i className="ri-checkbox-circle-line"></i>Payé
+                        </span>
+                      )}
+                      {order.typecommande === 'digital' && (
+                        <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-medium bg-primary-50 text-primary-700">
+                          <i className="ri-download-cloud-2-line"></i>Commande digitale
+                        </span>
+                      )}
+                    </div>
                     <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-4 text-sm">
                       {order.email && (
                         <div>
@@ -261,6 +435,85 @@ export default function OrdersPage() {
       {orders.length > 0 && (
         <div className="flex items-center justify-between mt-4 text-sm text-foreground-500">
           <span>{orders.length} commande{orders.length > 1 ? 's' : ''}</span>
+        </div>
+      )}
+
+      {accessOrder && (
+        <div className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center">
+          <div className="absolute inset-0 bg-black/30" onClick={closeAccessModal}></div>
+          <div className="relative bg-background-50 rounded-t-2xl sm:rounded-2xl w-full sm:max-w-lg max-h-[90vh] flex flex-col mx-0 sm:mx-4">
+            <div className="flex items-center justify-between px-5 h-14 border-b border-background-200/70 flex-shrink-0">
+              <div>
+                <h3 className="text-sm font-bold text-foreground-950">Donner accès à un client</h3>
+                <p className="text-xs text-foreground-500">Commande #{accessOrder.id}</p>
+              </div>
+              <button onClick={closeAccessModal} className="w-8 h-8 flex items-center justify-center rounded-md hover:bg-background-100 transition-colors cursor-pointer">
+                <i className="ri-close-line text-foreground-500"></i>
+              </button>
+            </div>
+            <div className="overflow-y-auto p-5">
+              <div className="mb-4">
+                <p className="text-xs font-semibold text-foreground-600 mb-2">Produits digitaux de la commande</p>
+                <div className="flex flex-wrap gap-2">
+                  {digitalItemsOf(accessOrder).map((it) => (
+                    <span key={it.id} className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-primary-50 text-primary-700">
+                      <i className="ri-download-cloud-2-line"></i>{it.name}
+                    </span>
+                  ))}
+                </div>
+              </div>
+              {grantMsg && (
+                <div className="mb-3 px-3 py-2 rounded-lg text-xs bg-accent-50 text-accent-700">{grantMsg}</div>
+              )}
+              <div className="relative">
+                <i className="ri-search-line absolute left-3 top-1/2 -translate-y-1/2 text-foreground-400 text-sm"></i>
+                <input
+                  type="text"
+                  value={guestQuery}
+                  onChange={(e) => setGuestQuery(e.target.value)}
+                  placeholder="Rechercher un client (nom, pseudo ou email)"
+                  className="w-full pl-10 pr-4 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300 transition-colors"
+                />
+                {guestQuery.trim().length >= 2 && (
+                  <div className="mt-1 bg-background-50 border border-background-200/70 rounded-lg max-h-64 overflow-y-auto py-1">
+                    {guestSearching ? (
+                      <div className="flex items-center gap-2 px-3 py-2.5 text-xs text-foreground-500">
+                        <i className="ri-loader-4-line animate-spin"></i>Recherche...
+                      </div>
+                    ) : guestResults.length === 0 ? (
+                      <div className="px-3 py-2.5 text-xs text-foreground-400">Aucun client trouvé.</div>
+                    ) : (
+                      guestResults.map((c) => (
+                        <button
+                          key={c.id}
+                          type="button"
+                          onClick={() => handleExpressGrant(c)}
+                          disabled={granting}
+                          className="w-full flex items-center gap-3 px-3 py-2 text-left hover:bg-background-100 transition-colors cursor-pointer disabled:opacity-50"
+                        >
+                          <div className="w-8 h-8 rounded-full bg-background-100 flex items-center justify-center overflow-hidden flex-shrink-0">
+                            {c.image ? (
+                              <img src={c.image} alt="" className="w-full h-full object-cover" />
+                            ) : (
+                              <i className="ri-user-line text-foreground-400 text-sm"></i>
+                            )}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <p className="text-sm font-medium text-foreground-900 truncate">{c.name}</p>
+                            <p className="text-xs text-foreground-400 truncate">{c.email || `@${c.userName}`}</p>
+                          </div>
+                          <span className="text-xs font-semibold text-primary-600 whitespace-nowrap">Donner accès</span>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                )}
+              </div>
+              <p className="mt-3 text-[11px] text-foreground-400">
+                Idéal pour une commande invitée : choisissez le client Zifek à qui ouvrir l&apos;accès aux fichiers numériques de cette commande.
+              </p>
+            </div>
+          </div>
         </div>
       )}
     </div>

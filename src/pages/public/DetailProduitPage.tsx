@@ -9,6 +9,7 @@ import { useStoreWhatsApp, buildWhatsAppUrl } from '@/hooks/useStoreWhatsApp';
 import { useDisplayCurrency } from '@/hooks/useDisplayCurrency';
 import { normalizeCurrency } from '@/lib/currency';
 import { isDigitalProduct } from '@/lib/productType';
+import { menuRoleLabel } from '@/lib/menuRole';
 
 interface ProductItem {
   id: number;
@@ -25,6 +26,7 @@ interface ProductItem {
   pays: string | null;
   currency: string | null;
   product_type: string | null;
+  menu_role: string | null;
   digital_file_url: string | null;
   digital_file_name: string | null;
   digital_delivery_note: string | null;
@@ -46,7 +48,7 @@ export default function DetailProduitPage() {
   const [added, setAdded] = useState(false);
 
   const monaie = normalizeCurrency(product?.currency || tenant?.monaie || currency || 'MAD');
-  const { equivalence } = useDisplayCurrency(monaie);
+  const { display, original } = useDisplayCurrency(monaie);
 
   useEffect(() => {
     if (!id) {
@@ -140,7 +142,7 @@ export default function DetailProduitPage() {
   const whatsappUrl = product
     ? buildWhatsAppUrl(
         whatsapp.number,
-        `Bonjour ${tenant?.nomcommerce || ''}, je souhaite commander : ${product.name} (${effectivePrice.toLocaleString()} ${monaie}).`,
+        `Bonjour ${tenant?.nomcommerce || ''}, je souhaite commander : ${quantity} × ${product.name} — ${(effectivePrice * quantity).toLocaleString()} ${monaie}.`,
       )
     : '#';
 
@@ -215,10 +217,20 @@ export default function DetailProduitPage() {
 
           {/* Infos */}
           <div>
-            {categoryName && (
-              <span className="inline-block px-2.5 py-0.5 rounded-full bg-secondary-50 text-secondary-700 text-xs font-medium mb-3">
-                {categoryName}
-              </span>
+            {(categoryName || menuRoleLabel(product.menu_role)) && (
+              <div className="flex items-center gap-2 flex-wrap mb-3">
+                {menuRoleLabel(product.menu_role) && (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-accent-50 text-accent-700 text-xs font-medium">
+                    <i className="ri-restaurant-2-line"></i>
+                    {menuRoleLabel(product.menu_role)}
+                  </span>
+                )}
+                {categoryName && (
+                  <span className="inline-block px-2.5 py-0.5 rounded-full bg-secondary-50 text-secondary-700 text-xs font-medium">
+                    {categoryName}
+                  </span>
+                )}
+              </div>
             )}
             <h1 className="text-2xl md:text-3xl font-bold font-heading text-foreground-950 mb-3">
               {product.name}
@@ -227,11 +239,11 @@ export default function DetailProduitPage() {
             {/* Prix */}
             <div className="flex items-end gap-3 mb-1">
               <span className="text-2xl md:text-3xl font-bold text-primary-600">
-                {effectivePrice.toLocaleString()} {monaie}
+                {display(effectivePrice, monaie)}
               </span>
               {promo && (
                 <span className="text-base text-foreground-400 line-through mb-1">
-                  {price.toLocaleString()} {monaie}
+                  {display(price, monaie)}
                 </span>
               )}
               {promo && (
@@ -240,9 +252,9 @@ export default function DetailProduitPage() {
                 </span>
               )}
             </div>
-            {equivalence(effectivePrice, monaie) && (
+            {original(effectivePrice, monaie) && (
               <p className="text-sm text-foreground-400 mb-4">
-                {equivalence(effectivePrice, monaie)}
+                {original(effectivePrice, monaie)}
               </p>
             )}
 

@@ -7,6 +7,8 @@ import { getCommerceId } from '@/lib/ownership';
 import { uploadMediaFile, formatFileSize, MEDIA_LIMITS, uploadDigitalFile, DIGITAL_FILE_LIMIT_LABEL } from '@/hooks/useUpload';
 import { normalizeCurrency } from '@/lib/currency';
 import { compressImageFile } from '@/lib/imageCompress';
+import { getStoreCapabilities } from '@/lib/accountType';
+import { MENU_ROLES } from '@/lib/menuRole';
 
 interface ProductCategory {
   id: number;
@@ -41,6 +43,8 @@ export default function NewProductPage() {
   const { t } = useTranslation();
   // Devise unique du marchand : choisie une seule fois dans Paramètres → Profil.
   const currency = normalizeCurrency(user?.monaie || 'MAD');
+  // Le sélecteur « Rôle au menu » n'apparaît que pour les comptes Restauration.
+  const caps = getStoreCapabilities(user?.type, user?.typecompte);
   const [categories, setCategories] = useState<ProductCategory[]>([]);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
@@ -71,6 +75,7 @@ export default function NewProductPage() {
   const [aiMsg, setAiMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const [productType, setProductType] = useState<'physical' | 'digital'>('physical');
+  const [menuRole, setMenuRole] = useState<string>('');
   const [digitalFile, setDigitalFile] = useState<MediaFile | null>(null);
   const [digitalNote, setDigitalNote] = useState('');
 
@@ -379,6 +384,7 @@ export default function NewProductPage() {
         discount_price: discountEnabled && discountPrice.trim() ? parseFloat(discountPrice) : null,
         pricing_mode: hasVariants ? (pricingMode === 'per_variant' ? 1 : 0) : 0,
         media: JSON.stringify(media),
+        menu_role: menuRole || null,
         owner: user?.id,
         idcommerce: getCommerceId(user),
         ville: user?.Ville || null,
@@ -540,6 +546,34 @@ export default function NewProductPage() {
               <p className="text-[11px] text-foreground-400 mt-1">Définie dans Paramètres&nbsp;→&nbsp;Profil.</p>
             </div>
           </div>
+
+          {caps.restaurant && (
+          <div>
+            <label className="block text-sm font-semibold text-foreground-800 mb-1.5">Rôle au menu</label>
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
+              <button
+                type="button"
+                onClick={() => setMenuRole('')}
+                className={`flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${menuRole === '' ? 'border-primary-400 bg-primary-50/60 text-primary-700' : 'border-background-200/70 text-foreground-600 hover:bg-background-100'}`}
+              >
+                <i className="ri-forbid-2-line"></i>
+                Aucun
+              </button>
+              {MENU_ROLES.map((r) => (
+                <button
+                  key={r.key}
+                  type="button"
+                  onClick={() => setMenuRole(r.key)}
+                  className={`flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${menuRole === r.key ? 'border-primary-400 bg-primary-50/60 text-primary-700' : 'border-background-200/70 text-foreground-600 hover:bg-background-100'}`}
+                >
+                  <i className={r.icon}></i>
+                  {r.label}
+                </button>
+              ))}
+            </div>
+            <p className="text-[11px] text-foreground-400 mt-1.5">Structure votre carte : les plats sont regroupés par section (entrées, plats, desserts, boissons) sur votre site public.</p>
+          </div>
+          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             {productType === 'physical' && (

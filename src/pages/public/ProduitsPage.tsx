@@ -99,7 +99,7 @@ export default function ProduitsPublic() {
   }, [isTenant, tenant]);
 
   const monaie = normalizeCurrency(tenant?.monaie || 'MAD');
-  const { equivalence } = useDisplayCurrency(monaie);
+  const { display, original } = useDisplayCurrency(monaie);
 
   // Catégories racines (sans parent) et sous-catégories de la catégorie active.
   const rootCategories = categories.filter((c) => !c.parent_id);
@@ -274,6 +274,7 @@ export default function ProduitsPublic() {
                 const imgSrc = getProductImage(product.media);
                 const price = Number(product.price || 0);
                 const promo = product.discount_enabled && product.discount_price != null;
+                const eff = promo && product.discount_price != null ? Number(product.discount_price) : price;
                 const digital = isDigitalProduct(product);
                 const outOfStock = !digital && product.stock != null && product.stock <= 0;
                 const cur = normalizeCurrency(product.currency || monaie);
@@ -321,21 +322,21 @@ export default function ProduitsPublic() {
                         {promo && product.discount_price != null ? (
                           <>
                             <span className="text-base font-bold text-primary-600">
-                              {Number(product.discount_price).toLocaleString()} {cur}
+                              {display(Number(product.discount_price), cur)}
                             </span>
                             <span className="text-xs text-foreground-400 line-through">
-                              {price.toLocaleString()} {cur}
+                              {display(price, cur)}
                             </span>
                           </>
                         ) : (
                           <span className="text-base font-bold text-primary-600">
-                            {price ? `${price.toLocaleString()} ${cur}` : ''}
+                            {price ? display(price, cur) : ''}
                           </span>
                         )}
                       </div>
-                      {price > 0 && equivalence(promo && product.discount_price != null ? Number(product.discount_price) : price, cur) && (
+                      {price > 0 && original(eff, cur) && (
                         <span className="block mt-0.5 text-[11px] text-foreground-400">
-                          {equivalence(promo && product.discount_price != null ? Number(product.discount_price) : price, cur)}
+                          {original(eff, cur)}
                         </span>
                       )}
 

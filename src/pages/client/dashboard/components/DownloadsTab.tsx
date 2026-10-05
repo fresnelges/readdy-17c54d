@@ -116,7 +116,7 @@ export default function DownloadsTab({ user }: Props) {
             const kind = fileKind(d.name, d.fileName);
             return (
               <div
-                key={`${d.productId}-${d.orderId}`}
+                key={`${d.productId}-${d.orderId ?? 'acces'}`}
                 className="bg-background-50 border border-background-200/40 rounded-xl p-4 flex items-start gap-3 hover:border-foreground-200/60 transition-colors"
               >
                 <div className="w-11 h-11 rounded-lg bg-foreground-100 flex items-center justify-center flex-shrink-0">
@@ -130,7 +130,7 @@ export default function DownloadsTab({ user }: Props) {
                       <i className="ri-file-line"></i>{kind.label}
                     </span>
                     <span className="mx-1.5">·</span>
-                    Commande #{d.orderId}
+                    {d.orderId ? `Commande #${d.orderId}` : (d.source === 'manual' ? 'Accès offert' : 'Accès activé')}
                     <span className="mx-1.5">·</span>
                     {fmtDate(d.date)}
                   </p>

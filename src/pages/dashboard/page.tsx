@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
 import { supabase } from '@/lib/supabase';
 import { getCommerceId } from '@/lib/ownership';
+import { useReserveStats } from '@/hooks/useReserveStats';
 import { buildSubdomain, buildSubdomainHost } from '@/lib/domain';
 
 interface DashboardStats {
@@ -15,6 +16,8 @@ interface DashboardStats {
 
 export default function DashboardPage() {
   const { user } = useAuth();
+  const merchantId = user ? getCommerceId(user) : null;
+  const { stats: reserveStats, loading: reserveLoading } = useReserveStats(merchantId);
   const [stats, setStats] = useState<DashboardStats>({
     todayVisits: 0,
     totalVisits: 0,
@@ -251,6 +254,74 @@ export default function DashboardPage() {
             )}
           </Link>
         ))}
+      </div>
+
+      {/* Statistiques du bouton Réserver */}
+      <div className="bg-background-50 border border-background-200/70 rounded-lg p-5 md:p-6 mb-6 md:mb-8">
+        <div className="flex items-center justify-between mb-4">
+          <h3 className="text-sm font-semibold text-foreground-700 flex items-center gap-2">
+            <i className="ri-calendar-check-line text-accent-500"></i>
+            Réservations — bouton « Réserver »
+          </h3>
+          <Link
+            to="/dashboard/home-blocks"
+            className="text-xs text-foreground-500 hover:text-foreground-700 flex items-center gap-1 cursor-pointer whitespace-nowrap transition-colors"
+          >
+            <i className="ri-settings-3-line"></i>Configurer
+          </Link>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 md:gap-4">
+          <div className="rounded-lg bg-background-100 p-4">
+            <div className="flex items-center gap-2 mb-2">
+              <span className="w-8 h-8 rounded-lg bg-primary-100 text-primary-700 flex items-center justify-center">
+                <i className="ri-eye-line"></i>
+              </span>
+              <span className="text-xs text-foreground-500">Visiteurs</span>
+            </div>
+            <div className="text-xl md:text-2xl font-bold font-heading text-foreground-950">
+              {reserveLoading ? (
+                <span className="inline-block w-12 h-6 bg-background-200/70 rounded animate-pulse"></span>
+              ) : (
+                reserveStats.visitors.toLocaleString()
+              )}
+            </div>
+            <div className="text-[11px] text-foreground-400 mt-0.5">ont vu le bouton Réserver</div>
+          </div>
+
+          <div className="rounded-lg bg-background-100 p-4">
+            <div className="flex items-center gap-2 mb-2">
+              <span className="w-8 h-8 rounded-lg bg-accent-100 text-accent-700 flex items-center justify-center">
+                <i className="ri-cursor-line"></i>
+              </span>
+              <span className="text-xs text-foreground-500">Appels</span>
+            </div>
+            <div className="text-xl md:text-2xl font-bold font-heading text-foreground-950">
+              {reserveLoading ? (
+                <span className="inline-block w-12 h-6 bg-background-200/70 rounded animate-pulse"></span>
+              ) : (
+                reserveStats.clicks.toLocaleString()
+              )}
+            </div>
+            <div className="text-[11px] text-foreground-400 mt-0.5">clics sur le bouton Réserver</div>
+          </div>
+
+          <div className="rounded-lg bg-background-100 p-4">
+            <div className="flex items-center gap-2 mb-2">
+              <span className="w-8 h-8 rounded-lg bg-secondary-100 text-secondary-700 flex items-center justify-center">
+                <i className="ri-calendar-check-line"></i>
+              </span>
+              <span className="text-xs text-foreground-500">Réservations</span>
+            </div>
+            <div className="text-xl md:text-2xl font-bold font-heading text-foreground-950">
+              {reserveLoading ? (
+                <span className="inline-block w-12 h-6 bg-background-200/70 rounded animate-pulse"></span>
+              ) : (
+                reserveStats.monthlyBookings.toLocaleString()
+              )}
+            </div>
+            <div className="text-[11px] text-foreground-400 mt-0.5">créées ce mois-ci</div>
+          </div>
+        </div>
       </div>
 
       {/* Store URL */}

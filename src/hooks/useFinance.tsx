@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 import { useCredit } from '@/hooks/useCredit';
 import { getCommerceId } from '@/lib/ownership';
+import { revenueCategoryFromOrderType } from '@/lib/financeSync';
 import {
   DEFAULT_ALERT_PREFS,
   accountBalance,
@@ -25,6 +26,10 @@ import {
   type TxSource,
 } from '@/lib/finance';
 
+// Verrou global : évite de lancer plusieurs synchros simultanées quand
+// plusieurs pages Finance montent en même temps.
+let financeAutoSyncInFlight: Promise<unknown> | null = null;
+
 export interface NewTransactionInput {
   direction: TxDirection;
   amount: number;
@@ -45,6 +50,27 @@ export interface NewExpenseInput {
   vendor?: string | null;
   receipt_url?: string | null;
   occurred_at?: string;
+}
+
+export interface FinanceOrder {
+  id: number;
+  nomclient: string | null;
+  email: string | null;
+  tel: string | null;
+  totalttc: string | number | null;
+  sommepayee: string | number | null;
+  monaie: string | null;
+  date_time: string | null;
+  user_id: string | null;
+  statut_com_vendeur: string | null;
+  details: string | null;
+  typecommande: string | null;
+}
+
+function orderAmount(v: string | number | null | undefined): number {
+  if (v == null || v === '') return 0;
+  const n = typeof v === 'number' ? v : parseFloat(String(v).replace(/[^\d.-]/g, ''));
+  return Number.isFinite(n) ? n : 0;
 }
 
 export interface NewInvoiceInput {
@@ -75,6 +101,7 @@ export function useFinance() {
   const [budgets, setBudgets] = useState<FinanceBudget[]>([]);
   const [recurring, setRecurring] = useState<FinanceRecurringExpense[]>([]);
   const [settings, setSettings] = useState<FinanceSettings | null>(null);
+  const [orders, setOrders] = useState<FinanceOrder[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -88,7 +115,7 @@ export function useFinance() {
     setLoading(true);
     setError(null);
     try {
-      const [accRes, txRes, expRes, invRes, supRes, supTxRes, budRes, recRes, setRes] = await Promise.all([
+      const [accRes, txRes, expRes, invRes, supRes, supTxRes, budRes, recRes, setRes, ordRes] = await Promise.all([
         supabase.from('finance_accounts').select('*').eq('merchant_id', merchantId).order('created_at'),
         supabase.from('finance_transactions').select('*').eq('merchant_id', merchantId).order('occurred_at', { ascending: false }),
         supabase.from('finance_expenses').select('*').eq('merchant_id', merchantId).order('occurred_at', { ascending: false }),
@@ -98,6 +125,7 @@ export function useFinance() {
         supabase.from('finance_budgets').select('*').eq('merchant_id', merchantId),
         supabase.from('finance_recurring_expenses').select('*').eq('merchant_id', merchantId),
         supabase.from('finance_settings').select('*').eq('merchant_id', merchantId).maybeSingle(),
+        supabase.from('commande').select('*').eq('idvendeur', merchantId).order('date_time', { ascending: false }),
       ]);
 
       if (accRes.error) throw accRes.error;
@@ -113,6 +141,7 @@ export function useFinance() {
       setBudgets((budRes.data as FinanceBudget[]) || []);
       setRecurring((recRes.data as FinanceRecurringExpense[]) || []);
       setSettings((setRes.data as FinanceSettings) || null);
+      setOrders((ordRes.data as FinanceOrder[]) || []);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erreur de chargement des données financières');
     } finally {
@@ -505,6 +534,122 @@ export function useFinance() {
     [settings, ensureSettings]
   );
 
+  // ── Synchronisation des revenus (multi-sources) ─────────────
+  // Rattache automatiquement à la trésorerie les revenus payés de TOUS
+  // les modules : commandes (produits, produits digitaux, services,
+  // formations, rendez-vous zcalendar) et réservations d'hébergement.
+  // Chaque source est catégorisée puis écrite UNE SEULE fois grâce à
+  // `source_ref` (idempotent, jamais de doublon).
+  const syncAllRevenues = useCallback(async (): Promise<{ created: number; bySource: Record<string, number> }> => {
+    if (!merchantId) return { created: 0, bySource: {} };
+
+    const existing = new Set<string>();
+    transactions
+      .filter((t) => (t.source === 'order' || t.source === 'reservation') && t.source_ref != null)
+      .forEach((t) => {
+        const ref = String(t.source_ref);
+        existing.add(ref);
+        // Compatibilité avec l'ancien format (id brut) et le nouveau (préfixé).
+        if (t.source === 'order') {
+          existing.add(ref.startsWith('order:') ? ref.slice(6) : `order:${ref}`);
+        }
+      });
+    const defaultAccount = accounts.find((a) => a.account_type === 'cash') || accounts[0] || null;
+
+    const payload: Record<string, unknown>[] = [];
+    const bySource: Record<string, number> = {};
+
+    // 1. Commandes : produits, produits digitaux, services, formations, RDV.
+    orders
+      .filter((o) => orderAmount(o.sommepayee) > 0)
+      .forEach((o) => {
+        const ref = `order:${o.id}`;
+        if (existing.has(ref) || existing.has(String(o.id))) return;
+        const meta = revenueCategoryFromOrderType(o.typecommande);
+        const amount = orderAmount(o.sommepayee);
+        payload.push({
+          merchant_id: merchantId,
+          account_id: defaultAccount ? defaultAccount.id : null,
+          direction: 'in' as TxDirection,
+          amount,
+          currency: o.monaie || currency,
+          category: meta.label,
+          description: `Commande #${o.id}${o.nomclient ? ` — ${o.nomclient}` : ''}`,
+          source: 'order' as TxSource,
+          source_ref: ref,
+          counterparty: o.nomclient || null,
+          occurred_at: o.date_time || new Date().toISOString(),
+          created_by: merchantId,
+        });
+        bySource[meta.label] = (bySource[meta.label] || 0) + amount;
+      });
+
+    // 2. Réservations d'hébergement payées.
+    try {
+      const { data: resas } = await supabase
+        .from('hebergement_reservations')
+        .select('id, total, currency, guest_name, payment_status, created_at')
+        .eq('merchant_id', merchantId);
+      (resas || []).forEach((r: Record<string, unknown>) => {
+        if ((r.payment_status as string) !== 'paid') return;
+        const ref = `reservation:${r.id}`;
+        if (existing.has(ref)) return;
+        const amount = orderAmount(r.total as string | number | null);
+        if (amount <= 0) return;
+        payload.push({
+          merchant_id: merchantId,
+          account_id: defaultAccount ? defaultAccount.id : null,
+          direction: 'in' as TxDirection,
+          amount,
+          currency: (r.currency as string) || currency,
+          category: 'Hébergement',
+          description: `Réservation #${r.id}${r.guest_name ? ` — ${r.guest_name}` : ''}`,
+          source: 'reservation' as TxSource,
+          source_ref: ref,
+          counterparty: (r.guest_name as string) || null,
+          occurred_at: (r.created_at as string) || new Date().toISOString(),
+          created_by: merchantId,
+        });
+        bySource['Hébergement'] = (bySource['Hébergement'] || 0) + amount;
+      });
+    } catch {
+      // L'hébergement est optionnel : on n'échoue pas la synchro si la table est absente.
+    }
+
+    if (payload.length === 0) return { created: 0, bySource };
+    const { error: insErr } = await supabase.from('finance_transactions').insert(payload);
+    if (insErr) throw insErr;
+    await load();
+    return { created: payload.length, bySource };
+  }, [merchantId, orders, transactions, accounts, currency, load]);
+
+  // ── Synchro automatique à l'ouverture de Finance ────────────
+  // Dès que les données sont chargées, on rattache les revenus payés de
+  // tous les modules à la trésorerie (une seule fois par page, sans doublon).
+  const autoSyncRef = useRef(false);
+  useEffect(() => {
+    if (!merchantId || loading || autoSyncRef.current) return;
+    autoSyncRef.current = true;
+    if (financeAutoSyncInFlight) return;
+    financeAutoSyncInFlight = syncAllRevenues()
+      .catch(() => undefined)
+      .finally(() => {
+        financeAutoSyncInFlight = null;
+      });
+  }, [merchantId, loading, syncAllRevenues]);
+
+  // Regroupement des revenus synchronisés par source (pour l'affichage).
+  const revenueBySource = useMemo(() => {
+    const map: Record<string, number> = {};
+    transactions
+      .filter((t) => t.direction === 'in' && (t.source === 'order' || t.source === 'reservation'))
+      .forEach((t) => {
+        const label = t.category || 'Autres revenus';
+        map[label] = (map[label] || 0) + (Number(t.amount) || 0);
+      });
+    return map;
+  }, [transactions]);
+
   const alertPrefs: FinanceAlertPrefs = settings?.alerts || DEFAULT_ALERT_PREFS;
 
   // ── Agrégats ───────────────────────────────────────────────
@@ -527,6 +672,7 @@ export function useFinance() {
     supplierTransactions,
     budgets,
     recurring,
+    orders,
     settings,
     alertPrefs,
     loading,
@@ -555,6 +701,8 @@ export function useFinance() {
     deleteSupplier,
     addSupplierTransaction,
     supplierBalance,
+    revenueBySource,
+    syncAllRevenues,
     ensureSettings,
     saveSettings,
   };

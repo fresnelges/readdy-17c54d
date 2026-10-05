@@ -33,6 +33,8 @@ import StorePage from "../pages/dashboard/store/page";
 import SiteContentPage from "../pages/dashboard/site-content/page";
 import BannersPage from "../pages/dashboard/banners/page";
 import CustomPagesPage from "../pages/dashboard/custom-pages/page";
+import HomeBlocksPage from "../pages/dashboard/home-blocks/page";
+import RestaurantDashboardPage from "../pages/dashboard/restaurant/page";
 import MediaPage from "../pages/dashboard/media/page";
 import AnalyticsPage from "../pages/dashboard/analytics/page";
 import SettingsPage from "../pages/dashboard/settings/page";
@@ -93,6 +95,8 @@ import SuperAdminDomains from "../pages/superadmin/domains/page";
 import SuperAdminFormations from "../pages/superadmin/formations/page";
 import SuperAdminFormationDetail from "../pages/superadmin/formations/detail/page";
 import SuperAdminAiUsage from "../pages/superadmin/ai-usage/page";
+import SuperAdminDatabase from "../pages/superadmin/database/page";
+import SuperAdminAccountTypes from "../pages/superadmin/account-types/page";
 import ThemeDevPage from "../pages/developpeur/page";
 import ProduitsPublic from "../pages/public/ProduitsPage";
 import HebergementsPage from "../pages/public/HebergementsPage";
@@ -119,6 +123,7 @@ import FinanceRevenusPage from "../pages/dashboard/finance/revenus/page";
 import FinanceDepensesPage from "../pages/dashboard/finance/depenses/page";
 import FinanceTresoreriePage from "../pages/dashboard/finance/tresorerie/page";
 import FinanceFacturesPage from "../pages/dashboard/finance/factures/page";
+import FinanceClientsPage from "../pages/dashboard/finance/clients/page";
 import FinanceCreditPage from "../pages/dashboard/finance/credit/page";
 import FinanceFournisseursPage from "../pages/dashboard/finance/fournisseurs/page";
 import FinanceRapportsPage from "../pages/dashboard/finance/rapports/page";
@@ -263,6 +268,7 @@ const routes: RouteObject[] = [
     element: <DashboardLayout />,
     children: [
       { index: true, element: <DashboardPage /> },
+      { path: "restaurant", element: <RestaurantDashboardPage /> },
       { path: "caisse", element: <CaissePage /> },
       { path: "products", element: <ProductsPage /> },
       { path: "products/new", element: <NewProductPage /> },
@@ -291,6 +297,7 @@ const routes: RouteObject[] = [
           { path: "depenses", element: <FinanceDepensesPage /> },
           { path: "tresorerie", element: <FinanceTresoreriePage /> },
           { path: "factures", element: <FinanceFacturesPage /> },
+          { path: "clients", element: <FinanceClientsPage /> },
           { path: "credit", element: <FinanceCreditPage /> },
           { path: "fournisseurs", element: <FinanceFournisseursPage /> },
           { path: "rapports", element: <FinanceRapportsPage /> },
@@ -304,6 +311,7 @@ const routes: RouteObject[] = [
       { path: "site-content", element: <SiteContentPage /> },
       { path: "banners", element: <BannersPage /> },
       { path: "custom-pages", element: <CustomPagesPage /> },
+      { path: "home-blocks", element: <HomeBlocksPage /> },
       { path: "media", element: <MediaPage /> },
       { path: "analytics", element: <AnalyticsPage /> },
       { path: "settings", element: <SettingsPage /> },
@@ -371,6 +379,8 @@ const routes: RouteObject[] = [
       { path: "ai-usage", element: <SuperAdminAiUsage /> },
       { path: "apps/:id", element: <AppBuilderPage /> },
       { path: "logs", element: <SuperAdminLogs /> },
+      { path: "account-types", element: <SuperAdminAccountTypes /> },
+      { path: "database", element: <SuperAdminDatabase /> },
       { path: "settings", element: <SuperAdminSettings /> },
       { path: "homepage", element: <SuperAdminHomepage /> },
       { path: "storage", element: <SuperAdminStorage /> },

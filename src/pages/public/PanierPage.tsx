@@ -4,16 +4,34 @@ import { useTenant } from '@/hooks/useTenant';
 import { useDisplayCurrency } from '@/hooks/useDisplayCurrency';
 import { chargesVat, computeVat, VAT_RATE } from '@/lib/tax';
 import { isDigitalProduct } from '@/lib/productType';
+import { useStoreWhatsApp, buildWhatsAppUrl } from '@/hooks/useStoreWhatsApp';
+import { resolveStoreName } from '@/lib/display';
 
 export default function PanierPublic() {
   const navigate = useNavigate();
   const { items, count, subtotal, currency, removeFromCart, updateQuantity } = useCart();
-  const { tenant } = useTenant();
-  const { equivalence } = useDisplayCurrency(currency);
+  const { tenant, theme } = useTenant();
+  const { display, original } = useDisplayCurrency(currency);
+  const whatsapp = useStoreWhatsApp();
 
   const vatEnabled = chargesVat(tenant?.tva);
   const vat = computeVat(subtotal, tenant?.tva);
   const total = subtotal + vat;
+
+  // Message WhatsApp contenant TOUTE la commande (articles, quantités, total).
+  const buildOrderMessage = (): string => {
+    const storeName = resolveStoreName(tenant, theme);
+    const lines = items.map(
+      (item) => `• ${item.quantity} × ${item.product.name} — ${display(item.product.price * item.quantity, currency)}`,
+    );
+    return [
+      `Bonjour ${storeName} ! Je souhaite passer commande :`,
+      '',
+      ...lines,
+      '',
+      `Total : ${display(total, currency)}`,
+    ].join('\n');
+  };
 
   return (
     <div className="min-h-screen bg-background-50">
@@ -74,16 +92,16 @@ export default function PanierPublic() {
                         </h3>
                         <div className="flex items-center gap-2 mt-0.5">
                           <span className="text-sm font-bold text-primary-600 whitespace-nowrap">
-                            {item.product.price.toLocaleString()} {currency}
+                            {display(item.product.price, currency)}
                           </span>
                           {item.product.original_price != null && (
                             <span className="text-xs text-foreground-400 line-through whitespace-nowrap">
-                              {item.product.original_price.toLocaleString()} {currency}
+                              {display(item.product.original_price, currency)}
                             </span>
                           )}
                         </div>
-                        {equivalence(item.product.price) && (
-                          <span className="text-[11px] text-foreground-400">{equivalence(item.product.price)}</span>
+                        {original(item.product.price, currency) && (
+                          <span className="text-[11px] text-foreground-400">{original(item.product.price, currency)}</span>
                         )}
                       </div>
 
@@ -119,7 +137,7 @@ export default function PanierPublic() {
                       </div>
 
                       <span className="text-sm font-bold text-foreground-800 w-20 text-right tabular-nums flex-shrink-0 whitespace-nowrap">
-                        {(item.product.price * item.quantity).toLocaleString()} {currency}
+                        {display(item.product.price * item.quantity, currency)}
                       </span>
 
                       <button
@@ -140,27 +158,27 @@ export default function PanierPublic() {
                   <div className="flex items-center justify-between">
                     <span className="text-foreground-500">Sous-total</span>
                     <span className="text-sm font-semibold text-foreground-900 tabular-nums">
-                      {subtotal.toLocaleString()} {currency}
+                      {display(subtotal, currency)}
                     </span>
                   </div>
                   {vatEnabled && (
                     <div className="flex items-center justify-between">
                       <span className="text-foreground-500">TVA ({(VAT_RATE * 100).toFixed(0)}%)</span>
                       <span className="text-sm text-foreground-800 tabular-nums">
-                        {vat.toLocaleString()} {currency}
+                        {display(vat, currency)}
                       </span>
                     </div>
                   )}
                   <div className="flex items-center justify-between pt-2 border-t border-background-200/70">
                     <span className="text-foreground-950 font-bold">Total</span>
                     <span className="text-base font-bold text-primary-600 tabular-nums">
-                      {total.toLocaleString()} {currency}
+                      {display(total, currency)}
                     </span>
                   </div>
-                  {equivalence(total) && (
+                  {original(total, currency) && (
                     <div className="flex items-center justify-between text-xs text-foreground-400">
-                      <span>Équivalence</span>
-                      <span>{equivalence(total)}</span>
+                      <span>Montant réel</span>
+                      <span>{original(total, currency)}</span>
                     </div>
                   )}
                 </div>
@@ -172,8 +190,21 @@ export default function PanierPublic() {
                   <i className="ri-arrow-right-line"></i>
                   Passer commande
                 </button>
+                {whatsapp.enabled && (
+                  <a
+                    href={buildWhatsAppUrl(whatsapp.number, buildOrderMessage())}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="mt-3 w-full py-3 bg-secondary-500 text-background-50 rounded-full text-sm font-bold hover:bg-secondary-600 transition-colors cursor-pointer flex items-center justify-center gap-2 whitespace-nowrap no-underline"
+                  >
+                    <i className="ri-whatsapp-line text-base"></i>
+                    Commander sur WhatsApp
+                  </a>
+                )}
                 <p className="text-xs text-foreground-400 text-center mt-3">
-                  Paiement à la livraison ou à convenir — nous vous contacterons
+                  {whatsapp.enabled
+                    ? 'Envoyez votre commande complète sur WhatsApp, ou passez commande sur le site.'
+                    : 'Paiement à la livraison ou à convenir — nous vous contacterons'}
                 </p>
               </div>
             </div>

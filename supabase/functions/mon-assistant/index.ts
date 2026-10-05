@@ -1099,6 +1099,7 @@ Deno.serve(async (req: Request) => {
     };
     if (isOllama) body.stream = false;
 
+    const startedAt = Date.now();
     const aiResponse = await fetch(active.endpoint, {
       method: "POST",
       headers: active.headers(active.apiKey || ""),
@@ -1108,6 +1109,19 @@ Deno.serve(async (req: Request) => {
     if (!aiResponse.ok) {
       const errText = await aiResponse.text();
       console.error(`[mon-assistant] ${active.name} error ${aiResponse.status}:`, errText.slice(0, 200));
+      try {
+        await supabase.from("zifek_api_logs").insert({
+          provider: active.name,
+          model: active.model,
+          endpoint: active.endpoint,
+          request_tokens: 0,
+          response_tokens: 0,
+          duration_ms: Date.now() - startedAt,
+          status: "error",
+          error_message: errText.slice(0, 300),
+          user_id: userId,
+        });
+      } catch { /* best-effort */ }
       return new Response(
         JSON.stringify({ error: `Erreur API IA ${active.name} (${aiResponse.status}).` }),
         { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } },
@@ -1116,6 +1130,21 @@ Deno.serve(async (req: Request) => {
 
     const aiData = (await aiResponse.json()) as Row;
     const text = extractText(aiData);
+
+    // Journalisation de l'usage IA (tokens, coût, utilisateur) pour le superadmin.
+    try {
+      const usage = (aiData?.usage || {}) as Row;
+      await supabase.from("zifek_api_logs").insert({
+        provider: active.name,
+        model: active.model,
+        endpoint: active.endpoint,
+        request_tokens: Number(usage.prompt_tokens || usage.input_tokens || 0),
+        response_tokens: Number(usage.completion_tokens || usage.output_tokens || 0),
+        duration_ms: Date.now() - startedAt,
+        status: "success",
+        user_id: userId,
+      });
+    } catch { /* best-effort */ }
     if (!text) {
       return new Response(JSON.stringify({ error: "Réponse vide de l'assistant." }), { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } });
     }

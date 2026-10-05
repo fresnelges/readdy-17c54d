@@ -5,6 +5,8 @@ import { useTenant } from '@/hooks/useTenant';
 import { useCart } from '@/hooks/useCart';
 import { getStoreCapabilities } from '@/lib/accountType';
 import { listPublishedCustomPages } from '@/hooks/useCustomPages';
+import { useDisplayCurrency } from '@/hooks/useDisplayCurrency';
+import { CURRENCIES, normalizeCurrency } from '@/lib/currency';
 
 interface SidebarLink {
   path: string;
@@ -25,6 +27,8 @@ export default function TenantSidebar() {
   const [open, setOpen] = useState(false);
   const [counts, setCounts] = useState({ products: 0, services: 0, hebergements: 0 });
   const [customPages, setCustomPages] = useState<{ slug: string; title: string }[]>([]);
+  const nativeCurrency = normalizeCurrency(tenant?.monaie || 'MAD');
+  const { currency, change } = useDisplayCurrency(nativeCurrency);
 
   useEffect(() => {
     if (!tenant) return;
@@ -94,7 +98,7 @@ export default function TenantSidebar() {
       key={link.path}
       to={link.path}
       onClick={onNavigate}
-      className={`flex items-center gap-3 px-3 py-2.5 rounded-md text-sm font-medium transition-colors no-underline cursor-pointer ${
+      className={`zifek-store-menu-item flex items-center gap-3 px-3 py-2.5 rounded-md text-sm font-medium transition-colors no-underline cursor-pointer ${
         isActive(link.path)
           ? 'bg-primary-50 text-primary-700'
           : 'text-foreground-700 hover:bg-background-100 hover:text-foreground-950'
@@ -120,9 +124,9 @@ export default function TenantSidebar() {
       {open && (
         <>
           <div className="fixed inset-0 bg-black/30 z-[80]" onClick={() => setOpen(false)} />
-          <aside className="fixed top-0 left-0 bottom-0 z-[90] w-72 max-w-[85vw] bg-background-50 border-r border-background-200/70 flex flex-col">
+          <aside className="zifek-store-menu fixed top-0 left-0 bottom-0 z-[90] w-72 max-w-[85vw] bg-background-50 border-r border-background-200/70 flex flex-col">
             <div className="flex items-center justify-between px-4 h-14 border-b border-background-200/70 flex-shrink-0">
-              <span className="text-sm font-semibold text-foreground-950 flex items-center gap-2">
+              <span className="zifek-store-menu-title text-sm font-semibold text-foreground-950 flex items-center gap-2">
                 <i className="ri-store-2-line text-primary-500"></i>
                 Menu
               </span>
@@ -141,12 +145,32 @@ export default function TenantSidebar() {
 
               {customLinks.length > 0 && (
                 <>
-                  <div className="px-3 pt-4 pb-1 text-[10px] font-semibold uppercase tracking-wider text-foreground-300">
+                  <div className="zifek-store-menu-label px-3 pt-4 pb-1 text-[10px] font-semibold uppercase tracking-wider text-foreground-300">
                     Pages
                   </div>
                   {customLinks.map((link) => renderLink(link, () => setOpen(false)))}
                 </>
               )}
+
+              <div className="zifek-store-menu-label px-3 pt-4 pb-1 text-[10px] font-semibold uppercase tracking-wider text-foreground-300">
+                Devise d&apos;affichage
+              </div>
+              <div className="px-1 pb-2">
+                <select
+                  value={currency}
+                  onChange={(e) => change(e.target.value)}
+                  className="w-full px-3 py-2.5 bg-background-50 border border-background-200/70 rounded-md text-sm text-foreground-700 focus:outline-none focus:border-primary-300 cursor-pointer"
+                >
+                  {CURRENCIES.map((c) => (
+                    <option key={c.code} value={c.code}>
+                      {c.flag} {c.code} — {c.label}
+                    </option>
+                  ))}
+                </select>
+                <p className="px-1 mt-1.5 text-[10px] text-foreground-400">
+                  Les prix s&apos;affichent dans la devise choisie (taux en direct).
+                </p>
+              </div>
             </nav>
 
             {caps.products && cartCount > 0 && (

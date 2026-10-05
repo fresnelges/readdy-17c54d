@@ -1,27 +1,17 @@
 import { useCallback, useEffect, useState } from 'react';
 import { supabase } from '@/lib/supabase';
+import { listAccessForUser } from '@/lib/digitalAccess';
 
 export interface DigitalDownload {
   productId: number;
-  orderId: number;
+  orderId: number | null;
+  source: string;
   name: string;
   fileName: string | null;
   note: string | null;
   url: string | null;
   quantity: number;
   date: string | null;
-}
-
-interface HeaderRow {
-  id: number;
-  created_at: string | null;
-}
-
-interface ItemRow {
-  order_id: number;
-  product_id: string;
-  product_name: string | null;
-  quantity: number;
 }
 
 interface ProductRow {
@@ -34,9 +24,10 @@ interface ProductRow {
 }
 
 /**
- * Produits DIGITAUX achetés par un client connecté.
- * Les achats sont retrouvés via order_headers.customer_id.
- * Partagé entre l'aperçu du compte (compteur) et l'onglet « Mes téléchargements ».
+ * Produits DIGITAUX auxquels un client connecté a accès.
+ * L'accès provient de la table `digital_product_access` : soit accordé
+ * manuellement par le marchand, soit créé automatiquement quand le marchand
+ * valide le paiement de la commande du client.
  */
 export function useDigitalDownloads(userId?: number | string | null) {
   const [downloads, setDownloads] = useState<DigitalDownload[]>([]);
@@ -44,7 +35,8 @@ export function useDigitalDownloads(userId?: number | string | null) {
   const [error, setError] = useState<string | null>(null);
 
   const reload = useCallback(async () => {
-    if (!userId) {
+    const uid = userId != null ? Number(userId) : NaN;
+    if (!Number.isFinite(uid)) {
       setDownloads([]);
       setLoading(false);
       return;
@@ -53,40 +45,13 @@ export function useDigitalDownloads(userId?: number | string | null) {
     setLoading(true);
     setError(null);
     try {
-      const { data: headers, error: headerError } = await supabase
-        .from('order_headers')
-        .select('id, created_at')
-        .eq('customer_id', String(userId))
-        .order('created_at', { ascending: false });
-      if (headerError) throw headerError;
-
-      const headerRows = (headers as HeaderRow[]) || [];
-      if (headerRows.length === 0) {
+      const access = await listAccessForUser(uid);
+      if (access.length === 0) {
         setDownloads([]);
         return;
       }
 
-      const orderIds = headerRows.map((h) => h.id);
-      const { data: items, error: itemError } = await supabase
-        .from('order_items')
-        .select('order_id, product_id, product_name, quantity')
-        .in('order_id', orderIds);
-      if (itemError) throw itemError;
-
-      const itemRows = (items as ItemRow[]) || [];
-      if (itemRows.length === 0) {
-        setDownloads([]);
-        return;
-      }
-
-      const productIds = Array.from(
-        new Set(itemRows.map((i) => Number(i.product_id)).filter((n) => !Number.isNaN(n))),
-      );
-      if (productIds.length === 0) {
-        setDownloads([]);
-        return;
-      }
-
+      const productIds = Array.from(new Set(access.map((a) => a.productId)));
       const { data: products, error: prodError } = await supabase
         .from('product_items')
         .select('id, name, product_type, digital_file_url, digital_file_name, digital_delivery_note')
@@ -96,33 +61,27 @@ export function useDigitalDownloads(userId?: number | string | null) {
       const productMap = new Map<number, ProductRow>();
       ((products as ProductRow[]) || []).forEach((p) => productMap.set(Number(p.id), p));
 
-      const dateByOrder = new Map<number, string | null>();
-      headerRows.forEach((h) => dateByOrder.set(h.id, h.created_at));
-
-      const seen = new Set<number>();
-      const list: DigitalDownload[] = [];
-      itemRows.forEach((it) => {
-        const pid = Number(it.product_id);
-        const product = productMap.get(pid);
-        if (!product) return;
-        if ((product.product_type || 'physical') !== 'digital') return;
-        if (seen.has(pid)) return;
-        seen.add(pid);
-        list.push({
-          productId: pid,
-          orderId: Number(it.order_id),
-          name: product.name || it.product_name || `Produit #${pid}`,
-          fileName: product.digital_file_name || null,
-          note: product.digital_delivery_note || null,
-          url: product.digital_file_url || null,
-          quantity: Number(it.quantity) || 1,
-          date: dateByOrder.get(Number(it.order_id)) ?? null,
-        });
-      });
+      const list: DigitalDownload[] = access
+        .map((a) => {
+          const product = productMap.get(a.productId);
+          return {
+            productId: a.productId,
+            orderId: a.orderId,
+            source: a.source,
+            name: product?.name || a.productName || `Produit #${a.productId}`,
+            fileName: product?.digital_file_name || null,
+            note: product?.digital_delivery_note || null,
+            url: product?.digital_file_url || null,
+            quantity: 1,
+            date: a.grantedAt || null,
+          };
+        })
+        .filter((d) => d.name);
 
       setDownloads(list);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Impossible de charger vos téléchargements.');
+      setDownloads([]);
     } finally {
       setLoading(false);
     }

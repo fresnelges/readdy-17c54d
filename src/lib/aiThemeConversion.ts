@@ -9,6 +9,7 @@ import type { ThemeReferenceFileRecord } from '@/lib/themeReferenceFiles';
 import { getReferencePages } from '@/lib/themeReferenceFiles';
 import { logAiUsage, readUsage } from '@/lib/aiUsageLog';
 import { buildThemePreviewDocument } from '@/lib/themePreviewRender';
+import { CONVERSION_PROMPT_KEY, DEFAULT_CONVERSION_PROMPT, fetchPromptContent } from '@/lib/aiPromptStore';
 
 // ============================================================
 // Conversion de thème pilotée par l'IA, basée sur la catégorie
@@ -126,7 +127,7 @@ function buildSystemPrompt(
   category: ThemeCategory,
   reference: string,
   pageDefs: { key: string; label: string }[],
-  opts?: { businessCategoryId?: string; themeTypeName?: string },
+  opts?: { businessCategoryId?: string; themeTypeName?: string; template?: string },
 ): string {
   const refBlock = reference.trim()
     ? `📌 INSTRUCTIONS DE RÉFÉRENCE (À RESPECTER ABSOLUMENT) :\n${reference.trim()}`
@@ -135,43 +136,16 @@ function buildSystemPrompt(
   const typeBlock = opts?.themeTypeName ? `\n\n🗂️ TYPE DE THÈME : ${opts.themeTypeName}` : '';
   const pagesList = pageDefs.map((p) => `- ${p.key} : ${p.label}`).join('\n');
 
-  return `Tu es un expert en conversion de thèmes web vers le moteur de thèmes Zifek.
+  // Prompt personnalisé (modifiable et sauvegardé depuis le Theme Builder) OU prompt par défaut.
+  const template = (opts?.template && opts.template.trim()) ? opts.template : DEFAULT_CONVERSION_PROMPT;
 
-🎯 MISSION — LA PLUS IMPORTANTE
-On te fournit une conversion automatique d'un thème existant (pages HTML + CSS).
-Ta mission est de CONSERVER EXACTEMENT le design d'origine, et de rendre le thème DYNAMIQUE et conforme à Zifek.
-
-🚫 NE CHANGE PAS LE DESIGN
-- Ne change PAS la structure HTML existante (mêmes balises, mêmes sections, même ordre).
-- Ne change PAS la position des éléments.
-- Ne change PAS les classes CSS, les couleurs, les polices, les espacements, les tailles.
-- Ne repositionne, n'ajoute et ne supprime AUCUN bloc, aucune carte, aucun bouton.
-- Tu dois pouvoir Superposer « avant » et « après » : ils doivent être visuellement identiques, à l'exception des zones dynamiques.
-
-✅ CE QUE TU DOIS FAIRE
-- Rendre dynamiques UNIQUEMENT les zones de contenu : les textes de page, la bannière, les listes de produits/services/etc., en remplaçant le contenu figé par les balises Zifek correspondantes.
-- Si une donnée n'a pas de balise Zifek correspondante, conserve le contenu statique tel quel (on ne casse rien).
-- Nettoyer les résidus de l'ancien moteur (variables PHP, appels, attributs techniques) sans toucher au rendu visuel.
-
-Catégorie : « ${category.titre} »${typeBlock}${businessBlock}\n\n${refBlock}
-
-⚠️ RÈGLES ABSOLUES
-1. N'utilise QUE les template tags Zifek existants :
-   - Simples : {{site_name}} {{site_description}} {{site_logo}} {{site_phone}} {{site_email}} {{site_address}} {{site_about}} {{site_url}} {{year}}
-   - Blocs : {{products}} {{products limit="6"}} {{services}} {{blog_posts}} {{partners}} {{team}} {{portfolio}} {{testimonials}} {{stats}} {{contact_form}} {{booking_form}} {{faq}} {{gallery}} {{hebergements}} {{hero_banners}}
-   - Marketplace : {{marketplace_products}} {{marketplace_sellers}} {{marketplace_search}} {{marketplace_categories}} {{featured_products}}
-2. ⛔ INTERDIT : toute syntaxe d'un autre moteur de thèmes (style Liquid/Shopify) : {{merchant.name}}, {{merchant.email}}, {{cart.item_count}}, {{customer.name}}, {{product.name}}, {{product.price}}, {{category.name}}, {{post.title}}, {{routes.products}}, {{homepage.hero.title}}, {{#bloc}}…{{/bloc}}, {{else}}, {% … %}. N'invente AUCUNE balise pointée ou préfixée.
-3. ⛔ INTERDIT : les boucles/sections manuelles. N'écris PAS {{#products}} … {{/products}} avec une répétition {{product.name}} à l'intérieur. Écris la balise unique {{products}} : le moteur génère toute la grille.
-4. JAMAIS de JavaScript, de fetch, ni d'appels API dans le HTML.
-5. Le CSS fourni doit être conservé (design identique). Tu peux ajouter les quelques règles de confort nécessaires au rendu dynamique, mais sans altérer l'apparence existante.
-6. Les pages obligatoires doivent toutes exister : ${pageDefs.map((p) => p.key).join(', ')}.
-
-📤 FORMAT DE RÉPONSE EXIGÉ (JSON strict, sans markdown) :
-{
-  "stylesheet": "CSS (identique au design d'origine, éventuellement complété)",
-  "pages": { "home": "<section>...</section>", ... }
-}
-Renvoie toutes les clés de pages fournies. Réponds UNIQUEMENT avec le JSON.`;
+  return template
+    .replace(/\{\{CATEGORIE\}\}/g, category.titre)
+    .replace(/\{\{TYPE_BLOCK\}\}/g, typeBlock)
+    .replace(/\{\{BUSINESS_BLOCK\}\}/g, businessBlock)
+    .replace(/\{\{REFERENCE_BLOCK\}\}/g, refBlock)
+    .replace(/\{\{PAGES_LIST\}\}/g, pagesList)
+    .replace(/\{\{PAGES_KEYS\}\}/g, pageDefs.map((p) => p.key).join(', '));
 }
 
 function buildUserContent(
@@ -286,6 +260,9 @@ export async function convertFilesToZifekTheme(input: AiConvertInput): Promise<A
   let finalStylesheet = extractInlineStyles(finalPages, converted.stylesheet);
   let usedAi = false;
 
+  // Prompt de conversion personnalisé (éditable depuis le Theme Builder).
+  const customPrompt = await fetchPromptContent(CONVERSION_PROMPT_KEY);
+
   // Le fichier de référence sélectionné est prioritaire sur les instructions de la catégorie.
   const reference = (referenceFile?.contenu || '').trim() || category.reference_instructions || '';
   try {
@@ -294,7 +271,7 @@ export async function convertFilesToZifekTheme(input: AiConvertInput): Promise<A
       onProgress('Conversion IA selon le fichier de référence, la catégorie et le type de thème...');
       const startedAt = Date.now();
       const aiResponse = await callAi(
-        buildSystemPrompt(category, reference, pageDefs, { businessCategoryId, themeTypeName }),
+        buildSystemPrompt(category, reference, pageDefs, { businessCategoryId, themeTypeName, template: customPrompt || undefined }),
         buildUserContent({ pages: converted.pages, stylesheet: converted.stylesheet }, pageDefs),
         apiKey,
       );

@@ -11,6 +11,11 @@ import { getProductImage } from '@/lib/productMedia';
 import { htmlToText, resolveStoreName } from '@/lib/display';
 import { useDisplayCurrency } from '@/hooks/useDisplayCurrency';
 import { isUsableThemePage } from '@/lib/themeUsability';
+import { getStoreCapabilities } from '@/lib/accountType';
+import BoutiqueHome from './components/BoutiqueHome';
+import ServicesHome from './components/ServicesHome';
+import MixteHome from './components/MixteHome';
+import RestaurantHome from './components/RestaurantHome';
 
 interface StatsData {
   productCount: number;
@@ -72,8 +77,33 @@ export default function TenantHome() {
   // Si le thème du marchand définit une page d'accueil, on l'affiche telle
   // quelle (mêmes sections, même design que l'aperçu du thème).
   const themeHomeContent = themePages.home?.content;
+  const caps = getStoreCapabilities(tenant?.type, tenant?.typecompte);
+
+  // Le thème du marchand garde la priorité s'il définit une vraie page d'accueil.
   if (!themePagesLoading && themeHomeContent && themeHomeContent.trim() && isUsableThemePage(themeHomeContent, theme?.stylesheet)) {
     return <TemplateRenderer content={themeHomeContent} />;
+  }
+
+  // Sinon : page d'accueil structurée selon le type de compte.
+  // Cas 4 — Restauration : bannière → promo du moment → menu (grille).
+  if (!themePagesLoading && tenant && caps.restaurant) {
+    return <RestaurantHome />;
+  }
+
+  // Cas 1 — Boutique (produits uniquement) : bannière → produits en vedette → grille produits.
+  if (!themePagesLoading && tenant && caps.products && !caps.services) {
+    return <BoutiqueHome />;
+  }
+
+  // Cas 2 — Services (services uniquement) : blocs pilotés par la config du marchand.
+  if (!themePagesLoading && tenant && caps.services && !caps.products) {
+    return <ServicesHome />;
+  }
+
+  // Cas 3 — Mixte (produits ET services) : les blocs produits et services
+  // sont combinés selon la config du marchand.
+  if (!themePagesLoading && tenant && caps.products && caps.services) {
+    return <MixteHome />;
   }
 
   const storeDescription = htmlToText(tenant?.description || tenant?.aboutus);

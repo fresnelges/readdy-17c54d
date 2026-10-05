@@ -32,6 +32,7 @@ export default function AppsManagementPage() {
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('active');
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
+  const [unreadContactCount, setUnreadContactCount] = useState(0);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const showToast = (message: string, type: 'success' | 'error' = 'success') => {
@@ -86,6 +87,23 @@ export default function AppsManagementPage() {
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     };
   }, []);
+
+  // Compteur de messages de contact non lus (badge sur l'app Service Client).
+  useEffect(() => {
+    if (!user) return;
+    const refresh = () => {
+      supabase
+        .from('contact_messages')
+        .select('id', { count: 'exact', head: true })
+        .eq('user_id', user.id)
+        .eq('statusdemande', 0)
+        .then(({ count }) => setUnreadContactCount(count || 0))
+        .catch(() => {});
+    };
+    refresh();
+    window.addEventListener('contact-messages-changed', refresh);
+    return () => window.removeEventListener('contact-messages-changed', refresh);
+  }, [user]);
 
   const handleToggle = async (app: InstalledApp) => {
     setTogglingIds((prev) => {
@@ -354,6 +372,8 @@ export default function AppsManagementPage() {
               const detail = appDetails.get(app.idapp);
               const isActive = app.status === 1;
               const isToggling = togglingIds.has(app.id);
+              const isServiceClient = (detail?.nompage || app.nompage) === 'customer-support';
+              const showContactBadge = isServiceClient && unreadContactCount > 0;
 
               return (
                 <div
@@ -362,14 +382,24 @@ export default function AppsManagementPage() {
                 >
                   {/* App info */}
                   <div className="sm:col-span-5 flex items-center gap-3 min-w-0">
-                    <div className={`w-10 h-10 rounded-lg flex items-center justify-center flex-shrink-0 ${
+                    <div className={`relative w-10 h-10 rounded-lg flex items-center justify-center flex-shrink-0 ${
                       isActive ? 'bg-accent-50 text-accent-600' : 'bg-background-100 text-foreground-400'
                     }`}>
                       <i className="ri-apps-2-line text-lg"></i>
+                      {showContactBadge && (
+                        <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 flex items-center justify-center rounded-full bg-primary-500 text-white text-[10px] font-semibold leading-none ring-2 ring-background-50">
+                          {unreadContactCount > 99 ? '99+' : unreadContactCount}
+                        </span>
+                      )}
                     </div>
                     <div className="min-w-0">
-                      <h4 className="text-sm font-semibold text-foreground-900 truncate">
-                        {detail?.nom || app.nomapp || `App #${app.idapp}`}
+                      <h4 className="text-sm font-semibold text-foreground-900 truncate flex items-center gap-2">
+                        <span className="truncate">{detail?.nom || app.nomapp || `App #${app.idapp}`}</span>
+                        {showContactBadge && (
+                          <span className="flex-shrink-0 px-2 py-0.5 rounded-full bg-primary-50 text-primary-700 text-[10px] font-semibold whitespace-nowrap">
+                            {unreadContactCount > 99 ? '99+' : unreadContactCount} nouveau{unreadContactCount > 1 ? 'x' : ''}
+                          </span>
+                        )}
                       </h4>
                       <p className="text-xs text-foreground-400 truncate">
                         {detail?.nompage || app.nompage}

@@ -17,6 +17,7 @@ import { buildAccountQrData } from '@/lib/accountQr';
 import { usePwa } from '@/components/feature/PwaProvider';
 import ErrorBoundary from '@/components/feature/ErrorBoundary';
 import SortableNavApp from '@/components/feature/SortableNavApp';
+import { RESTAURANT_TYPE_COMPTE } from '@/lib/accountType';
 import PlatformVersionBadge from '@/components/feature/PlatformVersionBadge';
 import { DndContext, closestCenter, PointerSensor, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
 import { SortableContext, verticalListSortingStrategy, arrayMove } from '@dnd-kit/sortable';
@@ -59,6 +60,7 @@ const BASE_NAV_ITEMS: BaseNavItem[] = [
   { icon: 'ri-wallet-3-line', label: 'Portefeuille', tkey: 'dash.wallet', path: '/dashboard/wallet' },
   { icon: 'ri-store-2-line', label: 'Ma boutique', tkey: 'dash.store', path: '/dashboard/store' },
   { icon: 'ri-edit-line', label: 'Contenu du site', tkey: 'dash.site_content', path: '/dashboard/site-content' },
+  { icon: 'ri-layout-masonry-line', label: "Blocs d'accueil", path: '/dashboard/home-blocks' },
   { icon: 'ri-gallery-view-2', label: "Bannières d'accueil", tkey: 'dash.banners', path: '/dashboard/banners' },
   { icon: 'ri-pages-line', label: 'Pages personnalisées', tkey: 'dash.custom_pages', path: '/dashboard/custom-pages' },
   { icon: 'ri-image-line', label: 'Médias', tkey: 'dash.media', path: '/dashboard/media' },
@@ -70,6 +72,13 @@ const BASE_NAV_ITEMS: BaseNavItem[] = [
   { icon: 'ri-palette-line', label: 'ThemeStore', tkey: 'dash.themestore', path: '/dashboard/themestore' },
   { icon: 'ri-settings-3-line', label: 'Paramètres', tkey: 'dash.settings', path: '/dashboard/settings' },
 ];
+
+// Entrée dédiée aux commerces de restauration (affichée seulement si typecompte = 2).
+const RESTAURANT_NAV_ITEM: BaseNavItem = {
+  icon: 'ri-restaurant-2-line',
+  label: 'Restaurant',
+  path: '/dashboard/restaurant',
+};
 
 const INSTALLABLE_APPS: AppLink[] = [
   { nompage: 'analytics-advanced', label: 'Analytics Avancés', icon: 'ri-line-chart-line' },
@@ -160,6 +169,7 @@ export default function DashboardLayout() {
   const notificationsRef = useRef<HTMLDivElement>(null);
   const [badgeBlink, setBadgeBlink] = useState(false);
   const prevUnreadRef = useRef(0);
+  const [unreadContactCount, setUnreadContactCount] = useState(0);
   const { currency: displayCurrency } = useDisplayCurrency('MAD');
   const domainMonitor = useDomainMonitor({ userId: user?.id, userEmail: user?.email, mode: 'merchant' });
 
@@ -243,6 +253,18 @@ export default function DashboardLayout() {
       .finally(() => setNotificationsLoading(false));
   }, [user]);
 
+  // Compteur de messages de contact non lus (badge sur l'app Service Client)
+  const refreshContactBadge = useCallback(() => {
+    if (!user) return;
+    supabase
+      .from('contact_messages')
+      .select('id', { count: 'exact', head: true })
+      .eq('user_id', user.id)
+      .eq('statusdemande', 0)
+      .then(({ count }) => setUnreadContactCount(count || 0))
+      .catch(() => {});
+  }, [user]);
+
   useEffect(() => {
     if (!user) {
       navigate('/login', { replace: true });
@@ -303,6 +325,18 @@ export default function DashboardLayout() {
     if (user) fetchNotifications();
   }, [user, fetchNotifications]);
 
+  // Rafraîchit le badge « messages de contact » à l'ouverture / navigation
+  useEffect(() => {
+    refreshContactBadge();
+  }, [refreshContactBadge, location.pathname]);
+
+  // Rafraîchit le badge quand le panneau des messages change un statut
+  useEffect(() => {
+    const handler = () => refreshContactBadge();
+    window.addEventListener('contact-messages-changed', handler);
+    return () => window.removeEventListener('contact-messages-changed', handler);
+  }, [refreshContactBadge]);
+
   // Les comptes « Développeurs » (typecompte 8) n'accèdent qu'à leur espace dédié.
   useEffect(() => {
     if (user && user.typecompte === 8) {
@@ -358,7 +392,13 @@ export default function DashboardLayout() {
     (path === '/dashboard/finance' && location.pathname.startsWith('/dashboard/finance/'));
 
   // Éléments de base (hors apps épinglées), filtrés selon l'installation.
-  const baseFiltered = BASE_NAV_ITEMS.filter(
+  // Pour un compte Restauration (typecompte 2), on insère l'espace « Restaurant »
+  // juste après le tableau de bord.
+  const isRestaurant = Number(user.typecompte) === RESTAURANT_TYPE_COMPTE;
+  const navItemsWithExtras: BaseNavItem[] = isRestaurant
+    ? [BASE_NAV_ITEMS[0], RESTAURANT_NAV_ITEM, ...BASE_NAV_ITEMS.slice(1)]
+    : BASE_NAV_ITEMS;
+  const baseFiltered = navItemsWithExtras.filter(
     (item) => !item.appPage || installedAppPages.has(item.appPage)
   );
 
@@ -523,6 +563,7 @@ export default function DashboardLayout() {
                                 icon={app.icon}
                                 label={app.label}
                                 active={isActive(`/dashboard/${app.nompage}`)}
+                                badge={app.nompage === 'customer-support' ? unreadContactCount : 0}
                                 onNavigate={() => setMobileMenuOpen(false)}
                               />
                             ))}

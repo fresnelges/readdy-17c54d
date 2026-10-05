@@ -32,6 +32,8 @@ export default function EditServicePage() {
   const [pays, setPays] = useState('');
   const [ville, setVille] = useState('');
   const [typeservice, setTypeservice] = useState('');
+  const [forms, setForms] = useState<{ id: number; title: string }[]>([]);
+  const [formId, setFormId] = useState('');
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [msg, setMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -65,6 +67,10 @@ export default function EditServicePage() {
           const { data: typesData } = await supabase.from('categorieservices').select('type').eq('idcommerce', commerceId);
           const types = [...new Set((typesData || []).map((d: { type: string }) => d.type).filter(Boolean))];
           setServiceTypes(types as string[]);
+
+          // Formulaires du marchand (liaison service → formulaire)
+          const { data: formsData } = await supabase.from('forms').select('id, title').eq('commerceid', commerceId).order('created_at', { ascending: false });
+          setForms((formsData as { id: number; title: string }[]) || []);
         }
 
         // Load service data regardless
@@ -84,6 +90,7 @@ export default function EditServicePage() {
         setPays(service.pays || '');
         setVille(service.ville || '');
         setTypeservice(service.typeservice || '');
+        setFormId(service.form_id ? String(service.form_id) : '');
 
         // Parse existing medias (pipe-separated URLs)
         const rawMedias = (service.product_image || '').split('|').filter(Boolean);
@@ -267,6 +274,7 @@ export default function EditServicePage() {
         pays: pays.trim() || null,
         ville: ville.trim() || null,
         typeservice: typeservice || null,
+        form_id: formId ? parseInt(formId, 10) : 0,
         slug,
       }).eq('id', serviceId);
 
@@ -387,6 +395,18 @@ export default function EditServicePage() {
               <input type="text" value={tags} onChange={(e) => setTags(e.target.value)}
                 className="w-full px-3 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 focus:outline-none focus:border-primary-300 transition-colors" />
             </div>
+          </div>
+
+          <div>
+            <label className="block text-sm font-semibold text-foreground-800 mb-1.5">Formulaire lié (optionnel)</label>
+            <select value={formId} onChange={(e) => setFormId(e.target.value)}
+              className="w-full px-3 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 focus:outline-none focus:border-primary-300 cursor-pointer">
+              <option value="">Aucun formulaire</option>
+              {forms.map((f) => (<option key={f.id} value={String(f.id)}>{f.title}</option>))}
+            </select>
+            <p className="text-xs text-foreground-400 mt-1">
+              Un bouton « Remplir le formulaire » apparaîtra sur la page du service.
+            </p>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

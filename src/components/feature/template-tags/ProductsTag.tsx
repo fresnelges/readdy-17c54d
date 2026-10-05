@@ -5,6 +5,8 @@ import { useTenant } from '@/hooks/useTenant';
 import { useCart } from '@/hooks/useCart';
 import { getProductImage } from '@/lib/productMedia';
 import { isDigitalProduct } from '@/lib/productType';
+import { useDisplayCurrency } from '@/hooks/useDisplayCurrency';
+import { normalizeCurrency } from '@/lib/currency';
 
 interface ProductItem {
   id: number;
@@ -57,7 +59,8 @@ export default function ProductsTag({ limit }: ProductsTagProps) {
       .finally(() => setLoading(false));
   }, [isTenant, tenant, limit]);
 
-  const monaie = tenant?.monaie || 'MAD';
+  const monaie = normalizeCurrency(tenant?.monaie || 'MAD');
+  const { display, original } = useDisplayCurrency(monaie);
 
   if (loading) {
     return (
@@ -136,18 +139,23 @@ export default function ProductsTag({ limit }: ProductsTagProps) {
                 {promo && product.discount_price != null ? (
                   <>
                     <span className="text-base font-bold text-primary-600">
-                      {Number(product.discount_price).toLocaleString()} {monaie}
+                      {display(Number(product.discount_price), monaie)}
                     </span>
                     <span className="text-xs text-foreground-400 line-through">
-                      {price.toLocaleString()} {monaie}
+                      {display(price, monaie)}
                     </span>
                   </>
                 ) : (
                   <span className="text-base font-bold text-primary-600">
-                    {price ? `${price.toLocaleString()} ${monaie}` : ''}
+                    {price ? display(price, monaie) : ''}
                   </span>
                 )}
               </div>
+              {original(effective, monaie) && (
+                <span className="block mt-0.5 text-[11px] text-foreground-400">
+                  {original(effective, monaie)}
+                </span>
+              )}
 
               <button
                 type="button"

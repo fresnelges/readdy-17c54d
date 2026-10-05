@@ -27,6 +27,9 @@ import ThemeTagsDocModal from './components/ThemeTagsDocModal';
 import ThemeTrafficModal from './components/ThemeTrafficModal';
 import CodeEditor from '@/components/feature/CodeEditor';
 import PageGeneratorModal from './components/PageGeneratorModal';
+import PageBlockEditor from './components/PageBlockEditor';
+import { isBlockSchema, serializeBlockSchema } from '@/lib/themeBlocks';
+import { convertHtmlToBlocks } from '@/lib/htmlToBlocksAi';
 
 // ============ TYPES ============
 interface ThemeCategory {
@@ -568,6 +571,9 @@ export default function ThemeBuilderPage() {
   const [pageSaved, setPageSaved] = useState(false);
   const [pageDirty, setPageDirty] = useState(false);
   const [showPageGen, setShowPageGen] = useState(false);
+  const [pageEditMode, setPageEditMode] = useState<'html' | 'blocks'>('html');
+  const [convertingBlocks, setConvertingBlocks] = useState(false);
+  const [blockConvertMsg, setBlockConvertMsg] = useState('');
 
   // AI state
   const [aiProviderId, setAiProviderId] = useState('openai');
@@ -758,8 +764,45 @@ export default function ThemeBuilderPage() {
     const page = themePages.find((p) => p.page_key === pageKey);
     setPageTitle(page?.title || getPageLabel(pageKey));
     setPageContent(page?.content || '');
+    setPageEditMode(isBlockSchema(page?.content || '') ? 'blocks' : 'html');
     setPageDirty(false);
     setPageSaved(false);
+  };
+
+  /** Convertit le HTML de la page en blocs React via l'IA (assistée). */
+  const handleConvertHtmlToBlocks = async () => {
+    const source = (pageContent || '').trim();
+    if (!source) {
+      setBlockConvertMsg('Aucun contenu à convertir : écris d’abord du HTML dans la page.');
+      setTimeout(() => setBlockConvertMsg(''), 4000);
+      return;
+    }
+    if (isBlockSchema(source)) {
+      setBlockConvertMsg('Cette page est déjà en blocs React.');
+      setTimeout(() => setBlockConvertMsg(''), 4000);
+      return;
+    }
+    setConvertingBlocks(true);
+    setBlockConvertMsg('Conversion IA en blocs React...');
+    try {
+      const result = await convertHtmlToBlocks(source, {
+        userId: user?.id != null ? Number(user.id) : null,
+        pageLabel: getPageLabel(selectedPageKey),
+      });
+      if (result.blocks.length === 0) {
+        setBlockConvertMsg(result.warning || 'Aucun bloc n’a pu être généré.');
+        return;
+      }
+      setPageContent(serializeBlockSchema(result.blocks));
+      setPageEditMode('blocks');
+      setPageDirty(true);
+      setBlockConvertMsg(`✓ ${result.blocks.length} bloc(s) généré(s) par IA ${result.warning ? `— ${result.warning}` : ''}`);
+    } catch (e) {
+      setBlockConvertMsg(`Erreur : ${e instanceof Error ? e.message : 'inconnue'}`);
+    } finally {
+      setConvertingBlocks(false);
+      setTimeout(() => setBlockConvertMsg(''), 6000);
+    }
   };
 
   const handleSavePage = async () => {
@@ -804,6 +847,7 @@ export default function ThemeBuilderPage() {
     setThemeSaved(false);
     setEditorTab('params');
     setSelectedPageKey('');
+    setPageEditMode('html');
     setPageDirty(false);
     setPageSaved(false);
     setAiGeneratedTheme(null);
@@ -2797,23 +2841,70 @@ Réponds UNIQUEMENT avec l'objet JSON, pas de texte avant ou après.`;
                           </div>
 
                           <div>
-                            <div className="flex items-center justify-between mb-1.5">
-                              <label className="text-xs font-semibold text-foreground-600">Contenu HTML</label>
-                              <button
-                                onClick={() => setShowPageGen(true)}
-                                className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-accent-500 text-background-50 dark:text-foreground-950 text-[11px] font-medium whitespace-nowrap hover:bg-accent-600 transition-colors cursor-pointer"
-                              >
-                                <i className="ri-magic-line"></i>Générer cette page par IA
-                              </button>
+                            <div className="flex items-center justify-between mb-1.5 gap-2 flex-wrap">
+                              <div className="flex items-center gap-2">
+                                <label className="text-xs font-semibold text-foreground-600">
+                                  {pageEditMode === 'blocks' ? 'Blocs React' : 'Contenu HTML'}
+                                </label>
+                                <div className="flex items-center gap-0.5 bg-background-100 rounded-full p-0.5">
+                                  <button
+                                    onClick={() => setPageEditMode('html')}
+                                    className={`px-2.5 py-1 rounded-full text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer ${pageEditMode === 'html' ? 'bg-background-50 text-foreground-900 shadow-sm' : 'text-foreground-500 hover:text-foreground-700'}`}
+                                  >
+                                    HTML
+                                  </button>
+                                  <button
+                                    onClick={() => setPageEditMode('blocks')}
+                                    className={`px-2.5 py-1 rounded-full text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer ${pageEditMode === 'blocks' ? 'bg-background-50 text-foreground-900 shadow-sm' : 'text-foreground-500 hover:text-foreground-700'}`}
+                                    title="Composer la page avec des blocs rendus en composants React sur le site public"
+                                  >
+                                    Blocs React
+                                  </button>
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <button
+                                  onClick={handleConvertHtmlToBlocks}
+                                  disabled={convertingBlocks}
+                                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-background-100 border border-background-200/70 text-foreground-700 text-[11px] font-medium whitespace-nowrap hover:bg-background-200/70 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                                  title="Convertir le HTML de cette page en blocs React grâce à l'IA"
+                                >
+                                  {convertingBlocks ? (
+                                    <><i className="ri-loader-4-line animate-spin"></i>Conversion...</>
+                                  ) : (
+                                    <><i className="ri-magic-line"></i>Convertir en blocs (IA)</>
+                                  )}
+                                </button>
+                                <button
+                                  onClick={() => setShowPageGen(true)}
+                                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-accent-500 text-background-50 dark:text-foreground-950 text-[11px] font-medium whitespace-nowrap hover:bg-accent-600 transition-colors cursor-pointer"
+                                >
+                                  <i className="ri-magic-line"></i>Générer cette page par IA
+                                </button>
+                              </div>
                             </div>
-                            <CodeEditor
-                              value={pageContent}
-                              onChange={(v) => { setPageContent(v); setPageDirty(true); }}
-                              language="html"
-                              rows={20}
-                              placeholder="<section>...</section>"
-                            />
-                            <ThemeTagGuard content={pageContent} />
+                            {blockConvertMsg && (
+                              <p className={`mt-2 mb-1 text-[11px] px-3 py-1.5 rounded-md ${blockConvertMsg.startsWith('✓') ? 'bg-accent-50 text-accent-800' : 'bg-secondary-50 text-secondary-800'}`}>
+                                {blockConvertMsg}
+                              </p>
+                            )}
+                            {pageEditMode === 'blocks' ? (
+                              <PageBlockEditor
+                                value={pageContent}
+                                onChange={(v) => { setPageContent(v); setPageDirty(true); }}
+                              />
+                            ) : (
+                              <>
+                                <CodeEditor
+                                  value={pageContent}
+                                  onChange={(v) => { setPageContent(v); setPageDirty(true); }}
+                                  language="html"
+                                  rows={20}
+                                  placeholder="<section>...</section>"
+                                />
+                                <ThemeTagGuard content={pageContent} />
+                              </>
+                            )}
                             {showPageGen && (
                               <PageGeneratorModal
                                 themeId={editingTheme.id}

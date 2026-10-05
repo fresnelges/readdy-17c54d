@@ -5,6 +5,8 @@ import { supabase } from '@/lib/supabase';
 import { useAuth, isSuperAdmin } from '@/hooks/useAuth';
 import { getCommerceId } from '@/lib/ownership';
 import { normalizeCurrency } from '@/lib/currency';
+import { getStoreCapabilities } from '@/lib/accountType';
+import { menuRoleLabel, MENU_ROLES } from '@/lib/menuRole';
 import { uploadMediaFile, MEDIA_LIMITS } from '@/hooks/useUpload';
 import IconPicker from '@/components/feature/IconPicker';
 import ImagePicker from '@/components/feature/ImagePicker';
@@ -49,6 +51,8 @@ interface ProductItem {
   discount_enabled: boolean;
   discount_price: number | null;
   product_type?: string | null;
+  is_featured?: boolean | null;
+  menu_role?: string | null;
   media: { url: string; type: string }[] | null;
   ville: string | null;
   pays: string | null;
@@ -70,6 +74,9 @@ export default function ProductsPage() {
   const { user } = useAuth();
   const navigate = useNavigate();
   const { t } = useTranslation();
+  // Le rôle au menu ne concerne que les comptes Restauration.
+  const caps = getStoreCapabilities(user?.type, user?.typecompte);
+  const isRestaurant = caps.restaurant;
   const [products, setProducts] = useState<ProductItem[]>([]);
   const [categories, setCategories] = useState<ProductCategory[]>([]);
   const [loading, setLoading] = useState(true);
@@ -102,6 +109,7 @@ export default function ProductsPage() {
   const [editStatus, setEditStatus] = useState('active');
   const [editCategoryId, setEditCategoryId] = useState<string>('');
   const [editPricingMode, setEditPricingMode] = useState(0);
+  const [editMenuRole, setEditMenuRole] = useState('');
   const [editVille, setEditVille] = useState('');
   const [editPays, setEditPays] = useState('');
   const [editMedia, setEditMedia] = useState<{ url: string; type: string }[]>([]);
@@ -388,6 +396,22 @@ export default function ProductsPage() {
     }
   };
 
+  // Bascule un produit en « vedette » (affiché en tête de la page d'accueil publique).
+  const handleToggleFeatured = async (product: ProductItem) => {
+    const newVal = !product.is_featured;
+    setProducts((prev) => prev.map((p) => (p.id === product.id ? { ...p, is_featured: newVal } : p)));
+    try {
+      const { error: updateError } = await supabase
+        .from('product_items')
+        .update({ is_featured: newVal })
+        .eq('id', product.id);
+      if (updateError) throw updateError;
+    } catch {
+      // Rollback en cas d'échec.
+      setProducts((prev) => prev.map((p) => (p.id === product.id ? { ...p, is_featured: !newVal } : p)));
+    }
+  };
+
   const handleDeleteProduct = async (productId: number) => {
     try {
       const { error: delError } = await supabase
@@ -415,6 +439,7 @@ export default function ProductsPage() {
     setEditStatus(product.status || 'active');
     setEditCategoryId(String(product.category_id ?? ''));
     setEditPricingMode(product.pricing_mode || 0);
+    setEditMenuRole(product.menu_role || '');
     setEditVille(product.ville || '');
     setEditPays(product.pays || '');
     setEditMedia(getMediaArray(product.media));
@@ -458,6 +483,7 @@ export default function ProductsPage() {
           status: editStatus,
           category_id: categoryId,
           pricing_mode: editPricingMode,
+          menu_role: editMenuRole || null,
           ville: editVille.trim() || null,
           pays: editPays.trim() || null,
           media: mergedMedia.length > 0 ? mergedMedia : null,
@@ -756,9 +782,19 @@ export default function ProductsPage() {
                       {product.product_categories?.name || 'Non catégorisé'}
                     </span>
                     {getStatusBadge(product.status)}
+                    {product.is_featured && (
+                      <span className="px-2 py-0.5 bg-accent-100 text-accent-700 rounded-full text-xs font-medium">
+                        <i className="ri-star-fill mr-0.5"></i>Vedette
+                      </span>
+                    )}
                     {product.product_type === 'digital' && (
                       <span className="px-2 py-0.5 bg-primary-50 text-primary-700 rounded-full text-xs font-medium">
                         <i className="ri-download-cloud-2-line mr-0.5"></i>Digital
+                      </span>
+                    )}
+                    {isRestaurant && menuRoleLabel(product.menu_role) && (
+                      <span className="px-2 py-0.5 bg-accent-50 text-accent-700 rounded-full text-xs font-medium">
+                        <i className="ri-restaurant-2-line mr-0.5"></i>{menuRoleLabel(product.menu_role)}
                       </span>
                     )}
                   </div>
@@ -773,6 +809,17 @@ export default function ProductsPage() {
                       Stock : {product.stock ?? '—'}
                     </span>
                     <div className="flex items-center gap-1">
+                      <button
+                        onClick={() => handleToggleFeatured(product)}
+                        className={`w-7 h-7 flex items-center justify-center rounded-md transition-colors cursor-pointer ${
+                          product.is_featured
+                            ? 'text-accent-500 bg-accent-50 hover:bg-accent-100'
+                            : 'text-foreground-400 hover:text-accent-500 hover:bg-accent-50'
+                        }`}
+                        title={product.is_featured ? 'Retirer de la vedette' : 'Mettre en vedette'}
+                      >
+                        <i className={product.is_featured ? 'ri-star-fill text-sm' : 'ri-star-line text-sm'}></i>
+                      </button>
                       <button onClick={() => initEditFromProduct(product)} className="w-7 h-7 flex items-center justify-center rounded-md text-foreground-400 hover:text-primary-600 hover:bg-primary-50 transition-colors cursor-pointer" title="Voir détails">
                         <i className="ri-eye-line text-sm"></i>
                       </button>
@@ -1498,6 +1545,16 @@ export default function ProductsPage() {
                     <option value="0">Prix uniforme</option>
                     <option value="1">Prix par variante</option>
                   </select>
+                  {isRestaurant && (
+                  <select
+                    value={editMenuRole}
+                    onChange={(e) => setEditMenuRole(e.target.value)}
+                    className="px-3 py-1.5 bg-background-50 border border-background-200/70 rounded-full text-xs font-medium text-foreground-700 focus:outline-none focus:border-primary-300 cursor-pointer"
+                  >
+                    <option value="">Rôle au menu : aucun</option>
+                    {MENU_ROLES.map((r) => (<option key={r.key} value={r.key}>{r.label}</option>))}
+                  </select>
+                  )}
                 </div>
               ) : (
                 <div className="flex items-center gap-2 flex-wrap">

@@ -1,10 +1,18 @@
 import { useMemo, useRef, useState } from 'react';
 import { useAuth } from '@/hooks/useAuth';
 import { useHeroBanners } from '@/hooks/useHeroBanners';
-import { heroBannerToItem, type HeroBanner, type HeroBannerInput } from '@/lib/heroBanners';
+import {
+  heroBannerToItem,
+  getBannerScheduleState,
+  type HeroBanner,
+  type HeroBannerInput,
+  type HeroBannerItem,
+} from '@/lib/heroBanners';
 import { uploadMediaFile } from '@/hooks/useUpload';
 import HeroBannerSlider from '@/components/feature/HeroBannerSlider';
 import { getCommerceId } from '@/lib/ownership';
+import BannerList from './components/BannerList';
+import BannerEditorPreview from './components/BannerEditorPreview';
 
 const EMPTY_FORM: HeroBannerInput = {
   title: '',
@@ -14,12 +22,23 @@ const EMPTY_FORM: HeroBannerInput = {
   ctaUrl: '',
   image: '',
   active: true,
+  startDate: '',
+  endDate: '',
 };
+
+/** Convertit une date ISO en valeur d'input datetime-local (heure locale). */
+function toLocalInput(iso: string): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
 
 export default function BannersPage() {
   const { user } = useAuth();
   const merchantId = getCommerceId(user);
-  const { banners, loading, error, create, update, remove, move } = useHeroBanners(merchantId);
+  const { banners, loading, error, create, update, remove, reorder } = useHeroBanners(merchantId);
 
   const [editing, setEditing] = useState<HeroBanner | null>(null);
   const [showForm, setShowForm] = useState(false);
@@ -46,6 +65,8 @@ export default function BannersPage() {
       ctaUrl: banner.ctaUrl,
       image: banner.image,
       active: banner.active,
+      startDate: toLocalInput(banner.startDate),
+      endDate: toLocalInput(banner.endDate),
     });
     setFormError('');
     setShowForm(true);
@@ -69,6 +90,14 @@ export default function BannersPage() {
     if (!form.image.trim() && !form.title.trim()) {
       setFormError('Ajoute au moins une image ou un titre à la bannière.');
       return;
+    }
+    if (form.startDate && form.endDate) {
+      const s = new Date(form.startDate).getTime();
+      const e = new Date(form.endDate).getTime();
+      if (!Number.isNaN(s) && !Number.isNaN(e) && e < s) {
+        setFormError('La date de fin doit être postérieure à la date de début.');
+        return;
+      }
     }
     setSaving(true);
     try {
@@ -98,6 +127,24 @@ export default function BannersPage() {
     () => banners.filter((b) => b.active && (b.image.trim() || b.title.trim())).map(heroBannerToItem),
     [banners],
   );
+
+  const formPreviewItem = useMemo<HeroBannerItem>(
+    () => ({
+      id: editing?.id ?? 0,
+      image: form.image,
+      title: form.title,
+      subtitle: form.subtitle,
+      description: form.description,
+      ctaLabel: form.ctaLabel,
+      ctaUrl: form.ctaUrl,
+    }),
+    [editing, form],
+  );
+
+  const formScheduleState = getBannerScheduleState({
+    startDate: form.startDate,
+    endDate: form.endDate,
+  });
 
   return (
     <div className="p-4 md:p-6">
@@ -148,66 +195,20 @@ export default function BannersPage() {
               </button>
             </div>
           ) : (
-            <div className="space-y-3">
-              {banners.map((banner, index) => (
-                <div key={banner.id} className="bg-background-50 border border-background-200/70 rounded-lg p-3 flex gap-3">
-                  <div className="w-28 h-20 rounded-md overflow-hidden bg-background-100 flex-shrink-0 flex items-center justify-center">
-                    {banner.image ? (
-                      <img src={banner.image} alt={banner.title || 'Bannière'} className="w-full h-full object-cover" />
-                    ) : (
-                      <i className="ri-image-line text-xl text-foreground-300"></i>
-                    )}
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="text-[10px] font-semibold text-foreground-400">#{index + 1}</span>
-                      <span className="text-[9px] font-mono text-foreground-400 bg-background-100 px-1.5 py-0.5 rounded-full whitespace-nowrap" title="Utilise cet id dans {{hero_banners banner=&quot;ID&quot;}}">
-                        id {banner.id}
-                      </span>
-                      <h3 className="text-sm font-semibold text-foreground-900 truncate">
-                        {banner.title || 'Bannière sans titre'}
-                      </h3>
-                      <span className={`text-[10px] px-1.5 py-0.5 rounded-full whitespace-nowrap ${banner.active ? 'bg-accent-100 text-accent-700' : 'bg-background-200/70 text-foreground-500'}`}>
-                        {banner.active ? 'Active' : 'Masquée'}
-                      </span>
-                    </div>
-                    {banner.subtitle && (
-                      <p className="text-xs text-foreground-500 mt-1 line-clamp-2">{banner.subtitle}</p>
-                    )}
-                    <div className="flex items-center gap-1.5 mt-3 flex-wrap">
-                      <button
-                        onClick={() => move(banner.id, 'up')}
-                        disabled={index === 0}
-                        title="Monter"
-                        className="w-7 h-7 flex items-center justify-center rounded-md border border-background-200/70 text-foreground-500 hover:bg-background-100 transition-colors cursor-pointer disabled:opacity-40"
-                      >
-                        <i className="ri-arrow-up-line text-sm"></i>
-                      </button>
-                      <button
-                        onClick={() => move(banner.id, 'down')}
-                        disabled={index === banners.length - 1}
-                        title="Descendre"
-                        className="w-7 h-7 flex items-center justify-center rounded-md border border-background-200/70 text-foreground-500 hover:bg-background-100 transition-colors cursor-pointer disabled:opacity-40"
-                      >
-                        <i className="ri-arrow-down-line text-sm"></i>
-                      </button>
-                      <button
-                        onClick={() => openEdit(banner)}
-                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-background-200/70 text-xs font-medium text-foreground-700 hover:bg-background-100 transition-colors cursor-pointer whitespace-nowrap"
-                      >
-                        <i className="ri-edit-line"></i>Modifier
-                      </button>
-                      <button
-                        onClick={() => handleDelete(banner)}
-                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium text-foreground-500 hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer whitespace-nowrap"
-                      >
-                        <i className="ri-delete-bin-line"></i>Supprimer
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
+            <>
+              {banners.length > 1 && (
+                <p className="text-xs text-foreground-400 mb-2 flex items-center gap-1.5">
+                  <i className="ri-draggable"></i>
+                  Glissez-déposez les bannières pour changer leur ordre d&apos;affichage.
+                </p>
+              )}
+              <BannerList
+                banners={banners}
+                onReorder={reorder}
+                onEdit={openEdit}
+                onDelete={handleDelete}
+              />
+            </>
           )}
         </div>
 
@@ -238,7 +239,7 @@ export default function BannersPage() {
       {showForm && (
         <>
           <div className="fixed inset-0 bg-black/30 z-50" onClick={saving ? undefined : () => setShowForm(false)} />
-          <div className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-full max-w-lg bg-background-50 rounded-lg border border-background-200/70 flex flex-col" style={{ maxHeight: '92vh' }}>
+          <div className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-full max-w-2xl bg-background-50 rounded-lg border border-background-200/70 flex flex-col" style={{ maxHeight: '92vh' }}>
             <div className="flex items-center justify-between px-5 h-14 border-b border-background-200/70 flex-shrink-0">
               <h3 className="text-base font-semibold text-foreground-950">
                 {editing ? 'Modifier la bannière' : 'Nouvelle bannière'}
@@ -361,6 +362,65 @@ export default function BannersPage() {
                 </div>
               </div>
 
+              {/* Période de promo */}
+              <div className="rounded-lg border border-background-200/70 bg-background-100/50 p-3">
+                <div className="flex items-center justify-between gap-2 mb-2">
+                  <label className="text-xs font-medium text-foreground-600 flex items-center gap-1.5">
+                    <i className="ri-calendar-event-line text-secondary-600"></i>
+                    Période d&apos;activation (optionnel)
+                  </label>
+                  {formScheduleState === 'scheduled' && (
+                    <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-full bg-secondary-100 text-secondary-900 whitespace-nowrap">
+                      <i className="ri-time-line"></i>Programmée
+                    </span>
+                  )}
+                  {formScheduleState === 'live' && (
+                    <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-full bg-accent-100 text-accent-700 whitespace-nowrap">
+                      <i className="ri-flashlight-fill"></i>En promo
+                    </span>
+                  )}
+                  {formScheduleState === 'expired' && (
+                    <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-full bg-background-200/70 text-foreground-500 whitespace-nowrap">
+                      <i className="ri-history-line"></i>Expirée
+                    </span>
+                  )}
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] text-foreground-500 mb-1">Début</label>
+                    <input
+                      type="datetime-local"
+                      value={form.startDate}
+                      onChange={(e) => setForm((p) => ({ ...p, startDate: e.target.value }))}
+                      className="w-full px-3 py-2 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 focus:outline-none focus:border-primary-300 transition-colors"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-foreground-500 mb-1">Fin</label>
+                    <input
+                      type="datetime-local"
+                      value={form.endDate}
+                      onChange={(e) => setForm((p) => ({ ...p, endDate: e.target.value }))}
+                      className="w-full px-3 py-2 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 focus:outline-none focus:border-primary-300 transition-colors"
+                    />
+                  </div>
+                </div>
+                <div className="flex items-center justify-between mt-2">
+                  <p className="text-[11px] text-foreground-400">
+                    La bannière s&apos;affiche automatiquement entre ces dates. Laisse vide pour toujours l&apos;afficher.
+                  </p>
+                  {(form.startDate || form.endDate) && (
+                    <button
+                      type="button"
+                      onClick={() => setForm((p) => ({ ...p, startDate: '', endDate: '' }))}
+                      className="text-[11px] text-foreground-400 hover:text-red-500 transition-colors cursor-pointer whitespace-nowrap ml-2"
+                    >
+                      <i className="ri-close-circle-line mr-1"></i>Effacer
+                    </button>
+                  )}
+                </div>
+              </div>
+
               <button
                 type="button"
                 onClick={() => setForm((p) => ({ ...p, active: !p.active }))}
@@ -374,6 +434,13 @@ export default function BannersPage() {
                   <span className={`absolute top-0.5 w-4 h-4 rounded-full bg-background-50 transition-all ${form.active ? 'left-[18px]' : 'left-0.5'}`}></span>
                 </span>
               </button>
+
+              {/* Aperçu multi-écrans */}
+              <div className="pt-1 border-t border-background-200/70">
+                <div className="pt-4">
+                  <BannerEditorPreview item={formPreviewItem} />
+                </div>
+              </div>
 
               {formError && (
                 <div className="px-3 py-2.5 rounded-md bg-red-50 border border-red-100 flex items-start gap-2">

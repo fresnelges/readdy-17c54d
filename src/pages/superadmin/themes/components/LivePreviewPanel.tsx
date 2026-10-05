@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { SIMPLE_TAG_SAMPLES, THEME_TAGS } from '@/lib/themeTags';
 import { findInvalidThemeTags, findForeignThemeSyntax } from '@/lib/themeTagValidation';
+import { parseBlockSchema } from '@/lib/themeBlocks';
 
 interface PageDef {
   key: string;
@@ -41,6 +42,20 @@ function blockPlaceholder(name: string, attrs: Record<string, string>): string {
   const grid = (cols: number) => `<div style="display:grid;grid-template-columns:repeat(${cols},1fr);gap:16px;">${cards}</div>`;
 
   switch (name) {
+    case 'hero':
+      return wrap(`<div style="border-radius:16px;overflow:hidden;height:260px;background:linear-gradient(135deg,#c9b8a8,#8a7a6a);display:flex;align-items:center;justify-content:center;flex-direction:column;gap:12px;color:#fff;"><div style="height:16px;width:260px;background:rgba(255,255,255,.85);border-radius:6px;"></div><div style="height:10px;width:180px;background:rgba(255,255,255,.5);border-radius:6px;"></div><div style="height:40px;width:150px;background:rgba(255,255,255,.9);border-radius:9999px;margin-top:6px;"></div></div>`);
+    case 'heading':
+      return wrap(`<div style="height:24px;width:50%;background:#ddd;border-radius:6px;margin:14px 0;"></div>`);
+    case 'text':
+      return wrap(`<div>${Array.from({ length: 3 }).map(() => '<div style="height:10px;background:#eee;border-radius:4px;margin-bottom:8px;"></div>').join('')}<div style="height:10px;width:60%;background:#eee;border-radius:4px;"></div></div>`);
+    case 'image':
+      return wrap(`<div style="height:200px;background:linear-gradient(135deg,#eee,#ddd);border-radius:16px;display:flex;align-items:center;justify-content:center;color:#aaa;font-size:26px;">🖼️</div>`);
+    case 'cta':
+      return wrap(`<div style="border-radius:16px;background:#333;color:#fff;padding:32px;text-align:center;"><div style="height:14px;width:220px;background:rgba(255,255,255,.8);border-radius:6px;margin:0 auto 12px;"></div><div style="height:38px;width:140px;background:rgba(255,255,255,.9);border-radius:9999px;margin:0 auto;"></div></div>`);
+    case 'spacer':
+      return `<div style="height:${parseInt(attrs.height || '48', 10) || 48}px;"></div>`;
+    case 'divider':
+      return wrap('<hr style="border:none;border-top:1px solid rgba(0,0,0,.1);">');
     case 'products':
     case 'featured_products':
     case 'marketplace_products':
@@ -89,8 +104,16 @@ function parseAttrs(raw: string): Record<string, string> {
   return attrs;
 }
 
-/** Remplace les template tags par un rendu d'exemple pour un aperçu fidèle. */
+/** Remplace les template tags (ou les blocs React) par un rendu d'exemple. */
 function renderPreviewContent(content: string): string {
+  const schema = parseBlockSchema(content || '');
+  if (schema) {
+    return schema.blocks.map((b) => {
+      const attrs: Record<string, string> = {};
+      Object.entries(b.props || {}).forEach(([k, v]) => { attrs[k] = String(v ?? ''); });
+      return blockPlaceholder(b.type, attrs);
+    }).join('\n');
+  }
   return content.replace(TAG_REGEX, (_full, name: string, rawAttrs: string) => {
     const known = THEME_TAGS.some((t) => t.name === name);
     if (!known) return `<span style="background:#fee;color:#c00;padding:1px 5px;border-radius:4px;font:12px monospace;">{{${name}}}</span>`;

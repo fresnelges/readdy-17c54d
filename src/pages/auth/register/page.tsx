@@ -14,6 +14,7 @@ interface TypeCompte {
   nom: string;
   statustypecompte: number;
   page: string;
+  actif?: boolean;
 }
 
 interface PaysOption {
@@ -92,7 +93,7 @@ export default function RegisterPage() {
           supabase.from('pays').select('id, nom_pays, codepays').order('nom_pays'),
         ]);
 
-        const tcData = (tcRes.data || []).filter((t: TypeCompte) => t.nom && t.statustypecompte === 0);
+        const tcData = (tcRes.data || []).filter((t: TypeCompte) => t.nom && t.statustypecompte === 0 && t.actif !== false);
         setTypesCompte(tcData);
 
         const paysData = (paysRes.data || []) as PaysOption[];

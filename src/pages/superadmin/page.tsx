@@ -166,7 +166,8 @@ export default function SuperAdminDashboard() {
               { icon: 'ri-palette-line', label: 'Theme Builder', desc: 'Créer et gérer les thèmes', path: '/superadmin/themes', color: 'bg-accent-100 text-accent-700' },
               { icon: 'ri-apps-2-line', label: 'App Builder', desc: 'Modules et extensions', path: '/superadmin/apps', color: 'bg-secondary-100 text-secondary-700' },
               { icon: 'ri-shield-keyhole-line', label: 'Clés API IA', desc: 'Configurer les APIs', path: '/superadmin/settings', color: 'bg-foreground-100 text-foreground-700' },
-              { icon: 'ri-database-2-line', label: 'Base de données', desc: 'Explorer les données', path: '/superadmin/settings', color: 'bg-primary-100 text-primary-700' },
+              { icon: 'ri-database-2-line', label: 'Base de données', desc: 'Explorer & exporter', path: '/superadmin/database', color: 'bg-primary-100 text-primary-700' },
+              { icon: 'ri-price-tag-3-line', label: 'Types de compte', desc: 'Gérer les types', path: '/superadmin/account-types', color: 'bg-secondary-100 text-secondary-700' },
             ].map((link, i) => (
               <a
                 key={i}

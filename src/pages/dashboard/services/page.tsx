@@ -27,6 +27,8 @@ interface ServiceItem {
   typecompte: string | null;
   sp: string | null;
   programme: string | null;
+  is_featured?: boolean | null;
+  form_id?: number | null;
 }
 
 interface ServiceCategory {
@@ -308,6 +310,21 @@ export default function ServicesPage() {
       fetchServices();
     } catch {
       // silent
+    }
+  };
+
+  // Bascule un service en « vedette » (mis en avant sur la page d'accueil publique).
+  const handleToggleFeatured = async (service: ServiceItem) => {
+    const newVal = !service.is_featured;
+    setServices((prev) => prev.map((s) => (s.id === service.id ? { ...s, is_featured: newVal } : s)));
+    try {
+      const { error: updateError } = await supabase
+        .from('nospartenairesservices')
+        .update({ is_featured: newVal })
+        .eq('id', service.id);
+      if (updateError) throw updateError;
+    } catch {
+      setServices((prev) => prev.map((s) => (s.id === service.id ? { ...s, is_featured: !newVal } : s)));
     }
   };
 
@@ -603,12 +620,33 @@ export default function ServicesPage() {
                   {service.tags && service.tags.split(',').map((tag) => (
                     <span key={tag} className="px-2 py-0.5 bg-secondary-50 text-secondary-700 rounded-full text-xs">{tag.trim()}</span>
                   ))}
+                  {service.is_featured && (
+                    <span className="px-2 py-0.5 bg-accent-100 text-accent-700 rounded-full text-xs font-medium">
+                      <i className="ri-star-fill mr-0.5"></i>Vedette
+                    </span>
+                  )}
+                  {service.form_id ? (
+                    <span className="px-2 py-0.5 bg-primary-50 text-primary-700 rounded-full text-xs font-medium">
+                      <i className="ri-survey-line mr-0.5"></i>Formulaire lié
+                    </span>
+                  ) : null}
                 </div>
                 <div className="flex items-center justify-between">
                   <span className="text-xs text-foreground-400">
                     {service.ville && service.pays ? `${service.ville}, ${service.pays}` : service.ville || service.pays || ''}
                   </span>
                   <div className="flex items-center gap-1">
+                    <button
+                      onClick={() => handleToggleFeatured(service)}
+                      className={`w-7 h-7 flex items-center justify-center rounded-md transition-colors cursor-pointer ${
+                        service.is_featured
+                          ? 'text-accent-500 bg-accent-50 hover:bg-accent-100'
+                          : 'text-foreground-400 hover:text-accent-500 hover:bg-accent-50'
+                      }`}
+                      title={service.is_featured ? 'Retirer de la vedette' : 'Mettre en vedette'}
+                    >
+                      <i className={service.is_featured ? 'ri-star-fill text-sm' : 'ri-star-line text-sm'}></i>
+                    </button>
                     <button onClick={() => initEditFromService(service)} className="w-7 h-7 flex items-center justify-center rounded-md text-foreground-400 hover:text-primary-600 hover:bg-primary-50 transition-colors cursor-pointer" title="Voir détails">
                       <i className="ri-eye-line text-sm"></i>
                     </button>

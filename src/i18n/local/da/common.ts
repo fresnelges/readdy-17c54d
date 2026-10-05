@@ -68,6 +68,8 @@ export default {
   'sa.translations': 'اللغات والترجمات',
   'sa.support': 'دعم الكليان',
   'sa.logs': 'السجلات',
+  'sa.accountTypes': 'Kontotyper',
+  'sa.database': 'Database og API',
   'sa.storage': 'التخزين',
   'sa.settings': 'إعدادات الذكاء',
 

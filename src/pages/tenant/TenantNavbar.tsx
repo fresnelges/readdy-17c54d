@@ -9,6 +9,7 @@ import { isMarketplaceTheme, TYPE_COMPTE_VENDEUR } from '@/lib/marketplace';
 import LanguageSwitcher from '@/components/feature/LanguageSwitcher';
 import CurrencySwitcher from '@/components/feature/CurrencySwitcher';
 import { getStoreCapabilities } from '@/lib/accountType';
+import { trackReserveView, trackReserveClick } from '@/lib/reserveTracking';
 
 // ── Google Fonts URL builder ──────────────────────────────────
 function getGoogleFontUrl(fontFamily: string): string | null {
@@ -74,6 +75,7 @@ export default function TenantNavbar() {
   const { count: cartCount } = useCart();
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [navCounts, setNavCounts] = useState({ products: 0, services: 0, hebergements: 0 });
+  const [bookingInfo, setBookingInfo] = useState<{ hasBooking: boolean; defaultServiceId: number | null }>({ hasBooking: false, defaultServiceId: null });
   const userMenuRef = useRef<HTMLDivElement>(null);
 
   // ── Close user menu on outside click ────────────────────────
@@ -141,6 +143,21 @@ export default function TenantNavbar() {
         ]);
         if (!cancelled) setNavCounts({ products: prodRes.count || 0, services: svcRes.count || 0, hebergements: hebRes.count || 0 });
       } catch { /* silent */ }
+
+      // Réservation : calendrier ZCalendar par défaut du site (s'il existe)
+      try {
+        const [bkRes, cfgRes] = await Promise.all([
+          supabase.from('booking_services').select('id').eq('owner', tenant.id).eq('statut', 1).order('id'),
+          supabase.from('merchant_home_config').select('default_booking_service_id').eq('idcommerce', tenant.id).maybeSingle(),
+        ]);
+        if (cancelled) return;
+        const ids = ((bkRes.data as { id: number }[]) || []).map((r) => r.id);
+        const configured = (cfgRes.data as { default_booking_service_id?: number | null } | null)?.default_booking_service_id ?? null;
+        const resolved = configured && ids.includes(configured) ? configured : (ids[0] ?? null);
+        setBookingInfo({ hasBooking: ids.length > 0, defaultServiceId: resolved });
+        // Suivi : le visiteur a vu le bouton Réserver (1 fois par session).
+        if (ids.length > 0) void trackReserveView(tenant.id);
+      } catch { /* silent */ }
     })();
     return () => { cancelled = true; };
   }, [tenant]);
@@ -154,7 +171,7 @@ export default function TenantNavbar() {
   const storeLogo = tenant.image || theme?.navImage;
 
   // Le type de compte du marchand détermine les sections réellement proposées.
-  const caps = getStoreCapabilities(tenant.type);
+  const caps = getStoreCapabilities(tenant.type, tenant.typecompte);
 
   // ── Navigation : logo + Accueil + Nos produits / Nos services ──
   // Les liens s'adaptent automatiquement à ce que le commerce propose.
@@ -162,11 +179,27 @@ export default function TenantNavbar() {
     { key: 'accueil', path: '/', label: 'Accueil', icon: 'ri-home-line', isExternal: false },
   ];
 
-  if (caps.products && navCounts.products > 0) {
-    allLinks.push({ key: 'produits', path: '/products', label: 'Nos produits', icon: 'ri-shopping-bag-line', isExternal: false });
-  }
-  if (caps.services && navCounts.services > 0) {
-    allLinks.push({ key: 'services', path: '/services', label: 'Nos services', icon: 'ri-service-line', isExternal: false });
+  if (caps.restaurant) {
+    // Compte Restauration : Accueil → Menu (la carte) → panier → compte.
+    allLinks.push({ key: 'menu', path: '/products', label: 'Menu', icon: 'ri-restaurant-2-line', isExternal: false });
+  } else {
+    // Ordre demandé : Services AVANT Produits (comptes Mixtes), puis Réserver.
+    if (caps.services && navCounts.services > 0) {
+      allLinks.push({ key: 'services', path: '/services', label: 'Nos services', icon: 'ri-service-line', isExternal: false });
+    }
+    if (caps.products && navCounts.products > 0) {
+      allLinks.push({ key: 'produits', path: '/products', label: 'Nos produits', icon: 'ri-shopping-bag-line', isExternal: false });
+    }
+    // Réservation : ouvre directement le calendrier de disponibilité par défaut (ZCalendar).
+    if (caps.services && bookingInfo.hasBooking) {
+      allLinks.push({
+        key: 'reserver',
+        path: bookingInfo.defaultServiceId ? `/booking/${bookingInfo.defaultServiceId}` : '/booking',
+        label: 'Réserver',
+        icon: 'ri-calendar-check-line',
+        isExternal: false,
+      });
+    }
   }
   // Section hébergement : visible dès que le marchand a publié au moins un bien
   if (navCounts.hebergements > 0) {
@@ -252,6 +285,7 @@ export default function TenantNavbar() {
                   <Link
                     key={link.path}
                     to={link.path}
+                    onClick={link.key === 'reserver' ? () => { void trackReserveClick(tenant.id); } : undefined}
                     className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium cursor-pointer transition-colors whitespace-nowrap no-underline ${
                       isActive(link.path, false)
                         ? 'bg-primary-500 text-background-50'

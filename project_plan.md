@@ -696,3 +696,383 @@ Avant, seuls le CSS du thème était injecté ; la structure des pages restait d
 - `src/pages/superadmin/themes/components/LivePreviewPanel.tsx`
 - `src/lib/biFilters.ts`, `src/pages/dashboard/apps/zifekbi/components/{FiltersPanel,ChartCard,AutoDashboard}.tsx`, `src/pages/dashboard/apps/zifekbi/page.tsx`
 - `src/pages/client/dashboard/page.tsx`
+
+### Phase 34 : Moteur React, prompt de conversion éditable, journalisation IA complète & aperçu multi-pages ✅
+
+#### A. Moteur de rendu React (en plus du HTML/CSS) ✅
+- Nouveau catalogue de blocs `src/lib/themeBlocks.ts` (`BLOCK_CATALOG`, `parseBlockSchema`, `serializeBlockSchema`, `isBlockSchema`) : une page de thème peut être décrite en **JSON de blocs** (`{ "blocks": [ { "type": "hero", "props": {...} }, … ] }`).
+- Nouveau composant `src/components/feature/ThemeBlockRenderer.tsx` : rend chaque bloc en **vrai composant React** (hero, titre, texte, image, CTA, espace, séparateur + tous les blocs dynamiques réutilisant les composants de balises Zifek : produits, services, galerie, FAQ, formulaires, marketplace, hébergements…). Aucune exécution de code arbitraire.
+- `TemplateRenderer` **auto-détecte** le format : si la page est un schéma de blocs valide → rendu React ; sinon → rendu HTML/CSS classique. Les deux formats cohabitent donc parfaitement sur le site public.
+- `sitewebtheme.render_mode` ajouté (par défaut `html`) pour permettre un mode React explicite.
+- **Éditeur visuel « Blocs React »** dans le Theme Builder (`PageBlockEditor`) : bascule HTML / Blocs React dans l'onglet Pages, palette de blocs par catégorie (Structure / Contenu / Dynamique / Marketplace), ajout / réordonnancement / suppression de blocs, édition des propriétés (JSON) par bloc, et vue JSON brute.
+- Aperçu : `renderPreviewContent` (aperçu live + aperçus de conversion) rend désormais aussi les schémas de blocs (placeholder fidèle par type de bloc).
+
+#### B. Prompt de conversion éditable & sauvegardable ✅
+- Nouvelle table `zifek_prompts` (`prompt_key`, `titre`, `contenu`, `updated_at`) + RLS.
+- Nouveau `src/lib/aiPromptStore.ts` : `DEFAULT_CONVERSION_PROMPT` (prompt livré), `fetchPrompt` / `fetchPromptContent` / `savePrompt` / `deletePrompt`, et la liste des **placeholders** (`{{CATEGORIE}}`, `{{TYPE_BLOCK}}`, `{{BUSINESS_BLOCK}}`, `{{REFERENCE_BLOCK}}`, `{{PAGES_LIST}}`, `{{PAGES_KEYS}}`).
+- `aiThemeConversion` utilise le **prompt personnalisé** s'il existe (sinon le prompt par défaut), avec substitution des placeholders.
+- Interface : bloc repliable **« Prompt de conversion IA »** dans le modal **Convertir un thème** (Theme Builder) — édition, insertion de placeholders, sauvegarde, réinitialisation ; badge « Personnalisé » quand un prompt custom est actif.
+
+#### C. Journalisation IA étendue à toutes les fonctions ✅
+- `chat-live` : chaque réponse IA journalisée dans `zifek_api_logs` (provider, modèle, tokens, durée, **user_id = marchand**).
+- `mon-assistant` : journalisation succès **et** erreur (tokens, durée, message d'erreur, user_id).
+- `document-ai` : `callProvider` renvoie désormais les tokens ; journalisation après chaque appel (accepte un `userId` optionnel dans la requête).
+- Complément aux fonctions déjà instrumentées (`product-ai-fill`, `bi-ai`, génération/conversion de thèmes) → **suivi 100 % exhaustif** des requêtes, tokens et coûts par utilisateur dans « Usage IA & coûts ».
+
+#### D. Aperçu multi-pages avec navigation (boutique test Développeur) ✅
+- `ThemePreviewModal` refondu : **liste latérale de toutes les pages du thème** (avec leur titre), **boutons précédent/suivant** avec compteur `n/total`, sélecteur de largeur (desktop / tablette / mobile), rafraîchissement. Utilisé par l'espace **Développeur** (boutique test + Prévisualiser) et par le Super Admin.
+
+#### E. Fichiers clés
+- `src/lib/themeBlocks.ts`, `src/components/feature/ThemeBlockRenderer.tsx`, `src/components/feature/TemplateRenderer.tsx`
+- `src/pages/superadmin/themes/components/PageBlockEditor.tsx`, `src/pages/superadmin/themes/page.tsx`
+- `src/lib/aiPromptStore.ts`, `src/lib/aiThemeConversion.ts`, `src/pages/superadmin/themes/components/ConvertThemeModal.tsx`
+- `src/lib/themePreviewRender.tsx`, `src/pages/superadmin/themes/components/LivePreviewPanel.tsx`, `src/pages/superadmin/themes/components/ThemePreviewModal.tsx`
+- `supabase/functions/{chat-live,mon-assistant,document-ai}/index.ts`
+
+### Phase 35 : Blocs avancés, modèles de page prêts & conversion IA HTML → blocs ✅
+
+#### A. Modèles de page prêts à l'emploi (un clic) ✅
+- Nouveau `BLOCK_TEMPLATES` dans `src/lib/themeBlocks.ts` : trois modèles de page complets (Landing = Hero + Bandeau de confiance + Produits + Témoignages + CTA ; Vitrine services ; Présentation avec onglets + Avant/Après).
+- **Palette de l'éditeur visuel** (`PageBlockEditor`) : section **« Modèles prêts »** en tête → application d'un modèle en un clic (remplace les blocs, confirmation si la page contient déjà des blocs).
+
+#### B. Conversion assistée par IA : HTML existant → blocs React ✅
+- Nouveau `src/lib/htmlToBlocksAi.ts` : envoie le HTML d'une page à l'IA (xAI Grok) avec le catalogue de blocs et récupère un schéma de blocs valide (nettoyage : seuls les types connus + props objets sont conservés). Journalisation de l'usage IA (tokens, durée, `user_id`).
+- Bouton **« Convertir en blocs (IA) »** dans l'onglet **Pages** du Theme Builder : convertit le HTML de la page courante en blocs React, bascule l'éditeur en mode Blocs et affiche un message de résultat.
+
+#### C. Palette enrichie de blocs avancés ✅
+- Nouveaux blocs : **Onglets** (`tabs`), **Avant / Après** (`before_after`, comparateur avec curseur), **Bandeau de confiance** (`trust_banner`).
+- Composants dédiés : `src/components/feature/theme-blocks/{TabsBlock,BeforeAfterBlock,TrustBannerBlock}.tsx`, rendus par `ThemeBlockRenderer` sur le site public (balises Zifek résolues dans les textes).
+- Aperçus fidèles ajoutés dans `themePreviewRender` pour ces trois blocs.
+
+#### D. Fichiers clés
+- `src/lib/themeBlocks.ts` (BLOCK_TEMPLATES + blocs avancés), `src/lib/htmlToBlocksAi.ts`
+- `src/components/feature/ThemeBlockRenderer.tsx`, `src/components/feature/theme-blocks/{TabsBlock,BeforeAfterBlock,TrustBannerBlock}.tsx`
+- `src/pages/superadmin/themes/components/PageBlockEditor.tsx`, `src/pages/superadmin/themes/page.tsx`, `src/lib/themePreviewRender.tsx`
+
+### Phase 36 : Bannières — plage de dates de promo, glisser-déposer & aperçu multi-écrans ✅
+
+#### A. Plage de dates (début/fin) sur chaque bannière ✅
+- **Colonnes ajoutées** à `accueil_bannieres` : `date_debut` et `date_fin` (`timestamp with time zone`), non destructif.
+- **Champs date/heure** dans l'éditeur de bannière (début + fin), avec bouton « Effacer », validation « la fin doit être après le début ».
+- **Activation automatique par période** : `isBannerWithinSchedule()` filtre les bannières hors plage ; `isBannerVisible()` en tient compte → une bannière programmée s'affiche automatiquement le moment venu et disparaît à l'échéance, sans intervention.
+- **Badge d'état** : `getBannerScheduleState()` → *Programmée* / *En promo* / *Expirée* (dans le formulaire et dans chaque carte de la liste) + affichage « Du … au … ».
+
+#### B. Réordonnancement par glisser-déposer ✅
+- Nouveau composant `src/pages/dashboard/banners/components/BannerList.tsx` (dnd-kit : `@dnd-kit/core` + `@dnd-kit/sortable`), poignée de glissement dédiée, réordonnancement fluide.
+- Nouvelle fonction `reorder(orderedIds)` dans `useHeroBanners` qui persiste l'ordre (`ordre = 1..n`). Les flèches ↑ ↓ sont remplacées par le glisser-déposer.
+
+#### C. Aperçu desktop / tablette / mobile ✅
+- Nouveau composant `src/pages/dashboard/banners/components/BannerEditorPreview.tsx` : sélecteur **Ordinateur / Tablette / Mobile** rendant la bannière (image + textes + bouton) à différentes largeurs, avec repli élégant si rien n'est encore rempli.
+- Intégré dans le modal d'édition (aperçu en direct pendant la saisie).
+
+#### D. Fichiers clés
+- `src/lib/heroBanners.ts` (types dates + helpers de plage), `src/hooks/useHeroBanners.tsx` (payload dates + `reorder`)
+- `src/pages/dashboard/banners/page.tsx`, `src/pages/dashboard/banners/components/{BannerList,BannerEditorPreview}.tsx`
+- `src/components/feature/template-tags/HeroBannersTag.tsx` (filtrage par plage actif)
+
+### Phase 37 : Pages perso dans le footer, devise convertie côté public & accès digitaux ✅
+
+#### A. Pages personnalisées dans le footer public ✅
+- Les pages publiées du marchand s'affichent désormais aussi dans le **pied de page** du site public (`TenantFooter`), en plus du **menu latéral burger** (`TenantSidebar`, qui les listait déjà). Chargement via `listPublishedCustomPages(idcommerce)`, liens `/p/:slug`.
+
+#### B. Devise : conversion complète côté site public ✅
+- **Cause** : sur un site à thème, l'en-tête du thème remplace la barre Zifek → le sélecteur de devise n'apparaissait pas ; de plus, seules quelques pages affichaient une équivalence, et jamais les cartes produits des thèmes.
+- `useDisplayCurrency` enrichi : `convert()`, `display()` (prix principal dans la devise choisie) et `original()` (montant réel dans la devise du marchand).
+- **Prix principal converti** dans la devise choisie par le visiteur sur : `ProductsTag` (cartes de thème), `ProduitsPage`, `DetailProduitPage`, `PanierPage`, `CommandePage` (avec le montant réel en petit quand la devise diffère).
+- **Sélecteur de devise ajouté au menu burger** (`TenantSidebar`) → disponible sur **toutes** les pages publiques, y compris quand un thème remplace la barre.
+
+#### C. Accès aux produits digitaux (manuel + automatique après paiement) ✅
+- **Table `digital_product_access`** : `product_id`, `product_name`, `user_id` (client Zifek), `merchant_id`, `order_id`, `source` (`manual` | `payment`), `status`, `granted_at`, `UNIQUE(product_id, user_id)` + RLS.
+- **Manuel** : sur la page d'édition d'un produit digital, section **« Accès clients »** → recherche d'un client Zifek (nom / pseudo / email), attribution en un clic, liste des détenteurs, retrait.
+- **Automatique** : bouton **« Valider le paiement »** sur chaque commande (dashboard Commandes) → marque la commande payée (`sommepayee`/`restant`) et crée l'accès aux produits digitaux pour le compte client (`commande.user_id`). Si la commande vient d'un invité, un message invite à accorder l'accès manuellement.
+- **Colonne `commande.items_json`** (JSONB) : les articles sont désormais stockés de façon structurée à la commande (id, nom, quantité, type) pour fiabiliser l'attribution automatique.
+- **Espace client** : `useDigitalDownloads` lit désormais `digital_product_access` (accès actifs) → l'onglet « Mes téléchargements » ne montre que les fichiers réellement autorisés.
+- **Fichiers clés** : `src/lib/digitalAccess.ts`, `src/hooks/useDigitalDownloads.ts`, `src/pages/dashboard/products/edit/page.tsx`, `src/pages/dashboard/orders/page.tsx`, `src/pages/public/CommandePage.tsx`, `src/pages/client/dashboard/components/DownloadsTab.tsx`, `src/hooks/useDisplayCurrency.ts`, `src/pages/tenant/TenantFooter.tsx`, `src/pages/tenant/TenantSidebar.tsx`
+
+### Phase 38 : Accès digitaux regroupés, accès express par commande & synchronisation des apps ✅
+
+#### A. Source unique de données clients (moteur de synchronisation) ✅
+- Nouveau hook partagé **`useMerchantClients`** : agrège les clients du marchand à partir de `clientshop`, `commande` et `transaction`, sous une forme homogène (nom, email, téléphone, commandes, transactions, total dépensé, dernière activité).
+- Les **commandes invitées** (sans `user_id`) sont rattachées par email (`guest:<email>`) pour ne pas perdre l'historique.
+- Utilisé par l'app **Gestion Clients** et l'app **Finance** → les chiffres sont **identiques partout** (plus de divergence entre applications).
+
+#### B. Page « Accès digitaux » (onglet de Gestion Clients) ✅
+- Nouvel onglet **« Accès digitaux »** dans l'app Gestion Clients (`/dashboard/customers-manager`), regroupant **tous** les accès accordés, **tous produits confondus**.
+- Recherche par client ou produit, KPI (accès actifs, clients concernés, produits digitaux, via paiement), badges de source (Paiement / Manuel), et **retrait en un clic** au même endroit.
+- Helpers ajoutés : `listAllAccessForMerchant(merchantId)` dans `src/lib/digitalAccess.ts`.
+- Fichier : `src/pages/dashboard/apps/customers-manager/components/DigitalAccessView.tsx`.
+
+#### C. Accès express depuis une commande ✅
+- Bouton **« Donner accès à un client »** sur toute commande contenant des produits digitaux (idéal pour une commande invité) : recherche d'un client Zifek puis attribution de l'accès à **tous** les produits digitaux de la commande, sans passer par la fiche produit.
+- Fichier : `src/pages/dashboard/orders/page.tsx`.
+
+#### D. Données clients dans l'app Finance + synchro trésorerie ✅
+- Nouvel onglet **« Clients »** dans Zifek Finance (`/dashboard/finance/clients`) : liste des clients (source partagée), CA, panier moyen, commandes payées, et section **Commandes récentes**.
+- **Synchronisation des revenus** : `syncOrderRevenues()` rattache automatiquement chaque commande payée à la trésorerie sous forme d'écriture de revenu (`source = 'order'`, `source_ref = commande.id`) — **idempotent**, déclenché à l'ouverture de l'onglet + bouton manuel.
+- Section **« Meilleurs clients »** ajoutée à la Vue d'ensemble de Finance.
+- Fichiers : `src/hooks/useFinance.tsx` (fetch `commande` + `syncOrderRevenues`), `src/pages/dashboard/finance/clients/page.tsx`, `src/pages/dashboard/finance/FinanceLayout.tsx`, `src/pages/dashboard/finance/page.tsx`, `src/router/config.tsx`.
+
+### Phase 39 : Accès digitaux (filtre, export, journal d'audit) & synchro multi-sources des revenus ✅
+
+#### A. Onglet « Accès digitaux » — filtre Digital/Physique + export CSV ✅
+- Le type réel du produit lié (`product_items.product_type`) est désormais résolu et exposé sur chaque accès (`DigitalAccessEntry.productType`).
+- **Filtre** Tous / Digital / Physique dans l'onglet, plus un badge de type par ligne.
+- **Export CSV** des accès (filtrés) via `downloadCSV` (`acces-digitaux.csv`).
+
+#### B. Journal d'audit des accès (par produit et par client) ✅
+- **Nouvelle table `digital_access_audit`** (`merchant_id`, `product_id`, `product_name`, `user_id`, `order_id`, `action` (`grant`/`revoke`), `source`, `created_at`) + RLS.
+- `grantDigitalAccess` et `revokeDigitalAccess` **consignent** chaque opération (le retrait lit la ligne avant suppression). Le `logAudit` n'échoue jamais l'action principale.
+- Nouvelle fonction `listAccessAudit(merchantId)` et **sous-onglet « Historique »** dans la vue : filtres **par produit** et **par client**, badges Accordé/Retiré, et export CSV (`journal-acces-digitaux.csv`). KPI « Accès retirés » ajouté.
+
+#### C. Synchro Finance multi-sources (regroupement des revenus) ✅
+- Nouveau `src/lib/financeSync.ts` : métadonnées des sources (`REVENUE_SOURCE_META`) + `revenueCategoryFromOrderType()` qui catégorise une commande selon son `typecommande` → **Produits, Produits digitaux, Services, Formations, Rendez-vous, Hébergement**.
+- `syncAllRevenues()` (remplace `syncOrderRevenues`) regroupe dans la trésorerie :
+  - les **commandes payées** (`commande.sommepayee > 0`), catégorisées par type (`source = 'order'`, `source_ref = order:<id>`) ;
+  - les **réservations d'hébergement payées** (`hebergement_reservations.payment_status = 'paid'`, `source = 'reservation'`, `source_ref = reservation:<id>`).
+  - **Idempotent** (jamais de doublon, compatible avec l'ancien format d'`source_ref`).
+- `TxSource` étendu avec `'reservation'`. Nouvelle valeur dérivée `revenueBySource` (regroupement des revenus synchronisés par source).
+- **UI** : bloc **« Revenus par source »** sur Finance → Clients (là où vit la synchro) et **« Regroupement par source »** sur Finance → Revenus.
+- **Fichiers clés** : `src/lib/financeSync.ts`, `src/lib/digitalAccess.ts`, `src/pages/dashboard/apps/customers-manager/components/DigitalAccessView.tsx`, `src/hooks/useFinance.tsx`, `src/lib/finance.ts`, `src/pages/dashboard/finance/clients/page.tsx`, `src/pages/dashboard/finance/revenus/page.tsx`.
+
+### Phase 40 : Synchro Finance automatique, récap mensuel, messages de contact & pages perso soignées ✅
+
+#### A. Synchro des revenus automatique à l'ouverture de Finance ✅
+- La synchronisation des revenus (`syncAllRevenues`) n'était déclenchée que sur l'onglet Clients. Elle est désormais lancée **automatiquement dès qu'une page Finance s'ouvre**, sans clic sur « Synchroniser ».
+- Implémenté dans `useFinance` (effet après chargement, une seule fois par page) avec un **verrou global** (`financeAutoSyncInFlight`) pour éviter les synchros concurrentes entre plusieurs pages. Toujours **idempotent** (aucun doublon).
+- L'ancien effet local de `finance/clients/page.tsx` est retiré (le bouton « Synchroniser » reste disponible pour un rafraîchissement manuel).
+
+#### B. Récap « Revenus du mois par source » (Vue d'ensemble Finance) ✅
+- Nouvelle section dans `/dashboard/finance` : total des revenus **du mois en cours** + répartition par source (Produits, Produits digitaux, Services, Formations, Rendez-vous, Hébergement) via `REVENUE_SOURCE_META`. État vide si aucun revenu ce mois.
+
+#### C. Messages du formulaire de contact visibles dans le dashboard ✅
+- **Cause** : le bloc `{{contact_form}}` (`ContactFormTag`) postait vers Readdy mais **n'enregistrait rien en base** → aucune trace côté marchand.
+- `ContactFormTag` enregistre désormais chaque message dans la table **`contact_messages`** (`user_id` = id du marchand, name/email/subject/message, `statusdemande = 0`), l'envoi Readdy restant en best-effort.
+- Nouveau volet **« Messages de contact »** dans l'app **Service Client & Support** (`ContactMessagesPanel`) : liste + détail, KPI (messages / nouveaux / lus / traités), filtres par statut, recherche, réponse par email, marquage lu→traité, suppression. Ouverture d'un message = passage automatique en « Lu ».
+- **Fichiers clés** : `src/components/feature/template-tags/ContactFormTag.tsx`, `src/pages/dashboard/apps/customer-support/components/ContactMessagesPanel.tsx`, `src/pages/dashboard/apps/customer-support/page.tsx`.
+
+#### D. Pages personnalisées — rendu public soigné ✅
+- **Cause** : le contenu HTML de la page était injecté brut (juste un titre centré + contenu collé, mal espacé).
+- `CustomPage` habille désormais le contenu : **hero** (fil d'Ariane, grand titre, barre d'accent) + conteneur **`.zf-prose`** typographié (titres, paragraphes, listes, images arrondies, citations, tableaux) pour un rendu propre.
+- Détection **« page complète »** : si le contenu contient déjà ses propres sections/hero/containers, il est rendu en pleine largeur (aucun doublon de structure).
+- Styles ajoutés dans `src/index.css` (`.zf-prose`).
+- **Fichiers clés** : `src/pages/public/CustomPage.tsx`, `src/index.css`.
+
+### Phase 41 : Accueil public par type de compte, produits vedette, badge Service Client & menu public restylé ✅
+
+#### A. Badge « nouveau message » sur la carte de l'app Service Client (Mes Apps) ✅
+- Dans `/dashboard/apps`, la carte de l'app **Service Client** affiche désormais une **pastille** (icône + libellé « N nouveau(x) ») avec le nombre de messages de contact **non lus** (`contact_messages`, `statusdemande = 0`).
+- Le compteur se **rafraîchit en direct** via l'évènement `contact-messages-changed` (émis par le panneau Messages de contact), et se plafonne à `99+`.
+
+#### B. Produit « vedette » sélectionnable par le marchand ✅
+- **Colonne ajoutée** à `product_items` : `is_featured boolean default false` (non destructif).
+- **Dashboard → Produits** : bouton **étoile** sur chaque carte produit → « Mettre en vedette » / « Retirer de la vedette » (mise à jour optimiste avec rollback), plus un **badge « Vedette »** sur les cartes concernées.
+
+#### C. Page d'accueil publique structurée selon le type de compte (cas 1 — Boutique) ✅
+- Le type de compte du marchand (`getStoreCapabilities`) détermine la page d'accueil publique lorsque le thème n'impose pas de `home`.
+- **Cas 1 — Boutique (produits uniquement)** : nouvel écran `BoutiqueHome` :
+  1. **Bannière(s)** créées par le marchand dans son dashboard (slider `HeroBannerSlider`, repli sur un en-tête de bienvenue si aucune bannière) ;
+  2. **Produits en vedette** (ceux marqués `is_featured`, badge « Vedette ») ;
+  3. **Nos produits** : grille **3×3** (9 produits) + bouton **« Voir plus »** → `/products`.
+   - Chaque carte propose **l'ajout au panier** (produits physiques et digitaux).
+- **Priorité conservée** : si le marchand a défini une vraie page d'accueil de thème, celle-ci reste prioritaire (conformément au choix produit).
+- **Fichiers clés** : `src/pages/tenant/components/BoutiqueHome.tsx`, `src/pages/tenant/TenantHome.tsx`, `src/pages/dashboard/products/page.tsx`, `src/pages/dashboard/apps/page.tsx`.
+
+#### D. Menu latéral de la boutique publique — fond blanc / texte noir ✅
+- Le menu latéral public (`TenantSidebar`, bouton flottant en bas à gauche) est **garanti en fond blanc avec texte noir**, quelle que soit la feuille de style du thème (injectée globalement).
+- Classe dédiée `.zifek-store-menu` + règles scoped ajoutées dans `src/index.css` (items de navigation, libellés de section, sélecteur de devise) ; le bouton de panier (CTA) n'est pas affecté.
+- **Fichiers clés** : `src/pages/tenant/TenantSidebar.tsx`, `src/index.css`.
+
+- **Migration** : `ALTER TABLE product_items ADD COLUMN is_featured boolean DEFAULT false`.
+
+### Phase 42 : Accueil public « Services » (cas 2), blocs d'accueil configurables, calendrier par défaut & service ↔ formulaire ✅
+
+#### A. Page d'accueil publique — cas 2 : compte « Services » ✅
+- Le type de compte **Services** (services uniquement) affiche désormais un écran dédié `ServicesHome`, structuré exactement selon la demande :
+  1. **Bannière(s)** du marchand (slider `HeroBannerSlider`, repli sur un en-tête de bienvenue) ;
+  2. **Services en vedette** (marqués `is_featured`) ;
+  3. **Nos services** : grille **3×3** + bouton **« Voir plus »** → `/services` ;
+  4. **Portfolio** (projets réalisés) + « Voir plus » → `/portfolio` ;
+  5. **Nos témoignages** (table `temoignage`) ;
+  6. **Notre équipe** (table `equipe` : nom, rôle, photo) ;
+  7. **Nos partenaires** (table `partenaires` : nom, description, image).
+- **Fichiers clés** : `src/pages/tenant/components/ServicesHome.tsx`, `src/pages/tenant/components/HomeSections.tsx`, `src/pages/tenant/TenantHome.tsx`.
+
+#### B. Blocs d'accueil configurables (tous types de compte) ✅
+- **Nouvelle table `merchant_home_config`** (`idcommerce` PK, `blocks jsonb`, `default_booking_service_id`, `updated_at`) + RLS (select/insert/update).
+- Registre des blocs (`src/lib/homeBlocks.ts`) : bannière, produits vedette, produits, services vedette, services, portfolio, témoignages, équipe, partenaires — chacun associé à un type de compte et activé par défaut.
+- **Nouvelle page dashboard `/dashboard/home-blocks`** (+ entrée de nav « Blocs d'accueil ») : chaque bloc s'affiche/masque via un interrupteur et se **réordonne par glisser-déposer** (dnd-kit). Bouton « Ordre par défaut ».
+- Les deux accueils publics (`BoutiqueHome` et `ServicesHome`) lisent cette config : l'ordre et les blocs affichés sont **entièrement pilotés par le marchand**.
+- **Fichiers clés** : `src/lib/homeBlocks.ts`, `src/hooks/useHomeConfig.tsx`, `src/pages/dashboard/home-blocks/page.tsx` (+ `components/SortableBlockRow.tsx`), `src/router/config.tsx`, `src/components/feature/DashboardLayout.tsx`.
+
+#### C. Calendrier de réservation par défaut (ZCalendar) ✅
+- Le marchand peut **marquer un service ZCalendar comme calendrier de disponibilité par défaut du site**, soit depuis la page Blocs d'accueil, soit via l'**étoile** sur chaque service dans l'app ZCalendar (`merchant_home_config.default_booking_service_id`).
+- Le bouton **« Réserver »** de la navbar publique ouvre directement ce calendrier (`/booking/:id`), avec repli sur le premier service de réservation disponible, puis sur `/booking`.
+- **Fichiers clés** : `src/pages/dashboard/apps/zcalendar/page.tsx`, `src/pages/tenant/TenantNavbar.tsx`.
+
+#### D. Service « vedette » + liaison service ↔ formulaire ✅
+- **Colonnes ajoutées à `nospartenairesservices`** : `is_featured boolean default false` et `form_id integer default 0`.
+- Dashboard → Services : bouton **étoile** (vedette) + badge « Vedette », et badge « Formulaire lié ».
+- Création/édition d'un service : sélecteur **« Formulaire lié »** (formulaires de l'app Forms du marchand). La page publique du service affiche un bouton **« Remplir le formulaire »** → `/forms/:id`.
+- **Fichiers clés** : `src/pages/dashboard/services/page.tsx`, `src/pages/dashboard/services/{new,edit}/page.tsx`, `src/pages/public/DetailServicePage.tsx`.
+
+#### E. Navbar publique (cas 2)
+- Barre de navigation : logo, **Accueil**, **Nos services**, **Réserver** (ZCalendar), **panier**, **compte** — le bouton « Réserver » n'apparaît que pour les comptes Services ayant au moins un calendrier de réservation.
+- **Migration** : `ALTER TABLE nospartenairesservices ADD COLUMN is_featured boolean DEFAULT false` et `... ADD COLUMN form_id integer DEFAULT 0` ; `CREATE TABLE merchant_home_config (...)`.
+
+### Phase 43 : Mise en page « Nos services » (2/3/4 colonnes) & compteur du bouton Réserver ✅
+
+#### A. Choix du nombre de colonnes de « Nos services » ✅
+- **Colonne ajoutée** à `merchant_home_config` : `services_columns integer default 3` (non destructif).
+- **Page « Blocs d'accueil »** : nouvelle carte **« Mise en page — Nos services »** avec un sélecteur visuel **2 / 3 / 4 colonnes** (mini-aperçu de grille) et son propre bouton d'enregistrement.
+- La grille publique **« Nos services »** (`ServicesGrid`) respecte ce réglage (`servicesGridClass`) : 2, 3 ou 4 colonnes en desktop (repli responsive 1 → 2 colonnes sur petit écran).
+- **Fichiers clés** : `src/lib/homeBlocks.ts` (`SERVICE_COLUMN_OPTIONS`, `normalizeServicesColumns`, `servicesGridClass`), `src/hooks/useHomeConfig.tsx` (`setServicesColumns`), `src/pages/dashboard/home-blocks/page.tsx`, `src/pages/tenant/components/HomeSections.tsx`, `src/pages/tenant/components/ServicesHome.tsx`.
+
+#### B. Compteur du bouton « Réserver » (visiteurs / appels / réservations) ✅
+- **Nouvelle table `reserve_button_events`** (`boutique_id`, `session_id`, `event` = `view`|`click`, `created_at`) + RLS (select/insert).
+- **Suivi du site public** (`src/lib/reserveTracking.ts`) : `trackReserveView` (1 fois par session, dédupliqué) quand la navbar publique affiche le bouton Réserver, et `trackReserveClick` à chaque clic. Best-effort (jamais bloquant).
+- **Hook `useReserveStats`** (`src/hooks/useReserveStats.ts`) : visiteurs = sessions distinctes ayant vu le bouton ; appels = nombre de clics ; réservations = rendez-vous réellement créés **ce mois-ci** (via les `booking_services` du marchand).
+- **Carte « Réservations — bouton Réserver »** sur la **page d'accueil du dashboard** : 3 métriques (Visiteurs / Appels / Réservations ce mois-ci) + raccourci de configuration.
+- **Fichiers clés** : `src/lib/reserveTracking.ts`, `src/hooks/useReserveStats.ts`, `src/pages/tenant/TenantNavbar.tsx`, `src/pages/dashboard/page.tsx`.
+
+### Phase 44 : Accueil public « Mixte » (cas 3 — produits + services) ✅
+
+#### A. Page d'accueil publique — cas 3 : compte « Mixte » ✅
+- Le type de compte **Mixte** (produits ET services) affiche désormais un écran dédié `MixteHome`, structuré selon la demande :
+  1. **Bannière(s)** du marchand (slider, repli sur un en-tête de bienvenue) ;
+  2. **Services en vedette** (`nospartenairesservices.is_featured`) ;
+  3. **Nos services** : grille (2/3/4 colonnes selon le réglage) + « Voir plus » → `/services` ;
+  4. **Produits en vedette** (`product_items.is_featured`) ;
+  5. **Nos produits** : grille **3×3** + « Voir plus » → `/products` (ajout au panier) ;
+  6. **Portfolio** + « Voir plus » → `/portfolio` ;
+  7. **Nos témoignages** ;
+  8. **Notre équipe** ;
+  9. **Nos partenaires**.
+- L'ordre et l'affichage restent **entièrement pilotés** par la page dashboard **Blocs d'accueil** (`merchant_home_config.blocks`).
+- **Fichiers clés** : `src/pages/tenant/components/MixteHome.tsx`, `src/pages/tenant/components/ProductGrid.tsx`, `src/pages/tenant/TenantHome.tsx`.
+
+#### B. Modèle de blocs unifié (scope « both ») ✅
+- Le registre des blocs (`src/lib/homeBlocks.ts`) gère désormais un scope **`both`** (transverse) en plus de `products` / `services`. La **Bannière** est transverse → elle s'affiche sur les accueils Boutique, Services **et** Mixte.
+- `orderedEnabledBlocks(blocks, scope)` accepte `'all'` (tous les blocs activés, cas Mixte), `'products'` et `'services'`.
+- L'ordre par défaut a été revu pour donner, en Mixte : Bannière → Services en vedette → Nos services → Produits en vedette → Nos produits → Portfolio → Témoignages → Équipe → Partenaires (les accueils Boutique/Services gardent leur ordre propre).
+- **Correctif au passage** : la Bannière était taguée `products` → elle était exclue à tort de l'accueil **Services**. Elle apparaît désormais correctement.
+- **Dashboard → Blocs d'accueil** : un compte Mixte voit l'intégralité des blocs produits **et** services, activables et réordonnables.
+
+#### C. Navbar publique (cas 3)
+- Barre de navigation : logo, **Accueil**, **Nos services**, **Nos produits**, **Réserver** (ZCalendar), **panier**, **compte** (l'ordre Services → Produits est respecté).
+
+- **Migration** : aucune nouvelle table (réutilise `merchant_home_config`).
+
+### Phase 45 : Blocs d'accueil — colonnes « Nos produits », vedette depuis le dashboard & bloc « À propos » ✅
+
+#### A. Choix du nombre de colonnes pour « Nos produits » (2/3/4) ✅
+- **Colonne ajoutée** à `merchant_home_config` : `products_columns integer default 3` (non destructif).
+- **Page « Blocs d'accueil »** : nouvelle carte **« Mise en page — Nos produits »** (sélecteur visuel 2 / 3 / 4 colonnes + bouton d'enregistrement), affichée pour les comptes Boutique et Mixte.
+- La grille publique **« Nos produits »** respecte ce réglage (`productsGridClass`) sur l'accueil Boutique **et** l'accueil Mixte ; le composant `ProductsGrid` utilise désormais la classe partagée `productsGridClass`.
+- **Fichiers clés** : `src/lib/homeBlocks.ts` (`PRODUCT_COLUMN_OPTIONS`, `normalizeProductsColumns`, `productsGridClass`, `gridClass`), `src/hooks/useHomeConfig.tsx` (`setProductsColumns`), `src/pages/tenant/components/ProductGrid.tsx`, `src/pages/tenant/components/{BoutiqueHome,MixteHome}.tsx`.
+
+#### B. Marquer un produit / service « vedette » depuis « Blocs d'accueil » ✅
+- Nouveau composant réutilisable **`FeaturedList`** (liste + étoile, mise à jour optimiste avec rollback) et deux nouveaux panneaux sur la page **Blocs d'accueil** : **« Produits en vedette »** et **« Services en vedette »** (affichés selon le type de compte — les deux pour un compte Mixte).
+- La mise en vedette écrit directement dans `product_items.is_featured` / `nospartenairesservices.is_featured` — mêmes données que les boutons étoile des pages Produits / Services, donc cohérence totale.
+- **Fichiers clés** : `src/pages/dashboard/home-blocks/components/FeaturedList.tsx`, `src/pages/dashboard/home-blocks/page.tsx`.
+
+#### C. Bloc « À propos / présentation » configurable ✅
+- **Nouveau bloc `about`** dans le registre (`scope: 'both'`, activé par défaut) → apparaît dans la liste des blocs d'accueil pour **tous** les types de compte, activable/masquable et réordonnable comme les autres.
+- **Colonnes ajoutées** à `merchant_home_config` : `about_title` et `about_content` (texte, 800 caractères max côté UI).
+- **Page « Blocs d'accueil »** : carte **« Bloc « À propos / présentation » »** avec champ titre (facultatif) + zone de texte, bouton d'enregistrement.
+- Rendu public : nouveau composant **`AboutSection`** (encart typographié) intégré aux accueils **Boutique**, **Services** et **Mixte**. Repli automatique sur la description de la boutique si aucun texte n'est saisi ; le bloc ne s'affiche pas s'il n'y a aucun contenu.
+- **Fichiers clés** : `src/lib/homeBlocks.ts` (bloc `about`), `src/hooks/useHomeConfig.tsx` (`saveAbout`), `src/pages/dashboard/home-blocks/page.tsx`, `src/pages/tenant/components/HomeSections.tsx` (`AboutSection`), `src/pages/tenant/components/{BoutiqueHome,ServicesHome,MixteHome}.tsx`.
+
+- **Migration** : `ALTER TABLE merchant_home_config ADD COLUMN products_columns integer` ; `... ADD COLUMN about_title text` ; `... ADD COLUMN about_content text`.
+
+### Phase 46 : Accueil public « Restauration » (cas 4 — menu + promo + horaires) ✅
+
+#### A. Page d'accueil publique — cas 4 : compte « Restauration » ✅
+- Le type de compte **Restauration** (`typecompte = 2`) est reconnu via `getStoreCapabilities(type, typecompte)` (nouvelle capacité `restaurant`).
+- Nouvel écran dédié `RestaurantHome`, structuré selon la demande :
+  1. **Bannière(s)** du marchand (slider `HeroBannerSlider`, repli sur un en-tête de bienvenue) ;
+  2. **Promo du moment** — le plat choisi par le marchand dans le dashboard, mis en avant en grand (image, description, prix, ajout au panier) ;
+  3. **Notre menu** — grille de produits (3×3 par défaut, réglable 2/3/4 colonnes) + bouton **« Voir plus »** → `/products` ;
+  4. **À propos** (facultatif).
+- **Fichiers clés** : `src/pages/tenant/components/RestaurantHome.tsx`, `src/pages/tenant/TenantHome.tsx`, `src/lib/accountType.ts`.
+
+#### B. Bannière « Restaurant fermé » hors horaires ✅
+- **Colonne ajoutée** à `merchant_home_config` : `opening_hours jsonb` (map `{ mon: { closed, open, close }, … }`).
+- Nouveau module `src/lib/restaurantHours.ts` : normalisation des horaires, `getOpenState(hours, date)` (gère aussi les plages passant minuit), libellé du jour.
+- Hors des heures d'ouverture, une **grande bannière** « Le restaurant est actuellement fermé » s'affiche en tête de la page d'accueil publique. Sans horaires configurés, aucune bannière (site considéré ouvert).
+- **Fichiers clés** : `src/lib/restaurantHours.ts`, `src/pages/tenant/components/RestaurantHome.tsx`.
+
+#### C. Navbar publique (cas 4)
+- Barre de navigation : logo, **Accueil**, **Menu** (→ `/products`), **panier**, **compte** (pas de bouton Réserver pour la restauration).
+
+#### D. Espace dashboard « Restaurant » (typecompte 2 uniquement) ✅
+- Nouvelle page `/dashboard/restaurant`, **affichée dans le menu uniquement pour les comptes Restauration** (`DashboardLayout`, entrée insérée après le tableau de bord).
+- **Horaires d'ouverture** : un interrupteur Ouvert/Fermé + plage horaire par jour (lundi → dimanche), indicateur « Actuellement ouvert / fermé » en direct, bouton d'enregistrement.
+- **Promo du moment** : sélection du plat mis en avant (liste des produits, sélection en un clic, retrait possible), bouton d'enregistrement (`merchant_home_config.promo_product_id`).
+- **Fichiers clés** : `src/pages/dashboard/restaurant/page.tsx`, `src/router/config.tsx`, `src/components/feature/DashboardLayout.tsx`, `src/hooks/useHomeConfig.tsx` (`setPromoProduct`, `saveOpeningHours`).
+
+#### E. Blocs d'accueil adaptés à la restauration ✅
+- **Nouveau bloc `promo`** (scope `restaurant`, activé par défaut) dans le registre (`src/lib/homeBlocks.ts`), réordonnable via la page Blocs d'accueil.
+- Le bloc « Nos produits » porte un libellé de resto **« Notre menu »** (`blockLabel`) et le panneau « Produits en vedette » est masqué pour la restauration (remplacé par la Promo du moment).
+- Ordre dédié `restaurantBlockOrder` : Bannière → Promo du moment → Notre menu → À propos.
+
+#### F. Bouton WhatsApp sur le panier ✅
+- Sur la page **panier** publique, un bouton **« Commander sur WhatsApp »** envoie **toute la commande** (chaque article + quantité + prix, puis le total) sur le WhatsApp du marchand, via le système WhatsApp déjà existant (`useStoreWhatsApp` / `buildWhatsAppUrl`).
+- Le bouton n'apparaît que si la boutique a un numéro WhatsApp configuré (app Bouton WhatsApp ou téléphone du commerce).
+- **Fichiers clés** : `src/pages/public/PanierPage.tsx`, `src/hooks/useStoreWhatsApp.ts`.
+
+- **Migration** : `ALTER TABLE merchant_home_config ADD COLUMN promo_product_id bigint` ; `... ADD COLUMN opening_hours jsonb`.
+
+### Phase 47 : Restauration — rôles de menu, promo & horaires enrichis, achat rapide WhatsApp ✅
+
+#### A. Rôles au menu (structuration de la carte) ✅
+- **Colonne ajoutée** à `product_items` : `menu_role text` (non destructif). Valeurs : `entree`, `plat`, `dessert`, `boisson` (ou `null` = non classé).
+- Nouveau module `src/lib/menuRole.ts` : définitions (`MENU_ROLES` : libellé, libellé de section, icône), `normalizeMenuRole()`, `menuRoleLabel()`, `getMenuRoleDef()`, `menuRoleOrder()`.
+- **Fiche produit (création & édition)** : nouveau sélecteur **« Rôle au menu »** (boutons Entrée / Plat / Dessert / Boisson / Aucun), affiché **uniquement pour les comptes Restauration** (`getStoreCapabilities(...).restaurant`). Enregistré dans `product_items.menu_role`.
+- **Liste produits du dashboard** : badge de rôle sur les cartes (comptes Restauration) + sélecteur de rôle dans la modale d'édition rapide.
+- **Accueil public Restauration** : le bloc **« Notre menu »** regroupe désormais les plats **par section** — Entrées, Plats, Desserts, Boissons — chacune avec son titre et sa grille ; les plats non classés apparaissent dans **« Autres »**. Repli sur une grille simple si aucun rôle n'est défini.
+- **Fiche plat publique** : badge du rôle (Entrée / Plat / Dessert / Boisson) à côté de la catégorie.
+- **Fichiers clés** : `src/lib/menuRole.ts`, `src/pages/dashboard/products/{new,edit,page}.tsx`, `src/pages/tenant/components/{RestaurantHome,ProductGrid}.tsx`, `src/pages/public/DetailProduitPage.tsx`.
+
+#### B. Onglet Restaurant — horaires & promo ✅
+- L'onglet `/dashboard/restaurant` (horaires d'ouverture + Promo du moment) est confirmé et enrichi : la liste des plats pour la promo affiche désormais le **rôle au menu** de chacun, pour choisir la promo en un clin d'œil.
+- **Fichiers clés** : `src/pages/dashboard/restaurant/page.tsx`.
+
+#### C. Achat rapide WhatsApp depuis la fiche plat ✅
+- Le bouton **« Commander sur WhatsApp »** de la fiche plat envoie désormais la **quantité choisie** et le **sous-total** (`N × Plat — total devise`), en plus du nom — un vrai achat rapide d'un seul élément, cohérent avec le bouton WhatsApp du panier.
+- **Fichiers clés** : `src/pages/public/DetailProduitPage.tsx`.
+
+- **Migration** : `ALTER TABLE product_items ADD COLUMN menu_role text`.
+
+### Phase 48 : SuperAdmin — types de compte dynamiques & explorateur/export de la base de données ✅
+
+#### A. Gestion des types de compte (superadmin) ✅
+- **Nouvelle page** `/superadmin/account-types` (+ entrée de nav « Types de compte ») : liste des types de la table `typecompte` (libellé, catégorie Commerçant/Client, page dédiée, image, ordre) et **création** d'un nouveau type de compte.
+- **Edge Function sécurisée `manage-account-types`** (service role) : actions `list` / `create` / `update`, réservée au superadmin (vérification `users.typecompte = 0|1`). Nécessaire car `typecompte` n'autorise en public que le `SELECT` (RLS).
+- **Fichiers clés** : `src/lib/accountTypes.ts`, `src/pages/superadmin/account-types/page.tsx`, `supabase/functions/manage-account-types/index.ts`, `src/router/config.tsx`, `src/components/feature/SuperAdminLayout.tsx`.
+
+#### B. Explorateur & export de la base de données (superadmin, lecture seule) ✅
+- **Fonction SQL sécurisée `admin_schema()`** (`SECURITY DEFINER`) : renvoie toutes les tables `public` avec colonnes (type, nullabilité, défaut), clé primaire et compteur de lignes. **`EXECUTE` révoqué pour PUBLIC/anon** et accordé uniquement à `service_role` → jamais exposée au client.
+- **Edge Function `db-export`** (service role) : actions `overview` (schéma + tables), `preview` (aperçu des lignes d'une table) et `export` (PostgreSQL `.sql`, MySQL `.sql`, JSON, CSV en ZIP). **Lecture seule** : aucune opération de suppression/exécution exposée.
+- **Nouvelle page** `/superadmin/database` (nav « Base de données & API ») : bandeau **mode lecture seule**, stats (tables / edge functions / lignes), panneau d'export multi-format, liste des Edge Functions (métadonnées, endpoint copiable, **export manifeste JSON + script de déploiement `.sh`**), et explorateur de tables (recherche, aperçu en modale, export CSV par table).
+- **Référentiel front** des Edge Functions (`src/lib/edgeFunctions.ts`) listant slug, description, JWT et catégorie — la source reste dans `supabase/functions/<slug>/index.ts`.
+- **Fichiers clés** : `src/lib/dbAdmin.ts`, `src/lib/edgeFunctions.ts`, `src/pages/superadmin/database/page.tsx` (+ `components/{ExportPanel,TableList/FunctionsPanel,TableExplorer}.tsx`), `supabase/functions/db-export/index.ts`, `src/router/config.tsx`.
+- **Migration** : `CREATE FUNCTION public.admin_schema()` (lecture seule du schéma, droits restreints à `service_role`).
+
+### Phase 49 : SuperAdmin — export sélectif, activation des types de compte & colonnes inline ✅
+
+#### A. Export sélectif de la base ✅
+- Le panneau d'export (`ExportPanel`) permet désormais de **cocher les tables** à exporter (au lieu de toute la base systématiquement) : sélecteur repliable avec **recherche**, **Tout cocher / Tout décocher**, action **« Les N résultats »** pour une sélection filtrée, compteur de tables sélectionnées et compteur de lignes par table.
+- Le bouton d'export reflète la sélection (« Exporter 5 table(s) » / « Exporter la base ») et est désactivé si aucune table n'est cochée. La sélection est transmise à l'Edge Function `db-export` (paramètre `tables`, déjà supporté).
+- **Fichiers clés** : `src/pages/superadmin/database/components/ExportPanel.tsx`, `src/pages/superadmin/database/page.tsx`.
+
+#### B. Activer / désactiver un type de compte ✅
+- **Colonne ajoutée** à `typecompte` : `actif boolean NOT NULL DEFAULT true` (non destructif).
+- L'Edge Function `manage-account-types` gère le champ `actif` (create/update) et une **action dédiée `toggle`** (activation/désactivation seule).
+- La page **Types de compte** affiche un **badge de statut** (Actif / Désactivé), un rendu estompé pour les types désactivés, un **interrupteur d'activation** (mise à jour optimiste avec rollback) et un compteur « N actif(s) ». Un interrupteur **« Visible à l'inscription »** est aussi présent dans la fenêtre de création/édition.
+- **Inscription** : le formulaire ne liste plus que les types **actifs** (`typecompte.actif !== false`).
+- **Fichiers clés** : `supabase/functions/manage-account-types/index.ts`, `src/lib/accountTypes.ts` (`toggleAccountType`), `src/pages/superadmin/account-types/page.tsx`, `src/pages/auth/register/page.tsx`.
+- **Migration** : `ALTER TABLE typecompte ADD COLUMN actif boolean NOT NULL DEFAULT true`.
+
+#### C. Structure des colonnes directement dans la liste des tables ✅
+- Chaque ligne de l'explorateur de tables se déplie (chevron) pour afficher **la structure complète des colonnes inline** — nom, type, clé primaire (badge PK + icône), nullabilité et valeur par défaut — sans ouvrir la fenêtre d'aperçu.
+- **Fichier clé** : `src/pages/superadmin/database/components/TableExplorer.tsx`.

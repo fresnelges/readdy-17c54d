@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 import { downloadCSV } from '@/lib/csv';
+import DigitalAccessView from '@/pages/dashboard/apps/customers-manager/components/DigitalAccessView';
 
 interface CustomerData {
   customerId: string;
@@ -30,6 +31,7 @@ export default function CustomersManagerPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
+  const [activeTab, setActiveTab] = useState<'clients' | 'access'>('clients');
 
   // Filters
   const [filterDateStart, setFilterDateStart] = useState('');
@@ -199,6 +201,33 @@ export default function CustomersManagerPage() {
         </button>
       </div>
 
+      {/* Onglets de l'app Gestion Clients */}
+      <div className="flex items-center gap-1 bg-background-100 rounded-full p-1 w-fit mb-6 overflow-x-auto max-w-full">
+        <button
+          onClick={() => setActiveTab('clients')}
+          className={`flex items-center gap-1.5 px-4 py-2 rounded-full text-sm font-medium whitespace-nowrap cursor-pointer transition-colors ${
+            activeTab === 'clients' ? 'bg-background-50 text-foreground-900 shadow-sm' : 'text-foreground-500 hover:text-foreground-700'
+          }`}
+        >
+          <i className="ri-user-line"></i>Clients
+        </button>
+        <button
+          onClick={() => setActiveTab('access')}
+          className={`flex items-center gap-1.5 px-4 py-2 rounded-full text-sm font-medium whitespace-nowrap cursor-pointer transition-colors ${
+            activeTab === 'access' ? 'bg-background-50 text-foreground-900 shadow-sm' : 'text-foreground-500 hover:text-foreground-700'
+          }`}
+        >
+          <i className="ri-key-2-line"></i>Accès digitaux
+        </button>
+      </div>
+
+      {activeTab === 'access' ? (
+        <div className="bg-background-50 border border-background-200/70 rounded-lg overflow-hidden">
+          <DigitalAccessView />
+        </div>
+      ) : (
+        <div>
+
       {/* Search + Filters */}
       <div className="flex flex-col sm:flex-row gap-3 mb-6">
         <div className="relative flex-1 max-w-md">
@@ -359,6 +388,8 @@ export default function CustomersManagerPage() {
               </tbody>
             </table>
           </div>
+        </div>
+      )}
         </div>
       )}
     </div>

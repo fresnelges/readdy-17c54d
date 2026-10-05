@@ -14,7 +14,7 @@ export default function CommandePublic() {
   const { tenant } = useTenant();
   const { user } = useAuth();
   const { items, subtotal, currency, clearCart } = useCart();
-  const { equivalence } = useDisplayCurrency(currency);
+  const { display, original } = useDisplayCurrency(currency);
 
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
@@ -102,6 +102,13 @@ export default function CommandePublic() {
           ville: city.trim(),
           noteclient: notes.trim(),
           date_time: new Date().toISOString(),
+          items_json: items.map((i) => ({
+            id: i.product.id,
+            name: i.product.name,
+            quantity: i.quantity,
+            product_type: i.product.product_type || 'physical',
+            price: i.product.price,
+          })),
         })
         .select('id')
         .single();
@@ -447,7 +454,7 @@ export default function CommandePublic() {
                         <p className="text-xs text-foreground-400">×{item.quantity}</p>
                       </div>
                       <span className="text-xs font-semibold text-foreground-800 whitespace-nowrap">
-                        {(item.product.price * item.quantity).toLocaleString()} {currency}
+                        {display(item.product.price * item.quantity, currency)}
                       </span>
                     </div>
                   ))}
@@ -456,22 +463,22 @@ export default function CommandePublic() {
                 <div className="border-t border-background-200/70 pt-3 space-y-1.5 text-sm">
                   <div className="flex justify-between">
                     <span className="text-foreground-500">Sous-total</span>
-                    <span className="text-foreground-800 tabular-nums">{subtotal.toLocaleString()} {currency}</span>
+                    <span className="text-foreground-800 tabular-nums">{display(subtotal, currency)}</span>
                   </div>
                   {vatEnabled && (
                     <div className="flex justify-between">
                       <span className="text-foreground-500">TVA ({(VAT_RATE * 100).toFixed(0)}%)</span>
-                      <span className="text-foreground-800 tabular-nums">{vat.toLocaleString()} {currency}</span>
+                      <span className="text-foreground-800 tabular-nums">{display(vat, currency)}</span>
                     </div>
                   )}
                   <div className="flex justify-between font-bold pt-2 border-t border-background-200/70">
                     <span className="text-foreground-950">Total</span>
-                    <span className="text-primary-600 tabular-nums">{grandTotal.toLocaleString()} {currency}</span>
+                    <span className="text-primary-600 tabular-nums">{display(grandTotal, currency)}</span>
                   </div>
-                  {equivalence(grandTotal) && (
+                  {original(grandTotal, currency) && (
                     <div className="flex justify-between text-xs text-foreground-400 pt-1">
-                      <span>Total</span>
-                      <span className="tabular-nums">{equivalence(grandTotal)}</span>
+                      <span>Montant réel</span>
+                      <span className="tabular-nums">{original(grandTotal, currency)}</span>
                     </div>
                   )}
                 </div>

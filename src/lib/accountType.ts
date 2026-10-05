@@ -4,28 +4,46 @@
 //   • type « Boutique »            → produits uniquement
 //   • type « Services »            → services uniquement
 //   • type « Mixte »               → produits ET services
+//   • type « Restauration »        → menu (produits) + affichage resto
 //   • tout autre type              → comportement adaptatif (selon le contenu réel)
 // ─────────────────────────────────────────────────────────────
+
+/** Id de la ligne « Restauration » dans la table typecompte. */
+export const RESTAURANT_TYPE_COMPTE = 2;
 
 export interface StoreCapabilities {
   /** Le site public peut-il montrer des produits ? */
   products: boolean;
   /** Le site public peut-il montrer des services ? */
   services: boolean;
+  /** S'agit-il d'un commerce de restauration (menu + horaires) ? */
+  restaurant: boolean;
 }
 
-export function getStoreCapabilities(type: string | null | undefined): StoreCapabilities {
+export function getStoreCapabilities(
+  type: string | null | undefined,
+  typecompte?: number | null,
+): StoreCapabilities {
   const t = (type || '').trim().toLowerCase();
-  const hasMix = t.includes('mix');
 
-  if (hasMix) return { products: true, services: true };
+  // Restauration : identifié par l'id de type de compte OU par le libellé.
+  const isRestaurant =
+    Number(typecompte) === RESTAURANT_TYPE_COMPTE ||
+    t.includes('restaur') ||
+    t.includes('resto');
+  if (isRestaurant) {
+    return { products: true, services: false, restaurant: true };
+  }
+
+  const hasMix = t.includes('mix');
+  if (hasMix) return { products: true, services: true, restaurant: false };
 
   const hasBoutique = t.includes('boutique');
   const hasService = t.includes('service');
 
-  if (hasBoutique && !hasService) return { products: true, services: false };
-  if (hasService && !hasBoutique) return { products: false, services: true };
+  if (hasBoutique && !hasService) return { products: true, services: false, restaurant: false };
+  if (hasService && !hasBoutique) return { products: false, services: true, restaurant: false };
 
   // Type inconnu (ou non listé) : on laisse le contenu décider.
-  return { products: true, services: true };
+  return { products: true, services: true, restaurant: false };
 }

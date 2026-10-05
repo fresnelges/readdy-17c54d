@@ -90,5 +90,35 @@ export default function CustomPage() {
     );
   }
 
-  return <TemplateRenderer content={page.content} />;
+  const content = page.content || '';
+  // Contenu « page complète » : il gère déjà ses propres sections/hero,
+  // on l'affiche en pleine largeur. Sinon, on l'habille (hero + prose).
+  const looksLikeFullPage = /<(section|header|footer|article)[\s>]|class=["'][^"']*\b(section|hero|container)\b/i.test(content);
+
+  return (
+    <div className="w-full">
+      {!looksLikeFullPage && (
+        <header className="relative overflow-hidden border-b border-background-200/70">
+          <div className="absolute inset-0 bg-gradient-to-b from-background-100/80 to-background-50"></div>
+          <div className="relative max-w-4xl mx-auto px-4 md:px-6 py-14 md:py-20 text-center">
+            <nav className="flex items-center justify-center gap-1.5 text-xs text-foreground-400 mb-4 flex-wrap">
+              <Link to="/" className="hover:text-foreground-700 no-underline whitespace-nowrap">Accueil</Link>
+              <i className="ri-arrow-right-s-line"></i>
+              <span className="text-foreground-600 truncate max-w-[60vw]">{page.title}</span>
+            </nav>
+            <h1 className="text-3xl md:text-5xl font-bold font-heading text-foreground-950 leading-tight">{page.title}</h1>
+            <span className="block w-16 h-1 rounded-full bg-primary-500 mx-auto mt-6"></span>
+          </div>
+        </header>
+      )}
+
+      {looksLikeFullPage ? (
+        <TemplateRenderer content={content} />
+      ) : (
+        <article className="zf-prose max-w-3xl mx-auto px-4 md:px-6 py-10 md:py-16">
+          <TemplateRenderer content={content} />
+        </article>
+      )}
+    </div>
+  );
 }

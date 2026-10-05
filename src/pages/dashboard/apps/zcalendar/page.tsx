@@ -156,6 +156,9 @@ export default function ZCalendarPage() {
   // Domain & share link
   const [copiedId, setCopiedId] = useState<number | null>(null);
 
+  // Calendrier de disponibilité par défaut du site (utilisé par le bouton « Réserver »)
+  const [defaultCalendarServiceId, setDefaultCalendarServiceId] = useState<number | null>(null);
+
   // Base d'URL publique de partage : le sous-domaine du marchand (ex: https://festore.zifek.fr).
   const shareBase = user?.user_name ? buildSubdomain(user.user_name) : '';
 
@@ -221,6 +224,35 @@ export default function ZCalendarPage() {
   }, [fetchGlobalSettings, fetchServices, fetchServiceData, selectedServiceId]);
 
   useEffect(() => { if (userId) fetchAll(); }, [userId]);
+
+  // Charge le calendrier par défaut du site.
+  useEffect(() => {
+    if (!userId) return;
+    supabase
+      .from('merchant_home_config')
+      .select('default_booking_service_id')
+      .eq('idcommerce', userId)
+      .maybeSingle()
+      .then(({ data }) => {
+        const row = data as { default_booking_service_id?: number | null } | null;
+        setDefaultCalendarServiceId(row?.default_booking_service_id ?? null);
+      })
+      .catch(() => {});
+  }, [userId]);
+
+  // Définit (ou retire) le calendrier par défaut du site.
+  const handleSetDefaultCalendar = async (serviceId: number | null) => {
+    if (!userId) return;
+    setDefaultCalendarServiceId(serviceId);
+    try {
+      await supabase.from('merchant_home_config').upsert(
+        { idcommerce: userId, default_booking_service_id: serviceId, updated_at: new Date().toISOString() },
+        { onConflict: 'idcommerce' },
+      );
+    } catch {
+      // silent
+    }
+  };
 
   // Recalculate merged when data changes
   useEffect(() => {
@@ -674,6 +706,8 @@ export default function ZCalendarPage() {
           shareBase={shareBase}
           copiedId={copiedId}
           setCopiedId={setCopiedId}
+          defaultCalendarServiceId={defaultCalendarServiceId}
+          setDefaultCalendar={handleSetDefaultCalendar}
         />
       )}
     </div>
@@ -1221,7 +1255,7 @@ function ServicesTab({
   services, svcForm, setSvcForm, showSvcForm, setShowSvcForm,
   editingService, setEditingService, handleCreateService, handleUpdateService,
   handleDeleteService, startEditService, selectedServiceId, setSelectedServiceId,
-  shareBase, copiedId, setCopiedId,
+  shareBase, copiedId, setCopiedId, defaultCalendarServiceId, setDefaultCalendar,
 }: any) {
   return (
     <div className="space-y-6">
@@ -1290,6 +1324,17 @@ function ServicesTab({
                   title="Supprimer"
                 >
                   <i className="ri-delete-bin-line text-xs"></i>
+                </button>
+                <button
+                  onClick={() => setDefaultCalendar(defaultCalendarServiceId === svc.id ? null : svc.id)}
+                  className={`w-7 h-7 flex items-center justify-center rounded-full cursor-pointer transition-colors ${
+                    defaultCalendarServiceId === svc.id
+                      ? 'bg-accent-100 text-accent-600'
+                      : 'bg-background-100 text-foreground-400 hover:text-accent-600 hover:bg-accent-50'
+                  }`}
+                  title={defaultCalendarServiceId === svc.id ? 'Calendrier par défaut du site' : 'Définir comme calendrier par défaut du site'}
+                >
+                  <i className={defaultCalendarServiceId === svc.id ? 'ri-star-fill text-xs' : 'ri-star-line text-xs'}></i>
                 </button>
                 {selectedServiceId !== svc.id && (
                   <button

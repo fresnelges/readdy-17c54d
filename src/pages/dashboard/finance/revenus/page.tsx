@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import { useFinance } from '@/hooks/useFinance';
 import { formatDate, formatMoney, inRange, periodRange, REVENUE_CATEGORIES, type Period } from '@/lib/finance';
+import { REVENUE_SOURCE_META } from '@/lib/financeSync';
 import { FinanceSection, FinanceEmpty, FinanceModal, Field, inputClass, PeriodFilter } from '../components/FinanceUI';
 
 const PAID_STATUSES = ['paid', 'processing', 'shipped', 'delivered'];
@@ -129,6 +130,29 @@ export default function FinanceRevenusPage() {
         <span className="text-sm text-primary-800">Revenus de la période</span>
         <span className="text-lg font-bold font-heading text-primary-700">{formatMoney(total, currency)}</span>
       </div>
+
+      {/* Regroupement des revenus synchronisés par source */}
+      {REVENUE_SOURCE_META.some((m) => (finance.revenueBySource[m.label] || 0) > 0) && (
+        <FinanceSection title="Regroupement par source" icon="ri-pie-chart-2-line">
+          <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">
+            {REVENUE_SOURCE_META.map((meta) => {
+              const amount = finance.revenueBySource[meta.label] || 0;
+              if (amount <= 0) return null;
+              return (
+                <div key={meta.key} className="bg-background-50 border border-background-200/70 rounded-lg p-3.5 flex items-center gap-3">
+                  <span className={`w-9 h-9 rounded-lg flex items-center justify-center flex-shrink-0 ${meta.color}`}>
+                    <i className={meta.icon}></i>
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-xs text-foreground-500 truncate">{meta.label}</p>
+                    <p className="text-sm font-bold text-foreground-950">{formatMoney(amount, currency)}</p>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </FinanceSection>
+      )}
 
       <FinanceSection title={`Revenus (${revenue.length})`} icon="ri-money-dollar-circle-line">
         {revenue.length === 0 ? (

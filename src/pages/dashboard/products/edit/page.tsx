@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { supabase } from '@/lib/supabase';
@@ -6,6 +6,17 @@ import { useAuth } from '@/hooks/useAuth';
 import { getCommerceId } from '@/lib/ownership';
 import { normalizeCurrency } from '@/lib/currency';
 import { uploadDigitalFile, DIGITAL_FILE_LIMIT_LABEL } from '@/hooks/useUpload';
+import {
+  listAccessForProduct,
+  listZifekClientsByIds,
+  searchZifekClients,
+  grantDigitalAccess,
+  revokeDigitalAccess,
+  type DigitalAccessEntry,
+  type ZifekClient,
+} from '@/lib/digitalAccess';
+import { getStoreCapabilities } from '@/lib/accountType';
+import { MENU_ROLES } from '@/lib/menuRole';
 
 interface ProductCategory {
   id: number;
@@ -33,6 +44,7 @@ interface ProductItem {
   seo_title?: string | null;
   seo_description?: string | null;
   seo_keywords?: string | null;
+  menu_role?: string | null;
 }
 
 interface ExistingVariant {
@@ -79,6 +91,8 @@ export default function EditProductPage() {
   const { t } = useTranslation();
   // Devise unique du marchand : choisie une seule fois dans Paramètres → Profil.
   const currency = normalizeCurrency(user?.monaie || 'MAD');
+  // Le sélecteur « Rôle au menu » n'apparaît que pour les comptes Restauration.
+  const caps = getStoreCapabilities(user?.type, user?.typecompte);
 
   const [categories, setCategories] = useState<ProductCategory[]>([]);
   const [loading, setLoading] = useState(true);
@@ -96,6 +110,7 @@ export default function EditProductPage() {
   const [seoDescription, setSeoDescription] = useState('');
   const [seoKeywords, setSeoKeywords] = useState('');
   const [productType, setProductType] = useState<'physical' | 'digital'>('physical');
+  const [menuRole, setMenuRole] = useState<string>('');
   const [digitalUrl, setDigitalUrl] = useState('');
   const [digitalFileName, setDigitalFileName] = useState('');
   const [digitalNote, setDigitalNote] = useState('');
@@ -108,6 +123,15 @@ export default function EditProductPage() {
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
+
+  // Accès clients (produits digitaux)
+  const [accessList, setAccessList] = useState<DigitalAccessEntry[]>([]);
+  const [accessClients, setAccessClients] = useState<Record<number, ZifekClient>>({});
+  const [clientQuery, setClientQuery] = useState('');
+  const [clientResults, setClientResults] = useState<ZifekClient[]>([]);
+  const [clientSearching, setClientSearching] = useState(false);
+  const [accessBusy, setAccessBusy] = useState(false);
+  const [accessMsg, setAccessMsg] = useState<string | null>(null);
 
   useEffect(() => {
     if (!user || !productId) return;
@@ -138,6 +162,7 @@ export default function EditProductPage() {
         setSeoDescription(product.seo_description || '');
         setSeoKeywords(product.seo_keywords || '');
         setProductType(product.product_type === 'digital' ? 'digital' : 'physical');
+        setMenuRole(product.menu_role || '');
         setDigitalUrl(product.digital_file_url || '');
         setDigitalFileName(product.digital_file_name || '');
         setDigitalNote(product.digital_delivery_note || '');
@@ -240,6 +265,83 @@ export default function EditProductPage() {
     }
   };
 
+  // ── Accès clients (produits digitaux) ─────────────────────────────
+  const loadAccess = useCallback(async () => {
+    if (!productId) return;
+    try {
+      const rows = await listAccessForProduct(productId);
+      setAccessList(rows);
+      const clients = await listZifekClientsByIds(rows.map((r) => r.userId));
+      const map: Record<number, ZifekClient> = {};
+      clients.forEach((c) => { map[c.id] = c; });
+      setAccessClients(map);
+    } catch {
+      /* silencieux */
+    }
+  }, [productId]);
+
+  useEffect(() => {
+    if (productType === 'digital') loadAccess();
+  }, [productType, loadAccess]);
+
+  useEffect(() => {
+    const q = clientQuery.trim();
+    if (q.length < 2) {
+      setClientResults([]);
+      return;
+    }
+    let cancelled = false;
+    setClientSearching(true);
+    const t = setTimeout(async () => {
+      try {
+        const res = await searchZifekClients(q, 8);
+        if (!cancelled) setClientResults(res);
+      } catch {
+        if (!cancelled) setClientResults([]);
+      } finally {
+        if (!cancelled) setClientSearching(false);
+      }
+    }, 300);
+    return () => { cancelled = true; clearTimeout(t); };
+  }, [clientQuery]);
+
+  const handleGrantAccess = async (client: ZifekClient) => {
+    if (!productId) return;
+    setAccessBusy(true);
+    setAccessMsg(null);
+    try {
+      await grantDigitalAccess({
+        productId,
+        productName: name.trim() || null,
+        userId: client.id,
+        merchantId: getCommerceId(user),
+        source: 'manual',
+      });
+      setAccessMsg(`Accès accordé à ${client.name}.`);
+      setClientQuery('');
+      setClientResults([]);
+      await loadAccess();
+    } catch (err: unknown) {
+      setAccessMsg(err instanceof Error ? err.message : "Erreur lors de l'attribution de l'accès.");
+    } finally {
+      setAccessBusy(false);
+    }
+  };
+
+  const handleRevokeAccess = async (entry: DigitalAccessEntry) => {
+    setAccessBusy(true);
+    setAccessMsg(null);
+    try {
+      await revokeDigitalAccess(entry.id);
+      setAccessMsg('Accès retiré.');
+      await loadAccess();
+    } catch (err: unknown) {
+      setAccessMsg(err instanceof Error ? err.message : 'Erreur lors du retrait.');
+    } finally {
+      setAccessBusy(false);
+    }
+  };
+
   const validate = (): boolean => {
     const errs: Record<string, string> = {};
     if (!name.trim()) errs.name = t('prf.name_required', { defaultValue: 'Le nom est requis' });
@@ -281,6 +383,7 @@ export default function EditProductPage() {
         discount_enabled: discountEnabled,
         discount_price: discountEnabled && discountPrice.trim() ? parseFloat(discountPrice) : null,
         pricing_mode: hasVariants ? (pricingMode === 'per_variant' ? 1 : 0) : 0,
+        menu_role: menuRole || null,
         media: JSON.stringify(media),
         seo_title: seoTitle.trim() || null,
         seo_description: seoDescription.trim() || null,
@@ -418,6 +521,34 @@ export default function EditProductPage() {
             </div>
           </div>
 
+          {caps.restaurant && (
+          <div>
+            <label className="block text-sm font-semibold text-foreground-800 mb-1.5">Rôle au menu</label>
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
+              <button
+                type="button"
+                onClick={() => setMenuRole('')}
+                className={`flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${menuRole === '' ? 'border-primary-400 bg-primary-50/60 text-primary-700' : 'border-background-200/70 text-foreground-600 hover:bg-background-100'}`}
+              >
+                <i className="ri-forbid-2-line"></i>
+                Aucun
+              </button>
+              {MENU_ROLES.map((r) => (
+                <button
+                  key={r.key}
+                  type="button"
+                  onClick={() => setMenuRole(r.key)}
+                  className={`flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${menuRole === r.key ? 'border-primary-400 bg-primary-50/60 text-primary-700' : 'border-background-200/70 text-foreground-600 hover:bg-background-100'}`}
+                >
+                  <i className={r.icon}></i>
+                  {r.label}
+                </button>
+              ))}
+            </div>
+            <p className="text-[11px] text-foreground-400 mt-1.5">Structure votre carte : les plats sont regroupés par section (entrées, plats, desserts, boissons) sur votre site public.</p>
+          </div>
+          )}
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             {productType === 'physical' && (
             <div>
@@ -502,6 +633,114 @@ export default function EditProductPage() {
               className="w-full px-3 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300 transition-colors resize-none" />
           </div>
           <p className="text-xs text-foreground-400">Les produits digitaux n&apos;ont ni stock ni adresse de livraison : le fichier est mis à disposition de l&apos;acheteur après sa commande.</p>
+        </div>
+        )}
+
+        {/* Accès clients (manuel) — produits digitaux */}
+        {productType === 'digital' && (
+        <div className="bg-background-50 border border-background-200/70 rounded-xl p-6 space-y-5">
+          <div className="flex items-center gap-2 pb-3 border-b border-background-200/70">
+            <i className="ri-key-2-line text-secondary-600 text-lg"></i>
+            <h3 className="text-base font-bold font-heading text-foreground-900">Accès clients</h3>
+          </div>
+
+          <p className="text-xs text-foreground-500">
+            Donnez l&apos;accès au fichier à un client Zifek sans achat en ligne (paiement hors ligne, geste commercial…).
+            L&apos;accès est aussi accordé automatiquement lorsque vous validez le paiement d&apos;une commande depuis l&apos;onglet Commandes.
+          </p>
+
+          <div className="relative">
+            <i className="ri-search-line absolute left-3 top-1/2 -translate-y-1/2 text-foreground-400 text-sm"></i>
+            <input
+              type="text"
+              value={clientQuery}
+              onChange={(e) => setClientQuery(e.target.value)}
+              placeholder="Rechercher un client (nom, pseudo ou email)"
+              className="w-full pl-10 pr-4 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300 transition-colors"
+            />
+            {clientQuery.trim().length >= 2 && (
+              <div className="absolute z-30 mt-1 w-full bg-background-50 border border-background-200/70 rounded-lg shadow-lg max-h-64 overflow-y-auto py-1">
+                {clientSearching ? (
+                  <div className="flex items-center gap-2 px-3 py-2.5 text-xs text-foreground-500">
+                    <i className="ri-loader-4-line animate-spin"></i>Recherche...
+                  </div>
+                ) : clientResults.length === 0 ? (
+                  <div className="px-3 py-2.5 text-xs text-foreground-400">Aucun client trouvé.</div>
+                ) : (
+                  clientResults.map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => handleGrantAccess(c)}
+                      disabled={accessBusy}
+                      className="w-full flex items-center gap-3 px-3 py-2 text-left hover:bg-background-100 transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      <div className="w-8 h-8 rounded-full bg-background-100 flex items-center justify-center overflow-hidden flex-shrink-0">
+                        {c.image ? (
+                          <img src={c.image} alt="" className="w-full h-full object-cover" />
+                        ) : (
+                          <i className="ri-user-line text-foreground-400 text-sm"></i>
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm font-medium text-foreground-900 truncate">{c.name}</p>
+                        <p className="text-xs text-foreground-400 truncate">{c.email || `@${c.userName}`}</p>
+                      </div>
+                      <span className="text-xs font-semibold text-primary-600 whitespace-nowrap">Donner accès</span>
+                    </button>
+                  ))
+                )}
+              </div>
+            )}
+          </div>
+
+          {accessMsg && (
+            <div className="px-3 py-2 rounded-lg text-xs bg-accent-50 text-accent-700">{accessMsg}</div>
+          )}
+
+          <div>
+            <p className="text-xs font-semibold text-foreground-500 mb-2">
+              Clients ayant accès ({accessList.length})
+            </p>
+            {accessList.length === 0 ? (
+              <p className="text-xs text-foreground-400 py-2">Aucun client n&apos;a encore accès à ce produit.</p>
+            ) : (
+              <div className="space-y-2">
+                {accessList.map((entry) => {
+                  const c = accessClients[entry.userId];
+                  return (
+                    <div key={entry.id} className="flex items-center gap-3 px-3 py-2 rounded-lg border border-background-200/70 bg-background-50">
+                      <div className="w-8 h-8 rounded-full bg-background-100 flex items-center justify-center overflow-hidden flex-shrink-0">
+                        {c?.image ? (
+                          <img src={c.image} alt="" className="w-full h-full object-cover" />
+                        ) : (
+                          <i className="ri-user-line text-foreground-400 text-sm"></i>
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm font-medium text-foreground-900 truncate">
+                          {c?.name || `Client #${entry.userId}`}
+                        </p>
+                        <p className="text-[11px] text-foreground-400 truncate">
+                          {c?.email || ''}
+                          {entry.source === 'payment' ? ' · via paiement' : ' · manuel'}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleRevokeAccess(entry)}
+                        disabled={accessBusy}
+                        className="w-7 h-7 flex items-center justify-center rounded-md text-foreground-400 hover:text-red-500 hover:bg-red-50 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                        title="Retirer l'accès"
+                      >
+                        <i className="ri-delete-bin-line text-sm"></i>
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </div>
         )}
 

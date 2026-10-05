@@ -1,4 +1,5 @@
 import { SIMPLE_TAG_SAMPLES, THEME_TAGS } from '@/lib/themeTags';
+import { parseBlockSchema } from '@/lib/themeBlocks';
 
 // ============================================================
 // Rendu d'aperçu pour les thèmes.
@@ -35,6 +36,26 @@ function blockPlaceholder(name: string, attrs: Record<string, string>): string {
   const grid = (cols: number) => `<div style="display:grid;grid-template-columns:repeat(${cols},1fr);gap:16px;">${cards}</div>`;
 
   switch (name) {
+    case 'hero':
+      return wrap(`<div style="position:relative;border-radius:16px;overflow:hidden;height:260px;background:linear-gradient(135deg,#c9b8a8,#8a7a6a);display:flex;align-items:center;justify-content:center;flex-direction:column;gap:12px;color:#fff;"><div style="height:16px;width:260px;background:rgba(255,255,255,.85);border-radius:6px;"></div><div style="height:10px;width:180px;background:rgba(255,255,255,.5);border-radius:6px;"></div><div style="height:40px;width:150px;background:rgba(255,255,255,.9);border-radius:9999px;margin-top:6px;"></div></div>`);
+    case 'heading':
+      return wrap(`<div style="height:24px;width:${Math.min(60, Math.max(20, String(attrs.text || '').length * 2))}%;background:#ddd;border-radius:6px;margin:14px 0;"></div>`);
+    case 'text':
+      return wrap(`<div>${Array.from({ length: 3 }).map(() => '<div style="height:10px;background:#eee;border-radius:4px;margin-bottom:8px;"></div>').join('')}<div style="height:10px;width:60%;background:#eee;border-radius:4px;"></div></div>`);
+    case 'image':
+      return wrap(`<div style="height:200px;background:linear-gradient(135deg,#eee,#ddd);border-radius:16px;display:flex;align-items:center;justify-content:center;color:#aaa;font-size:26px;">🖼️</div>`);
+    case 'tabs':
+      return wrap(`<div><div style="display:flex;gap:8px;margin-bottom:14px;">${Array.from({ length: 3 }).map((_x, i) => `<div style="height:34px;width:110px;background:${i === 0 ? '#333' : '#eee'};border-radius:9999px;"></div>`).join('')}</div><div style="height:10px;background:#eee;border-radius:4px;margin-bottom:8px;"></div><div style="height:10px;width:70%;background:#eee;border-radius:4px;"></div></div>`);
+    case 'before_after':
+      return wrap(`<div style="position:relative;height:200px;border-radius:16px;overflow:hidden;background:linear-gradient(90deg,#8a7a6a 0%,#8a7a6a 50%,#c9b8a8 50%,#c9b8a8 100%);display:flex;align-items:center;justify-content:center;color:#fff;font:600 13px sans-serif;">↔︎ Avant / Après</div>`);
+    case 'trust_banner':
+      return wrap(`<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:12px;">${Array.from({ length: 4 }).map(() => '<div style="display:flex;align-items:center;gap:10px;border:1px solid rgba(0,0,0,.08);border-radius:12px;padding:14px;background:#fff;"><div style="width:32px;height:32px;border-radius:50%;background:#eee;"></div><div style="height:10px;flex:1;background:#eee;border-radius:4px;"></div></div>').join('')}</div>`);
+    case 'cta':
+      return wrap(`<div style="border-radius:16px;background:#333;color:#fff;padding:32px;text-align:center;"><div style="height:14px;width:220px;background:rgba(255,255,255,.8);border-radius:6px;margin:0 auto 12px;"></div><div style="height:38px;width:140px;background:rgba(255,255,255,.9);border-radius:9999px;margin:0 auto;"></div></div>`);
+    case 'spacer':
+      return `<div style="height:${parseInt(attrs.height || '48', 10) || 48}px;"></div>`;
+    case 'divider':
+      return wrap('<hr style="border:none;border-top:1px solid rgba(0,0,0,.1);">');
     case 'products':
     case 'featured_products':
     case 'marketplace_products':
@@ -80,8 +101,21 @@ function blockPlaceholder(name: string, attrs: Record<string, string>): string {
   }
 }
 
+/** Rend un schéma de blocs (page « React ») en HTML d'aperçu fidèle. */
+export function renderBlockSchemaPreview(content: string): string | null {
+  const schema = parseBlockSchema(content);
+  if (!schema) return null;
+  return schema.blocks.map((b) => {
+    const attrs: Record<string, string> = {};
+    Object.entries(b.props || {}).forEach(([k, v]) => { attrs[k] = String(v ?? ''); });
+    return blockPlaceholder(b.type, attrs);
+  }).join('\n');
+}
+
 /** Remplace les template tags par un rendu d'exemple pour un aperçu fidèle. */
 export function renderPreviewContent(content: string): string {
+  const blockHtml = renderBlockSchemaPreview(content);
+  if (blockHtml !== null) return blockHtml;
   return (content || '').replace(TAG_REGEX, (_full, name: string, rawAttrs: string) => {
     const known = THEME_TAGS.some((t) => t.name === name);
     if (!known) return `<span style="background:#fee;color:#c00;padding:1px 5px;border-radius:4px;font:12px monospace;">{{${name}}}</span>`;

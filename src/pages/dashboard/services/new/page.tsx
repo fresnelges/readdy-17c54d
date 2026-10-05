@@ -40,6 +40,8 @@ export default function NewServicePage() {
   const navigate = useNavigate();
   const [categories, setCategories] = useState<ServiceCategory[]>([]);
   const [serviceTypes, setServiceTypes] = useState<string[]>([]);
+  const [forms, setForms] = useState<{ id: number; title: string }[]>([]);
+  const [formId, setFormId] = useState('');
   const [form, setForm] = useState<FormData>(initialFormData);
   const [promoEnabled, setPromoEnabled] = useState(false);
   const [prixPromo, setPrixPromo] = useState('');
@@ -85,6 +87,14 @@ export default function NewServicePage() {
             const types = [...new Set((data || []).map((d: { type: string }) => d.type).filter(Boolean))];
             setServiceTypes(types);
           });
+
+        // Formulaires du marchand (pour relier un service à un formulaire).
+        supabase
+          .from('forms')
+          .select('id, title')
+          .eq('commerceid', commerceId)
+          .order('created_at', { ascending: false })
+          .then(({ data }) => setForms((data as { id: number; title: string }[]) || []));
       });
   }, [user]);
 
@@ -241,6 +251,7 @@ export default function NewServicePage() {
         pays: user.Pays || null,
         ville: user.Ville || null,
         typeservice: form.typeservice || null,
+        form_id: formId ? parseInt(formId, 10) : 0,
         owner: user.id,
         idcommerce: getCommerceId(user),
         slug,
@@ -403,6 +414,24 @@ export default function NewServicePage() {
                 className="w-full px-3 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300 transition-colors"
               />
             </div>
+          </div>
+
+          {/* Formulaire lié */}
+          <div>
+            <label className="block text-sm font-semibold text-foreground-800 mb-1.5">Formulaire lié (optionnel)</label>
+            <select
+              value={formId}
+              onChange={(e) => setFormId(e.target.value)}
+              className="w-full px-3 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 focus:outline-none focus:border-primary-300 cursor-pointer"
+            >
+              <option value="">Aucun formulaire</option>
+              {forms.map((f) => (
+                <option key={f.id} value={String(f.id)}>{f.title}</option>
+              ))}
+            </select>
+            <p className="text-xs text-foreground-400 mt-1">
+              Un bouton « Remplir le formulaire » apparaîtra sur la page du service.
+            </p>
           </div>
         </div>
 

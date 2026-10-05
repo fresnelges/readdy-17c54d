@@ -3,6 +3,7 @@ import { fetchThemeCategories, type ThemeCategory } from '@/lib/themeCategories'
 import { fetchThemeReferenceFiles, type ThemeReferenceFileRecord } from '@/lib/themeReferenceFiles';
 import { THEME_BUSINESS_CATEGORIES } from '@/lib/themeBusinessCategories';
 import { convertFilesToZifekTheme } from '@/lib/aiThemeConversion';
+import { CONVERSION_PROMPT_KEY, CONVERSION_PROMPT_PLACEHOLDERS, DEFAULT_CONVERSION_PROMPT, deletePrompt, fetchPromptContent, savePrompt } from '@/lib/aiPromptStore';
 import ThemePreviewFrame from '@/components/feature/ThemePreviewFrame';
 
 interface PreviewSnapshot {
@@ -57,6 +58,13 @@ export default function ConvertThemeModal({
   const [error, setError] = useState('');
   const [result, setResult] = useState<ConvertResult | null>(null);
   const [previewSide, setPreviewSide] = useState<'before' | 'after'>('after');
+
+  // Prompt IA de conversion (éditable + sauvegardable).
+  const [promptOpen, setPromptOpen] = useState(false);
+  const [promptText, setPromptText] = useState(DEFAULT_CONVERSION_PROMPT);
+  const [promptIsCustom, setPromptIsCustom] = useState(false);
+  const [promptSaving, setPromptSaving] = useState(false);
+  const [promptSaved, setPromptSaved] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -115,6 +123,37 @@ export default function ConvertThemeModal({
 
   const removeFile = (name: string) => {
     setFiles((prev) => prev.filter((f) => f.name !== name));
+  };
+
+  // Charge le prompt personnalisé au montage (sinon le prompt par défaut).
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      const custom = await fetchPromptContent(CONVERSION_PROMPT_KEY);
+      if (!active) return;
+      if (custom) { setPromptText(custom); setPromptIsCustom(true); }
+      else setPromptText(DEFAULT_CONVERSION_PROMPT);
+    })();
+    return () => { active = false; };
+  }, []);
+
+  const handleSavePrompt = async () => {
+    setPromptSaving(true);
+    try {
+      await savePrompt(CONVERSION_PROMPT_KEY, 'Prompt de conversion de thème', promptText);
+      setPromptIsCustom(true);
+      setPromptSaved(true);
+      setTimeout(() => setPromptSaved(false), 2000);
+    } finally {
+      setPromptSaving(false);
+    }
+  };
+
+  const handleResetPrompt = async () => {
+    await deletePrompt(CONVERSION_PROMPT_KEY);
+    setPromptText(DEFAULT_CONVERSION_PROMPT);
+    setPromptIsCustom(false);
+    setPromptSaved(false);
   };
 
   const handleConvert = async () => {
@@ -432,6 +471,67 @@ export default function ConvertThemeModal({
                 <p className="text-[10px] text-foreground-400 mt-1.5">
                   Accepte HTML, PHP ou ZIP. Tu peux sélectionner plusieurs fichiers à la fois.
                 </p>
+              </div>
+
+              {/* Prompt IA personnalisable */}
+              <div className="rounded-lg border border-background-200/70 overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setPromptOpen((v) => !v)}
+                  className="w-full flex items-center justify-between px-3 py-2.5 bg-background-100 hover:bg-background-200/50 transition-colors cursor-pointer"
+                >
+                  <span className="flex items-center gap-2 text-xs font-semibold text-foreground-700">
+                    <i className="ri-settings-3-line text-foreground-500"></i>
+                    Prompt de conversion IA
+                    {promptIsCustom && <span className="text-[10px] font-medium bg-accent-100 text-accent-700 px-2 py-0.5 rounded-full">Personnalisé</span>}
+                  </span>
+                  <i className={`${promptOpen ? 'ri-arrow-up-s-line' : 'ri-arrow-down-s-line'} text-foreground-500`}></i>
+                </button>
+                {promptOpen && (
+                  <div className="p-3 space-y-3 bg-background-50">
+                    <p className="text-[10px] text-foreground-400 leading-relaxed">
+                      Modifie et sauvegarde le prompt utilisé par l&apos;IA pour convertir le thème. Clique sur un placeholder pour l&apos;insérer à la fin du prompt.
+                    </p>
+                    <div className="flex flex-wrap gap-1">
+                      {CONVERSION_PROMPT_PLACEHOLDERS.map((ph) => (
+                        <button
+                          key={ph.token}
+                          type="button"
+                          title={ph.description}
+                          onClick={() => { setPromptText((t) => `${t}\n${ph.token}`); setPromptSaved(false); }}
+                          className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-background-100 text-foreground-600 hover:bg-background-200/70 transition-colors cursor-pointer"
+                        >
+                          {ph.token}
+                        </button>
+                      ))}
+                    </div>
+                    <textarea
+                      value={promptText}
+                      onChange={(e) => { setPromptText(e.target.value); setPromptSaved(false); }}
+                      rows={12}
+                      spellCheck={false}
+                      className="w-full px-3 py-2 rounded-md border border-background-200/70 bg-background-50 text-[11px] font-mono leading-relaxed text-foreground-800 resize-y focus:outline-none focus:border-primary-300 focus:ring-1 focus:ring-primary-300"
+                    />
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={handleSavePrompt}
+                        disabled={promptSaving}
+                        className="px-3 py-1.5 rounded-full bg-foreground-950 text-background-50 text-[11px] font-medium whitespace-nowrap hover:bg-foreground-800 transition-colors cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
+                      >
+                        {promptSaving ? <i className="ri-loader-4-line animate-spin"></i> : promptSaved ? <i className="ri-check-line"></i> : <i className="ri-save-line"></i>}
+                        {promptSaved ? 'Sauvegardé !' : 'Sauvegarder le prompt'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleResetPrompt}
+                        className="px-3 py-1.5 rounded-full bg-background-100 text-foreground-600 text-[11px] font-medium whitespace-nowrap hover:bg-background-200/70 transition-colors cursor-pointer flex items-center gap-1.5"
+                      >
+                        <i className="ri-refresh-line"></i>Réinitialiser
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
 
               {error && (

@@ -68,6 +68,8 @@ export default {
   'sa.translations': 'Languages & Translations',
   'sa.support': 'Customer support',
   'sa.logs': 'System logs',
+  'sa.accountTypes': 'Account types',
+  'sa.database': 'Database & API',
   'sa.storage': 'Storage',
   'sa.settings': 'AI settings',
 

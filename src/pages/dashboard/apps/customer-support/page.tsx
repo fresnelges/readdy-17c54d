@@ -7,9 +7,10 @@ import TicketList from './components/TicketList';
 import Conversation from './components/Conversation';
 import NewTicketForm from './components/NewTicketForm';
 import ZifekSupportPanel from './components/ZifekSupportPanel';
+import ContactMessagesPanel from './components/ContactMessagesPanel';
 
 type Filter = 'all' | 'open' | 'closed';
-type View = 'clients' | 'zifek';
+type View = 'clients' | 'messages' | 'zifek';
 
 export default function CustomerSupportPage() {
   const { user } = useAuth();
@@ -218,6 +219,12 @@ export default function CustomerSupportPage() {
           <i className="ri-store-2-line"></i>Mes clients
         </button>
         <button
+          onClick={() => setView('messages')}
+          className={`flex items-center gap-1.5 px-4 py-1.5 rounded-full text-sm font-medium whitespace-nowrap transition-colors cursor-pointer ${view === 'messages' ? 'bg-background-50 text-foreground-900 shadow-sm' : 'text-foreground-500 hover:text-foreground-700'}`}
+        >
+          <i className="ri-mail-line"></i>Messages de contact
+        </button>
+        <button
           onClick={() => setView('zifek')}
           className={`flex items-center gap-1.5 px-4 py-1.5 rounded-full text-sm font-medium whitespace-nowrap transition-colors cursor-pointer ${view === 'zifek' ? 'bg-background-50 text-foreground-900 shadow-sm' : 'text-foreground-500 hover:text-foreground-700'}`}
         >
@@ -227,6 +234,8 @@ export default function CustomerSupportPage() {
 
       {view === 'zifek' ? (
         <ZifekSupportPanel />
+      ) : view === 'messages' ? (
+        <ContactMessagesPanel />
       ) : (
         <>
 

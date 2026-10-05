@@ -9,12 +9,13 @@ interface Props {
   label: string;
   active: boolean;
   onNavigate?: () => void;
+  badge?: number;
 }
 
 /**
  * Élément de navigation (app épinglée) réordonnable par glisser-déposer.
  */
-export default function SortableNavApp({ id, to, icon, label, active, onNavigate }: Props) {
+export default function SortableNavApp({ id, to, icon, label, active, onNavigate, badge = 0 }: Props) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id });
 
   const style = {
@@ -40,6 +41,11 @@ export default function SortableNavApp({ id, to, icon, label, active, onNavigate
         )}
         <i className={`${icon} text-lg w-5 h-5 flex items-center justify-center flex-shrink-0`}></i>
         <span className="leading-snug truncate">{label}</span>
+        {badge > 0 && (
+          <span className="ml-auto min-w-[18px] h-[18px] px-1.5 flex items-center justify-center rounded-full bg-primary-500 text-white text-[10px] font-semibold leading-none">
+            {badge > 99 ? '99+' : badge}
+          </span>
+        )}
       </Link>
 
       {/* Poignée de glisser-déposer */}

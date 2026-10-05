@@ -18,6 +18,17 @@ interface UseHeroBannersResult {
   update: (id: number, input: HeroBannerInput) => Promise<void>;
   remove: (id: number) => Promise<void>;
   move: (id: number, direction: 'up' | 'down') => Promise<void>;
+  /** Réordonne les bannières selon une liste d'ids (glisser-déposer). */
+  reorder: (orderedIds: number[]) => Promise<void>;
+}
+
+/** Convertit une valeur de date locale vide/pleine en ISO (ou null). */
+function toIsoOrNull(value: string): string | null {
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const d = new Date(trimmed);
+  if (Number.isNaN(d.getTime())) return null;
+  return d.toISOString();
 }
 
 /**
@@ -62,6 +73,7 @@ export function useHeroBanners(merchantId: number | null): UseHeroBannersResult 
   const buildPayload = useCallback(
     (input: HeroBannerInput, order: number) => ({
       idcommerce: merchantId,
+      idvendeur: merchantId ?? 0,
       zone: HERO_ZONE,
       titre: input.title.trim(),
       sous_titre: input.subtitle.trim(),
@@ -71,6 +83,8 @@ export function useHeroBanners(merchantId: number | null): UseHeroBannersResult 
       image: input.image,
       ordre: order,
       statut: input.active ? 1 : 0,
+      date_debut: toIsoOrNull(input.startDate),
+      date_fin: toIsoOrNull(input.endDate),
     }),
     [merchantId],
   );
@@ -108,6 +122,23 @@ export function useHeroBanners(merchantId: number | null): UseHeroBannersResult 
     [refresh],
   );
 
+  /** Persiste un nouvel ordre (1..n) pour toute la liste. */
+  const persistOrder = useCallback(
+    async (ordered: HeroBanner[]) => {
+      setBanners(ordered.map((b, i) => ({ ...b, order: i + 1 })));
+      try {
+        await Promise.all(
+          ordered.map((b, i) =>
+            supabase.from(TABLE).update({ ordre: i + 1 }).eq('id', b.id),
+          ),
+        );
+      } finally {
+        await refresh();
+      }
+    },
+    [refresh],
+  );
+
   const move = useCallback(
     async (id: number, direction: 'up' | 'down') => {
       const index = banners.findIndex((b) => b.id === id);
@@ -116,19 +147,22 @@ export function useHeroBanners(merchantId: number | null): UseHeroBannersResult 
       if (target < 0 || target >= banners.length) return;
       const reordered = [...banners];
       [reordered[index], reordered[target]] = [reordered[target], reordered[index]];
-      setBanners(reordered);
-      try {
-        await Promise.all(
-          reordered.map((b, i) =>
-            supabase.from(TABLE).update({ ordre: i + 1 }).eq('id', b.id),
-          ),
-        );
-      } finally {
-        await refresh();
-      }
+      await persistOrder(reordered);
     },
-    [banners, refresh],
+    [banners, persistOrder],
   );
 
-  return { banners, loading, error, refresh, create, update, remove, move };
+  const reorder = useCallback(
+    async (orderedIds: number[]) => {
+      const byId = new Map(banners.map((b) => [b.id, b]));
+      const next = orderedIds
+        .map((id) => byId.get(id))
+        .filter((b): b is HeroBanner => Boolean(b));
+      if (next.length !== banners.length) return;
+      await persistOrder(next);
+    },
+    [banners, persistOrder],
+  );
+
+  return { banners, loading, error, refresh, create, update, remove, move, reorder };
 }

@@ -7,6 +7,7 @@ const TABS: { to: string; label: string; icon: string; end?: boolean }[] = [
   { to: '/dashboard/finance/depenses', label: 'Dépenses', icon: 'ri-shopping-bag-3-line' },
   { to: '/dashboard/finance/tresorerie', label: 'Trésorerie', icon: 'ri-bank-line' },
   { to: '/dashboard/finance/factures', label: 'Factures', icon: 'ri-file-text-line' },
+  { to: '/dashboard/finance/clients', label: 'Clients', icon: 'ri-user-line' },
   { to: '/dashboard/finance/credit', label: 'Crédit', icon: 'ri-book-2-line' },
   { to: '/dashboard/finance/fournisseurs', label: 'Fournisseurs', icon: 'ri-truck-line' },
   { to: '/dashboard/finance/rapports', label: 'Rapports', icon: 'ri-bar-chart-box-line' },

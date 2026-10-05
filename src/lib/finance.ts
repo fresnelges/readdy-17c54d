@@ -7,7 +7,7 @@
 
 export type FinanceAccountType = 'cash' | 'bank' | 'wallet' | 'other';
 export type TxDirection = 'in' | 'out';
-export type TxSource = 'manual' | 'order' | 'credit' | 'supplier' | 'invoice';
+export type TxSource = 'manual' | 'order' | 'reservation' | 'credit' | 'supplier' | 'invoice';
 export type InvoiceStatus = 'draft' | 'sent' | 'partially_paid' | 'paid' | 'overdue' | 'cancelled';
 export type SupplierTxType = 'invoice' | 'payment';
 export type Period = 'today' | 'week' | 'month' | 'year' | 'custom';
