@@ -4,6 +4,15 @@
 // Le visiteur peut : poser des questions sur la boutique, découvrir
 // des produits (renvoyés pour affichage en cartes) et être guidé vers
 // le panier / la commande (gérés côté client par le panier Zifek).
+//
+// Modes :
+//   • défaut      → réponse de l'assistant (JSON ou flux SSE si stream:true)
+//   • mode:'claim' → rattache les conversations anonymes d'un visiteur
+//                    (par identifiant de visiteur OU adresse IP) au compte
+//                    qu'il vient de créer / connecter.
+//
+// Chaque échange est persisté avec l'identité du visiteur (visitor_id,
+// visitor_ip, visitor_user_id) pour survivre au rafraîchissement.
 // ─────────────────────────────────────────────────────────────
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
@@ -15,27 +24,83 @@ const corsHeaders = {
 
 interface Msg { role: string; content: string; }
 
+const PRODUCT_RE = /\[\[PRODUCTS:\s*([0-9,\s]*)\s*\]\]/g;
+const PARTIAL_RE = /^\[\[(?:P(?:R(?:O(?:D(?:U(?:C(?:T(?:S(?::?[0-9,\s]*)?)?)?)?)?)?)?)?)?$/;
+
+function jsonResponse(obj: unknown, status = 200): Response {
+  return new Response(JSON.stringify(obj), {
+    status,
+    headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+  });
+}
+
+/** Adresse IP du visiteur, telle que vue par la passerelle. */
+function getClientIp(req: Request): string | null {
+  const h = req.headers;
+  const fwd = (h.get('x-forwarded-for') || '').split(',')[0].trim();
+  const ip = h.get('cf-connecting-ip') || h.get('x-real-ip') || fwd || '';
+  return ip ? ip.slice(0, 64) : null;
+}
+
+function extractIds(raw: string): number[] {
+  const out: number[] = [];
+  const re = /\[\[PRODUCTS:\s*([0-9,\s]*)\s*\]\]/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(raw)) !== null) {
+    m[1].split(',').forEach((s) => {
+      const n = parseInt(s.trim(), 10);
+      if (!Number.isNaN(n)) out.push(n);
+    });
+  }
+  return out;
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
 
   try {
     const body = await req.json();
     const boutiqueId = Number(body?.boutiqueId) || null;
+    const mode: string = (body?.mode || '').toString();
     const agentName: string = (body?.agentName || 'Assistant').toString();
-    const sessionId: string = (body?.sessionId || '').toString().slice(0, 80);
+    const visitorId: string = (body?.visitorId || '').toString().slice(0, 80);
+    const rawVisitorUser = body?.visitorUserId;
+    const visitorUserId = Number.isFinite(Number(rawVisitorUser)) && Number(rawVisitorUser) > 0
+      ? Number(rawVisitorUser)
+      : null;
+    const visitorIp = getClientIp(req);
+    const sessionId: string = ((body?.sessionId || visitorId || '').toString()).slice(0, 80);
     const page: string = (body?.page || '').toString().slice(0, 120);
+    const wantStream = body?.stream === true;
     const rawMessages: Msg[] = Array.isArray(body?.messages) ? body.messages : [];
-
-    if (!boutiqueId) {
-      return new Response(JSON.stringify({ error: 'boutiqueId manquant' }), {
-        status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      });
-    }
 
     const supabase = createClient(
       Deno.env.get('SUPABASE_URL')!,
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,
     );
+
+    // ── Mode « claim » : rattache les conversations anonymes au compte ──
+    if (mode === 'claim') {
+      if (!boutiqueId || !visitorUserId) return jsonResponse({ claimed: 0 });
+      const conds: string[] = [];
+      if (visitorId) conds.push(`visitor_id.eq.${visitorId}`);
+      if (visitorIp) conds.push(`visitor_ip.eq.${visitorIp}`);
+      if (conds.length === 0) return jsonResponse({ claimed: 0 });
+      try {
+        const { data } = await supabase
+          .from('chat_live_conversations')
+          .update({ visitor_user_id: visitorUserId })
+          .eq('idcommerce', boutiqueId)
+          .is('visitor_user_id', null)
+          .or(conds.join(','))
+          .select('id');
+        return jsonResponse({ claimed: data?.length || 0 });
+      } catch {
+        return jsonResponse({ claimed: 0 });
+      }
+    }
+
+    if (!boutiqueId) return jsonResponse({ error: 'boutiqueId manquant' }, 400);
 
     const { data: cfg } = await supabase
       .from('zifek')
@@ -49,11 +114,7 @@ Deno.serve(async (req: Request) => {
     else if (cfg?.openrouter_api_key) provider = { name: 'OpenRouter', apiKey: cfg.openrouter_api_key, endpoint: 'https://openrouter.ai/api/v1/chat/completions', model: 'openai/gpt-4o-mini' };
     else if (cfg?.openai_api_key) provider = { name: 'OpenAI', apiKey: cfg.openai_api_key, endpoint: 'https://api.openai.com/v1/chat/completions', model: 'gpt-4o-mini' };
 
-    if (!provider) {
-      return new Response(JSON.stringify({ error: 'Aucune clé IA configurée.' }), {
-        status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      });
-    }
+    if (!provider) return jsonResponse({ error: 'Aucune clé IA configurée.' }, 400);
 
     // Boutique + catalogue
     const { data: merchant } = await supabase
@@ -97,73 +158,211 @@ Deno.serve(async (req: Request) => {
 
     const lastUser = [...rawMessages].reverse().find((m) => m && m.role === 'user')?.content || '';
 
+    // Persiste un échange (message visiteur + réponse assistant).
+    const persistExchange = async (assistantReply: string, productIds: number[]) => {
+      if (!sessionId && !visitorId) return;
+      try {
+        await supabase.from('chat_live_conversations').insert([
+          {
+            idcommerce: boutiqueId,
+            session_id: sessionId || visitorId,
+            role: 'user',
+            content: String(lastUser).slice(0, 4000),
+            page,
+            visitor_id: visitorId || null,
+            visitor_ip: visitorIp,
+            visitor_user_id: visitorUserId,
+          },
+          {
+            idcommerce: boutiqueId,
+            session_id: sessionId || visitorId,
+            role: 'assistant',
+            content: assistantReply,
+            product_ids: productIds,
+            page,
+            visitor_id: visitorId || null,
+            visitor_ip: visitorIp,
+            visitor_user_id: visitorUserId,
+          },
+        ]);
+      } catch (logErr) {
+        console.error('[chat-live] persist failed', logErr);
+      }
+    };
+
+    // Rattache automatiquement les conversations anonymes si le visiteur est connecté.
+    const autoClaim = async () => {
+      if (!visitorUserId || (!visitorId && !visitorIp)) return;
+      const conds: string[] = [];
+      if (visitorId) conds.push(`visitor_id.eq.${visitorId}`);
+      if (visitorIp) conds.push(`visitor_ip.eq.${visitorIp}`);
+      if (conds.length === 0) return;
+      try {
+        await supabase
+          .from('chat_live_conversations')
+          .update({ visitor_user_id: visitorUserId })
+          .eq('idcommerce', boutiqueId)
+          .is('visitor_user_id', null)
+          .or(conds.join(','));
+      } catch { /* silencieux */ }
+    };
+
     const startedAt = Date.now();
-    const res = await fetch(provider.endpoint, {
+
+    // ── Mode non-streaming (repli / compatibilité) ──
+    if (!wantStream) {
+      const res = await fetch(provider.endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${provider.apiKey}` },
+        body: JSON.stringify({
+          model: provider.model,
+          messages: [{ role: 'system', content: systemPrompt }, ...history],
+          temperature: 0.6,
+          max_tokens: 700,
+        }),
+      });
+
+      if (!res.ok) {
+        const t = await res.text();
+        throw new Error(`${provider.name} ${res.status}: ${t.slice(0, 200)}`);
+      }
+      const data = await res.json();
+      let reply: string = data?.choices?.[0]?.message?.content || "Je suis désolé, je n'ai pas pu répondre.";
+
+      try {
+        const usage = data?.usage || {};
+        await supabase.from('zifek_api_logs').insert({
+          provider: provider.name,
+          model: provider.model,
+          endpoint: provider.endpoint,
+          request_tokens: usage.prompt_tokens || usage.input_tokens || 0,
+          response_tokens: usage.completion_tokens || usage.output_tokens || 0,
+          duration_ms: Date.now() - startedAt,
+          status: 'success',
+          user_id: boutiqueId,
+        });
+      } catch (logErr) {
+        console.error('[chat-live] usage log failed', logErr);
+      }
+
+      const productIds = extractIds(reply).slice(0, 4);
+      reply = reply.replace(PRODUCT_RE, '').replace(/\[\[.*$/s, '').trim();
+
+      await autoClaim();
+      await persistExchange(reply, productIds);
+
+      return jsonResponse({ reply, productIds, provider: provider.name });
+    }
+
+    // ── Mode streaming (SSE) : la réponse s'affiche au fil de l'eau ──
+    const upstream = await fetch(provider.endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${provider.apiKey}` },
       body: JSON.stringify({
         model: provider.model,
         messages: [{ role: 'system', content: systemPrompt }, ...history],
         temperature: 0.6,
-        max_tokens: 900,
+        max_tokens: 700,
+        stream: true,
       }),
     });
 
-    if (!res.ok) {
-      const t = await res.text();
-      throw new Error(`${provider.name} ${res.status}: ${t.slice(0, 200)}`);
-    }
-    const data = await res.json();
-    let reply: string = data?.choices?.[0]?.message?.content || "Je suis désolé, je n'ai pas pu répondre.";
-
-    // Journalisation de l'usage IA (tokens, coût, utilisateur) pour le superadmin.
-    try {
-      const usage = data?.usage || {};
-      await supabase.from('zifek_api_logs').insert({
-        provider: provider.name,
-        model: provider.model,
-        endpoint: provider.endpoint,
-        request_tokens: usage.prompt_tokens || usage.input_tokens || 0,
-        response_tokens: usage.completion_tokens || usage.output_tokens || 0,
-        duration_ms: Date.now() - startedAt,
-        status: 'success',
-        user_id: boutiqueId,
-      });
-    } catch (logErr) {
-      console.error('[chat-live] usage log failed', logErr);
+    if (!upstream.ok || !upstream.body) {
+      const t = upstream.ok ? 'no body' : await upstream.text();
+      throw new Error(`${provider.name} ${upstream.status}: ${String(t).slice(0, 200)}`);
     }
 
-    // Extraction des ids produits demandés à l'affichage
-    const productIds: number[] = [];
-    const match = reply.match(/\[\[PRODUCTS:([0-9,\s]+)\]\]/);
-    if (match) {
-      match[1].split(',').forEach((s) => {
-        const n = parseInt(s.trim(), 10);
-        if (!Number.isNaN(n)) productIds.push(n);
-      });
-      reply = reply.replace(match[0], '').trim();
-    }
+    const encoder = new TextEncoder();
+    const decoder = new TextDecoder();
+    let full = '';
+    let pending = '';
+    const collectedIds: number[] = [];
 
-    // Journalise l'échange pour l'onglet « Conversations » du marchand.
-    if (sessionId) {
-      try {
-        await supabase.from('chat_live_conversations').insert([
-          { idcommerce: boutiqueId, session_id: sessionId, role: 'user', content: String(lastUser).slice(0, 4000), page },
-          { idcommerce: boutiqueId, session_id: sessionId, role: 'assistant', content: reply, product_ids: productIds, page },
-        ]);
-      } catch (logErr) {
-        console.error('[chat-live] log failed', logErr);
-      }
-    }
+    const stream = new ReadableStream({
+      async start(controller) {
+        const emit = (obj: unknown) => controller.enqueue(encoder.encode(`data: ${JSON.stringify(obj)}\n\n`));
+        try {
+          const reader = upstream.body!.getReader();
+          for (;;) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            const chunk = decoder.decode(value, { stream: true });
+            const lines = chunk.split('\n');
+            for (const line of lines) {
+              const trimmed = line.trim();
+              if (!trimmed.startsWith('data:')) continue;
+              const ds = trimmed.slice(5).trim();
+              if (!ds || ds === '[DONE]') continue;
+              let parsed: { choices?: { delta?: { content?: string } }[] } | null = null;
+              try { parsed = JSON.parse(ds); } catch { continue; }
+              const delta = parsed?.choices?.[0]?.delta?.content || '';
+              if (!delta) continue;
+              full += delta;
+              pending += delta;
 
-    return new Response(JSON.stringify({ reply, productIds: productIds.slice(0, 4), provider: provider.name }), {
-      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+              // Retire les marqueurs produits complets.
+              pending = pending.replace(PRODUCT_RE, (_m, ids: string) => {
+                ids.split(',').forEach((s) => {
+                  const n = parseInt(s.trim(), 10);
+                  if (!Number.isNaN(n)) collectedIds.push(n);
+                });
+                return '';
+              });
+
+              // Retient un éventuel début de marqueur en fin de flux.
+              let hold = '';
+              const idx = pending.lastIndexOf('[');
+              if (idx >= 0) {
+                const tail = pending.slice(idx);
+                if (tail === '[' || PARTIAL_RE.test(tail)) {
+                  hold = tail;
+                  pending = pending.slice(0, idx);
+                }
+              }
+              if (pending) emit({ delta: pending });
+              pending = hold;
+            }
+          }
+
+          const cleanReply = full.replace(PRODUCT_RE, '').replace(/\[\[.*$/s, '').trim();
+          const productIds = Array.from(new Set(collectedIds)).slice(0, 4);
+
+          await autoClaim();
+          await persistExchange(cleanReply, productIds);
+
+          try {
+            await supabase.from('zifek_api_logs').insert({
+              provider: provider.name,
+              model: provider.model,
+              endpoint: provider.endpoint,
+              request_tokens: 0,
+              response_tokens: 0,
+              duration_ms: Date.now() - startedAt,
+              status: 'success',
+              user_id: boutiqueId,
+            });
+          } catch { /* silencieux */ }
+
+          emit({ done: true, productIds, full: cleanReply });
+        } catch (err) {
+          emit({ error: err instanceof Error ? err.message : 'Erreur inconnue' });
+        } finally {
+          controller.close();
+        }
+      },
+    });
+
+    return new Response(stream, {
+      headers: {
+        ...corsHeaders,
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache',
+        'X-Accel-Buffering': 'no',
+      },
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Erreur inconnue';
     console.error('[chat-live]', message);
-    return new Response(JSON.stringify({ error: message, reply: "Désolé, une erreur est survenue. Réessayez dans un instant." }), {
-      status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-    });
+    return jsonResponse({ error: message, reply: "Désolé, une erreur est survenue. Réessayez dans un instant." });
   }
 });

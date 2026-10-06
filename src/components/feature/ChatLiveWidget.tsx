@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useTenant } from '@/hooks/useTenant';
 import { useCart } from '@/hooks/useCart';
+import { useAuth } from '@/hooks/useAuth';
 import { getProductImage } from '@/lib/productMedia';
 
 // ============================================================
@@ -12,8 +13,13 @@ import { getProductImage } from '@/lib/productMedia';
 //   • découvrir des produits recommandés par l'IA ;
 //   • ouvrir une fiche produit (modal) et l'ajouter au panier ;
 //   • obtenir un récapitulatif du panier avec un bouton « Commander ».
-// L'IA est servie par l'Edge Function `chat-live` (catalogue du marchand).
-// Le widget ne s'affiche que si le marchand l'a activé.
+//
+// PERSISTANCE : chaque échange est enregistré côté serveur (Edge Function
+// `chat-live`) et rattaché à un identifiant de visiteur stable stocké dans
+// le navigateur. La conversation survit donc au rafraîchissement et à la
+// navigation. L'adresse IP du visiteur est aussi enregistrée ; si le
+// visiteur se connecte/ouvre un compte plus tard, ses conversations sont
+// automatiquement rattachées à son compte.
 // ============================================================
 
 interface ChatConfig {
@@ -28,6 +34,7 @@ interface ChatMsg {
   role: 'user' | 'assistant';
   content: string;
   productIds?: number[];
+  streaming?: boolean;
 }
 
 interface ChatProduct {
@@ -44,7 +51,8 @@ interface ChatProduct {
 
 export default function ChatLiveWidget() {
   const { tenant } = useTenant();
-  const { items, count, subtotal, currency, addToCart } = useCart();
+  const { user } = useAuth();
+  const { count, subtotal, currency, addToCart } = useCart();
   const navigate = useNavigate();
 
   const [config, setConfig] = useState<ChatConfig | null>(null);
@@ -55,11 +63,28 @@ export default function ChatLiveWidget() {
   const [loadingProducts, setLoadingProducts] = useState(false);
   const [productsById, setProductsById] = useState<Record<number, ChatProduct>>({});
   const [modalProduct, setModalProduct] = useState<ChatProduct | null>(null);
+  const [modalQty, setModalQty] = useState(1);
   const [addedNotice, setAddedNotice] = useState(false);
+  const [visitorId, setVisitorId] = useState('');
+  const [historyLoaded, setHistoryLoaded] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const sessionRef = useRef<string>(`s_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`);
+  const claimedUserRef = useRef<number | null>(null);
 
   const boutiqueId = tenant?.id ?? null;
+  const visitorUserId = user?.id ?? null;
+
+  // Identifiant de visiteur stable (survit au refresh et à la navigation).
+  useEffect(() => {
+    if (!boutiqueId) return;
+    const key = `zifek_live_visitor_${boutiqueId}`;
+    let value = '';
+    try { value = localStorage.getItem(key) || ''; } catch { value = ''; }
+    if (!value) {
+      value = `v_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+      try { localStorage.setItem(key, value); } catch { /* stockage indisponible */ }
+    }
+    setVisitorId(value);
+  }, [boutiqueId]);
 
   // Charge la configuration du chat-live du marchand
   useEffect(() => {
@@ -75,12 +100,6 @@ export default function ChatLiveWidget() {
       });
     return () => { cancelled = true; };
   }, [boutiqueId]);
-
-  useEffect(() => {
-    if (config?.enabled && messages.length === 0) {
-      setMessages([{ role: 'assistant', content: config.welcome_message || 'Bonjour ! Comment puis-je vous aider ?' }]);
-    }
-  }, [config, messages.length]);
 
   useEffect(() => {
     if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
@@ -107,36 +126,176 @@ export default function ChatLiveWidget() {
     }
   }, [productsById]);
 
+  const ensureProductsRef = useRef(ensureProducts);
+  useEffect(() => { ensureProductsRef.current = ensureProducts; }, [ensureProducts]);
+
+  // Recharge l'historique persistant de la conversation du visiteur.
+  const loadHistory = useCallback(async () => {
+    if (!boutiqueId || !visitorId) return;
+    try {
+      let query = supabase
+        .from('chat_live_conversations')
+        .select('role, content, product_ids, created_at')
+        .eq('idcommerce', boutiqueId)
+        .order('created_at', { ascending: true })
+        .limit(300);
+      query = visitorUserId
+        ? query.eq('visitor_user_id', visitorUserId)
+        : query.eq('visitor_id', visitorId);
+      const { data } = await query;
+      const rows = (data || []) as Array<{ role: string; content: string | null; product_ids: unknown }>;
+      if (rows.length > 0) {
+        const msgs: ChatMsg[] = rows.map((r) => ({
+          role: r.role === 'user' ? 'user' : 'assistant',
+          content: r.content || '',
+          productIds: Array.isArray(r.product_ids)
+            ? (r.product_ids as number[]).map(Number).filter((n) => Number.isFinite(n) && n > 0)
+            : [],
+        }));
+        setMessages(msgs);
+        const ids = Array.from(new Set(msgs.flatMap((m) => m.productIds || [])));
+        if (ids.length > 0) void ensureProductsRef.current(ids);
+      }
+    } catch { /* silencieux : on repart de l'accueil */ }
+  }, [boutiqueId, visitorId, visitorUserId]);
+
+  // Charge l'historique dès que la config et l'identité sont prêtes.
+  useEffect(() => {
+    if (!config?.enabled || !boutiqueId || !visitorId) return;
+    let cancelled = false;
+    setHistoryLoaded(false);
+    (async () => {
+      await loadHistory();
+      if (!cancelled) setHistoryLoaded(true);
+    })();
+    return () => { cancelled = true; };
+  }, [config?.enabled, boutiqueId, visitorId, visitorUserId, loadHistory]);
+
+  // Message d'accueil uniquement quand la conversation est vide.
+  useEffect(() => {
+    if (config?.enabled && historyLoaded && messages.length === 0) {
+      setMessages([{ role: 'assistant', content: config.welcome_message || 'Bonjour ! Comment puis-je vous aider ?' }]);
+    }
+  }, [config, historyLoaded, messages.length]);
+
+  // Quand le visiteur se connecte, on rattache ses conversations anonymes
+  // (repérées par son identifiant de visiteur ou son IP) à son compte.
+  useEffect(() => {
+    if (!boutiqueId || !visitorId || !visitorUserId) return;
+    if (claimedUserRef.current === visitorUserId) return;
+    claimedUserRef.current = visitorUserId;
+    supabase.functions
+      .invoke('chat-live', { body: { boutiqueId, mode: 'claim', visitorId, visitorUserId } })
+      .then(() => { void loadHistory(); })
+      .catch(() => { /* silencieux */ });
+  }, [boutiqueId, visitorId, visitorUserId, loadHistory]);
+
+  const setLastAssistant = useCallback((patch: Partial<ChatMsg>) => {
+    setMessages((prev) => {
+      if (prev.length === 0) return prev;
+      const copy = [...prev];
+      const last = copy.length - 1;
+      if (copy[last].role !== 'assistant') return prev;
+      copy[last] = { ...copy[last], ...patch };
+      return copy;
+    });
+  }, []);
+
   const send = async (text: string) => {
     const content = text.trim();
-    if (!content || sending || !boutiqueId) return;
-    const nextMessages: ChatMsg[] = [...messages, { role: 'user', content }];
-    setMessages(nextMessages);
+    if (!content || sending || !boutiqueId || !visitorId) return;
+
+    const historyForApi: ChatMsg[] = [...messages.filter((m) => m.content), { role: 'user', content }];
+    setMessages([...historyForApi, { role: 'assistant', content: '', streaming: true }]);
     setInput('');
     setSending(true);
+
+    const requestBody = {
+      boutiqueId,
+      agentName: config?.agent_name || 'Assistant',
+      sessionId: visitorId,
+      visitorId,
+      visitorUserId: visitorUserId || null,
+      page: typeof window !== 'undefined' ? window.location.pathname : '',
+      messages: historyForApi.map((m) => ({ role: m.role, content: m.content })),
+      stream: true,
+    };
+
+    // 1) Tentative en streaming (réponse affichée au fil de l'eau = plus rapide à lire).
+    try {
+      const base = (import.meta.env.VITE_PUBLIC_SUPABASE_URL as string) || '';
+      const anon = (import.meta.env.VITE_PUBLIC_SUPABASE_ANON_KEY as string) || '';
+      if (base && typeof fetch !== 'undefined') {
+        const res = await fetch(`${base}/functions/v1/chat-live`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', apikey: anon, Authorization: `Bearer ${anon}` },
+          body: JSON.stringify(requestBody),
+        });
+        if (res.ok && res.body) {
+          const reader = res.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = '';
+          let acc = '';
+          let finished = false;
+          for (;;) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const lines = buffer.split('\n');
+            buffer = lines.pop() || '';
+            for (const line of lines) {
+              const trimmed = line.trim();
+              if (!trimmed.startsWith('data:')) continue;
+              const ds = trimmed.slice(5).trim();
+              if (!ds || ds === '[DONE]') continue;
+              let evt: { delta?: string; done?: boolean; full?: string; productIds?: number[]; error?: string } | null = null;
+              try { evt = JSON.parse(ds); } catch { continue; }
+              if (!evt) continue;
+              if (evt.error) throw new Error(evt.error);
+              if (typeof evt.delta === 'string' && evt.delta) {
+                acc += evt.delta;
+                setLastAssistant({ content: acc });
+              }
+              if (evt.done) {
+                finished = true;
+                const productIds = config?.show_products ? (evt.productIds || []) : [];
+                if (productIds.length > 0) void ensureProductsRef.current(productIds);
+                setLastAssistant({ content: evt.full || acc || "Je n'ai pas pu répondre.", productIds, streaming: false });
+              }
+            }
+          }
+          if (!finished) setLastAssistant({ content: acc || "Je n'ai pas pu répondre.", streaming: false });
+          setSending(false);
+          return;
+        }
+      }
+    } catch {
+      // On bascule sur le repli classique ci-dessous.
+    }
+
+    // 2) Repli non-streaming.
     try {
       const { data, error } = await supabase.functions.invoke('chat-live', {
-        body: {
-          boutiqueId,
-          agentName: config?.agent_name || 'Assistant',
-          sessionId: sessionRef.current,
-          page: typeof window !== 'undefined' ? window.location.pathname : '',
-          messages: nextMessages.map((m) => ({ role: m.role, content: m.content })),
-        },
+        body: { ...requestBody, stream: false },
       });
       if (error) throw error;
       const payload = data as { reply?: string; productIds?: number[] } | null;
       const productIds = config?.show_products ? (payload?.productIds || []) : [];
-      if (productIds.length > 0) void ensureProducts(productIds);
-      setMessages((prev) => [...prev, { role: 'assistant', content: payload?.reply || "Je n'ai pas pu répondre.", productIds }]);
+      if (productIds.length > 0) void ensureProductsRef.current(productIds);
+      setLastAssistant({ content: payload?.reply || "Je n'ai pas pu répondre.", productIds, streaming: false });
     } catch {
-      setMessages((prev) => [...prev, { role: 'assistant', content: "Désolé, une erreur est survenue. Réessayez dans un instant." }]);
+      setLastAssistant({ content: "Désolé, une erreur est survenue. Réessayez dans un instant.", streaming: false });
     } finally {
       setSending(false);
     }
   };
 
-  const handleAdd = (p: ChatProduct) => {
+  const openProduct = (p: ChatProduct) => {
+    setModalProduct(p);
+    setModalQty(1);
+  };
+
+  const handleAdd = (p: ChatProduct, qty = 1) => {
     const price = p.discount_enabled && p.discount_price != null ? Number(p.discount_price) : Number(p.price);
     addToCart({
       id: p.id,
@@ -146,7 +305,7 @@ export default function ChatLiveWidget() {
       media: getProductImage(p.media) || '',
       stock: p.stock ?? 0,
       product_type: 'physical',
-    });
+    }, qty);
     setAddedNotice(true);
     setTimeout(() => setAddedNotice(false), 2500);
     setModalProduct(null);
@@ -155,6 +314,7 @@ export default function ChatLiveWidget() {
   if (!config?.enabled || !boutiqueId) return null;
 
   const color = config.primary_color || '#1f2937';
+  const modalMax = modalProduct && modalProduct.stock > 0 ? modalProduct.stock : 1;
 
   return (
     <>
@@ -200,7 +360,15 @@ export default function ChatLiveWidget() {
                   <div className={`px-3 py-2 rounded-2xl text-sm leading-relaxed ${
                     m.role === 'user' ? 'text-white rounded-br-sm' : 'bg-background-50 border border-background-200/70 text-foreground-800 rounded-bl-sm'
                   }`} style={m.role === 'user' ? { backgroundColor: color } : undefined}>
-                    {m.content}
+                    {m.role === 'assistant' && m.streaming && !m.content ? (
+                      <span className="flex items-center gap-1 py-0.5">
+                        <span className="w-1.5 h-1.5 rounded-full bg-foreground-400 animate-bounce" style={{ animationDelay: '0ms' }}></span>
+                        <span className="w-1.5 h-1.5 rounded-full bg-foreground-400 animate-bounce" style={{ animationDelay: '150ms' }}></span>
+                        <span className="w-1.5 h-1.5 rounded-full bg-foreground-400 animate-bounce" style={{ animationDelay: '300ms' }}></span>
+                      </span>
+                    ) : (
+                      <span className="whitespace-pre-wrap">{m.content}</span>
+                    )}
                   </div>
                   {m.productIds && m.productIds.length > 0 && (
                     <div className="mt-2 space-y-2">
@@ -212,7 +380,7 @@ export default function ChatLiveWidget() {
                         return (
                           <button
                             key={id}
-                            onClick={() => setModalProduct(p)}
+                            onClick={() => openProduct(p)}
                             className="w-full flex items-center gap-2 p-2 bg-background-50 border border-background-200/70 rounded-lg hover:border-primary-300 transition-colors cursor-pointer text-left"
                           >
                             <div className="w-11 h-11 rounded-md overflow-hidden bg-background-100 flex-shrink-0">
@@ -232,15 +400,6 @@ export default function ChatLiveWidget() {
                 </div>
               </div>
             ))}
-            {sending && (
-              <div className="flex justify-start">
-                <div className="px-3 py-2 rounded-2xl rounded-bl-sm bg-background-50 border border-background-200/70 flex items-center gap-1">
-                  <span className="w-1.5 h-1.5 rounded-full bg-foreground-400 animate-bounce" style={{ animationDelay: '0ms' }}></span>
-                  <span className="w-1.5 h-1.5 rounded-full bg-foreground-400 animate-bounce" style={{ animationDelay: '150ms' }}></span>
-                  <span className="w-1.5 h-1.5 rounded-full bg-foreground-400 animate-bounce" style={{ animationDelay: '300ms' }}></span>
-                </div>
-              </div>
-            )}
             {addedNotice && (
               <div className="sticky bottom-0 flex items-center gap-2 px-3 py-2 rounded-lg bg-accent-50 text-accent-700 text-xs font-medium">
                 <i className="ri-checkbox-circle-line"></i> Produit ajouté au panier
@@ -312,14 +471,42 @@ export default function ChatLiveWidget() {
                 <i className="ri-archive-line mr-1"></i>
                 {modalProduct.stock > 0 ? `En stock (${modalProduct.stock})` : 'Rupture de stock'}
               </p>
+
+              {/* Sélecteur de quantité */}
+              {modalProduct.stock > 0 && (
+                <div className="mt-4 flex items-center justify-between">
+                  <span className="text-sm font-medium text-foreground-700">Quantité</span>
+                  <div className="flex items-center gap-1 bg-background-100 rounded-full p-1">
+                    <button
+                      onClick={() => setModalQty((q) => Math.max(1, q - 1))}
+                      disabled={modalQty <= 1}
+                      className="w-8 h-8 flex items-center justify-center rounded-full bg-background-50 text-foreground-700 hover:bg-background-200/70 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                      aria-label="Diminuer la quantité"
+                    >
+                      <i className="ri-subtract-line text-sm"></i>
+                    </button>
+                    <span className="w-9 text-center text-sm font-semibold text-foreground-900">{modalQty}</span>
+                    <button
+                      onClick={() => setModalQty((q) => Math.min(modalMax, q + 1))}
+                      disabled={modalQty >= modalMax}
+                      className="w-8 h-8 flex items-center justify-center rounded-full bg-background-50 text-foreground-700 hover:bg-background-200/70 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                      aria-label="Augmenter la quantité"
+                    >
+                      <i className="ri-add-line text-sm"></i>
+                    </button>
+                  </div>
+                </div>
+              )}
+
               <div className="mt-4 flex items-center gap-2">
                 <button
-                  onClick={() => handleAdd(modalProduct)}
+                  onClick={() => handleAdd(modalProduct, modalQty)}
                   disabled={modalProduct.stock <= 0}
                   style={modalProduct.stock > 0 ? { backgroundColor: color } : undefined}
                   className="flex-1 flex items-center justify-center gap-2 py-2.5 rounded-full text-sm font-medium text-white disabled:bg-background-200 disabled:cursor-not-allowed cursor-pointer transition-colors"
                 >
-                  <i className="ri-shopping-cart-line"></i> Ajouter au panier
+                  <i className="ri-shopping-cart-line"></i>
+                  Ajouter {modalProduct.stock > 0 ? `(${modalQty})` : ''}
                 </button>
                 <button
                   onClick={() => { setModalProduct(null); navigate(`/product/${modalProduct.id}`); }}

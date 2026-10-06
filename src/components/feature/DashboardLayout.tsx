@@ -23,6 +23,10 @@ import PermissionGuard from '@/components/feature/PermissionGuard';
 import GlobalSearchBar from '@/components/feature/GlobalSearchBar';
 import { usePermissions } from '@/hooks/usePermissions';
 import { requiredPermissionsForPath, roleMeta } from '@/lib/corePermissions';
+import { getCommerceId } from '@/lib/ownership';
+import { getOrganizationByCommerce } from '@/lib/zifekCore';
+import { listCoreNotifications, markNotificationRead, type CoreNotification } from '@/lib/coreNotification';
+import AiClientThreadModal from '@/pages/dashboard/socle/components/AiClientThreadModal';
 import { DndContext, closestCenter, PointerSensor, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
 import { SortableContext, verticalListSortingStrategy, arrayMove } from '@dnd-kit/sortable';
 
@@ -176,6 +180,9 @@ export default function DashboardLayout() {
   const [badgeBlink, setBadgeBlink] = useState(false);
   const prevUnreadRef = useRef(0);
   const [unreadContactCount, setUnreadContactCount] = useState(0);
+  const [aiNotifications, setAiNotifications] = useState<CoreNotification[]>([]);
+  const [aiOrg, setAiOrg] = useState<{ id: number; tenantId: number | null } | null>(null);
+  const [aiThread, setAiThread] = useState<{ clientId: number; context: string | null } | null>(null);
   const { currency: displayCurrency } = useDisplayCurrency('MAD');
   const { has, roleKey, roleLabel } = usePermissions();
   const roleInfo = roleMeta(roleKey, roleLabel);
@@ -266,6 +273,30 @@ export default function DashboardLayout() {
       .finally(() => setNotificationsLoading(false));
   }, [user]);
 
+  // Recherches IA clients (émises par l'assistant dans le Core) pour la cloche d'en-tête.
+  const fetchAiNotifications = useCallback(async () => {
+    if (!user) return;
+    try {
+      const commerceId = getCommerceId(user);
+      if (!commerceId) {
+        setAiNotifications([]);
+        setAiOrg(null);
+        return;
+      }
+      const org = await getOrganizationByCommerce(commerceId);
+      if (!org) {
+        setAiNotifications([]);
+        setAiOrg(null);
+        return;
+      }
+      setAiOrg({ id: org.id, tenantId: org.tenant_id ?? null });
+      const all = await listCoreNotifications(org.id);
+      setAiNotifications(all.filter((n) => n.type === 'ai_customer_search'));
+    } catch {
+      setAiNotifications([]);
+    }
+  }, [user]);
+
   // Compteur de messages de contact non lus (badge sur l'app Service Client)
   const refreshContactBadge = useCallback(() => {
     if (!user) return;
@@ -338,6 +369,11 @@ export default function DashboardLayout() {
     if (user) fetchNotifications();
   }, [user, fetchNotifications]);
 
+  // Charge les recherches IA clients quand l'utilisateur est disponible
+  useEffect(() => {
+    if (user) fetchAiNotifications();
+  }, [user, fetchAiNotifications]);
+
   // Rafraîchit le badge « messages de contact » à l'ouverture / navigation
   useEffect(() => {
     refreshContactBadge();
@@ -365,17 +401,19 @@ export default function DashboardLayout() {
   };
 
   const unreadCount = notifications.filter((n) => n.is_read === 0).length;
+  const aiUnreadCount = aiNotifications.filter((n) => n.status !== 'read').length;
+  const totalUnreadCount = unreadCount + aiUnreadCount;
 
   // Fait clignoter doucement le badge quand le nombre de non-lus augmente
   useEffect(() => {
-    if (unreadCount > prevUnreadRef.current) {
+    if (totalUnreadCount > prevUnreadRef.current) {
       setBadgeBlink(true);
       const timer = setTimeout(() => setBadgeBlink(false), 2000);
-      prevUnreadRef.current = unreadCount;
+      prevUnreadRef.current = totalUnreadCount;
       return () => clearTimeout(timer);
     }
-    prevUnreadRef.current = unreadCount;
-  }, [unreadCount]);
+    prevUnreadRef.current = totalUnreadCount;
+  }, [totalUnreadCount]);
 
   const markNotificationAsRead = (id: number) => {
     setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, is_read: 1 } : n)));
@@ -394,6 +432,22 @@ export default function DashboardLayout() {
       .eq('user_id', user?.id)
       .eq('is_read', 0)
       .then(() => {});
+    // Recherches IA (Core) : marquées lues individuellement.
+    aiNotifications.forEach((n) => {
+      if (n.status !== 'read') markNotificationRead(n.id).catch(() => {});
+    });
+    setAiNotifications((prev) => prev.map((n) => ({ ...n, status: 'read' })));
+  };
+
+  // Ouvre la conversation IA complète du client lié à une recherche IA.
+  const openAiThread = (n: CoreNotification) => {
+    const clientId = Number(n.entity_id);
+    if (!Number.isFinite(clientId)) return;
+    setAiThread({ clientId, context: n.body || null });
+    if (n.status !== 'read') {
+      setAiNotifications((prev) => prev.map((x) => (x.id === n.id ? { ...x, status: 'read' } : x)));
+      markNotificationRead(n.id).catch(() => {});
+    }
   };
 
   if (!user) {
@@ -661,9 +715,9 @@ export default function DashboardLayout() {
                     <div className="w-8 h-8 rounded-full bg-accent-100 flex items-center justify-center flex-shrink-0">
                       <span className="text-accent-700 font-bold text-xs">{user.name.charAt(0)}</span>
                     </div>
-                    {unreadCount > 0 && (
+                    {totalUnreadCount > 0 && (
                       <span className={`absolute -top-1 -right-1 min-w-[16px] h-4 px-1 flex items-center justify-center rounded-full bg-primary-500 text-white text-[10px] font-semibold leading-none ring-2 ring-background-50 ${badgeBlink ? 'animate-badge-blink' : ''}`}>
-                        {unreadCount > 99 ? '99+' : unreadCount}
+                        {totalUnreadCount > 99 ? '99+' : totalUnreadCount}
                       </span>
                     )}
                   </div>
@@ -748,9 +802,9 @@ export default function DashboardLayout() {
                   title="Notifications"
                 >
                   <i className="ri-notification-3-line text-lg text-foreground-600"></i>
-                  {unreadCount > 0 && (
+                  {totalUnreadCount > 0 && (
                     <span className={`absolute top-1 right-1 min-w-[16px] h-4 px-1 flex items-center justify-center rounded-full bg-primary-500 text-white text-[10px] font-semibold leading-none ${badgeBlink ? 'animate-badge-blink' : ''}`}>
-                      {unreadCount > 99 ? '99+' : unreadCount}
+                      {totalUnreadCount > 99 ? '99+' : totalUnreadCount}
                     </span>
                   )}
                 </button>
@@ -759,7 +813,7 @@ export default function DashboardLayout() {
                   <div className="absolute right-0 top-full mt-2 w-80 sm:w-96 bg-background-50 border border-background-200/70 rounded-lg overflow-hidden z-50">
                     <div className="flex items-center justify-between px-4 h-12 border-b border-background-200/70">
                       <span className="text-sm font-semibold text-foreground-950">Notifications</span>
-                      {unreadCount > 0 && (
+                      {totalUnreadCount > 0 && (
                         <button
                           onClick={markAllNotificationsAsRead}
                           className="flex items-center gap-1 text-xs text-primary-600 hover:text-primary-700 font-medium transition-colors cursor-pointer whitespace-nowrap"
@@ -771,6 +825,38 @@ export default function DashboardLayout() {
                     </div>
 
                     <div className="max-h-[420px] overflow-y-auto">
+                      {aiNotifications.length > 0 && (
+                        <div className="border-b border-background-200/70 bg-accent-50/40">
+                          <div className="px-4 pt-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-accent-700 flex items-center gap-1.5">
+                            <i className="ri-robot-2-line"></i> Recherches IA clients
+                          </div>
+                          <div className="divide-y divide-accent-100">
+                            {aiNotifications.slice(0, 6).map((n) => (
+                              <button
+                                key={`ai-${n.id}`}
+                                onClick={() => openAiThread(n)}
+                                className={`w-full flex items-start gap-3 px-4 py-3 text-left transition-colors cursor-pointer ${n.status !== 'read' ? 'bg-accent-50/60 hover:bg-accent-100/60' : 'hover:bg-background-100'}`}
+                              >
+                                <div className="w-9 h-9 rounded-full flex items-center justify-center flex-shrink-0 bg-accent-100 text-accent-700">
+                                  <i className="ri-robot-2-line"></i>
+                                </div>
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center gap-2">
+                                    <p className="text-sm font-medium text-foreground-800 leading-snug break-words">{n.title}</p>
+                                    {n.created_at && Date.now() - new Date(n.created_at).getTime() < 24 * 3600 * 1000 && (
+                                      <span className="flex-shrink-0 px-1.5 py-0.5 rounded-full bg-accent-500 text-background-50 text-[10px] font-semibold whitespace-nowrap">Nouvelle</span>
+                                    )}
+                                  </div>
+                                  {n.body && <p className="mt-0.5 text-xs text-foreground-500 line-clamp-2 break-words">{n.body}</p>}
+                                  <p className="mt-1 text-[11px] text-accent-700 flex items-center gap-1"><i className="ri-chat-forward-line"></i> Ouvrir la conversation</p>
+                                  <p className="mt-0.5 text-xs text-foreground-400">{n.created_at ? timeAgo(n.created_at) : ''}</p>
+                                </div>
+                                {n.status !== 'read' && <span className="w-2 h-2 rounded-full bg-accent-500 flex-shrink-0 mt-1.5"></span>}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
                       {notificationsLoading ? (
                         <div className="flex items-center justify-center py-12">
                           <i className="ri-loader-4-line animate-spin text-xl text-foreground-400"></i>
@@ -987,6 +1073,18 @@ export default function DashboardLayout() {
           subtitle={`${user.nomcommerce || user.name} · ${user.email}`}
           data={buildAccountQrData(user.type === 'Client' ? 'client' : 'merchant', user.id)}
           onClose={() => setAccountQrOpen(false)}
+        />
+      )}
+
+      {/* Conversation IA complète d'un client (ouverte depuis la cloche) */}
+      {aiThread && aiOrg && (
+        <AiClientThreadModal
+          organizationId={aiOrg.id}
+          tenantId={aiOrg.tenantId}
+          clientId={aiThread.clientId}
+          contextLabel={aiThread.context}
+          onClose={() => setAiThread(null)}
+          onReplied={fetchAiNotifications}
         />
       )}
 

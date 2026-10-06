@@ -124,7 +124,7 @@ export default function RestaurantHome() {
 
   if (loading || configLoading) {
     return (
-      <div className="flex items-center justify-center py-20">
+      <div className="min-h-screen bg-background-50 flex items-center justify-center py-20">
         <i className="ri-loader-4-line animate-spin text-2xl text-primary-500"></i>
       </div>
     );
@@ -301,7 +301,7 @@ export default function RestaurantHome() {
   const rendered = order.map((key) => sectionByKey[key]).filter(Boolean);
 
   return (
-    <div>
+    <div className="min-h-screen bg-background-50">
       {closedBanner}
       {rendered.length === 0 ? (
         <section className="py-20">

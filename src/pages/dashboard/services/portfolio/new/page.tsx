@@ -54,11 +54,13 @@ export default function NewPortfolioPage() {
     try {
       const { error } = await supabase.from('portfolio').insert({
         titre: formData.titre.trim(),
-        description: formData.description.trim(),
-        detailssup: formData.detailssup.trim() || null,
+        description: formData.description.trim() || formData.titre.trim(),
+        detailssup: formData.detailssup.trim(),
         tags: formData.tags.trim() || null,
         prix: parseFloat(formData.prix) || 0,
         product_image: formData.product_image || '',
+        categorie_id: 0,
+        iframe: '',
         taille: imageTaille,
         owner: user.id,
         idcommerce: getCommerceId(user),

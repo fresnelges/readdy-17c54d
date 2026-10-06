@@ -123,7 +123,7 @@ export default function ServicesHome() {
 
   if (loading || configLoading) {
     return (
-      <div className="flex items-center justify-center py-20">
+      <div className="min-h-screen bg-background-50 flex items-center justify-center py-20">
         <i className="ri-loader-4-line animate-spin text-2xl text-primary-500"></i>
       </div>
     );
@@ -232,7 +232,7 @@ export default function ServicesHome() {
   // Aucun contenu disponible
   if (rendered.length === 0) {
     return (
-      <div className="flex flex-col items-center justify-center py-24 px-4 text-center">
+      <div className="min-h-screen bg-background-50 flex flex-col items-center justify-center py-24 px-4 text-center">
         <div className="w-16 h-16 rounded-full bg-background-100 flex items-center justify-center mb-4">
           <i className="ri-service-line text-2xl text-foreground-400"></i>
         </div>
@@ -242,5 +242,5 @@ export default function ServicesHome() {
     );
   }
 
-  return <div>{rendered}</div>;
+  return <div className="min-h-screen bg-background-50">{rendered}</div>;
 }

@@ -5,6 +5,7 @@ import { supabase } from '@/lib/supabase';
 import { getCommerceId } from '@/lib/ownership';
 import { useReserveStats } from '@/hooks/useReserveStats';
 import { buildSubdomain, buildSubdomainHost } from '@/lib/domain';
+import { getStoreCapabilities } from '@/lib/accountType';
 
 interface DashboardStats {
   todayVisits: number;
@@ -195,6 +196,9 @@ export default function DashboardPage() {
       link: '/dashboard/socle?tab=notifications',
     },
   ];
+
+  // Capacités du site public selon le type de compte (Mixte = produits + services).
+  const caps = getStoreCapabilities(user.type, user.typecompte);
 
   return (
     <div className="p-4 md:p-6">
@@ -429,6 +433,7 @@ export default function DashboardPage() {
           {([
             { icon: 'ri-add-line', label: 'Ajouter un produit', link: '/dashboard/products', color: 'bg-foreground-950 text-background-50 hover:bg-foreground-800' },
             { icon: 'ri-service-line', label: 'Créer un service', link: '/dashboard/services', color: 'bg-accent-500 text-background-50 hover:bg-accent-600' },
+            ...(caps.services ? [{ icon: 'ri-briefcase-line', label: 'Portfolio', link: '/dashboard/services/portfolio', color: 'bg-background-50 border border-background-200/70 text-foreground-700 hover:bg-background-100' }] : []),
             { icon: 'ri-robot-2-line', label: 'Recherches IA', link: '/dashboard/socle?tab=notifications', color: 'bg-background-50 border border-background-200/70 text-foreground-700 hover:bg-background-100', badge: stats.aiSearchUnread },
             { icon: 'ri-store-2-line', label: 'Ma boutique', link: '/dashboard/store', color: 'bg-background-50 border border-background-200/70 text-foreground-700 hover:bg-background-100' },
             { icon: 'ri-palette-line', label: 'Statistiques', link: '/dashboard/analytics', color: 'bg-background-50 border border-background-200/70 text-foreground-700 hover:bg-background-100' },

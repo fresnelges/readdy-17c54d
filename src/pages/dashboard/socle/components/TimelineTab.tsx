@@ -28,6 +28,7 @@ export default function TimelineTab({ org }: Props) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [entityType, setEntityType] = useState('all');
+  const [aiOnly, setAiOnly] = useState(false);
   const [filterEntityType, setFilterEntityType] = useState('');
   const [filterEntityId, setFilterEntityId] = useState('');
   const [open, setOpen] = useState(false);
@@ -52,13 +53,15 @@ export default function TimelineTab({ org }: Props) {
 
   const filtered = useMemo(() => {
     let list = items;
-    if (filterEntityType && filterEntityId.trim()) {
+    if (aiOnly) {
+      list = list.filter((e) => e.entity_type === 'ai_chat');
+    } else if (filterEntityType && filterEntityId.trim()) {
       list = list.filter((e) => e.entity_type === filterEntityType && e.entity_id === filterEntityId.trim());
     } else if (entityType !== 'all') {
       list = list.filter((e) => e.entity_type === entityType);
     }
     return list;
-  }, [items, entityType, filterEntityType, filterEntityId]);
+  }, [items, entityType, filterEntityType, filterEntityId, aiOnly]);
 
   const submit = async () => {
     if (!form.title.trim() || !form.entityId.trim()) return;
@@ -134,14 +137,15 @@ export default function TimelineTab({ org }: Props) {
           <input className={INPUT} value={filterEntityId} onChange={(e) => setFilterEntityId(e.target.value)} placeholder="Ex : 100234" />
         </label>
         <button onClick={search} className="px-4 py-2 rounded-full bg-secondary-500 text-background-50 text-sm font-semibold whitespace-nowrap hover:bg-secondary-600 transition-colors cursor-pointer">Rechercher</button>
-        <button onClick={() => { setFilterEntityType(''); setFilterEntityId(''); setEntityType('all'); load(); }} className="px-4 py-2 rounded-full bg-background-100 text-foreground-700 text-sm font-medium whitespace-nowrap hover:bg-background-200/70 transition-colors cursor-pointer">Réinitialiser</button>
+        <button onClick={() => { setFilterEntityType(''); setFilterEntityId(''); setEntityType('all'); setAiOnly(false); load(); }} className="px-4 py-2 rounded-full bg-background-100 text-foreground-700 text-sm font-medium whitespace-nowrap hover:bg-background-200/70 transition-colors cursor-pointer">Réinitialiser</button>
       </div>
 
       {!filterEntityType && (
         <div className="flex flex-wrap items-center gap-1 bg-background-100 rounded-full p-1 w-fit">
-          <button onClick={() => setEntityType('all')} className={`px-3.5 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${entityType === 'all' ? 'bg-background-50 text-foreground-950 shadow-sm' : 'text-foreground-500 hover:text-foreground-700'}`}>Tous</button>
+          <button onClick={() => { setAiOnly(true); setEntityType('all'); setFilterEntityType(''); setFilterEntityId(''); }} className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${aiOnly ? 'bg-accent-500 text-background-50' : 'text-accent-700 hover:text-accent-800'}`}><i className="ri-robot-2-line"></i> Recherches IA</button>
+          <button onClick={() => { setAiOnly(false); setEntityType('all'); }} className={`px-3.5 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${!aiOnly && entityType === 'all' ? 'bg-background-50 text-foreground-950 shadow-sm' : 'text-foreground-500 hover:text-foreground-700'}`}>Tous</button>
           {TIMELINE_ENTITY_TYPES.map((e) => (
-            <button key={e.key} onClick={() => setEntityType(e.key)} className={`px-3.5 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${entityType === e.key ? 'bg-background-50 text-foreground-950 shadow-sm' : 'text-foreground-500 hover:text-foreground-700'}`}>{e.label}</button>
+            <button key={e.key} onClick={() => { setAiOnly(false); setEntityType(e.key); }} className={`px-3.5 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${entityType === e.key ? 'bg-background-50 text-foreground-950 shadow-sm' : 'text-foreground-500 hover:text-foreground-700'}`}>{e.label}</button>
           ))}
         </div>
       )}

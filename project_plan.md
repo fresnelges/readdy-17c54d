@@ -1934,3 +1934,32 @@ Avant, seuls le CSS du thème était injecté ; la structure des pages restait d
 #### F. Fichiers clés
 - `src/pages/dashboard/page.tsx`, `src/pages/dashboard/socle/page.tsx`, `src/pages/dashboard/socle/components/{NotificationsTab,CommunicationTab,AiClientThreadModal}.tsx`, `src/lib/coreCommunication.ts`, `src/lib/coreClientChat.ts`, `src/components/feature/HeroBannerSlider.tsx`, `src/pages/tenant/TenantNavbar.tsx`.
 - **DB** : aucune nouvelle table (réutilise `core_conversations`, `core_conversation_messages`, `core_notifications`, `appvendeur`).
+
+### Phase 74 : Chat Live — persistance par visiteur (refresh + navigation), liaison IP→compte, réponses en streaming & quantité produit ; raccourci Portfolio & pastille « Nouvelle » ✅
+- **Objectif** : rendre le Chat Live du site public fiable et continu (la conversation ne doit plus disparaître au rafraîchissement / changement de page), permettre de choisir la quantité d'un produit, accélérer la perception des réponses, exposer Portfolio depuis l'accueil Mixte et signaler les recherches IA récentes dans la cloche.
+
+#### A. Persistance de la conversation par visiteur ✅
+- **Nouvelles colonnes** sur `chat_live_conversations` (non destructif) : `visitor_id text`, `visitor_ip text`, `visitor_user_id bigint` (+ index `(idcommerce, visitor_id)`, `(visitor_user_id)`, `(idcommerce, visitor_ip)`).
+- Le widget génère un **identifiant de visiteur stable** stocké dans le navigateur (`localStorage`, clé `zifek_live_visitor_<commerceId>`), qui **survit au refresh et à la navigation**. `session_id` = cet identifiant → **une seule conversation par visiteur** (visible ainsi dans l'onglet Conversations du marchand).
+- À l'ouverture, le widget **recharge l'historique persistant** (`chat_live_conversations` filtré par `visitor_user_id` si connecté, sinon par `visitor_id`) et reconstruit les messages (y compris les cartes produits). Le message d'accueil n'apparaît que si la conversation est vide.
+
+#### B. Rattachement automatique IP → compte ✅
+- L'Edge Function `chat-live` capture l'**adresse IP réelle** du visiteur (`cf-connecting-ip` / `x-real-ip` / `x-forwarded-for`) et l'enregistre à chaque message.
+- Nouveau **mode `claim`** : quand le visiteur se **connecte / crée un compte**, ses conversations anonymes (repérées par `visitor_id` **ou** par la même IP) sont **rattachées à son compte** (`visitor_user_id`). Un `autoClaim` est aussi exécuté à chaque échange pour un visiteur connecté.
+
+#### C. Réponses plus rapides (streaming) ✅
+- L'Edge Function répond désormais en **flux SSE** (`stream: true`) : la réponse s'affiche **au fil de l'eau** côté visiteur (perception immédiate, plus d'attente « bloc »).
+- Le marqueur interne `[[PRODUCTS:…]]` est **retiré côté serveur** (avec retenue du marqueur partiel) ; les ids produits sont transmis dans l'événement final.
+- Le widget consomme le flux en `fetch` + `ReadableStream`, met à jour le message en direct, puis applique les cartes produits. **Repli automatique** sur l'appel non-streaming (`supabase.functions.invoke`) si le flux est indisponible.
+
+#### D. Sélecteur de quantité dans le modal produit ✅
+- Le modal de fiche produit du chat propose un **sélecteur de quantité** (− / +) limité au stock, et le bouton « Ajouter » reflète la quantité choisie.
+- `useCart.addToCart(product, quantity?)` accepte désormais une quantité (plafonnée au stock), rétro-compatible.
+
+#### E. Raccourci Portfolio (accueil Mixte) & pastille « Nouvelle » ✅
+- Sur l'accueil du dashboard, une **action rapide « Portfolio »** est ajoutée pour les comptes dont le site comporte des **services** (donc **Mixte** et Services) → `/dashboard/services/portfolio`.
+- Dans la **cloche d'en-tête**, chaque recherche IA de **moins de 24 h** porte une **pastille « Nouvelle »**.
+
+#### F. Fichiers clés
+- `src/components/feature/ChatLiveWidget.tsx` (identité visiteur, historique, streaming, quantité), `supabase/functions/chat-live/index.ts` (visiteurs, claim, streaming), `src/hooks/useCart.tsx` (quantité), `src/pages/dashboard/page.tsx` (raccourci Portfolio), `src/components/feature/DashboardLayout.tsx` (pastille « Nouvelle »).
+- **DB** : `ALTER TABLE chat_live_conversations ADD COLUMN visitor_id/visitor_ip/visitor_user_id` (+ index).

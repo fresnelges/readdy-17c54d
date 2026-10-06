@@ -122,7 +122,7 @@ export default function TenantHome() {
   }
 
   return (
-    <div>
+    <div className="min-h-screen bg-background-50">
       {/* Bannières d'accueil (slider) du marchand */}
       <HeroBannersTag />
 

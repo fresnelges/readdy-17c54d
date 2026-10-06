@@ -32,7 +32,7 @@ interface CartContextType {
   count: number;
   subtotal: number;
   currency: string;
-  addToCart: (product: CartProduct) => void;
+  addToCart: (product: CartProduct, quantity?: number) => void;
   removeFromCart: (id: number) => void;
   updateQuantity: (id: number, delta: number) => void;
   clearCart: () => void;
@@ -77,16 +77,18 @@ export function CartProvider({ children }: { children: ReactNode }) {
     }
   }, [items, hydrated]);
 
-  const addToCart = useCallback((product: CartProduct) => {
+  const addToCart = useCallback((product: CartProduct, quantity = 1) => {
+    const add = Math.max(1, Math.floor(quantity || 1));
     setItems((prev) => {
       const existing = prev.find((i) => i.product.id === product.id);
+      const max = product.stock > 0 ? product.stock : add;
       if (existing) {
-        if (existing.quantity >= product.stock) return prev;
+        const nextQty = Math.min(existing.quantity + add, max);
         return prev.map((i) =>
-          i.product.id === product.id ? { ...i, quantity: i.quantity + 1 } : i
+          i.product.id === product.id ? { ...i, quantity: nextQty } : i
         );
       }
-      return [...prev, { product, quantity: 1 }];
+      return [...prev, { product, quantity: Math.min(add, max) }];
     });
   }, []);
 

@@ -196,7 +196,7 @@ export default function BoutiqueHome() {
 
   if (loading || configLoading) {
     return (
-      <div className="flex items-center justify-center py-20">
+      <div className="min-h-screen bg-background-50 flex items-center justify-center py-20">
         <i className="ri-loader-4-line animate-spin text-2xl text-primary-500"></i>
       </div>
     );
@@ -278,7 +278,7 @@ export default function BoutiqueHome() {
 
   if (rendered.length === 0) {
     return (
-      <section className="py-20">
+      <section className="min-h-screen bg-background-50 py-20">
         <div className="flex flex-col items-center justify-center text-center px-4">
           <div className="w-16 h-16 rounded-full bg-background-100 flex items-center justify-center mb-4">
             <i className="ri-shopping-bag-line text-2xl text-foreground-400"></i>
@@ -289,5 +289,5 @@ export default function BoutiqueHome() {
     );
   }
 
-  return <div>{rendered}</div>;
+  return <div className="min-h-screen bg-background-50">{rendered}</div>;
 }

@@ -127,7 +127,7 @@ export default function PortfolioPage() {
         .update({
           titre: editTitre.trim(),
           description: editDescription.trim(),
-          detailssup: editDetailssup.trim() || null,
+          detailssup: editDetailssup.trim(),
           tags: editTags.trim() || null,
           prix: parseFloat(editPrix) || 0,
           ville: editVille.trim() || null,
