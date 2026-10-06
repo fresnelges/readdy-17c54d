@@ -9,6 +9,7 @@ import { isMarketplaceTheme, TYPE_COMPTE_VENDEUR } from '@/lib/marketplace';
 import LanguageSwitcher from '@/components/feature/LanguageSwitcher';
 import CurrencySwitcher from '@/components/feature/CurrencySwitcher';
 import { getStoreCapabilities } from '@/lib/accountType';
+import { resolveMediaUrl } from '@/lib/mediaUrl';
 import { trackReserveView, trackReserveClick } from '@/lib/reserveTracking';
 
 // ── Google Fonts URL builder ──────────────────────────────────
@@ -76,6 +77,7 @@ export default function TenantNavbar() {
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [navCounts, setNavCounts] = useState({ products: 0, services: 0, hebergements: 0 });
   const [hebergementInstalled, setHebergementInstalled] = useState(false);
+  const [logoFailedUrl, setLogoFailedUrl] = useState('');
   const [bookingInfo, setBookingInfo] = useState<{ hasBooking: boolean; defaultServiceId: number | null }>({ hasBooking: false, defaultServiceId: null });
   const userMenuRef = useRef<HTMLDivElement>(null);
 
@@ -181,7 +183,10 @@ export default function TenantNavbar() {
   // Le logo provient d'abord des réglages de la boutique (Tableau de bord →
   // Ma boutique), puis seulement du thème : ainsi le changement de logo est
   // immédiatement visible sur le site public.
-  const storeLogo = tenant.image || theme?.navImage;
+  const storeLogo = resolveMediaUrl(tenant.image || theme?.navImage);
+  // Si l'image du logo est introuvable, on retombe proprement sur l'initiale
+  // du nom plutôt que d'afficher un cadre vide.
+  const logoBroken = Boolean(storeLogo) && logoFailedUrl === storeLogo;
 
   // Le type de compte du marchand détermine les sections réellement proposées.
   const caps = getStoreCapabilities(tenant.type, tenant.typecompte);
@@ -257,15 +262,13 @@ export default function TenantNavbar() {
           <div className="flex items-center justify-between h-14">
             {/* Logo / Store name */}
             <Link to="/" className="flex items-center gap-2.5 cursor-pointer no-underline">
-              {storeLogo ? (
-                <div className="w-8 h-8 rounded-lg overflow-hidden flex-shrink-0 border border-background-200/70">
+              {storeLogo && !logoBroken ? (
+                <div className="w-8 h-8 rounded-lg overflow-hidden flex-shrink-0 border border-background-200/70 bg-background-100">
                   <img
                     src={storeLogo}
                     alt={storeName}
-                    className="w-full h-full object-cover"
-                    onError={(e) => {
-                      (e.target as HTMLImageElement).style.display = 'none';
-                    }}
+                    className="w-full h-full object-contain"
+                    onError={() => setLogoFailedUrl(storeLogo)}
                   />
                 </div>
               ) : (

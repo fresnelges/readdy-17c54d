@@ -3,6 +3,9 @@ import { useNavigate } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 import { downloadCSV } from '@/lib/csv';
+import QrScannerModal from '@/components/feature/QrScannerModal';
+import { parseAccountQrData } from '@/lib/accountQr';
+import { parseCustomerQrData } from '@/lib/credit';
 import DigitalAccessView from '@/pages/dashboard/apps/customers-manager/components/DigitalAccessView';
 
 interface CustomerData {
@@ -32,6 +35,8 @@ export default function CustomersManagerPage() {
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [activeTab, setActiveTab] = useState<'clients' | 'access'>('clients');
+  const [scanner, setScanner] = useState(false);
+  const [scanError, setScanError] = useState('');
 
   // Filters
   const [filterDateStart, setFilterDateStart] = useState('');
@@ -162,6 +167,58 @@ export default function CustomersManagerPage() {
 
   const hasActiveFilters = filterDateStart || filterDateEnd || filterMinAmount;
 
+  // Ouvre la fiche du client scanné (compte Zifek, carnet de crédit ou id brut).
+  const handleScan = async (raw: string) => {
+    setScanError('');
+    const text = raw.trim();
+    const account = parseAccountQrData(text);
+    if (account) {
+      if (account.type === 'client') {
+        setScanner(false);
+        navigate(`/dashboard/customers-manager/${account.id}`);
+        return;
+      }
+      if (account.type === 'customer') {
+        const { data } = await supabase
+          .from('credit_customers')
+          .select('linked_user_id')
+          .eq('id', account.id)
+          .maybeSingle();
+        if (data?.linked_user_id) {
+          setScanner(false);
+          navigate(`/dashboard/customers-manager/${data.linked_user_id}`);
+          return;
+        }
+        setScanError("Ce client du carnet n'est pas rattaché à un compte Zifek.");
+        return;
+      }
+      setScanError('Ce QR ne correspond pas à un client.');
+      return;
+    }
+    const creditId = parseCustomerQrData(text);
+    if (creditId) {
+      const { data } = await supabase
+        .from('credit_customers')
+        .select('linked_user_id')
+        .eq('id', creditId)
+        .maybeSingle();
+      if (data?.linked_user_id) {
+        setScanner(false);
+        navigate(`/dashboard/customers-manager/${data.linked_user_id}`);
+        return;
+      }
+      setScanError("Ce client du carnet n'est pas rattaché à un compte Zifek.");
+      return;
+    }
+    const num = parseInt(text, 10);
+    if (!Number.isNaN(num)) {
+      setScanner(false);
+      navigate(`/dashboard/customers-manager/${num}`);
+      return;
+    }
+    setScanError('Code QR non reconnu.');
+  };
+
   const filtered = customers.filter((c) => {
     const q = search.toLowerCase().trim();
     if (!q) return true;
@@ -182,23 +239,32 @@ export default function CustomersManagerPage() {
           </h2>
           <p className="text-sm text-foreground-500 mt-1">Tous vos clients et leur historique d'activité avec votre boutique</p>
         </div>
-        <button
-          onClick={() => {
-            const headers = ['Nom', 'Email', 'Téléphone', 'Adresse', 'Commandes', 'Transactions', 'Total dépensé (MAD)', 'Dernière activité'];
-            const rows = filtered.map(c => [
-              c.name, c.email, c.phone, c.address,
-              String(c.total_orders),
-              String(c.total_transactions),
-              String(c.total_spent),
-              c.last_activity ? new Date(c.last_activity).toLocaleDateString('fr-FR') : '',
-            ]);
-            downloadCSV('clients.csv', headers, rows);
-          }}
-          className="flex items-center gap-2 px-4 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm font-medium text-foreground-700 hover:bg-background-100 transition-colors cursor-pointer"
-        >
-          <i className="ri-download-line"></i>
-          <span>Exporter CSV</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={() => { setScanError(''); setScanner(true); }}
+            className="flex items-center gap-2 px-4 py-2.5 bg-primary-500 text-background-50 rounded-lg text-sm font-semibold hover:bg-primary-600 transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <i className="ri-scan-line"></i>
+            <span>Scanner un QR</span>
+          </button>
+          <button
+            onClick={() => {
+              const headers = ['Nom', 'Email', 'Téléphone', 'Adresse', 'Commandes', 'Transactions', 'Total dépensé (MAD)', 'Dernière activité'];
+              const rows = filtered.map(c => [
+                c.name, c.email, c.phone, c.address,
+                String(c.total_orders),
+                String(c.total_transactions),
+                String(c.total_spent),
+                c.last_activity ? new Date(c.last_activity).toLocaleDateString('fr-FR') : '',
+              ]);
+              downloadCSV('clients.csv', headers, rows);
+            }}
+            className="flex items-center gap-2 px-4 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm font-medium text-foreground-700 hover:bg-background-100 transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <i className="ri-download-line"></i>
+            <span>Exporter CSV</span>
+          </button>
+        </div>
       </div>
 
       {/* Onglets de l'app Gestion Clients */}
@@ -390,6 +456,21 @@ export default function CustomersManagerPage() {
           </div>
         </div>
       )}
+        </div>
+      )}
+
+      {scanner && (
+        <QrScannerModal
+          title="Scanner un QR client"
+          hint="Placez le code QR du client dans le cadre. Vous serez redirigé vers sa fiche."
+          onResult={handleScan}
+          onClose={() => setScanner(false)}
+        />
+      )}
+
+      {scanError && !scanner && (
+        <div className="fixed bottom-24 md:bottom-6 left-1/2 -translate-x-1/2 z-[60] px-4 py-2.5 rounded-full bg-accent-500 text-background-50 text-sm font-medium whitespace-nowrap">
+          {scanError}
         </div>
       )}
     </div>

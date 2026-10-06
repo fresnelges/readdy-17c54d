@@ -8,6 +8,7 @@ import CurrencySwitcher from '@/components/feature/CurrencySwitcher';
 import DomainAlertBanner from '@/components/feature/DomainAlertBanner';
 import useDomainMonitor from '@/hooks/useDomainMonitor';
 import PlatformVersionBadge from '@/components/feature/PlatformVersionBadge';
+import MobileBottomNav from '@/components/feature/MobileBottomNav';
 
 const NAV_ITEMS = [
   { icon: 'ri-dashboard-line', label: 'Tableau de bord', tkey: 'sa.dashboard', path: '/superadmin' },
@@ -165,7 +166,7 @@ export default function SuperAdminLayout() {
         </div>
       </aside>
 
-      <div className="flex-1 lg:ml-64">
+      <div className="flex-1 lg:ml-64 pb-16 lg:pb-0">
         <header className="sticky top-0 z-30 bg-background-50/95 backdrop-blur-md border-b border-background-200/70">
           <div className="flex items-center justify-between h-14 md:h-16 px-4 md:px-6">
             <div className="flex items-center gap-3">
@@ -207,6 +208,18 @@ export default function SuperAdminLayout() {
           <Outlet />
         </main>
       </div>
+
+      {/* Navigation mobile (barre inférieure) */}
+      <MobileBottomNav
+        items={[
+          { icon: 'ri-dashboard-line', label: 'Tableau de bord', tkey: 'sa.dashboard', to: '/superadmin', active: isActive('/superadmin') },
+          { icon: 'ri-user-line', label: 'Utilisateurs', tkey: 'sa.users', to: '/superadmin/users', active: isActive('/superadmin/users') },
+          { icon: 'ri-organization-chart', label: 'Zifek Core', tkey: 'sa.core', to: '/superadmin/core', active: isActive('/superadmin/core') },
+          { icon: 'ri-palette-line', label: 'Thèmes', tkey: 'sa.themes', to: '/superadmin/themes', active: isActive('/superadmin/themes') },
+        ]}
+        onMore={() => setMobileMenuOpen(true)}
+        moreLabel="Plus"
+      />
     </div>
   );
 }

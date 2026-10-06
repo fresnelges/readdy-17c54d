@@ -310,13 +310,16 @@ Deno.serve(async (req: Request) => {
               });
 
               // Retient un éventuel début de marqueur en fin de flux.
+              // On cherche le DÉBUT « [[ » du marqueur : un marqueur coupé
+              // entre deux paquets n'était sinon jamais reconnu, donc les
+              // produits recommandés ne s'affichaient plus côté visiteur.
               let hold = '';
-              const idx = pending.lastIndexOf('[');
-              if (idx >= 0) {
-                const tail = pending.slice(idx);
-                if (tail === '[' || PARTIAL_RE.test(tail)) {
+              const openIdx = pending.lastIndexOf('[[');
+              if (openIdx >= 0) {
+                const tail = pending.slice(openIdx);
+                if (tail === '[[' || PARTIAL_RE.test(tail)) {
                   hold = tail;
-                  pending = pending.slice(0, idx);
+                  pending = pending.slice(0, openIdx);
                 }
               }
               if (pending) emit({ delta: pending });
@@ -325,7 +328,10 @@ Deno.serve(async (req: Request) => {
           }
 
           const cleanReply = full.replace(PRODUCT_RE, '').replace(/\[\[.*$/s, '').trim();
-          const productIds = Array.from(new Set(collectedIds)).slice(0, 4);
+          // Source de vérité : on re-parse le texte complet accumulé, robuste
+          // même si le marqueur [[PRODUCTS:…]] a été coupé entre plusieurs
+          // paquets du flux.
+          const productIds = Array.from(new Set([...collectedIds, ...extractIds(full)])).slice(0, 4);
 
           await autoClaim();
           await persistExchange(cleanReply, productIds);

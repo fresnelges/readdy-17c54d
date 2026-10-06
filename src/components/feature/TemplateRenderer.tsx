@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useTenant } from '@/hooks/useTenant';
 import { htmlToText, resolveStoreName } from '@/lib/display';
+import { resolveMediaUrl } from '@/lib/mediaUrl';
 import { parseBlockSchema } from '@/lib/themeBlocks';
 import ThemeBlockRenderer from '@/components/feature/ThemeBlockRenderer';
 import ProductsTag from '@/components/feature/template-tags/ProductsTag';
@@ -232,7 +233,16 @@ function simpleTagValue(name: string, ctx: TagContext): string | null {
 function buildHtml(content: string, ctx: TagContext): BuiltHtml {
   const blocks: BlockRef[] = [];
   const cleaned = stripForeignMarkers(content || '');
-  const html = cleaned.replace(TAG_REGEX, (_full, name: string, rawAttrs: string) => {
+
+  // Un logo placé DANS un attribut (ex. <img src="{{site_logo}}">) doit
+  // recevoir l'URL brute du logo, et non un <img> imbriqué (ce qui produisait
+  // un src cassé). On le résout donc en priorité dans les attributs.
+  const withAttrLogos = cleaned.replace(
+    /(src|href|data-src|data-bg|poster)\s*=\s*(["'])\s*\{\{\s*(site_logo|merchant\.logo|shop\.logo|store\.logo)\s*\}\}\s*\2/gi,
+    (_m, attr: string, q: string) => `${attr}=${q}${escapeHtml(ctx.storeLogo)}${q}`,
+  );
+
+  const html = withAttrLogos.replace(TAG_REGEX, (_full, name: string, rawAttrs: string) => {
     const simple = simpleTagValue(name, ctx);
     if (simple !== null) return simple;
     if (KNOWN_BLOCK_TAGS.has(name)) {
@@ -323,7 +333,7 @@ export default function TemplateRenderer({ content }: TemplateRendererProps) {
     const ctx: TagContext = {
       storeName: resolveStoreName(tenant, theme),
       storeDesc: htmlToText(tenant?.description || tenant?.aboutus),
-      storeLogo: tenant?.image || theme?.navImage || '',
+      storeLogo: resolveMediaUrl(tenant?.image || theme?.navImage || ''),
       storePhone: tenant?.telephone || '',
       storeEmail: tenant?.email || '',
       storeAddress: [tenant?.adresse, tenant?.Quartier, tenant?.Ville, tenant?.Pays].filter(Boolean).join(', '),

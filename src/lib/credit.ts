@@ -4,7 +4,13 @@
 // Chaque opération est scopée par `merchant_id` (isolation multi-tenant).
 // ─────────────────────────────────────────────────────────────
 
-export type CreditTxType = 'credit' | 'payment' | 'deposit' | 'adjustment';
+export type CreditTxType =
+  | 'credit'
+  | 'payment'
+  | 'deposit'
+  | 'adjustment'
+  | 'transfer_out'
+  | 'transfer_in';
 export type CreditChannel = 'inapp' | 'sms' | 'whatsapp' | 'email';
 
 export interface CreditCustomer {
@@ -82,6 +88,8 @@ export const TX_TYPE_META: Record<CreditTxType, { label: string; icon: string; c
   payment: { label: 'Paiement', icon: 'ri-arrow-up-line', className: 'bg-accent-100 text-accent-700' },
   deposit: { label: 'Dépôt de fonds', icon: 'ri-wallet-3-line', className: 'bg-accent-100 text-accent-700' },
   adjustment: { label: 'Ajustement', icon: 'ri-equalizer-line', className: 'bg-secondary-100 text-secondary-700' },
+  transfer_out: { label: 'Solde magasin envoyé', icon: 'ri-send-plane-line', className: 'bg-secondary-100 text-secondary-700' },
+  transfer_in: { label: 'Solde magasin reçu', icon: 'ri-inbox-archive-line', className: 'bg-accent-100 text-accent-700' },
 };
 
 export const PAYMENT_METHODS = ['Espèces', 'Carte', 'Virement', 'Chèque', 'Mobile', 'Autre'];
@@ -89,9 +97,19 @@ export const PAYMENT_METHODS = ['Espèces', 'Carte', 'Virement', 'Chèque', 'Mob
 /** Montant signé d'une transaction : + dette, - paiement/dépôt, ajustement signé. */
 export function txSignedAmount(tx: Pick<CreditTransaction, 'type' | 'amount'>): number {
   const amount = Number(tx.amount) || 0;
-  if (tx.type === 'payment' || tx.type === 'deposit') return -amount;
+  if (tx.type === 'payment' || tx.type === 'deposit' || tx.type === 'transfer_in') return -amount;
   if (tx.type === 'adjustment') return amount; // peut être négatif pour corriger
-  return amount; // credit augmente la dette
+  return amount; // credit / transfer_out augmentent la dette
+}
+
+/**
+ * Solde « magasin » disponible pour un client chez un commerçant.
+ * Un solde de dette négatif signifie que le client a des fonds en dépôt,
+ * utilisables uniquement chez ce commerçant.
+ */
+export function storeBalanceOf(transactions: Pick<CreditTransaction, 'type' | 'amount'>[]): number {
+  const net = computeBalance(transactions);
+  return Math.max(0, -net);
 }
 
 /** Solde courant = somme des montants signés. */

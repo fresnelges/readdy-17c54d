@@ -11,9 +11,11 @@ import CurrencySwitcher from '@/components/feature/CurrencySwitcher';
 import { useDisplayCurrency } from '@/hooks/useDisplayCurrency';
 import { appendCurrencyEquivalence } from '@/lib/currency';
 import AccountQrModal from '@/components/feature/AccountQrModal';
+import QrScannerModal from '@/components/feature/QrScannerModal';
+import MobileBottomNav from '@/components/feature/MobileBottomNav';
 import DomainAlertBanner from '@/components/feature/DomainAlertBanner';
 import useDomainMonitor from '@/hooks/useDomainMonitor';
-import { buildAccountQrData } from '@/lib/accountQr';
+import { buildAccountQrData, parseAccountQrData } from '@/lib/accountQr';
 import { usePwa } from '@/components/feature/PwaProvider';
 import ErrorBoundary from '@/components/feature/ErrorBoundary';
 import SortableNavApp from '@/components/feature/SortableNavApp';
@@ -171,6 +173,9 @@ export default function DashboardLayout() {
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const accountMenuRef = useRef<HTMLDivElement>(null);
   const [accountQrOpen, setAccountQrOpen] = useState(false);
+  const [qrChooserOpen, setQrChooserOpen] = useState(false);
+  const [scanOpen, setScanOpen] = useState(false);
+  const [scanMsg, setScanMsg] = useState('');
   const [installInfoOpen, setInstallInfoOpen] = useState(false);
   const { installed: pwaInstalled, canInstall: pwaCanInstall, install: pwaInstall } = usePwa();
   const [notificationsOpen, setNotificationsOpen] = useState(false);
@@ -398,6 +403,29 @@ export default function DashboardLayout() {
   const handleLogout = () => {
     logout();
     navigate('/');
+  };
+
+  // Scan d'un QR de compte depuis le dashboard du marchand.
+  // - commerce  → page d'accès / profil commerçant
+  // - client    → profil client (fiche unique)
+  // - carnet de crédit → profil crédit du client
+  const handleAccountScan = (raw: string) => {
+    setScanOpen(false);
+    const account = parseAccountQrData(raw.trim());
+    if (!account) {
+      setScanMsg('Code QR non reconnu.');
+      setTimeout(() => setScanMsg(''), 3500);
+      return;
+    }
+    if (account.type === 'merchant' || account.type === 'vendeur') {
+      navigate(`/credit/join?merchant=${account.id}`);
+      return;
+    }
+    if (account.type === 'customer') {
+      navigate(`/dashboard/credit/customer/${account.id}`);
+      return;
+    }
+    navigate(`/dashboard/customers-manager/${account.id}`);
   };
 
   const unreadCount = notifications.filter((n) => n.is_read === 0).length;
@@ -676,7 +704,7 @@ export default function DashboardLayout() {
         </div>
       </aside>
 
-      <div className="flex-1 min-w-0 lg:ml-64">
+      <div className="flex-1 min-w-0 lg:ml-64 pb-16 lg:pb-0">
         <header className="sticky top-0 z-30 bg-background-50/95 backdrop-blur-md border-b border-background-200/70">
           <div className="flex items-center justify-between h-14 md:h-16 px-4 md:px-6">
             <div className="flex items-center gap-3 min-w-0 flex-1 lg:flex-none">
@@ -910,6 +938,15 @@ export default function DashboardLayout() {
                   </div>
                 )}
               </div>
+              {isSuperAdmin(user.typecompte) && (
+                <Link
+                  to="/superadmin"
+                  className="lg:hidden w-9 h-9 flex items-center justify-center rounded-full text-foreground-600 hover:bg-background-100 transition-colors cursor-pointer"
+                  title="Espace SuperAdmin"
+                >
+                  <i className="ri-shield-keyhole-line text-lg"></i>
+                </Link>
+              )}
               <LanguageSwitcher className="mr-1" />
               <CurrencySwitcher nativeCurrency={user.monaie || 'MAD'} className="mr-1" />
               {isSuperAdmin(user.typecompte) && (
@@ -1066,12 +1103,66 @@ export default function DashboardLayout() {
         )}
       </div>
 
+      {/* Navigation mobile (barre inférieure) */}
+      <MobileBottomNav
+        items={[
+          { icon: 'ri-dashboard-line', label: 'Tableau de bord', tkey: 'dash.dashboard', to: '/dashboard', active: isActive('/dashboard') },
+          { icon: 'ri-shopping-bag-3-line', label: 'Produits', tkey: 'dash.products', to: '/dashboard/products', active: isActive('/dashboard/products') },
+          { icon: 'ri-file-list-3-line', label: 'Commandes', tkey: 'dash.orders', to: '/dashboard/orders', active: isActive('/dashboard/orders') },
+          { icon: 'ri-user-line', label: 'Clients', tkey: 'dash.customers', to: '/dashboard/customers', active: isActive('/dashboard/customers') },
+        ]}
+        onQr={() => setQrChooserOpen(true)}
+        onMore={() => setMobileMenuOpen(true)}
+        moreLabel="Plus"
+        hidden={previewOpen}
+      />
+
+      {/* Choix QR : afficher mon code / scanner celui d'un client */}
+      {qrChooserOpen && (
+        <>
+          <div className="fixed inset-0 bg-black/40 z-50" onClick={() => setQrChooserOpen(false)} />
+          <div className="fixed z-50 inset-x-0 bottom-0 sm:inset-0 sm:flex sm:items-center sm:justify-center sm:p-4">
+            <div className="w-full sm:max-w-sm bg-background-50 rounded-t-2xl sm:rounded-2xl border border-background-200/70 p-5">
+              <div className="flex items-center justify-between mb-4">
+                <h3 className="text-sm font-bold text-foreground-950 flex items-center gap-2"><i className="ri-qr-code-line text-primary-500"></i>Mon QR Zifek</h3>
+                <button onClick={() => setQrChooserOpen(false)} className="w-8 h-8 flex items-center justify-center rounded-md hover:bg-background-100 transition-colors cursor-pointer"><i className="ri-close-line text-foreground-500"></i></button>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <button onClick={() => { setQrChooserOpen(false); setAccountQrOpen(true); }} className="flex flex-col items-center gap-2 p-4 rounded-xl bg-background-100 border border-background-200/70 hover:border-primary-300 transition-colors cursor-pointer">
+                  <span className="w-11 h-11 rounded-full bg-primary-100 text-primary-700 flex items-center justify-center"><i className="ri-qr-code-line text-xl"></i></span>
+                  <span className="text-xs font-semibold text-foreground-800 text-center">Afficher mon QR</span>
+                </button>
+                <button onClick={() => { setQrChooserOpen(false); setScanOpen(true); }} className="flex flex-col items-center gap-2 p-4 rounded-xl bg-background-100 border border-background-200/70 hover:border-primary-300 transition-colors cursor-pointer">
+                  <span className="w-11 h-11 rounded-full bg-accent-100 text-accent-700 flex items-center justify-center"><i className="ri-scan-line text-xl"></i></span>
+                  <span className="text-xs font-semibold text-foreground-800 text-center">Scanner un QR</span>
+                </button>
+              </div>
+              <p className="mt-3 text-[11px] text-foreground-500 text-center leading-relaxed">Scannez le QR d&apos;un client pour ouvrir son profil, ou montrez le vôtre pour être identifié.</p>
+            </div>
+          </div>
+        </>
+      )}
+
+      {scanOpen && (
+        <QrScannerModal
+          title="Scanner un QR Zifek"
+          hint="Placez le code QR du client (ou d'un commerce) dans le cadre."
+          onResult={handleAccountScan}
+          onClose={() => setScanOpen(false)}
+        />
+      )}
+
+      {scanMsg && !scanOpen && (
+        <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-full bg-foreground-900 text-background-50 text-xs font-medium whitespace-nowrap">{scanMsg}</div>
+      )}
+
       {/* QR de compte (unique, lié à l'id en base) */}
       {accountQrOpen && user && (
         <AccountQrModal
           title="Mon QR Zifek"
           subtitle={`${user.nomcommerce || user.name} · ${user.email}`}
           data={buildAccountQrData(user.type === 'Client' ? 'client' : 'merchant', user.id)}
+          onScan={() => { setAccountQrOpen(false); setScanOpen(true); }}
           onClose={() => setAccountQrOpen(false)}
         />
       )}

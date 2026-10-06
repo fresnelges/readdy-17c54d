@@ -3,7 +3,10 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 import EntityActivityTabs from '@/components/feature/EntityActivityTabs';
+import ClientBalanceCards from '@/components/feature/ClientBalanceCards';
+import StoreTransferHistory from '@/components/feature/StoreTransferHistory';
 import CustomerContextPanel from '@/pages/dashboard/apps/customers-manager/detail/components/CustomerContextPanel';
+import ClientZifekActions from '@/pages/dashboard/apps/customers-manager/detail/components/ClientZifekActions';
 
 interface Commande {
   id: number;
@@ -155,6 +158,7 @@ export default function CustomerDetailPage({ initialTab = 'orders' }: { initialT
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [contactOpen, setContactOpen] = useState(false);
+  const [balanceKey, setBalanceKey] = useState(0);
 
   const [clientInfo, setClientInfo] = useState<ClientInfo>({ name: '', email: '', phone: '', address: '' });
   const [commandes, setCommandes] = useState<Commande[]>([]);
@@ -326,7 +330,7 @@ export default function CustomerDetailPage({ initialTab = 'orders' }: { initialT
         const { data: fideliteData } = await supabase
           .from('pointfidelite')
           .select('*')
-          .eq('user_id', clientInt)
+          .eq('iduser', clientInt)
           .eq('idcommerce', commerceId)
           .maybeSingle();
         if (fideliteData) {
@@ -401,6 +405,8 @@ export default function CustomerDetailPage({ initialTab = 'orders' }: { initialT
 
   const waNumber = clientInfo.phone ? clientInfo.phone.replace(/[^0-9+]/g, '') : '';
   const hasContact = clientInfo.email || clientInfo.phone;
+  const clientUserIdNum = parseInt(customerId, 10);
+  const clientUserId = Number.isNaN(clientUserIdNum) ? null : clientUserIdNum;
   const totalSpent = commandes.reduce((s, o) => s + (toNum(o.sommepayee) || toNum(o.totalttc)), 0)
     + transactions.reduce((s, t) => s + toNum(t.montant), 0);
 
@@ -526,6 +532,53 @@ export default function CustomerDetailPage({ initialTab = 'orders' }: { initialT
             </div>
           </div>
         </div>
+      </div>
+
+      {/* Soldes Zifek — deux cartes : solde magasin + portefeuille */}
+      <div className="mb-6">
+        <div className="flex items-center gap-2.5 mb-3">
+          <span className="w-8 h-8 rounded-lg bg-accent-100 text-accent-700 flex items-center justify-center flex-shrink-0">
+            <i className="ri-wallet-3-line"></i>
+          </span>
+          <div>
+            <h3 className="text-sm font-bold text-foreground-950">Soldes du client</h3>
+            <p className="text-xs text-foreground-500">Solde magasin (chez vous) et solde portefeuille Zifek (partout).</p>
+          </div>
+        </div>
+        <ClientBalanceCards
+          merchantId={user?.id ?? null}
+          clientUserId={clientUserId}
+          currency={user?.monaie || 'MAD'}
+          refreshKey={balanceKey}
+        />
+      </div>
+
+      {/* Actions Zifek — mises en avant juste après un scan de QR */}
+      <div className="bg-background-50 border border-background-200/70 rounded-lg p-4 mb-6">
+        <div className="flex items-center gap-2.5 mb-3">
+          <span className="w-8 h-8 rounded-lg bg-primary-100 text-primary-700 flex items-center justify-center flex-shrink-0">
+            <i className="ri-flashlight-line"></i>
+          </span>
+          <div>
+            <h3 className="text-sm font-bold text-foreground-950">Actions Zifek</h3>
+            <p className="text-xs text-foreground-500">Crédit, solde magasin, portefeuille Zifek, transfert entre clients et fidélité.</p>
+          </div>
+        </div>
+        <ClientZifekActions
+          clientUserId={clientUserId}
+          clientName={clientInfo.name}
+          onDone={() => { setBalanceKey((k) => k + 1); fetchAll(); }}
+        />
+      </div>
+
+      {/* Historique dédié des transferts de solde magasin */}
+      <div className="mb-6">
+        <StoreTransferHistory
+          merchantId={user?.id ?? null}
+          clientUserId={clientUserId}
+          currency={user?.monaie || 'MAD'}
+          refreshKey={balanceKey}
+        />
       </div>
 
       {error && (

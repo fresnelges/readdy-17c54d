@@ -66,6 +66,7 @@ export default function ChatLiveWidget() {
   const [modalQty, setModalQty] = useState(1);
   const [addedNotice, setAddedNotice] = useState(false);
   const [visitorId, setVisitorId] = useState('');
+  const [sessionId, setSessionId] = useState('');
   const [historyLoaded, setHistoryLoaded] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const claimedUserRef = useRef<number | null>(null);
@@ -85,6 +86,19 @@ export default function ChatLiveWidget() {
     }
     setVisitorId(value);
   }, [boutiqueId]);
+
+  // Identifiant de conversation EN COURS. Il vaut par défaut l'identifiant du
+  // visiteur (compatibilité avec les conversations déjà enregistrées) et peut
+  // être renouvelé via le bouton « Nouvelle conversation » : le visiteur
+  // repart alors d'un fil vide tout en restant identifié comme le même
+  // visiteur côté marchand.
+  useEffect(() => {
+    if (!boutiqueId || !visitorId) return;
+    const key = `zifek_live_session_${boutiqueId}`;
+    let value = '';
+    try { value = localStorage.getItem(key) || ''; } catch { value = ''; }
+    setSessionId(value || visitorId);
+  }, [boutiqueId, visitorId]);
 
   // Charge la configuration du chat-live du marchand
   useEffect(() => {
@@ -131,18 +145,15 @@ export default function ChatLiveWidget() {
 
   // Recharge l'historique persistant de la conversation du visiteur.
   const loadHistory = useCallback(async () => {
-    if (!boutiqueId || !visitorId) return;
+    if (!boutiqueId || !sessionId) return;
     try {
-      let query = supabase
+      const { data } = await supabase
         .from('chat_live_conversations')
         .select('role, content, product_ids, created_at')
         .eq('idcommerce', boutiqueId)
+        .eq('session_id', sessionId)
         .order('created_at', { ascending: true })
         .limit(300);
-      query = visitorUserId
-        ? query.eq('visitor_user_id', visitorUserId)
-        : query.eq('visitor_id', visitorId);
-      const { data } = await query;
       const rows = (data || []) as Array<{ role: string; content: string | null; product_ids: unknown }>;
       if (rows.length > 0) {
         const msgs: ChatMsg[] = rows.map((r) => ({
@@ -157,11 +168,11 @@ export default function ChatLiveWidget() {
         if (ids.length > 0) void ensureProductsRef.current(ids);
       }
     } catch { /* silencieux : on repart de l'accueil */ }
-  }, [boutiqueId, visitorId, visitorUserId]);
+  }, [boutiqueId, sessionId]);
 
   // Charge l'historique dès que la config et l'identité sont prêtes.
   useEffect(() => {
-    if (!config?.enabled || !boutiqueId || !visitorId) return;
+    if (!config?.enabled || !boutiqueId || !sessionId) return;
     let cancelled = false;
     setHistoryLoaded(false);
     (async () => {
@@ -169,7 +180,7 @@ export default function ChatLiveWidget() {
       if (!cancelled) setHistoryLoaded(true);
     })();
     return () => { cancelled = true; };
-  }, [config?.enabled, boutiqueId, visitorId, visitorUserId, loadHistory]);
+  }, [config?.enabled, boutiqueId, sessionId, loadHistory]);
 
   // Message d'accueil uniquement quand la conversation est vide.
   useEffect(() => {
@@ -203,7 +214,7 @@ export default function ChatLiveWidget() {
 
   const send = async (text: string) => {
     const content = text.trim();
-    if (!content || sending || !boutiqueId || !visitorId) return;
+    if (!content || sending || !boutiqueId || !visitorId || !sessionId) return;
 
     const historyForApi: ChatMsg[] = [...messages.filter((m) => m.content), { role: 'user', content }];
     setMessages([...historyForApi, { role: 'assistant', content: '', streaming: true }]);
@@ -213,7 +224,7 @@ export default function ChatLiveWidget() {
     const requestBody = {
       boutiqueId,
       agentName: config?.agent_name || 'Assistant',
-      sessionId: visitorId,
+      sessionId,
       visitorId,
       visitorUserId: visitorUserId || null,
       page: typeof window !== 'undefined' ? window.location.pathname : '',
@@ -295,6 +306,18 @@ export default function ChatLiveWidget() {
     setModalQty(1);
   };
 
+  // Repart de zéro : nouveau fil de conversation vide pour le visiteur.
+  const startNewConversation = () => {
+    if (!boutiqueId || sending) return;
+    const fresh = `v_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+    try { localStorage.setItem(`zifek_live_session_${boutiqueId}`, fresh); } catch { /* stockage indisponible */ }
+    setSessionId(fresh);
+    setProductsById({});
+    setModalProduct(null);
+    setInput('');
+    setMessages([{ role: 'assistant', content: config?.welcome_message || 'Bonjour ! Comment puis-je vous aider ?' }]);
+  };
+
   const handleAdd = (p: ChatProduct, qty = 1) => {
     const price = p.discount_enabled && p.discount_price != null ? Number(p.discount_price) : Number(p.price);
     addToCart({
@@ -347,6 +370,15 @@ export default function ChatLiveWidget() {
                 <span className="w-1.5 h-1.5 rounded-full bg-accent-300"></span> En ligne
               </p>
             </div>
+            <button
+              onClick={startNewConversation}
+              disabled={sending}
+              title="Nouvelle conversation"
+              aria-label="Nouvelle conversation"
+              className="w-8 h-8 flex items-center justify-center rounded-full hover:bg-white/20 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              <i className="ri-refresh-line"></i>
+            </button>
             <button onClick={() => setOpen(false)} className="w-8 h-8 flex items-center justify-center rounded-full hover:bg-white/20 transition-colors cursor-pointer">
               <i className="ri-close-line"></i>
             </button>

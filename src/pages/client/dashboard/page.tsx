@@ -11,6 +11,7 @@ import ClientChatTab from './components/ClientChatTab';
 import LookDuJour from './components/LookDuJour';
 import OverviewTab from './components/OverviewTab';
 import DownloadsTab from './components/DownloadsTab';
+import StoreBalancesTab from './components/StoreBalancesTab';
 import CreditRemindersBanner from '@/components/feature/CreditRemindersBanner';
 import PlatformVersionBadge from '@/components/feature/PlatformVersionBadge';
 
@@ -36,7 +37,7 @@ export default function ClientDashboardPage() {
   const navigate = useNavigate();
   const { upcomingCount, todayOutfit, todayLoading } = useOutfitReminders();
 
-  const [activeTab, setActiveTab] = useState<'overview' | 'files' | 'downloads' | 'closet' | 'outfits' | 'planning' | 'chat' | 'profile' | 'orders'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'files' | 'downloads' | 'closet' | 'outfits' | 'planning' | 'chat' | 'profile' | 'orders' | 'store'>('overview');
   const [files, setFiles] = useState<SeaweedFile[]>([]);
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
@@ -154,6 +155,7 @@ export default function ClientDashboardPage() {
               <div className="px-2 flex flex-col gap-0.5">
                 {[
                   { id: 'profile' as const, icon: 'ri-user-settings-line', label: 'Mon profil' },
+                  { id: 'store' as const, icon: 'ri-store-2-line', label: 'Mes soldes magasin' },
                   { id: 'chat' as const, icon: 'ri-robot-2-line', label: 'Chat IA' },
                   { id: 'orders' as const, icon: 'ri-shopping-bag-3-line', label: 'Mes achats' },
                 ].map((item) => (
@@ -278,6 +280,17 @@ export default function ClientDashboardPage() {
               >
                 <i className={`ri-user-settings-line text-base ${activeTab === 'profile' ? 'text-foreground-800' : ''}`}></i>
                 Mon profil
+              </button>
+              <button
+                onClick={() => setActiveTab('store')}
+                className={`group flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all cursor-pointer whitespace-nowrap border-l-[3px] ${
+                  activeTab === 'store'
+                    ? 'bg-foreground-100/60 text-foreground-900 border-l-foreground-900'
+                    : 'text-foreground-500 border-l-transparent hover:text-foreground-700 hover:bg-background-100 hover:border-l-foreground-200'
+                }`}
+              >
+                <i className={`ri-store-2-line text-base ${activeTab === 'store' ? 'text-foreground-800' : ''}`}></i>
+                Mes soldes magasin
               </button>
               <button
                 onClick={() => setActiveTab('chat')}
@@ -529,6 +542,8 @@ export default function ClientDashboardPage() {
             )}
 
             {activeTab === 'downloads' && <DownloadsTab user={user} />}
+
+            {activeTab === 'store' && <StoreBalancesTab />}
 
             {activeTab === 'closet' && <ClosetTab />}
 

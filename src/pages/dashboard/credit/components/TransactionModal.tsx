@@ -16,6 +16,8 @@ const MODE_META: Record<CreditTxType, { icon: string; accent: string; titleKey: 
   payment: { icon: 'ri-arrow-up-line', accent: 'bg-accent-500', titleKey: 'crf.tx_record_payment', hintKey: 'crf.tx_hint_payment' },
   deposit: { icon: 'ri-wallet-3-line', accent: 'bg-accent-500', titleKey: 'crf.tx_deposit', hintKey: 'crf.tx_hint_deposit' },
   adjustment: { icon: 'ri-equalizer-line', accent: 'bg-secondary-500', titleKey: 'crf.tx_adjustment', hintKey: 'crf.tx_hint_adjustment' },
+  transfer_out: { icon: 'ri-send-plane-line', accent: 'bg-secondary-500', titleKey: 'crf.tx_transfer_out', hintKey: 'crf.tx_hint_transfer_out' },
+  transfer_in: { icon: 'ri-inbox-archive-line', accent: 'bg-accent-500', titleKey: 'crf.tx_transfer_in', hintKey: 'crf.tx_hint_transfer_in' },
 };
 
 export default function TransactionModal({ mode, customer, currency, balance, onClose, onSubmit }: Props) {

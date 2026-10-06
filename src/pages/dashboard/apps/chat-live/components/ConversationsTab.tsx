@@ -12,6 +12,7 @@ import { getCommerceId } from '@/lib/ownership';
 interface ConversationRow {
   id: number;
   session_id: string;
+  visitor_id: string | null;
   role: 'user' | 'assistant';
   content: string | null;
   page: string | null;
@@ -41,7 +42,7 @@ export default function ConversationsTab() {
     try {
       const { data, error: fetchErr } = await supabase
         .from('chat_live_conversations')
-        .select('id, session_id, role, content, page, created_at')
+        .select('id, session_id, visitor_id, role, content, page, created_at')
         .eq('idcommerce', getCommerceId(user))
         .order('created_at', { ascending: true })
         .limit(1000);
@@ -57,11 +58,15 @@ export default function ConversationsTab() {
   useEffect(() => { load(); }, [load]);
 
   const sessions = useMemo<SessionGroup[]>(() => {
+    // On regroupe par VISITEUR (son identifiant stable), et non par session :
+    // ainsi chaque visiteur — même s'il démarre plusieurs conversations —
+    // apparaît dans un SEUL fil persistant côté marchand.
     const map = new Map<string, ConversationRow[]>();
     rows.forEach((r) => {
-      const arr = map.get(r.session_id) || [];
+      const key = r.visitor_id || r.session_id;
+      const arr = map.get(key) || [];
       arr.push(r);
-      map.set(r.session_id, arr);
+      map.set(key, arr);
     });
     const groups: SessionGroup[] = [];
     map.forEach((messages, sessionId) => {

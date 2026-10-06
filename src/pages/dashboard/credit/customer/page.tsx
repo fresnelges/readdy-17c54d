@@ -15,6 +15,9 @@ import TransactionModal from '../components/TransactionModal';
 import CustomerFormModal from '../components/CustomerFormModal';
 import CredentialsModal from '../components/CredentialsModal';
 import QrModal from '../components/QrModal';
+import ClientZifekActions from '@/pages/dashboard/apps/customers-manager/detail/components/ClientZifekActions';
+import ClientBalanceCards from '@/components/feature/ClientBalanceCards';
+import StoreTransferHistory from '@/components/feature/StoreTransferHistory';
 
 export default function CreditCustomerPage() {
   const { id } = useParams<{ id: string }>();
@@ -174,6 +177,45 @@ export default function CreditCustomerPage() {
           <span>{customer.notes}</span>
         </div>
       )}
+
+      {/* Soldes Zifek */}
+      <div className="mb-6">
+        <ClientBalanceCards
+          merchantId={credit.merchantId}
+          clientUserId={customer.linked_user_id}
+          creditCustomerId={customer.id}
+          currency={currency}
+        />
+      </div>
+
+      {/* Actions Zifek partagées (crédit, dépôt magasin, dépôt portefeuille, transfert, fidélité) */}
+      <div className="bg-background-50 border border-background-200/70 rounded-lg p-4 mb-6">
+        <div className="flex items-center gap-2.5 mb-3">
+          <span className="w-8 h-8 rounded-lg bg-primary-100 text-primary-700 flex items-center justify-center flex-shrink-0">
+            <i className="ri-flashlight-line"></i>
+          </span>
+          <div>
+            <h3 className="text-sm font-bold text-foreground-950">Actions Zifek</h3>
+            <p className="text-xs text-foreground-500">Crédit, dépôt solde magasin, dépôt portefeuille, transfert entre clients et fidélité.</p>
+          </div>
+        </div>
+        <ClientZifekActions
+          clientUserId={customer.linked_user_id}
+          clientName={customer.full_name}
+          creditCustomerId={customer.id}
+          onDone={reload}
+        />
+      </div>
+
+      {/* Historique dédié des transferts de solde magasin */}
+      <div className="mb-6">
+        <StoreTransferHistory
+          merchantId={credit.merchantId}
+          creditCustomerId={customer.id}
+          clientUserId={customer.linked_user_id}
+          currency={currency}
+        />
+      </div>
 
       {/* Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 mb-6">

@@ -24,7 +24,7 @@ export default function ClientDashboardNavbar({ onMenuToggle, menuOpen }: Client
   const [scanMsg, setScanMsg] = useState('');
   const menuRef = useRef<HTMLDivElement>(null);
 
-  // Résultat d'un QR scanné : boutiques/marchands → page d'accès, sinon confirmation.
+  // Résultat d'un QR scanné : on ouvre la page de profil / d'action dédiée.
   const handleScan = (raw: string) => {
     setScannerOpen(false);
     const account = parseAccountQrData(raw.trim());
@@ -33,12 +33,7 @@ export default function ClientDashboardNavbar({ onMenuToggle, menuOpen }: Client
       setTimeout(() => setScanMsg(''), 3500);
       return;
     }
-    if (account.type === 'merchant' || account.type === 'vendeur') {
-      navigate(`/credit/join?merchant=${account.id}`);
-      return;
-    }
-    setScanMsg(`Compte Zifek identifié : ${account.type} #${account.id}`);
-    setTimeout(() => setScanMsg(''), 4000);
+    navigate(`/mon-compte/scan?type=${account.type}&id=${account.id}`);
   };
 
   useEffect(() => {

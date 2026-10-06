@@ -1963,3 +1963,109 @@ Avant, seuls le CSS du thème était injecté ; la structure des pages restait d
 #### F. Fichiers clés
 - `src/components/feature/ChatLiveWidget.tsx` (identité visiteur, historique, streaming, quantité), `supabase/functions/chat-live/index.ts` (visiteurs, claim, streaming), `src/hooks/useCart.tsx` (quantité), `src/pages/dashboard/page.tsx` (raccourci Portfolio), `src/components/feature/DashboardLayout.tsx` (pastille « Nouvelle »).
 - **DB** : `ALTER TABLE chat_live_conversations ADD COLUMN visitor_id/visitor_ip/visitor_user_id` (+ index).
+
+### Phase 75 : Chat Live — correction des produits cliquables (streaming), logo du site public & bouton « Nouvelle conversation » ✅
+- **Objectif** : corriger la régression qui faisait disparaître les produits recommandés (et leur modal) dans le chat live, réparer l'affichage du logo sur la barre de navigation publique, garantir un fil unique par visiteur côté marchand, et permettre au visiteur de repartir de zéro.
+
+#### A. Produits cliquables / modal produit (régression du streaming) ✅
+- **Cause** : en mode flux, le marqueur `[[PRODUCTS:1,2]]` était détecté via `lastIndexOf('[')` (le 2e crochet), donc le début partiel `[[P…` ne correspondait jamais et le marqueur — coupé entre plusieurs paquets — n'était plus reconnu → **aucun id produit** transmis → plus de cartes ni de modal.
+- **Correction** (`supabase/functions/chat-live/index.ts`) : on cherche désormais le **début `[[`** du marqueur pour retenir un marqueur partiel, et les ids produits sont **re-extraits du texte complet accumulé** (`extractIds(full)`) dans l'événement final → cartes produits et modal de nouveau fonctionnels.
+
+#### B. Logo sur la barre de navigation du site public ✅
+- **Cause 1** : la balise `{{site_logo}}` renvoyait un `<img>` complet, alors que les en-têtes de thème l'utilisent dans `src="{{site_logo}}"` → `<img src="<img ...>">` cassé.
+- **Cause 2** : les logos historiques sont stockés en **nom de fichier relatif** (ex. `17792705013962.png`) dans `users.image`, non résolvable dans un `<img>`.
+- **Corrections** :
+  - `src/components/feature/TemplateRenderer.tsx` : la balise logo placée **dans un attribut** (`src`, `href`, `data-src`, `data-bg`, `poster`) reçoit l'**URL brute** ; en usage autonome elle rend toujours l'`<img>` (compatibilité avec les gabarits par défaut).
+  - Nouveau `src/lib/mediaUrl.ts` (`resolveMediaUrl`) : convertit un chemin relatif en URL absolue (racine du site principal), les URL absolues restant inchangées. Utilisé par `TenantNavbar` et `TemplateRenderer`.
+  - `src/pages/tenant/TenantNavbar.tsx` : repli propre sur l'**initiale du nom** si l'image du logo est introuvable (plus de cadre vide).
+
+#### C. Fil unique par visiteur (onglet Conversations marchand) ✅
+- L'onglet **Conversations** du Chat Live regroupe désormais les échanges par **identifiant de visiteur** (`visitor_id`, repli sur `session_id`) et non par session → **un seul fil persistant par visiteur**, même s'il démarre plusieurs conversations.
+- **Fichier** : `src/pages/dashboard/apps/chat-live/components/ConversationsTab.tsx`.
+
+#### D. Bouton « Nouvelle conversation » côté visiteur ✅
+- Nouveau bouton dans l'en-tête du widget (`src/components/feature/ChatLiveWidget.tsx`) : le visiteur **repart de zéro** (fil vidé, message d'accueil rétabli).
+- Un **identifiant de conversation** distinct de l'identifiant visiteur est introduit (`localStorage`, clé `zifek_live_session_<commerceId>`, valeur par défaut = identifiant visiteur pour compatibilité). Il est **renouvelé** au clic → nouveaux messages dans un fil neuf, tandis que le visiteur reste le même côté marchand (qui regroupe par visiteur). L'historique est rechargé **par conversation** (`session_id`), préservant la persistance au rafraîchissement.
+
+#### E. Fichiers clés
+- `supabase/functions/chat-live/index.ts` (extraction produits du flux), `src/components/feature/ChatLiveWidget.tsx` (sessionId + bouton), `src/lib/mediaUrl.ts` (nouveau), `src/pages/tenant/TenantNavbar.tsx`, `src/components/feature/TemplateRenderer.tsx`, `src/pages/dashboard/apps/chat-live/components/ConversationsTab.tsx`.
+
+### Phase 76 : Navigation mobile du dashboard/SuperAdmin, QR de compte & actions Zifek sur les fiches clients ✅
+- **Objectif** : rendre le dashboard réellement navigable sur mobile (dashboard **et** SuperAdmin + bascule entre les deux), rendre le scan de QR opérationnel depuis le dashboard, et enrichir les fiches clients avec des actions Zifek (crédit, solde magasin, portefeuille) côté marchand comme côté client.
+
+#### A. Navigation mobile garantie ✅
+- Nouveau composant réutilisable **`MobileBottomNav`** (`src/components/feature/MobileBottomNav.tsx`) : barre fixe en bas d'écran (mobile uniquement) avec raccourcis essentiels + bouton **« Plus »** qui ouvre le tiroir latéral complet, + bouton **QR** optionnel.
+- Branchée sur **`DashboardLayout`** (Tableau de bord, Produits, Commandes, Clients, QR, Plus) et sur **`SuperAdminLayout`** (Tableau de bord, Utilisateurs, Zifek Core, Thèmes, Plus). Le contenu gagne un `pb-16 lg:pb-0` pour ne jamais être masqué par la barre.
+- **Bascule Dashboard ⇄ SuperAdmin sur mobile** : icône bouclier dans l'en-tête du dashboard (visible seulement pour un superadmin, `lg:hidden`) → `/superadmin` ; lien « Mon dashboard » déjà présent dans l'en-tête SuperAdmin.
+
+#### B. Scan & affichage du QR depuis le dashboard ✅
+- Le menu mobile du marchand propose un bouton **QR** qui ouvre un choix : **Afficher mon QR** (`AccountQrModal`) ou **Scanner un QR** (`QrScannerModal`). Le modal « Mon QR Zifek » gagne aussi un accès direct au scanner (`onScan`).
+- **Redirection après scan** (`handleAccountScan` dans `DashboardLayout`) : commerce → page d'accès commerçant (`/credit/join?merchant=…`) ; fiche carnet de crédit (`type=customer`) → `/dashboard/credit/customer/:id` ; compte client → `/dashboard/customers-manager/:id` (profil client).
+
+#### C. Actions Zifek sur la fiche client (marchand) ✅
+- Nouveau composant **`ClientZifekActions`** (`src/pages/dashboard/apps/customers-manager/detail/components/ClientZifekActions.tsx`), affiché dans un encart « Actions Zifek » de la fiche client : **Ajouter un crédit**, **Dépôt solde magasin** (fonds détenus chez ce commerçant, via `credit_transactions.deposit`), **Dépôt portefeuille** (crédité sur `users.solde` via `creditWallet` → utilisable partout), **Encaisser un paiement**, **Ouvrir le carnet**.
+- La fiche du client dans le carnet de crédit est **résolue ou créée automatiquement** (liaison par `linked_user_id`), donc aucun passage préalable par le carnet n'est nécessaire.
+
+#### D. Résultat de scan côté client (page dédiée) ✅
+- Nouvelle page **`/mon-compte/scan`** (`src/pages/client/scan/page.tsx`) : affiche le **profil du compte scanné** (commerce ou client) et adapte les actions :
+  - **Commerce scanné** → activité complète avec ce commerce (carnet de crédit), boutons **Envoyer de l'argent** (transfert portefeuille) et **Payer une dette** (écriture `payment` dans le carnet).
+  - **Client scanné** → boutons **Envoyer de l'argent** (transfert portefeuille) et **Demander de l'argent** (notification au destinataire).
+- Le scanner de la barre client (`ClientDashboardNavbar`) redirige désormais vers cette page (`/mon-compte/scan?type=…&id=…`) au lieu d'un simple message.
+- Transferts portefeuille : `debitWallet` (expéditeur) → `creditWallet` (destinataire) avec **remboursement automatique** si le crédit échoue, trace dans `transfertwallet`.
+
+#### E. Fichiers clés
+- `src/components/feature/MobileBottomNav.tsx` (nouveau), `src/components/feature/DashboardLayout.tsx`, `src/components/feature/SuperAdminLayout.tsx`
+- `src/pages/dashboard/apps/customers-manager/detail/components/ClientZifekActions.tsx` (nouveau), `src/pages/dashboard/apps/customers-manager/detail/page.tsx`
+- `src/pages/client/scan/page.tsx` (nouveau), `src/pages/client/dashboard/components/ClientDashboardNavbar.tsx`, `src/router/config.tsx`
+
+### Phase 77 : Transfert du solde magasin entre clients, cartes de solde & fidélité sur les fiches ✅
+- **Objectif** : permettre à un client de **transférer une partie de son solde magasin** à un autre client du **même commerçant** (les fonds restent utilisables uniquement chez ce commerce), afficher clairement les **deux soldes** sur les fiches, ajouter le **scan QR** directement dans la liste clients, réutiliser les actions Zifek sur la fiche du carnet de crédit, et donner au marchand la main sur les **points de fidélité** (fiche client **et** app Fidélité).
+
+#### A. Transfert de solde magasin (scopé au commerçant) ✅
+- **Nouveaux types de transaction** dans le carnet : `transfer_out` (débit de l'émetteur) et `transfer_in` (crédit du destinataire). `txSignedAmount`, `TX_TYPE_META` et `MODE_META` étendus en conséquence.
+- **`src/lib/storeBalance.ts`** : `getStoreBalance` (solde magasin disponible + dette), `resolveCreditCustomerId`, `getWalletBalance`, et **`transferStoreBalance`** — insère un `transfer_out` chez l'émetteur puis un `transfer_in` chez le destinataire, **dans le périmètre du même `merchant_id`** ; vérifie le solde disponible ; **annule automatiquement** le débit (écriture `adjustment` inverse) si le crédit du destinataire échoue. Les fonds ne quittent jamais le commerce.
+- **UI** : bouton **« Transférer le solde magasin »** dans `ClientZifekActions` → modal montrant le solde disponible, un **sélecteur de destinataire** (autres clients du carnet, chargés à la volée), le montant et une note.
+
+#### B. Deux cartes de solde sur les fiches ✅
+- Nouveau composant **`ClientBalanceCards`** (`src/components/feature/ClientBalanceCards.tsx`) : carte **« Solde magasin »** (fonds détenus chez ce commerce, + rappel de la dette éventuelle) et carte **« Solde portefeuille Zifek »** (utilisable partout). Solde magasin calculé depuis `credit_transactions`, portefeuille depuis `users.solde`.
+- Affiché sur la **fiche client** (`customers-manager/detail`) et sur la **fiche du carnet de crédit** (`credit/customer`). Rafraîchissement automatique après chaque action (`refreshKey` / `onDone`).
+
+#### C. Scanner un QR depuis la liste clients ✅
+- Bouton **« Scanner un QR »** en tête de la liste `customers-manager` : `QrScannerModal` → redirection vers la fiche du client scanné. Gère le QR de compte (`zifek://account/client/:id`), le QR du carnet (`zifek://account/customer/:id` → résolution du compte lié) et l'id brut, avec message d'erreur explicite sinon.
+
+#### D. Actions Zifek réutilisées sur la fiche du carnet ✅
+- `ClientZifekActions` accepte désormais un **`creditCustomerId`** optionnel (fiche du carnet) + un callback **`onDone`**. La fiche `credit/customer` réutilise donc exactement les mêmes boutons (crédit, dépôt magasin, dépôt portefeuille, transfert, fidélité, encaissement) que la fiche client.
+
+#### E. Points de fidélité (fiche client + app) ✅
+- **`src/lib/loyalty.ts`** : `getLoyaltyPoints` (solde agrégé `pointfidelite`) et **`addLoyaltyPoints`** (met à jour l'historique `pointtransactions` **et** le solde agrégé `pointfidelite`, puis **notifie le client**).
+- **Fiche client** : bouton **« Points fidélité »** → modal (points positifs = ajout, négatifs = retrait, note optionnelle).
+- **App Fidélité & Récompenses** : bouton **+** sur chaque membre → modal d'attribution/retrait de points, calcul des points fiabilisé (somme signée de `nombre`).
+- **Correctif** : la lecture du solde de fidélité de la fiche client utilisait la colonne `user_id` (inexistante) au lieu de `iduser` → corrigé, le solde s'affiche désormais.
+
+#### F. Fichiers clés
+- `src/lib/storeBalance.ts` (nouveau), `src/lib/loyalty.ts` (nouveau), `src/components/feature/ClientBalanceCards.tsx` (nouveau)
+- `src/lib/credit.ts` (types transfert + `storeBalanceOf`), `src/pages/dashboard/credit/components/TransactionModal.tsx`
+- `src/pages/dashboard/apps/customers-manager/detail/components/ClientZifekActions.tsx` (réécrit), `src/pages/dashboard/apps/customers-manager/detail/page.tsx`, `src/pages/dashboard/apps/customers-manager/page.tsx`
+- `src/pages/dashboard/credit/customer/page.tsx`, `src/pages/dashboard/apps/fidelite-recompenses/page.tsx`
+
+### Phase 78 : Historique des transferts de solde magasin, transfert côté client & notifications ✅
+- **Objectif** : offrir un **historique dédié** des transferts de solde magasin (mouvements entrants/sortants par client), permettre au **client lui-même** (depuis `/mon-compte`) d'envoyer une partie de son solde magasin à un autre client du **même commerçant**, et **notifier le commerçant et le destinataire** à chaque transfert.
+
+#### A. Historique dédié des transferts ✅
+- Nouveau composant réutilisable **`StoreTransferHistory`** (`src/components/feature/StoreTransferHistory.tsx`) : liste des mouvements `transfer_out` (envoyés) et `transfer_in` (reçus) d'un client chez un commerçant, avec totaux « Envoyé / Reçu », dates, notes, états chargement / erreur+réessai / vide.
+- Nouvelle fonction `getStoreTransferHistory(merchantId, creditCustomerId)` dans `src/lib/storeBalance.ts` (filtre `merchant_id` + `customer_id` + `type IN (transfer_in, transfer_out)`).
+- Affiché sur la **fiche client** (`customers-manager/detail`) et la **fiche du carnet de crédit** (`credit/customer`), sous les actions Zifek.
+
+#### B. Transfert de solde magasin côté client (`/mon-compte`) ✅
+- Nouvel onglet **« Mes soldes magasin »** dans l'espace client (`StoreBalancesTab`) : le client voit les fonds qu'il détient chez chaque commerçant (un compte par commerce où il est rattaché).
+- `listClientStoreAccounts(clientUserId)` (comptes du client + solde magasin + devise par commerçant) et `listMerchantStoreClients(merchantId, exclude)` (destinataires possibles).
+- Bouton **« Transférer »** par commerce → modal (solde disponible, sélecteur de destinataire, montant) qui appelle `transferStoreBalance` avec `actorId = client`. Les fonds **restent utilisables uniquement chez ce commerce**. Historique consultable en un clic par commerce.
+- Accès ajouté dans la **barre latérale** et le **menu mobile** de `/mon-compte`.
+
+#### C. Notifications au commerçant et au destinataire ✅
+- `transferStoreBalance` notifie désormais **le commerçant** (« Un client a transféré X à Y ») et **le destinataire** (« X vous a envoyé X de solde magasin ») via la table `notifications` (best-effort, jamais bloquant), en résolvant les `linked_user_id` des deux carnets.
+
+#### D. Fichiers clés
+- `src/lib/storeBalance.ts` (historique, comptes client, destinataires, notifications), `src/components/feature/StoreTransferHistory.tsx` (nouveau)
+- `src/pages/client/dashboard/components/StoreBalancesTab.tsx` (nouveau), `src/pages/client/dashboard/page.tsx` (onglet)
+- `src/pages/dashboard/apps/customers-manager/detail/page.tsx`, `src/pages/dashboard/credit/customer/page.tsx` (historique intégré)
