@@ -1,10 +1,14 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 import { useDisplayCurrency } from '@/hooks/useDisplayCurrency';
 import { getCommerceId } from '@/lib/ownership';
 import { grantDigitalAccess, searchZifekClients, type ZifekClient } from '@/lib/digitalAccess';
+import { attributeOrderToEmployee, getOrganizationByCommerce, listOrganizationEmployees, type CoreEmployee } from '@/lib/zifekCore';
+import { listCoreStatuses, statusColorClass, type CoreStatus } from '@/lib/coreSystem';
+import { computeCommission } from '@/lib/coreCatalog';
+import EntityActivityTabs from '@/components/feature/EntityActivityTabs';
 
 interface CommandeRow {
   id: number;
@@ -28,6 +32,8 @@ interface CommandeRow {
   product_id: number | null;
   sommepayee: string | null;
   restant: string | null;
+  core_employee_id: number | null;
+  commission_amount: number | null;
   items_json: Array<{ id: number; name: string; quantity: number; product_type?: string }> | null;
 }
 
@@ -41,10 +47,6 @@ const STATUS_CONFIG: Record<string, { label: string; className: string }> = {
 };
 
 const STATUS_KEYS = ['En attente', 'Confirmée', 'Préparation', 'Expédiée', 'Livrée', 'Annulée'];
-
-function statusOf(value: string | null): { label: string; className: string } {
-  return STATUS_CONFIG[value || ''] || STATUS_CONFIG['En attente'];
-}
 
 function toAmount(value: string | number | null): number {
   const n = typeof value === 'number' ? value : parseFloat(String(value ?? '0'));
@@ -67,6 +69,9 @@ export default function OrdersPage() {
   const [guestSearching, setGuestSearching] = useState(false);
   const [granting, setGranting] = useState(false);
   const [grantMsg, setGrantMsg] = useState<string | null>(null);
+  const [employees, setEmployees] = useState<CoreEmployee[]>([]);
+  const [coreOrderStatuses, setCoreOrderStatuses] = useState<CoreStatus[]>([]);
+  const [attrBusy, setAttrBusy] = useState<number | null>(null);
   const { equivalence } = useDisplayCurrency(user?.monaie || 'MAD');
 
   const commerceId = getCommerceId(user);
@@ -99,6 +104,51 @@ export default function OrdersPage() {
   useEffect(() => {
     if (user) fetchOrders();
   }, [fetchOrders, user]);
+
+  // Employés de l'organisation (pour attribuer une vente / une commission).
+  useEffect(() => {
+    if (!commerceId) return;
+    (async () => {
+      try {
+        const org = await getOrganizationByCommerce(commerceId);
+        if (!org) return;
+        setEmployees(await listOrganizationEmployees(org.id));
+        // Statuts métier du socle (portée « commande »).
+        try {
+          const statuses = await listCoreStatuses(org.id);
+          setCoreOrderStatuses(statuses.filter((s) => s.scope === 'order'));
+        } catch { /* best-effort */ }
+      } catch {
+        /* best-effort */
+      }
+    })();
+  }, [commerceId]);
+
+  const empLabel = (e: CoreEmployee) => e.job_title || e.email || `Employé #${e.id}`;
+
+  // Options de statut : statuts métier du socle si configurés, sinon statuts par défaut.
+  const statusOptions = useMemo(
+    () => (coreOrderStatuses.length > 0
+      ? coreOrderStatuses.map((s) => ({ value: s.label, className: statusColorClass(s.color) }))
+      : STATUS_KEYS.map((s) => ({ value: s, className: STATUS_CONFIG[s]?.className || STATUS_CONFIG['En attente'].className }))),
+    [coreOrderStatuses],
+  );
+  const statusClassOf = (value: string | null) =>
+    statusOptions.find((o) => o.value === value)?.className || 'bg-background-200/70 text-foreground-600';
+
+  const attributeOrder = async (order: CommandeRow, employeeId: number | null) => {
+    setAttrBusy(order.id);
+    try {
+      const emp = employeeId ? employees.find((e) => e.id === employeeId) : null;
+      const commission = emp ? computeCommission(emp.commission_type, emp.commission_value, toAmount(order.totalttc)) : null;
+      await attributeOrderToEmployee(order.id, employeeId, commission);
+      setOrders((prev) => prev.map((o) => (o.id === order.id ? { ...o, core_employee_id: employeeId, commission_amount: commission } : o)));
+    } catch (err: unknown) {
+      setActionMsg(err instanceof Error ? err.message : "Erreur lors de l'attribution de la vente.");
+    } finally {
+      setAttrBusy(null);
+    }
+  };
 
   const updateStatus = async (orderId: number, newStatus: string) => {
     const { error: updateError } = await supabase
@@ -235,7 +285,7 @@ export default function OrdersPage() {
 
       {/* Status filters */}
       <div className="flex flex-wrap gap-2 mb-6">
-        {[{ value: 'all', label: t('orders.filter_all', { defaultValue: 'Toutes' }) }, ...STATUS_KEYS.map((s) => ({ value: s, label: s }))].map((f) => (
+        {[{ value: 'all', label: t('orders.filter_all', { defaultValue: 'Toutes' }) }, ...statusOptions.map((o) => ({ value: o.value, label: o.value }))].map((f) => (
           <button
             key={f.value}
             onClick={() => setStatusFilter(f.value)}
@@ -283,7 +333,7 @@ export default function OrdersPage() {
       ) : (
         <div className="space-y-3">
           {orders.map((order) => {
-            const statusCfg = statusOf(order.statut_com_vendeur);
+            const statusCfg = { label: order.statut_com_vendeur || 'En attente', className: statusClassOf(order.statut_com_vendeur) };
             const isExpanded = expandedOrder === order.id;
             const clientName = order.nomclient || 'Client';
             const total = toAmount(order.totalttc);
@@ -393,11 +443,42 @@ export default function OrdersPage() {
                           onClick={(e) => e.stopPropagation()}
                           className="text-xs bg-background-50 border border-background-200/70 rounded px-2 py-1 text-foreground-900 cursor-pointer focus:outline-none"
                         >
-                          {STATUS_KEYS.map((s) => (
-                            <option key={s} value={s}>{s}</option>
+                          {statusOptions.map((s) => (
+                            <option key={s.value} value={s.value}>{s.value}</option>
                           ))}
                         </select>
                       </div>
+                    </div>
+
+                    {/* Attribution de la vente / commission par employé */}
+                    <div className="mb-4 rounded-lg border border-background-200/70 bg-background-100/50 p-3">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <span className="flex items-center gap-1.5 text-xs font-semibold text-foreground-700">
+                          <i className="ri-user-star-line text-secondary-600"></i>
+                          Vente attribuée à
+                        </span>
+                        <select
+                          value={order.core_employee_id ?? ''}
+                          onChange={(ev) => attributeOrder(order, ev.target.value ? Number(ev.target.value) : null)}
+                          onClick={(ev) => ev.stopPropagation()}
+                          disabled={attrBusy === order.id || employees.length === 0}
+                          className="text-xs bg-background-50 border border-background-200/70 rounded px-2 py-1 text-foreground-900 cursor-pointer focus:outline-none disabled:opacity-60"
+                        >
+                          <option value="">{employees.length === 0 ? 'Aucun employé enregistré' : 'Non attribuée'}</option>
+                          {employees.map((emp) => (
+                            <option key={emp.id} value={emp.id}>{empLabel(emp)}</option>
+                          ))}
+                        </select>
+                      </div>
+                      {order.core_employee_id != null && (
+                        <div className="mt-2 flex items-center gap-2 text-xs">
+                          <i className="ri-hand-coin-line text-foreground-400"></i>
+                          <span className="text-foreground-500">Commission :</span>
+                          <span className="font-semibold text-primary-700">
+                            {toAmount(order.commission_amount).toLocaleString()} {cur}
+                          </span>
+                        </div>
+                      )}
                     </div>
 
                     {order.details && (
@@ -413,6 +494,17 @@ export default function OrdersPage() {
                         <p className="text-sm text-foreground-700">{order.noteclient}</p>
                       </div>
                     )}
+
+                    {/* Timeline & Notes du socle central (spec 31 / 32) */}
+                    <div className="mb-4">
+                      <EntityActivityTabs
+                        commerceId={commerceId}
+                        entityType="order"
+                        entityId={order.id}
+                        actorName={user?.name}
+                        actorUserId={user?.id}
+                      />
+                    </div>
 
                     <div className="pt-3 border-t border-background-200/70 space-y-1 text-sm">
                       <div className="flex justify-between text-foreground-500">

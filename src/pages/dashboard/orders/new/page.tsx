@@ -1,9 +1,12 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
+import { usePermissions } from '@/hooks/usePermissions';
 import { getCommerceId } from '@/lib/ownership';
 import { normalizeCurrency } from '@/lib/currency';
+import { emitCoreActivity } from '@/lib/coreEventHooks';
+import { dispatchCoreAction, newIdempotencyKey } from '@/lib/coreActionBridge';
 
 interface ProductItem {
   id: number;
@@ -35,9 +38,12 @@ interface CustomerInfo {
 
 export default function NewOrderPage() {
   const { user } = useAuth();
+  const { has } = usePermissions();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const customerId = searchParams.get('customerId') || '';
+  // Clé d'idempotence mémorisée le temps d'un envoi (retry-safe, spec 47).
+  const idemKeyRef = useRef<string>('');
 
   // Customer
   const [customer, setCustomer] = useState<CustomerInfo>({ name: '', email: '', phone: '' });
@@ -157,34 +163,78 @@ export default function NewOrderPage() {
       const details = cart.map((l) => `${l.productName} ×${l.quantity}`).join(', ');
       const totalQty = cart.reduce((s, l) => s + l.quantity, 0);
 
-      // Commande visible par le marchand et le client (table `commande`).
-      const { error: commandeErr } = await supabase
-        .from('commande')
-        .insert({
-          idvendeur: commerceId ?? 0,
-          owner: commerceId ?? 0,
-          titre: `Commande ${user?.nomcommerce || 'boutique'}`,
-          typecommande: 'produit',
-          serviceouproduit: 1,
-          nomclient: customer.name,
-          email: customer.email,
-          tel: customer.phone,
-          whatsapp: customer.phone,
-          details,
-          user_id: customerId || customer.email || customer.phone || `manuel_${Date.now()}`,
-          monaie: currency,
-          methodepayment: 'À convenir',
-          totalht: String(subtotal),
-          totalttc: String(subtotal),
-          quantite: totalQty,
-          statut_com_vendeur: 'En attente',
-          statut_com_client: 'En attente',
-          noteclient: customerNotes || null,
-          notevendeur: adminNotes || null,
-          date_time: new Date().toISOString(),
-        });
+      // ── Action Layer (46) : permission → idempotence (47) → création →
+      // journalisation. Un double clic / rejeu réseau ne créera pas de doublon.
+      if (!idemKeyRef.current) idemKeyRef.current = newIdempotencyKey('order');
 
-      if (commandeErr) throw commandeErr;
+      const actionResult = await dispatchCoreAction({
+        commerceId,
+        actionKey: 'create_order',
+        entityType: 'order',
+        permission: 'orders.write',
+        canAccess: has,
+        idempotencyKey: idemKeyRef.current,
+        idempotencyScope: 'orders',
+        source: 'dashboard',
+        actorUserId: user?.id ?? null,
+        actorName: user?.name ?? null,
+        parameters: { items: totalQty, total: subtotal, currency, customer: customer.name || null },
+        execute: async () => {
+          // Commande visible par le marchand et le client (table `commande`).
+          const { data: createdCommande, error: commandeErr } = await supabase
+            .from('commande')
+            .insert({
+              idvendeur: commerceId ?? 0,
+              owner: commerceId ?? 0,
+              titre: `Commande ${user?.nomcommerce || 'boutique'}`,
+              typecommande: 'produit',
+              serviceouproduit: 1,
+              nomclient: customer.name,
+              email: customer.email,
+              tel: customer.phone,
+              whatsapp: customer.phone,
+              details,
+              user_id: customerId || customer.email || customer.phone || `manuel_${Date.now()}`,
+              monaie: currency,
+              methodepayment: 'À convenir',
+              totalht: String(subtotal),
+              totalttc: String(subtotal),
+              quantite: totalQty,
+              statut_com_vendeur: 'En attente',
+              statut_com_client: 'En attente',
+              noteclient: customerNotes || null,
+              notevendeur: adminNotes || null,
+              date_time: new Date().toISOString(),
+            })
+            .select('id')
+            .single();
+
+          if (commandeErr) throw commandeErr;
+
+          // Événement du socle (Event Bus + Timeline) : commande créée.
+          await emitCoreActivity({
+            commerceId: commerceId ?? null,
+            eventKey: 'order.created',
+            entityType: 'order',
+            entityId: createdCommande?.id ?? 0,
+            title: `Commande #${createdCommande?.id ?? ''} créée`,
+            description: details,
+            amount: subtotal,
+            currency,
+            payload: { customer: customer.name, items: totalQty, manual: true },
+            actorName: user?.name ?? null,
+            actorUserId: user?.id ?? null,
+            source: 'dashboard',
+          });
+
+          return { entityId: createdCommande?.id ?? null, result: { order_id: createdCommande?.id ?? null } };
+        },
+      });
+
+      if (!actionResult.ok) {
+        throw new Error(actionResult.error || 'Échec de la création de la commande.');
+      }
+      idemKeyRef.current = '';
 
       // Miroir analytique (best-effort).
       try {

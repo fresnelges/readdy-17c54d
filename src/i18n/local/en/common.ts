@@ -62,6 +62,7 @@ export default {
 
   'sa.dashboard': 'Dashboard',
   'sa.users': 'Users',
+  'sa.core': 'Zifek Core',
   'sa.themes': 'Theme Builder',
   'sa.apps': 'App Builder',
   'sa.homepage': 'Homepage',

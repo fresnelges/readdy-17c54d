@@ -4,6 +4,8 @@ import { supabase } from '@/lib/supabase';
 import { useTenant } from '@/hooks/useTenant';
 import { useStoreWhatsApp, buildWhatsAppUrl } from '@/hooks/useStoreWhatsApp';
 import { htmlToText } from '@/lib/display';
+import { getOrganizationByCommerce } from '@/lib/zifekCore';
+import ReviewsSection from '@/components/feature/ReviewsSection';
 
 interface ServiceItem {
   id: number;
@@ -17,6 +19,7 @@ interface ServiceItem {
   pays: string | null;
   ville: string | null;
   owner: number | null;
+  idcommerce: number | null;
   form_id?: number | null;
   created_at: string;
 }
@@ -31,6 +34,7 @@ export default function DetailServicePage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [activeImage, setActiveImage] = useState(0);
+  const [organizationId, setOrganizationId] = useState<number | null>(null);
 
   const monaie = tenant?.monaie || 'MAD';
 
@@ -58,6 +62,20 @@ export default function DetailServicePage() {
   useEffect(() => {
     if (service?.titre) document.title = service.titre;
   }, [service]);
+
+  // Résolution de l'organisation du socle prestataire (pour les avis, spec 54).
+  useEffect(() => {
+    const commerceId = service?.idcommerce ?? service?.owner ?? null;
+    if (!commerceId) {
+      setOrganizationId(null);
+      return;
+    }
+    let cancelled = false;
+    getOrganizationByCommerce(Number(commerceId))
+      .then((o) => { if (!cancelled) setOrganizationId(o?.id ?? null); })
+      .catch(() => { if (!cancelled) setOrganizationId(null); });
+    return () => { cancelled = true; };
+  }, [service?.idcommerce, service?.owner]);
 
   // Recherche d'un service de réservation lié (pour la réservation en ligne)
   useEffect(() => {
@@ -249,6 +267,16 @@ export default function DetailServicePage() {
               </div>
             )}
           </div>
+        </div>
+
+        <div className="mt-10">
+          <ReviewsSection
+            organizationId={organizationId}
+            entityType="service"
+            entityId={service.id}
+            title="Avis sur ce service"
+            emptyLabel="Aucun avis sur ce service pour le moment. Soyez le premier à donner votre avis."
+          />
         </div>
       </div>
     </div>

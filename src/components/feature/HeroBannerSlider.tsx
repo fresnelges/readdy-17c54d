@@ -39,7 +39,7 @@ export default function HeroBannerSlider({
   const go = (idx: number) => setCurrent((idx + count) % count);
 
   return (
-    <section className={`relative w-full overflow-hidden bg-foreground-900 ${className || 'h-[380px] md:h-[540px]'}`}>
+    <section className={`relative w-full overflow-hidden bg-foreground-900 ${className || 'h-[240px] md:h-[360px]'}`}>
       {banners.map((banner, idx) => {
         const active = idx === current;
         return (

@@ -1,6 +1,8 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
+import { getOrganizationByCommerce } from '@/lib/zifekCore';
+import { listCoreStatuses } from '@/lib/coreSystem';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 interface BookingService {
@@ -75,6 +77,8 @@ export default function BookingPage() {
   const [breaks, setBreaks] = useState<BreakSlot[]>([]);
   const [holidays, setHolidays] = useState<Holiday[]>([]);
   const [appointments, setAppointments] = useState<Appointment[]>([]);
+  // Statuts métier du socle (portée « réservation ») pour les rendez-vous publics.
+  const [reservationStatuses, setReservationStatuses] = useState<{ code: string; label: string }[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -101,6 +105,15 @@ export default function BookingPage() {
         const { data: svc, error: svcErr } = await supabase.from('booking_services').select('*').eq('id', Number(serviceId)).eq('statut', 1).maybeSingle();
         if (svcErr || !svc) { setError('Service introuvable ou désactivé'); setLoading(false); return; }
         setService(svc as BookingService);
+
+        // Statuts de réservation définis dans le socle central (best-effort).
+        try {
+          const org = await getOrganizationByCommerce(svc.owner);
+          if (org) {
+            const statuses = await listCoreStatuses(org.id);
+            setReservationStatuses(statuses.filter((s) => s.scope === 'reservation').map((s) => ({ code: s.code, label: s.label })));
+          }
+        } catch { /* best-effort : le socle peut être indisponible en public */ }
 
         // Fetch owner
         const { data: ownerData } = await supabase.from('users').select('name, email, nomcommerce, image').eq('id', svc.owner).maybeSingle();
@@ -210,6 +223,9 @@ export default function BookingPage() {
     if (!formData.fullname.trim()) { setFormError('Le nom est requis'); return; }
     if (!formData.email.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(formData.email)) { setFormError('Email valide requis'); return; }
 
+    // Statut initial issu du socle : « confirmé » s'il existe, sinon premier statut, sinon 'confirmed'.
+    const initialStatus = reservationStatuses.find((s) => s.code === 'confirmed')?.code || reservationStatuses[0]?.code || 'confirmed';
+
     setSubmitting(true);
     setFormError('');
 
@@ -222,7 +238,7 @@ export default function BookingPage() {
         message: formData.message.trim(),
         date: selectedDate,
         time: selectedTime,
-        status: 'confirmed',
+        status: initialStatus,
       }).select('id').single();
 
       if (insertErr) { setFormError('Erreur lors de la réservation. Veuillez réessayer.'); setSubmitting(false); return; }

@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useTenant } from '@/hooks/useTenant';
 import { useHeroBanners } from '@/hooks/useHeroBanners';
-import { heroBannerToItem, isBannerVisible } from '@/lib/heroBanners';
+import { heroBannerToItem, isBannerVisible, buildDefaultHeroBanner } from '@/lib/heroBanners';
 import HeroBannerSlider from '@/components/feature/HeroBannerSlider';
 import { useHomeConfig } from '@/hooks/useHomeConfig';
 import { normalizeBlockConfig, orderedEnabledBlocks } from '@/lib/homeBlocks';
@@ -114,6 +114,10 @@ export default function ServicesHome() {
   }, [merchantId]);
 
   const heroItems = banners.filter(isBannerVisible).map(heroBannerToItem);
+  const defaultHero = heroItems.length === 0
+    ? buildDefaultHeroBanner({ image: tenant?.imageaboutus, title: storeName, description: storeDescription })
+    : null;
+  const heroDisplay = defaultHero ? [defaultHero] : heroItems;
   const blocks = normalizeBlockConfig(config.blocks);
   const order = orderedEnabledBlocks(blocks, 'services');
 
@@ -128,8 +132,8 @@ export default function ServicesHome() {
   const renderBlock = (key: string) => {
     switch (key) {
       case 'banner':
-        return heroItems.length > 0 ? (
-          <HeroBannerSlider key="banner" banners={heroItems} />
+        return heroDisplay.length > 0 ? (
+          <HeroBannerSlider key="banner" banners={heroDisplay} />
         ) : (
           <section key="banner" className="relative py-14 md:py-20">
             <div className="absolute inset-0 bg-gradient-to-b from-background-100/60 to-transparent"></div>

@@ -9,6 +9,14 @@ import { normalizeCurrency } from '@/lib/currency';
 import { compressImageFile } from '@/lib/imageCompress';
 import { getStoreCapabilities } from '@/lib/accountType';
 import { MENU_ROLES } from '@/lib/menuRole';
+import { PRODUCT_VISIBILITIES } from '@/lib/coreCatalog';
+import { getOrganizationByCommerce } from '@/lib/zifekCore';
+import { emitCoreActivity } from '@/lib/coreEventHooks';
+import { createCoreMedia, setEntityTags } from '@/lib/coreSocle';
+import { listCoreLanguages } from '@/lib/coreSystem';
+import TagSelector from '@/components/feature/TagSelector';
+import MediaLibraryPicker from '@/components/feature/MediaLibraryPicker';
+import TranslationEditor, { type EntityTranslation, type TranslationLanguage } from '@/components/feature/TranslationEditor';
 
 interface ProductCategory {
   id: number;
@@ -79,6 +87,24 @@ export default function NewProductPage() {
   const [digitalFile, setDigitalFile] = useState<MediaFile | null>(null);
   const [digitalNote, setDigitalNote] = useState('');
 
+  // Entité centrale Produit (champs transverses multi-modules)
+  const [sku, setSku] = useState('');
+  const [barcode, setBarcode] = useState('');
+  const [subcategory, setSubcategory] = useState('');
+  const [visibility, setVisibility] = useState('public');
+  const [stockTracking, setStockTracking] = useState(true);
+  const [taxRate, setTaxRate] = useState('');
+  const [taxIncluded, setTaxIncluded] = useState(false);
+
+  // Socle central : tags (core_tags) + médiathèque (images)
+  const [orgId, setOrgId] = useState<number | null>(null);
+  const [tagIds, setTagIds] = useState<number[]>([]);
+  const [libraryOpen, setLibraryOpen] = useState(false);
+  const [libraryUrls, setLibraryUrls] = useState<string[]>([]);
+  // Socle Langues : versions traduites (intitulé/description par langue)
+  const [translationLangs, setTranslationLangs] = useState<TranslationLanguage[]>([]);
+  const [translations, setTranslations] = useState<EntityTranslation>({});
+
   const coverInputRef = useRef<HTMLInputElement>(null);
   const imagesInputRef = useRef<HTMLInputElement>(null);
   const videoInputRef = useRef<HTMLInputElement>(null);
@@ -97,6 +123,28 @@ export default function NewProductPage() {
         setCategories((data || []).map((c: { id: number; nom: string }) => ({ id: c.id, name: c.nom })));
       });
   }, [user]);
+
+  useEffect(() => {
+    if (!user) return;
+    const cid = getCommerceId(user);
+    if (!cid) return;
+    getOrganizationByCommerce(cid)
+      .then((org) => setOrgId(org?.id ?? null))
+      .catch(() => setOrgId(null));
+  }, [user]);
+
+  useEffect(() => {
+    // Langues actives (hors langue principale, déjà couverte par les champs du haut).
+    listCoreLanguages()
+      .then((langs) => {
+        setTranslationLangs(
+          langs
+            .filter((l) => l.active && !l.is_default)
+            .map((l) => ({ code: l.code, label: l.label, flag: l.flag, isDefault: false })),
+        );
+      })
+      .catch(() => setTranslationLangs([]));
+  }, []);
 
   const createPreview = useCallback((file: File): string => {
     return URL.createObjectURL(file);
@@ -341,21 +389,45 @@ export default function NewProductPage() {
     try {
       const media: { url: string; type: string }[] = [];
       const folder = `products/${Date.now()}`;
+      const ownerId = getCommerceId(user);
+      const ownerName = user?.name || user?.user_name || 'Marchand';
+
+      // Enregistre le média uploadé dans le socle Média central (best-effort).
+      const registerMedia = async (url: string, title: string, mediaType: string) => {
+        try {
+          await createCoreMedia({
+            ownerId,
+            ownerName,
+            title,
+            filepath: url,
+            mediaType,
+            organizationId: orgId,
+            tenantId: null,
+            visibility: 'organization',
+          });
+        } catch { /* best-effort */ }
+      };
 
       if (coverFile) {
         const url = await uploadMediaFile(coverFile.file, `${folder}/cover`);
         media.push({ url, type: 'image' });
+        await registerMedia(url, name.trim() || `Produit ${Date.now()}`, 'image');
       }
 
       for (const f of additionalFiles) {
         const url = await uploadMediaFile(f.file, `${folder}/images`);
         media.push({ url, type: 'image' });
+        await registerMedia(url, f.file.name || 'Image produit', 'image');
       }
 
       if (videoFile) {
         const url = await uploadMediaFile(videoFile.file, `${folder}/video`);
         media.push({ url, type: 'video' });
+        await registerMedia(url, videoFile.file.name || 'Vidéo produit', 'video');
       }
+
+      // Images réutilisées depuis la médiathèque
+      libraryUrls.forEach((url) => media.push({ url, type: 'image' }));
 
       let digitalFileUrl: string | null = null;
       if (productType === 'digital' && digitalFile) {
@@ -385,6 +457,13 @@ export default function NewProductPage() {
         pricing_mode: hasVariants ? (pricingMode === 'per_variant' ? 1 : 0) : 0,
         media: JSON.stringify(media),
         menu_role: menuRole || null,
+        sku: sku.trim() || null,
+        barcode: barcode.trim() || null,
+        subcategory: subcategory.trim() || null,
+        translation: translations,
+        visibility,
+        stock_tracking_enabled: productType === 'physical' ? stockTracking : false,
+        tax_config: { rate: parseFloat(taxRate) || 0, included: taxIncluded },
         owner: user?.id,
         idcommerce: getCommerceId(user),
         ville: user?.Ville || null,
@@ -423,6 +502,26 @@ export default function NewProductPage() {
         }));
         await supabase.from('product_skus').insert(skuPayloads);
       }
+
+      if (orgId) {
+        try { await setEntityTags(orgId, 'product', productId, tagIds); } catch { /* best-effort */ }
+      }
+
+      // Événement du socle : produit créé → re-index auto + consommateurs.
+      await emitCoreActivity({
+        commerceId: getCommerceId(user),
+        eventKey: 'product.created',
+        entityType: 'product',
+        entityId: productId,
+        title: `Produit créé — ${name.trim()}`,
+        description: description.trim() || null,
+        amount: parseFloat(price) || 0,
+        currency,
+        payload: { name: name.trim(), price: parseFloat(price) || 0, status },
+        actorName: user?.name ?? null,
+        actorUserId: user?.id ?? null,
+        source: 'products',
+      });
 
       setMsg({ type: 'success', text: t('prf.created', { defaultValue: 'Produit créé avec succès !' }) });
       setTimeout(() => navigate('/dashboard/products'), 1200);
@@ -609,9 +708,91 @@ export default function NewProductPage() {
           </div>
         </div>
 
+        {/* Entité centrale — champs partagés par tous les modules */}
+        <div className="bg-background-50 border border-background-200/70 rounded-xl p-6 space-y-5">
+          <div className="flex items-start gap-3 pb-3 border-b border-background-200/70">
+            <div className="w-9 h-9 rounded-lg bg-secondary-100 text-secondary-700 flex items-center justify-center flex-shrink-0">
+              <i className="ri-database-2-line"></i>
+            </div>
+            <div>
+              <h3 className="text-base font-bold font-heading text-foreground-900">Entité centrale</h3>
+              <p className="text-xs text-foreground-500 mt-0.5">Champs partagés par tous les modules Zifek (Commerce, Caisse, Stock, Commandes, Marketing, Finance).</p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div>
+              <label className="block text-sm font-semibold text-foreground-800 mb-1.5">Référence (SKU)</label>
+              <input type="text" value={sku} onChange={(e) => setSku(e.target.value)} placeholder="Ex : TSH-001"
+                className="w-full px-3 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300 transition-colors" />
+            </div>
+            <div>
+              <label className="block text-sm font-semibold text-foreground-800 mb-1.5">Code-barres</label>
+              <input type="text" value={barcode} onChange={(e) => setBarcode(e.target.value)} placeholder="EAN / UPC"
+                className="w-full px-3 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300 transition-colors" />
+            </div>
+            <div>
+              <label className="block text-sm font-semibold text-foreground-800 mb-1.5">Sous-catégorie</label>
+              <input type="text" value={subcategory} onChange={(e) => setSubcategory(e.target.value)} placeholder="Ex : T-shirts"
+                className="w-full px-3 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300 transition-colors" />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div>
+              <label className="block text-sm font-semibold text-foreground-800 mb-1.5">Visibilité</label>
+              <select value={visibility} onChange={(e) => setVisibility(e.target.value)}
+                className="w-full px-3 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 focus:outline-none focus:border-primary-300 cursor-pointer">
+                {PRODUCT_VISIBILITIES.map((v) => (<option key={v.key} value={v.key}>{v.label}</option>))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-sm font-semibold text-foreground-800 mb-1.5">Taux de TVA (%)</label>
+              <input type="number" step="0.1" min="0" value={taxRate} onChange={(e) => setTaxRate(e.target.value)} placeholder="0"
+                className="w-full px-3 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300 transition-colors" />
+            </div>
+            <div className="flex items-end">
+              <label className="flex items-center gap-3 cursor-pointer pb-2.5">
+                <input type="checkbox" checked={taxIncluded} onChange={(e) => setTaxIncluded(e.target.checked)}
+                  className="w-4 h-4 rounded border-background-300/60 text-primary-500 focus:ring-primary-400 cursor-pointer" />
+                <span className="text-sm text-foreground-700 whitespace-nowrap">Prix TTC (taxe incluse)</span>
+              </label>
+            </div>
+          </div>
+
+          {productType === 'physical' && (
+            <label className="flex items-center gap-3 cursor-pointer">
+              <input type="checkbox" checked={stockTracking} onChange={(e) => setStockTracking(e.target.checked)}
+                className="w-4 h-4 rounded border-background-300/60 text-primary-500 focus:ring-primary-400 cursor-pointer" />
+              <span className="text-sm text-foreground-700">Suivi du stock activé (les fonctions avancées restent dans Zifek Inventory)</span>
+            </label>
+          )}
+
+          <TagSelector
+            organizationId={orgId}
+            value={tagIds}
+            onChange={setTagIds}
+            scope="product"
+            label="Tags"
+          />
+
+          <TranslationEditor
+            languages={translationLangs}
+            value={translations}
+            onChange={setTranslations}
+            label="Traductions du produit"
+            hint="Renseignez l'intitulé et la description du produit dans chaque langue (une seule fiche, plusieurs versions)."
+          />
+        </div>
+
         {/* Médias */}
         <div className="bg-background-50 border border-background-200/70 rounded-xl p-6 space-y-5">
-          <h3 className="text-base font-bold font-heading text-foreground-900 pb-3 border-b border-background-200/70">{t('prf.media', { defaultValue: 'Médias' })}</h3>
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-background-200/70">
+            <h3 className="text-base font-bold font-heading text-foreground-900">{t('prf.media', { defaultValue: 'Médias' })}</h3>
+            <button type="button" onClick={() => setLibraryOpen(true)} className="flex items-center gap-2 px-3.5 py-2 rounded-full bg-secondary-50 text-secondary-700 text-xs font-semibold whitespace-nowrap hover:bg-secondary-100 transition-colors cursor-pointer">
+              <i className="ri-image-2-line"></i> Choisir depuis la médiathèque
+            </button>
+          </div>
 
           {mediaError && (
             <div className="px-3 py-2 bg-red-50 text-red-600 rounded-lg text-xs font-medium">{mediaError}</div>
@@ -670,6 +851,25 @@ export default function NewProductPage() {
             </div>
             <p className="text-xs text-foreground-400 mt-1.5">Max {MEDIA_LIMITS.image.label} par image</p>
           </div>
+
+          {/* Images de la médiathèque */}
+          {libraryUrls.length > 0 && (
+            <div>
+              <label className="block text-sm font-semibold text-foreground-800 mb-2">Images de la médiathèque ({libraryUrls.length})</label>
+              <div className="flex flex-wrap gap-3">
+                {libraryUrls.map((url) => (
+                  <div key={url} className="relative w-24 h-24 rounded-lg border border-background-200/70 overflow-hidden bg-background-100 flex-shrink-0 group">
+                    <img src={url} alt="Média" className="w-full h-full object-cover" />
+                    <button type="button" onClick={() => setLibraryUrls((prev) => prev.filter((u) => u !== url))}
+                      className="absolute top-1 right-1 w-5 h-5 flex items-center justify-center rounded-full bg-black/50 text-white hover:bg-red-500 transition-colors cursor-pointer opacity-0 group-hover:opacity-100">
+                      <i className="ri-close-line text-xs"></i>
+                    </button>
+                  </div>
+                ))}
+              </div>
+              <p className="text-xs text-foreground-400 mt-1.5">Médias réutilisés depuis le socle central.</p>
+            </div>
+          )}
 
           {/* Vidéo courte */}
           <div>
@@ -914,6 +1114,14 @@ export default function NewProductPage() {
           </button>
         </div>
       </form>
+
+      <MediaLibraryPicker
+        isOpen={libraryOpen}
+        onClose={() => setLibraryOpen(false)}
+        ownerId={getCommerceId(user)}
+        onSelect={(urls) => setLibraryUrls((prev) => Array.from(new Set([...prev, ...urls])))}
+        initialSelected={libraryUrls}
+      />
     </div>
   );
 }

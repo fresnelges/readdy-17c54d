@@ -1,9 +1,18 @@
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 import { uploadMediaFile } from '@/hooks/useUpload';
 import { getStoreCapabilities } from '@/lib/accountType';
 import { buildSubdomain } from '@/lib/domain';
+import {
+  loadPays,
+  loadVilles,
+  resolvePaysName,
+  resolveVilleName,
+  villesForPays,
+  type PaysOption,
+  type VilleOption,
+} from '@/lib/geo';
 import StorePreview from '@/pages/dashboard/store/components/StorePreview';
 
 interface AccountTypeOption {
@@ -35,6 +44,9 @@ export default function StorePage() {
   const { user, updateUser } = useAuth();
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [saveError, setSaveError] = useState('');
+  const [paysList, setPaysList] = useState<PaysOption[]>([]);
+  const [villesList, setVillesList] = useState<VilleOption[]>([]);
   const [logoUploading, setLogoUploading] = useState(false);
   const [imageUploading, setImageUploading] = useState(false);
   const [uploadMsg, setUploadMsg] = useState<string | null>(null);
@@ -59,9 +71,28 @@ export default function StorePage() {
     tva: user?.tva || '',
   });
 
+  // Charge le référentiel pays/villes puis résout les éventuels codes stockés
+  // (« 212 », « 1 ») en noms lisibles (« Maroc », « Fès »).
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const [pays, villes] = await Promise.all([loadPays(), loadVilles()]);
+      if (cancelled) return;
+      setPaysList(pays);
+      setVillesList(villes);
+      setForm((prev) => ({
+        ...prev,
+        pays: resolvePaysName(prev.pays, pays),
+        ville: resolveVilleName(prev.ville, villes),
+      }));
+    })();
+    return () => { cancelled = true; };
+  }, []);
+
   const handleChange = (field: string, value: string | number) => {
     setForm((prev) => ({ ...prev, [field]: value }));
     setSaved(false);
+    setSaveError('');
   };
 
   const handleSelectType = (opt: AccountTypeOption) => {
@@ -128,14 +159,17 @@ export default function StorePage() {
       });
       setSaved(true);
       setTimeout(() => setSaved(false), 3000);
-    } catch {
-      // silent
+    } catch (err) {
+      setSaveError(
+        err instanceof Error ? err.message : "Impossible d'enregistrer vos modifications. Réessayez.",
+      );
     } finally {
       setSaving(false);
     }
   };
 
   const caps = getStoreCapabilities(form.type);
+  const villeOptions = villesForPays(form.pays, paysList, villesList);
   const subdomain = user?.user_name ? buildSubdomain(user.user_name).replace(/^https?:\/\//, '') : '';
   const menuPreview = [
     { label: 'Accueil', icon: 'ri-home-line' },
@@ -467,21 +501,41 @@ export default function StorePage() {
             </div>
             <div>
               <label className="block text-xs font-medium text-foreground-600 mb-1.5">Pays</label>
-              <input
-                type="text"
+              <select
                 value={form.pays}
-                onChange={(e) => handleChange('pays', e.target.value)}
-                className="w-full px-3 py-2.5 bg-background-100 border border-background-200/70 rounded-lg text-sm text-foreground-900 focus:outline-none focus:border-primary-300 transition-colors"
-              />
+                onChange={(e) => {
+                  const nextPays = e.target.value;
+                  setForm((prev) => ({ ...prev, pays: nextPays, ville: '' }));
+                  setSaved(false);
+                  setSaveError('');
+                }}
+                className="w-full px-3 py-2.5 bg-background-100 border border-background-200/70 rounded-lg text-sm text-foreground-900 focus:outline-none focus:border-primary-300 transition-colors cursor-pointer"
+              >
+                <option value="">— Sélectionner un pays —</option>
+                {form.pays && !paysList.some((p) => p.nom_pays === form.pays) && (
+                  <option value={form.pays}>{form.pays}</option>
+                )}
+                {paysList.map((p) => (
+                  <option key={p.id} value={p.nom_pays}>{p.nom_pays}</option>
+                ))}
+              </select>
             </div>
             <div>
               <label className="block text-xs font-medium text-foreground-600 mb-1.5">Ville</label>
-              <input
-                type="text"
+              <select
                 value={form.ville}
                 onChange={(e) => handleChange('ville', e.target.value)}
-                className="w-full px-3 py-2.5 bg-background-100 border border-background-200/70 rounded-lg text-sm text-foreground-900 focus:outline-none focus:border-primary-300 transition-colors"
-              />
+                disabled={!form.pays}
+                className="w-full px-3 py-2.5 bg-background-100 border border-background-200/70 rounded-lg text-sm text-foreground-900 focus:outline-none focus:border-primary-300 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                <option value="">{form.pays ? '— Sélectionner une ville —' : 'Choisissez d\u2019abord un pays'}</option>
+                {form.ville && !villeOptions.some((v) => v.nom_ville === form.ville) && (
+                  <option value={form.ville}>{form.ville}</option>
+                )}
+                {villeOptions.map((v) => (
+                  <option key={v.id} value={v.nom_ville}>{v.nom_ville}</option>
+                ))}
+              </select>
             </div>
           </div>
         </div>
@@ -541,6 +595,12 @@ export default function StorePage() {
             <span className="text-sm text-accent-600 flex items-center gap-1">
               <i className="ri-checkbox-circle-line"></i>
               Sauvegardé !
+            </span>
+          )}
+          {saveError && (
+            <span className="text-sm text-red-600 flex items-center gap-1">
+              <i className="ri-error-warning-line"></i>
+              {saveError}
             </span>
           )}
         </div>

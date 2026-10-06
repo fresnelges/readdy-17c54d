@@ -12,6 +12,8 @@ interface DashboardStats {
   todayOrders: number;
   todayRevenue: number;
   totalCustomers: number;
+  aiSearches: number;
+  aiSearchUnread: number;
 }
 
 export default function DashboardPage() {
@@ -24,6 +26,8 @@ export default function DashboardPage() {
     todayOrders: 0,
     todayRevenue: 0,
     totalCustomers: 0,
+    aiSearches: 0,
+    aiSearchUnread: 0,
   });
   const [statsLoading, setStatsLoading] = useState(true);
   const [customDomain, setCustomDomain] = useState<string | null>(null);
@@ -41,7 +45,7 @@ export default function DashboardPage() {
         const todayISO = todayStart.toISOString();
         const commerceId = getCommerceId(user);
 
-        const [visitRes, totalVisitRes, commandeRes] = await Promise.all([
+        const [visitRes, totalVisitRes, commandeRes, aiRes, aiUnreadRes] = await Promise.all([
           supabase
             .from('visitesiteweb')
             .select('*', { count: 'exact', head: true })
@@ -59,6 +63,17 @@ export default function DashboardPage() {
                 .order('date_time', { ascending: false })
                 .limit(1000)
             : Promise.resolve({ data: [] as Array<{ nomclient: string | null; email: string | null; tel: string | null; user_id: string | null; totalttc: string | null; date_time: string | null }> }),
+          supabase
+            .from('core_notifications')
+            .select('*', { count: 'exact', head: true })
+            .eq('recipient_user_id', user.id)
+            .eq('type', 'ai_customer_search'),
+          supabase
+            .from('core_notifications')
+            .select('*', { count: 'exact', head: true })
+            .eq('recipient_user_id', user.id)
+            .eq('type', 'ai_customer_search')
+            .eq('status', 'pending'),
         ]);
 
         const rows = (commandeRes.data || []) as Array<{
@@ -90,6 +105,8 @@ export default function DashboardPage() {
           todayOrders,
           todayRevenue,
           totalCustomers: seen.size,
+          aiSearches: aiRes.count || 0,
+          aiSearchUnread: aiUnreadRes.count || 0,
         });
       } catch {
         // Keep defaults
@@ -169,6 +186,14 @@ export default function DashboardPage() {
       color: 'bg-primary-50 text-primary-600',
       link: '/dashboard/customers',
     },
+    {
+      icon: 'ri-robot-2-line',
+      label: 'Recherches IA',
+      value: statsLoading ? '...' : stats.aiSearches.toLocaleString(),
+      sub: stats.aiSearchUnread > 0 ? `${stats.aiSearchUnread} nouvelle(s)` : 'Demandes clients via l’IA',
+      color: 'bg-accent-100 text-accent-700',
+      link: '/dashboard/socle?tab=notifications',
+    },
   ];
 
   return (
@@ -226,7 +251,7 @@ export default function DashboardPage() {
       )}
 
       {/* Stats Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4 mb-6 md:mb-8">
+      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3 md:gap-4 mb-6 md:mb-8">
         {statCards.map((stat, i) => (
           <Link
             key={i}
@@ -401,12 +426,13 @@ export default function DashboardPage() {
       <div className="mb-6 md:mb-8">
         <h3 className="text-sm font-semibold text-foreground-700 mb-3">Actions rapides</h3>
         <div className="flex flex-wrap gap-2">
-          {[
+          {([
             { icon: 'ri-add-line', label: 'Ajouter un produit', link: '/dashboard/products', color: 'bg-foreground-950 text-background-50 hover:bg-foreground-800' },
             { icon: 'ri-service-line', label: 'Créer un service', link: '/dashboard/services', color: 'bg-accent-500 text-background-50 hover:bg-accent-600' },
+            { icon: 'ri-robot-2-line', label: 'Recherches IA', link: '/dashboard/socle?tab=notifications', color: 'bg-background-50 border border-background-200/70 text-foreground-700 hover:bg-background-100', badge: stats.aiSearchUnread },
             { icon: 'ri-store-2-line', label: 'Ma boutique', link: '/dashboard/store', color: 'bg-background-50 border border-background-200/70 text-foreground-700 hover:bg-background-100' },
             { icon: 'ri-palette-line', label: 'Statistiques', link: '/dashboard/analytics', color: 'bg-background-50 border border-background-200/70 text-foreground-700 hover:bg-background-100' },
-          ].map((action, i) => (
+          ] as Array<{ icon: string; label: string; link: string; color: string; badge?: number }>).map((action, i) => (
             <Link
               key={i}
               to={action.link}
@@ -414,6 +440,11 @@ export default function DashboardPage() {
             >
               <i className={`${action.icon} text-sm`}></i>
               {action.label}
+              {typeof action.badge === 'number' && action.badge > 0 && (
+                <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-accent-500 text-background-50 text-[10px] font-bold flex items-center justify-center">
+                  {action.badge > 99 ? '99+' : action.badge}
+                </span>
+              )}
             </Link>
           ))}
         </div>

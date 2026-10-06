@@ -10,6 +10,8 @@ import { useDisplayCurrency } from '@/hooks/useDisplayCurrency';
 import { normalizeCurrency } from '@/lib/currency';
 import { isDigitalProduct } from '@/lib/productType';
 import { menuRoleLabel } from '@/lib/menuRole';
+import { getOrganizationByCommerce } from '@/lib/zifekCore';
+import ReviewsSection from '@/components/feature/ReviewsSection';
 
 interface ProductItem {
   id: number;
@@ -25,6 +27,8 @@ interface ProductItem {
   ville: string | null;
   pays: string | null;
   currency: string | null;
+  owner: number | null;
+  idcommerce: number | null;
   product_type: string | null;
   menu_role: string | null;
   digital_file_url: string | null;
@@ -46,6 +50,7 @@ export default function DetailProduitPage() {
   const [activeImage, setActiveImage] = useState(0);
   const [quantity, setQuantity] = useState(1);
   const [added, setAdded] = useState(false);
+  const [organizationId, setOrganizationId] = useState<number | null>(null);
 
   const monaie = normalizeCurrency(product?.currency || tenant?.monaie || currency || 'MAD');
   const { display, original } = useDisplayCurrency(monaie);
@@ -74,6 +79,20 @@ export default function DetailProduitPage() {
   useEffect(() => {
     if (product?.id) document.title = product.name;
   }, [product]);
+
+  // Résolution de l'organisation du socle vendeur (pour les avis, spec 54).
+  useEffect(() => {
+    const commerceId = product?.idcommerce ?? product?.owner ?? null;
+    if (!commerceId) {
+      setOrganizationId(null);
+      return;
+    }
+    let cancelled = false;
+    getOrganizationByCommerce(Number(commerceId))
+      .then((o) => { if (!cancelled) setOrganizationId(o?.id ?? null); })
+      .catch(() => { if (!cancelled) setOrganizationId(null); });
+    return () => { cancelled = true; };
+  }, [product?.idcommerce, product?.owner]);
 
   useEffect(() => {
     if (product?.category_id) {
@@ -381,6 +400,16 @@ export default function DetailProduitPage() {
               </div>
             )}
           </div>
+        </div>
+
+        <div className="mt-10">
+          <ReviewsSection
+            organizationId={organizationId}
+            entityType="product"
+            entityId={product.id}
+            title="Avis sur ce produit"
+            emptyLabel="Aucun avis sur ce produit pour le moment. Soyez le premier à donner votre avis."
+          />
         </div>
       </div>
     </div>

@@ -1,7 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { jsPDF } from 'jspdf';
 import { supabase } from '@/lib/supabase';
+import { useAuth } from '@/hooks/useAuth';
+import { getCommerceId } from '@/lib/ownership';
 import { useFinance } from '@/hooks/useFinance';
 import { useCompanyProfile } from '@/hooks/useCompanyProfile';
 import {
@@ -14,14 +16,21 @@ import {
   type InvoiceStatus,
 } from '@/lib/finance';
 import { buildInvoiceNumber } from '@/lib/companyProfile';
+import { getOrganizationByCommerce } from '@/lib/zifekCore';
+import { ensureNumberingConfig, reserveEntityNumber } from '@/lib/coreSystem';
+import { emitCoreActivity } from '@/lib/coreEventHooks';
+import { usePermissions } from '@/hooks/usePermissions';
+import { dispatchCoreAction, newIdempotencyKey } from '@/lib/coreActionBridge';
 import { useMerchantCurrency } from '@/hooks/useMerchantCurrency';
 import { FinanceSection, FinanceEmpty, FinanceModal, Field, inputClass, FinanceStatCard } from '../components/FinanceUI';
 
 const emptyItem = (): FinanceInvoiceItem => ({ description: '', quantity: 1, unit_price: 0, subtotal: 0 });
 
 export default function FinanceFacturesPage() {
+  const { user } = useAuth();
   const finance = useFinance();
   const company = useCompanyProfile();
+  const { has } = usePermissions();
   const { currency, invoices, loading, settings } = finance;
   // Devise unique du marchand (définie dans Paramètres → Profil).
   const merchantCurrency = useMerchantCurrency();
@@ -41,6 +50,8 @@ export default function FinanceFacturesPage() {
   const [taxRate, setTaxRate] = useState(String(settings?.default_tax_rate ?? 0));
   const [notes, setNotes] = useState('');
   const [items, setItems] = useState<FinanceInvoiceItem[]>([emptyItem()]);
+  // Clé d'idempotence mémorisée le temps d'un envoi (retry-safe, spec 47).
+  const idemKeyRef = useRef<string>('');
 
   const [prefix, setPrefix] = useState(settings?.invoice_prefix || 'FAC');
   const [defaultTax, setDefaultTax] = useState(String(settings?.default_tax_rate ?? 0));
@@ -67,6 +78,7 @@ export default function FinanceFacturesPage() {
   };
 
   const openCreate = () => {
+    idemKeyRef.current = '';
     setCustomerName(''); setCustomerPhone(''); setCustomerEmail('');
     setIssueDate(new Date().toISOString().slice(0, 10)); setDueDate('');
     setDiscount(''); setTaxRate(String(settings?.default_tax_rate ?? 0)); setNotes('');
@@ -80,19 +92,77 @@ export default function FinanceFacturesPage() {
     if (validItems.length === 0) { setMsg('Ajoutez au moins une ligne'); return; }
     setBusy(true);
     try {
-      const { number } = await company.reserveInvoiceNumber(buildInvoiceNumber);
-      await finance.createInvoice({
-        number,
-        customer_name: customerName.trim(),
-        customer_phone: customerPhone || null,
-        customer_email: customerEmail || null,
-        issue_date: issueDate,
-        due_date: dueDate || null,
-        discount: parseFloat(discount) || 0,
-        tax_rate: parseFloat(taxRate) || 0,
-        notes: notes || null,
-        items: validItems,
+      // Numérotation centrale (socle) : FAC-2026-00001 configurable par l'entreprise.
+      // Repli sur l'ancien compteur du profil entreprise si le socle est indisponible.
+      let number: string;
+      try {
+        const org = user ? await getOrganizationByCommerce(getCommerceId(user)) : null;
+        if (org) {
+          await ensureNumberingConfig({
+            tenantId: org.tenant_id,
+            organizationId: org.id,
+            entityType: 'invoice',
+            prefix: settings?.invoice_prefix || 'FAC',
+            padding: 5,
+            useYear: true,
+          });
+          number = (await reserveEntityNumber(org.id, 'invoice')) || (await company.reserveInvoiceNumber(buildInvoiceNumber)).number;
+        } else {
+          number = (await company.reserveInvoiceNumber(buildInvoiceNumber)).number;
+        }
+      } catch {
+        number = (await company.reserveInvoiceNumber(buildInvoiceNumber)).number;
+      }
+      // ── Action Layer (46) : création de facture idempotente (47). ──
+      if (!idemKeyRef.current) idemKeyRef.current = newIdempotencyKey('invoice');
+
+      const actionResult = await dispatchCoreAction({
+        commerceId: getCommerceId(user),
+        actionKey: 'create_invoice',
+        entityType: 'invoice',
+        permission: 'finance.write',
+        canAccess: has,
+        idempotencyKey: idemKeyRef.current,
+        idempotencyScope: 'invoices',
+        source: 'finance',
+        actorUserId: user?.id ?? null,
+        actorName: user?.name ?? null,
+        parameters: { number, customer: customerName.trim(), total: preview.total },
+        execute: async () => {
+          const created = await finance.createInvoice({
+            number,
+            customer_name: customerName.trim(),
+            customer_phone: customerPhone || null,
+            customer_email: customerEmail || null,
+            issue_date: issueDate,
+            due_date: dueDate || null,
+            discount: parseFloat(discount) || 0,
+            tax_rate: parseFloat(taxRate) || 0,
+            notes: notes || null,
+            items: validItems,
+          });
+          await emitCoreActivity({
+            commerceId: getCommerceId(user),
+            eventKey: 'invoice.created',
+            entityType: 'invoice',
+            entityId: created.id,
+            title: `Facture ${created.number} créée`,
+            description: `${customerName.trim()} · ${formatMoney(created.total, created.currency || currency)}`,
+            amount: created.total,
+            currency: created.currency || currency,
+            payload: { number: created.number, customer: customerName.trim() },
+            actorName: user?.name ?? null,
+            actorUserId: user?.id ?? null,
+            source: 'finance',
+          });
+          return { entityId: created.id, result: { invoice_id: created.id, number: created.number } };
+        },
       });
+
+      if (!actionResult.ok) {
+        throw new Error(actionResult.error || 'Échec de la création de la facture.');
+      }
+      idemKeyRef.current = '';
       setModalOpen(false);
     } catch (err) {
       setMsg(err instanceof Error ? err.message : 'Erreur');
@@ -196,6 +266,31 @@ export default function FinanceFacturesPage() {
     }
   };
 
+  const changeInvoiceStatus = async (inv: FinanceInvoice, status: InvoiceStatus) => {
+    if (status === inv.status) return;
+    try {
+      await finance.updateInvoiceStatus(inv.id, status);
+      if (status === 'paid') {
+        await emitCoreActivity({
+          commerceId: getCommerceId(user),
+          eventKey: 'invoice.paid',
+          entityType: 'invoice',
+          entityId: inv.id,
+          title: `Facture ${inv.number} payée`,
+          description: `${inv.customer_name || 'Client'} · ${formatMoney(inv.total, inv.currency || currency)}`,
+          amount: inv.total,
+          currency: inv.currency || currency,
+          payload: { number: inv.number },
+          actorName: user?.name ?? null,
+          actorUserId: user?.id ?? null,
+          source: 'finance',
+        });
+      }
+    } catch (err) {
+      setMsg(err instanceof Error ? err.message : 'Erreur');
+    }
+  };
+
   if (loading) {
     return <div className="flex items-center justify-center py-20"><i className="ri-loader-4-line animate-spin text-2xl text-primary-500"></i></div>;
   }
@@ -256,7 +351,7 @@ export default function FinanceFacturesPage() {
                   </button>
                   <select
                     value={inv.status}
-                    onChange={(e) => finance.updateInvoiceStatus(inv.id, e.target.value as InvoiceStatus)}
+                    onChange={(e) => changeInvoiceStatus(inv, e.target.value as InvoiceStatus)}
                     className="px-2 py-1 rounded-lg text-xs bg-background-50 border border-background-200/70 text-foreground-700 cursor-pointer focus:outline-none"
                   >
                     {INVOICE_STATUSES.map((s) => <option key={s} value={s}>{INVOICE_STATUS_META[s].label}</option>)}

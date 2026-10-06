@@ -1,6 +1,8 @@
 import { createContext, useContext, useState, useEffect, useCallback, type ReactNode } from 'react';
 import { supabase } from '@/lib/supabase';
 import { md5 } from '@/lib/md5';
+import { checkRateLimit, rateLimitMessage } from '@/lib/coreRateLimit';
+import { provisionCoreForMerchant, linkUserToOrganization } from '@/lib/zifekCore';
 import { setSSOCookie, clearSSOCookie } from '@/hooks/useSSO';
 import { validateUsername } from '@/lib/username';
 import { TYPE_COMPTE_VENDEUR } from '@/lib/marketplace';
@@ -186,6 +188,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const login = useCallback(async (identifier: string, password: string) => {
     setLoading(true);
     try {
+      // Rate limiting applicatif (spec 64) : protège la connexion contre le
+      // brute-force, par identifiant (sujet « ip » de la politique auth).
+      const rl = await checkRateLimit({
+        organizationId: null,
+        scope: 'auth',
+        subjectType: 'ip',
+        subjectKey: `auth:${(identifier || '').toLowerCase()}`,
+        endpoint: 'auth.login',
+      });
+      if (!rl.allowed) return { success: false, error: rateLimitMessage(rl) };
+
       const { data: users, error } = await supabase
         .from('users')
         .select('*')
@@ -344,6 +357,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         // depuis user_name (voir buildSubdomain / useTenant), il n'est donc
         // PAS stocké dans websitedomain. Cette table est réservée aux
         // domaines personnalisés liés par l'utilisateur.
+
+        // Zifek Core — provisionne le socle multi-tenant (best-effort).
+        await provisionCoreForMerchant({
+          userId: newUser.id,
+          commercialName: data.nomcommerce,
+          displayName: data.name,
+          userName: normalized,
+          businessType: data.type,
+          activityCategory: data.type,
+          email: data.email,
+          phone: data.telephone,
+          country: data['Pays'],
+          city: data['Ville'],
+          currency: 'MAD',
+          language: 'fr',
+        });
       }
 
       // Auto-login: set user in context
@@ -522,6 +551,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           image: '',
           statut: 1,
         });
+
+        // Zifek Core — rattache le vendeur à l'organisation de la marketplace.
+        await linkUserToOrganization(newUser.id, data.marketplaceId, 'vendor', 'Vendeur');
       }
 
       const zifekUser = mapZifekUser(newUser);

@@ -17,6 +17,14 @@ import {
 } from '@/lib/digitalAccess';
 import { getStoreCapabilities } from '@/lib/accountType';
 import { MENU_ROLES } from '@/lib/menuRole';
+import { PRODUCT_VISIBILITIES, normalizeTaxConfig } from '@/lib/coreCatalog';
+import { getOrganizationByCommerce } from '@/lib/zifekCore';
+import { emitCoreActivity } from '@/lib/coreEventHooks';
+import { setEntityTags, listTagIdsForEntity } from '@/lib/coreSocle';
+import { listCoreLanguages } from '@/lib/coreSystem';
+import TagSelector from '@/components/feature/TagSelector';
+import MediaLibraryPicker from '@/components/feature/MediaLibraryPicker';
+import TranslationEditor, { type EntityTranslation, type TranslationLanguage } from '@/components/feature/TranslationEditor';
 
 interface ProductCategory {
   id: number;
@@ -45,6 +53,12 @@ interface ProductItem {
   seo_description?: string | null;
   seo_keywords?: string | null;
   menu_role?: string | null;
+  sku?: string | null;
+  barcode?: string | null;
+  subcategory?: string | null;
+  visibility?: string | null;
+  stock_tracking_enabled?: boolean | null;
+  tax_config?: unknown;
 }
 
 interface ExistingVariant {
@@ -116,6 +130,21 @@ export default function EditProductPage() {
   const [digitalNote, setDigitalNote] = useState('');
   const [digitalUploading, setDigitalUploading] = useState(false);
   const digitalInputRef = useRef<HTMLInputElement>(null);
+  const [sku, setSku] = useState('');
+  const [barcode, setBarcode] = useState('');
+  const [subcategory, setSubcategory] = useState('');
+  const [visibility, setVisibility] = useState('public');
+  const [stockTracking, setStockTracking] = useState(true);
+  const [taxRate, setTaxRate] = useState('');
+  const [taxIncluded, setTaxIncluded] = useState(false);
+
+  // Socle central : tags (core_tags) + médiathèque (images)
+  const [orgId, setOrgId] = useState<number | null>(null);
+  const [tagIds, setTagIds] = useState<number[]>([]);
+  // Socle Langues : versions traduites (intitulé/description par langue)
+  const [translationLangs, setTranslationLangs] = useState<TranslationLanguage[]>([]);
+  const [translations, setTranslations] = useState<EntityTranslation>({});
+  const [libraryOpen, setLibraryOpen] = useState(false);
   const [pricingMode, setPricingMode] = useState<PricingMode>('same');
   const [hasVariants, setHasVariants] = useState(false);
   const [variantDefs, setVariantDefs] = useState<VariantDef[]>([]);
@@ -166,7 +195,18 @@ export default function EditProductPage() {
         setDigitalUrl(product.digital_file_url || '');
         setDigitalFileName(product.digital_file_name || '');
         setDigitalNote(product.digital_delivery_note || '');
+        setSku(product.sku || '');
+        setBarcode(product.barcode || '');
+        setSubcategory(product.subcategory || '');
+        setVisibility(product.visibility || 'public');
+        setStockTracking(product.stock_tracking_enabled !== false);
+        const tax = normalizeTaxConfig(product.tax_config);
+        setTaxRate(tax.rate ? String(tax.rate) : '');
+        setTaxIncluded(!!tax.included);
         setPricingMode(product.pricing_mode === 1 ? 'per_variant' : 'same');
+        const tr = (product as { translation?: unknown }).translation;
+        if (tr && typeof tr === 'object') setTranslations(tr as EntityTranslation);
+        else if (typeof tr === 'string' && tr.trim()) { try { setTranslations(JSON.parse(tr) as EntityTranslation); } catch { /* ignore */ } }
 
         const { data: variants } = await supabase.from('product_variants').select('*').eq('product_id', productId).order('sort_order');
         if (variants && variants.length > 0) {
@@ -193,6 +233,29 @@ export default function EditProductPage() {
     };
     load();
   }, [user, productId, navigate]);
+
+  useEffect(() => {
+    if (!user || !productId) return;
+    const cid = getCommerceId(user);
+    if (!cid) return;
+    (async () => {
+      try {
+        const org = await getOrganizationByCommerce(cid);
+        if (org) {
+          setOrgId(org.id);
+          setTagIds(await listTagIdsForEntity('product', productId));
+        }
+      } catch { /* best-effort */ }
+    })();
+  }, [user, productId]);
+
+  useEffect(() => {
+    listCoreLanguages()
+      .then((langs) => setTranslationLangs(
+        langs.filter((l) => l.active && !l.is_default).map((l) => ({ code: l.code, label: l.label, flag: l.flag, isDefault: false })),
+      ))
+      .catch(() => setTranslationLangs([]));
+  }, []);
 
   const generateCombinations = (defs: VariantDef[]): string[][] => {
     if (defs.length === 0 || defs.some((d) => !d.optionsText.trim())) return [];
@@ -385,6 +448,13 @@ export default function EditProductPage() {
         pricing_mode: hasVariants ? (pricingMode === 'per_variant' ? 1 : 0) : 0,
         menu_role: menuRole || null,
         media: JSON.stringify(media),
+        sku: sku.trim() || null,
+        barcode: barcode.trim() || null,
+        subcategory: subcategory.trim() || null,
+        translation: translations,
+        visibility,
+        stock_tracking_enabled: productType === 'physical' ? stockTracking : false,
+        tax_config: { rate: parseFloat(taxRate) || 0, included: taxIncluded },
         seo_title: seoTitle.trim() || null,
         seo_description: seoDescription.trim() || null,
         seo_keywords: seoKeywords.trim() || null,
@@ -412,6 +482,26 @@ export default function EditProductPage() {
         }));
         if (skuPayloads.length > 0) await supabase.from('product_skus').insert(skuPayloads);
       }
+
+      if (orgId) {
+        try { await setEntityTags(orgId, 'product', productId, tagIds); } catch { /* best-effort */ }
+      }
+
+      // Événement du socle : produit modifié → re-index auto + consommateurs.
+      await emitCoreActivity({
+        commerceId: getCommerceId(user),
+        eventKey: 'product.updated',
+        entityType: 'product',
+        entityId: productId,
+        title: `Produit modifié — ${name.trim()}`,
+        description: description.trim() || null,
+        amount: parseFloat(price) || 0,
+        currency,
+        payload: { name: name.trim(), price: parseFloat(price) || 0, status },
+        actorName: user?.name ?? null,
+        actorUserId: user?.id ?? null,
+        source: 'products',
+      });
 
       setMsg({ type: 'success', text: t('prf.updated', { defaultValue: 'Produit mis à jour avec succès !' }) });
       setTimeout(() => navigate('/dashboard/products'), 1200);
@@ -570,6 +660,9 @@ export default function EditProductPage() {
             <label className="block text-sm font-semibold text-foreground-800 mb-1.5">{t('prf.image_url', { defaultValue: 'Image (URL)' })}</label>
             <input type="url" value={mediaUrl} onChange={(e) => setMediaUrl(e.target.value)}
               className="w-full px-3 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 focus:outline-none focus:border-primary-300 transition-colors" />
+            <button type="button" onClick={() => setLibraryOpen(true)} className="mt-2 inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-secondary-50 text-secondary-700 text-xs font-semibold whitespace-nowrap hover:bg-secondary-100 transition-colors cursor-pointer">
+              <i className="ri-image-2-line"></i> Choisir depuis la médiathèque
+            </button>
           </div>
 
           {mediaUrl && (
@@ -593,6 +686,83 @@ export default function EditProductPage() {
               </div>
             )}
           </div>
+        </div>
+
+        {/* Entité centrale — champs partagés par tous les modules */}
+        <div className="bg-background-50 border border-background-200/70 rounded-xl p-6 space-y-5">
+          <div className="flex items-start gap-3 pb-3 border-b border-background-200/70">
+            <div className="w-9 h-9 rounded-lg bg-secondary-100 text-secondary-700 flex items-center justify-center flex-shrink-0">
+              <i className="ri-database-2-line"></i>
+            </div>
+            <div>
+              <h3 className="text-base font-bold font-heading text-foreground-900">Entité centrale</h3>
+              <p className="text-xs text-foreground-500 mt-0.5">Champs partagés par tous les modules Zifek (Commerce, Caisse, Stock, Commandes, Marketing, Finance).</p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div>
+              <label className="block text-sm font-semibold text-foreground-800 mb-1.5">Référence (SKU)</label>
+              <input type="text" value={sku} onChange={(e) => setSku(e.target.value)} placeholder="Ex : TSH-001"
+                className="w-full px-3 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300 transition-colors" />
+            </div>
+            <div>
+              <label className="block text-sm font-semibold text-foreground-800 mb-1.5">Code-barres</label>
+              <input type="text" value={barcode} onChange={(e) => setBarcode(e.target.value)} placeholder="EAN / UPC"
+                className="w-full px-3 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300 transition-colors" />
+            </div>
+            <div>
+              <label className="block text-sm font-semibold text-foreground-800 mb-1.5">Sous-catégorie</label>
+              <input type="text" value={subcategory} onChange={(e) => setSubcategory(e.target.value)} placeholder="Ex : T-shirts"
+                className="w-full px-3 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300 transition-colors" />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div>
+              <label className="block text-sm font-semibold text-foreground-800 mb-1.5">Visibilité</label>
+              <select value={visibility} onChange={(e) => setVisibility(e.target.value)}
+                className="w-full px-3 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 focus:outline-none focus:border-primary-300 cursor-pointer">
+                {PRODUCT_VISIBILITIES.map((v) => (<option key={v.key} value={v.key}>{v.label}</option>))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-sm font-semibold text-foreground-800 mb-1.5">Taux de TVA (%)</label>
+              <input type="number" step="0.1" min="0" value={taxRate} onChange={(e) => setTaxRate(e.target.value)} placeholder="0"
+                className="w-full px-3 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300 transition-colors" />
+            </div>
+            <div className="flex items-end">
+              <label className="flex items-center gap-3 cursor-pointer pb-2.5">
+                <input type="checkbox" checked={taxIncluded} onChange={(e) => setTaxIncluded(e.target.checked)}
+                  className="w-4 h-4 rounded border-background-300/60 text-primary-500 focus:ring-primary-400 cursor-pointer" />
+                <span className="text-sm text-foreground-700 whitespace-nowrap">Prix TTC (taxe incluse)</span>
+              </label>
+            </div>
+          </div>
+
+          {productType === 'physical' && (
+            <label className="flex items-center gap-3 cursor-pointer">
+              <input type="checkbox" checked={stockTracking} onChange={(e) => setStockTracking(e.target.checked)}
+                className="w-4 h-4 rounded border-background-300/60 text-primary-500 focus:ring-primary-400 cursor-pointer" />
+              <span className="text-sm text-foreground-700">Suivi du stock activé (les fonctions avancées restent dans Zifek Inventory)</span>
+            </label>
+          )}
+
+          <TagSelector
+            organizationId={orgId}
+            value={tagIds}
+            onChange={setTagIds}
+            scope="product"
+            label="Tags"
+          />
+
+          <TranslationEditor
+            languages={translationLangs}
+            value={translations}
+            onChange={setTranslations}
+            label="Traductions du produit"
+            hint="Renseignez l'intitulé et la description du produit dans chaque langue (une seule fiche, plusieurs versions)."
+          />
         </div>
 
         {/* Fichier digital */}
@@ -867,6 +1037,15 @@ export default function EditProductPage() {
           </button>
         </div>
       </form>
+
+      <MediaLibraryPicker
+        isOpen={libraryOpen}
+        onClose={() => setLibraryOpen(false)}
+        ownerId={getCommerceId(user)}
+        onSelect={(urls) => { if (urls[0]) setMediaUrl(urls[0]); }}
+        multi={false}
+        initialSelected={mediaUrl ? [mediaUrl] : []}
+      />
     </div>
   );
 }

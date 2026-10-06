@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
-import { uploadMediaFile } from '@/hooks/useUpload';
+import { uploadMediaFile, uploadCourseVideo } from '@/hooks/useUpload';
 
 // ============================================================
 // Superadmin — Détail d'un cours de formation.
@@ -52,6 +52,7 @@ export default function SuperAdminFormationDetailPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [videoUploading, setVideoUploading] = useState(false);
   const [msg, setMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [period, setPeriod] = useState<'7' | '30' | 'all'>('30');
 
@@ -160,6 +161,19 @@ export default function SuperAdminFormationDetailPage() {
       setMsg({ type: 'error', text: err instanceof Error ? err.message : 'Erreur lors de l’enregistrement' });
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleVideoUpload = async (file: File) => {
+    setVideoUploading(true);
+    setMsg(null);
+    try {
+      const url = await uploadCourseVideo(file);
+      setForm((f) => (f ? { ...f, video_url: url } : f));
+    } catch (err) {
+      setMsg({ type: 'error', text: err instanceof Error ? err.message : 'Erreur de téléversement de la vidéo' });
+    } finally {
+      setVideoUploading(false);
     }
   };
 
@@ -290,8 +304,13 @@ export default function SuperAdminFormationDetailPage() {
           <div className="bg-background-50 border border-background-200/70 rounded-xl p-5 space-y-4">
             <h3 className="text-sm font-semibold text-foreground-900 flex items-center gap-2"><i className="ri-play-circle-line text-accent-500"></i>Vidéo &amp; support</h3>
             <div>
-              <label className={labelClass}>Lien vidéo (YouTube ou URL)</label>
-              <input className={inputClass} value={form.video_url || ''} onChange={(e) => setForm({ ...form, video_url: e.target.value })} placeholder="https://www.youtube.com/watch?v=..." />
+              <label className={labelClass}>Vidéo (lien YouTube ou fichier uploadé)</label>
+              <input className={inputClass} value={form.video_url || ''} onChange={(e) => setForm({ ...form, video_url: e.target.value })} placeholder="Collez un lien YouTube, ou téléversez un fichier ci-dessous" />
+              <label className="mt-2 flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg border border-dashed border-background-300/60 bg-background-50 text-xs text-foreground-600 cursor-pointer whitespace-nowrap">
+                {videoUploading ? <i className="ri-loader-4-line animate-spin"></i> : <i className="ri-upload-2-line"></i>}
+                {videoUploading ? 'Téléversement…' : 'Téléverser une vidéo depuis mon appareil'}
+                <input type="file" accept="video/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) void handleVideoUpload(f); e.target.value = ''; }} />
+              </label>
               {isYoutube && (
                 <div className="mt-2 aspect-video rounded-lg overflow-hidden border border-background-200/70 bg-background-100">
                   <iframe
@@ -300,6 +319,11 @@ export default function SuperAdminFormationDetailPage() {
                     src={`https://www.youtube.com/embed/${(form.video_url || '').match(/(?:v=|youtu\.be\/)([\w-]+)/)?.[1] || ''}`}
                     allowFullScreen
                   />
+                </div>
+              )}
+              {form.video_url && !isYoutube && (
+                <div className="mt-2 aspect-video rounded-lg overflow-hidden border border-background-200/70 bg-background-100">
+                  <video src={form.video_url} controls className="w-full h-full" />
                 </div>
               )}
             </div>

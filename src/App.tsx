@@ -9,6 +9,7 @@ import { BrandProvider } from "./hooks/useBrand";
 import { HomepageContentProvider } from "./hooks/useHomepageContent";
 import { PlatformStatsProvider } from "./hooks/usePlatformStats";
 import { useTranslationSync } from "./hooks/useTranslationSync";
+import { CoreSettingsProvider } from "./hooks/useCoreSettings";
 import { PwaProvider } from "./components/feature/PwaProvider";
 import ErrorBoundary from "./components/feature/ErrorBoundary";
 import GoogleAnalytics, { RouteChangeTracker } from "./components/feature/GoogleAnalytics";
@@ -56,10 +57,12 @@ function AppShell() {
     <HomepageContentProvider>
       <PlatformStatsProvider>
         <BrandProvider>
-          <BrowserRouter basename={__BASE_PATH__}>
-            <RouteChangeTracker />
-            <AppRoutes />
-          </BrowserRouter>
+          <CoreSettingsProvider>
+            <BrowserRouter basename={__BASE_PATH__}>
+              <RouteChangeTracker />
+              <AppRoutes />
+            </BrowserRouter>
+          </CoreSettingsProvider>
         </BrandProvider>
       </PlatformStatsProvider>
     </HomepageContentProvider>

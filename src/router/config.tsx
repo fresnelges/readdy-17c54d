@@ -35,6 +35,8 @@ import BannersPage from "../pages/dashboard/banners/page";
 import CustomPagesPage from "../pages/dashboard/custom-pages/page";
 import HomeBlocksPage from "../pages/dashboard/home-blocks/page";
 import RestaurantDashboardPage from "../pages/dashboard/restaurant/page";
+import DashboardCorePage from "../pages/dashboard/core/page";
+import DashboardSoclePage from "../pages/dashboard/socle/page";
 import MediaPage from "../pages/dashboard/media/page";
 import AnalyticsPage from "../pages/dashboard/analytics/page";
 import SettingsPage from "../pages/dashboard/settings/page";
@@ -97,6 +99,7 @@ import SuperAdminFormationDetail from "../pages/superadmin/formations/detail/pag
 import SuperAdminAiUsage from "../pages/superadmin/ai-usage/page";
 import SuperAdminDatabase from "../pages/superadmin/database/page";
 import SuperAdminAccountTypes from "../pages/superadmin/account-types/page";
+import SuperAdminCore from "../pages/superadmin/core/page";
 import ThemeDevPage from "../pages/developpeur/page";
 import ProduitsPublic from "../pages/public/ProduitsPage";
 import HebergementsPage from "../pages/public/HebergementsPage";
@@ -109,6 +112,7 @@ import PortfolioPublic from "../pages/public/PortfolioPage";
 import EquipePublic from "../pages/public/EquipePage";
 import PublicFormPage from "../pages/public/FormPage";
 import BookingPage from "../pages/public/BookingPage";
+import BusinessProfilePage from "../pages/public/BusinessProfilePage";
 import ZCallRoomPage from "../pages/public/ZCallRoomPage";
 import LookbookPage from "../pages/public/LookbookPage";
 import PlanningPage from "../pages/client/dashboard/planning/page";
@@ -224,6 +228,10 @@ const routes: RouteObject[] = [
     element: <ServicesPublic />,
   },
   {
+    path: "/business/:slug",
+    element: <BusinessProfilePage />,
+  },
+  {
     path: "/service/:id",
     element: <DetailServicePage />,
   },
@@ -269,6 +277,8 @@ const routes: RouteObject[] = [
     children: [
       { index: true, element: <DashboardPage /> },
       { path: "restaurant", element: <RestaurantDashboardPage /> },
+      { path: "core", element: <DashboardCorePage /> },
+      { path: "socle", element: <DashboardSoclePage /> },
       { path: "caisse", element: <CaissePage /> },
       { path: "products", element: <ProductsPage /> },
       { path: "products/new", element: <NewProductPage /> },
@@ -380,6 +390,7 @@ const routes: RouteObject[] = [
       { path: "apps/:id", element: <AppBuilderPage /> },
       { path: "logs", element: <SuperAdminLogs /> },
       { path: "account-types", element: <SuperAdminAccountTypes /> },
+      { path: "core", element: <SuperAdminCore /> },
       { path: "database", element: <SuperAdminDatabase /> },
       { path: "settings", element: <SuperAdminSettings /> },
       { path: "homepage", element: <SuperAdminHomepage /> },

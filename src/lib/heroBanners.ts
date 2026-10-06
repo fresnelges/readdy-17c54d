@@ -48,6 +48,32 @@ export interface HeroBannerInput {
 
 export type BannerScheduleState = 'none' | 'scheduled' | 'live' | 'expired';
 
+export interface DefaultHeroSource {
+  image?: string | null;
+  title?: string | null;
+  description?: string | null;
+}
+
+/**
+ * Construit une bannière hero par défaut à partir de l'image d'identité de la
+ * boutique, utilisée quand le commerçant n'a créé AUCUNE bannière dans
+ * dashboard/banners. Renvoie null si aucune image d'identité n'est disponible
+ * (dans ce cas, l'accueil garde son en-tête de repli habituel).
+ */
+export function buildDefaultHeroBanner(source: DefaultHeroSource): HeroBannerItem | null {
+  const image = (source.image || '').trim();
+  if (!image) return null;
+  return {
+    id: 0,
+    image,
+    title: (source.title || '').trim(),
+    subtitle: (source.description || '').trim(),
+    description: '',
+    ctaLabel: '',
+    ctaUrl: '',
+  };
+}
+
 export function mapHeroBannerRow(row: Record<string, unknown>): HeroBanner {
   return {
     id: Number(row.id),

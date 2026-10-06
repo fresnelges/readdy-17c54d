@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useTenant } from '@/hooks/useTenant';
@@ -8,6 +8,8 @@ import { trackPurchase } from '@/lib/facebookPixel';
 import { useDisplayCurrency } from '@/hooks/useDisplayCurrency';
 import { chargesVat, computeVat, VAT_RATE } from '@/lib/tax';
 import { isDigitalProduct } from '@/lib/productType';
+import { emitCoreActivity } from '@/lib/coreEventHooks';
+import { dispatchCoreAction, newIdempotencyKey } from '@/lib/coreActionBridge';
 
 export default function CommandePublic() {
   const navigate = useNavigate();
@@ -28,6 +30,8 @@ export default function CommandePublic() {
   const [placed, setPlaced] = useState(false);
   const [orderId, setOrderId] = useState<number | null>(null);
   const [digitalDownloads, setDigitalDownloads] = useState<{ name: string; url: string | null }[]>([]);
+  // Clé d'idempotence mémorisée le temps d'un envoi (retry-safe, spec 47).
+  const idemKeyRef = useRef<string>('');
 
   // Pré-remplissage depuis le compte connecté (si disponible sur ce domaine)
   useEffect(() => {
@@ -77,54 +81,55 @@ export default function CommandePublic() {
       // Identifiant lié au compte Zifek : sert au client pour retrouver ses achats.
       const accountUserId = user?.id ? String(user.id) : clientId;
 
-      const { data, error: orderError } = await supabase
-        .from('commande')
-        .insert({
-          idvendeur: tenant?.id ?? 0,
-          owner: tenant?.id ?? 0,
-          titre: `Commande ${tenant?.nomcommerce || 'boutique'}`,
-          typecommande: allDigital ? 'digital' : 'produit',
-          serviceouproduit: 1,
-          nomclient: cleanName,
-          email: email.trim(),
-          tel: cleanPhone,
-          adresse: address.trim(),
-          whatsapp: cleanPhone,
-          details,
-          user_id: accountUserId,
-          monaie: currency,
-          methodepayment: 'A convenir',
-          totalht: String(subtotal),
-          totalttc: String(grandTotal),
-          quantite: totalCount,
-          statut_com_vendeur: 'En attente',
-          statut_com_client: 'En attente',
-          ville: city.trim(),
-          noteclient: notes.trim(),
-          date_time: new Date().toISOString(),
-          items_json: items.map((i) => ({
-            id: i.product.id,
-            name: i.product.name,
-            quantity: i.quantity,
-            product_type: i.product.product_type || 'physical',
-            price: i.product.price,
-          })),
-        })
-        .select('id')
-        .single();
+      // ── Action Layer (46) : création de commande idempotente (47).
+      // Un rejeu réseau / double envoi ne créera pas de doublon.
+      if (!idemKeyRef.current) idemKeyRef.current = newIdempotencyKey('order');
 
-      if (orderError) throw orderError;
-
-      // Miroir dans le circuit commandes unifié (analytics + statistiques plateforme).
-      // Best-effort : n'empêche jamais la validation de la commande.
-      try {
-        const { data: header } = await supabase
-          .from('order_headers')
-          .insert({
-            customer_id: user?.id ? String(user.id) : null,
+      const actionResult = await dispatchCoreAction({
+        commerceId: tenant?.id ?? null,
+        actionKey: 'create_order',
+        entityType: 'order',
+        idempotencyKey: idemKeyRef.current,
+        idempotencyScope: 'orders',
+        source: 'boutique',
+        actorName: cleanName,
+        actorUserId: user?.id ?? null,
+        parameters: { items: totalCount, total: grandTotal, currency, digital: allDigital },
+        execute: async () => {
+          // Création de commande ATOMIQUE côté base (spec 70) : une seule
+          // transaction enveloppe la commande + son entête + ses lignes + la
+          // notification marchand. Si une étape échoue, rien n'est créé —
+          // aucun état partiellement créé.
+          const orderPayload = {
+            idvendeur: tenant?.id ?? 0,
+            owner: tenant?.id ?? 0,
+            titre: `Commande ${tenant?.nomcommerce || 'boutique'}`,
+            typecommande: allDigital ? 'digital' : 'produit',
+            serviceouproduit: 1,
+            nomclient: cleanName,
+            email: email.trim(),
+            tel: cleanPhone,
+            adresse: address.trim(),
+            whatsapp: cleanPhone,
+            details,
+            user_id: accountUserId,
+            monaie: currency,
+            methodepayment: 'A convenir',
+            totalht: String(subtotal),
+            totalttc: String(grandTotal),
+            quantite: totalCount,
+            statut_com_vendeur: 'En attente',
+            statut_com_client: 'En attente',
+            ville: city.trim(),
+            noteclient: notes.trim(),
+            items_json: items.map((i) => ({
+              id: i.product.id,
+              name: i.product.name,
+              quantity: i.quantity,
+              product_type: i.product.product_type || 'physical',
+              price: i.product.price,
+            })),
             currency,
-            payment_provider: 'manual',
-            status: 'pending_payment',
             subtotal_items: subtotal,
             tax_total: vat || null,
             customer_notes: notes.trim() || null,
@@ -135,43 +140,54 @@ export default function CommandePublic() {
               city: city.trim(),
               address: address.trim(),
             },
-          })
-          .select('id')
-          .single();
-
-        if (header?.id) {
-          await supabase.from('order_items').insert(
-            items.map((i) => ({
-              order_id: header.id,
+            customer_id: user?.id ? String(user.id) : null,
+            items: items.map((i) => ({
               product_id: String(i.product.id),
               product_name: i.product.name,
               quantity: i.quantity,
               unit_price: i.product.original_price ?? i.product.price,
               final_price: i.product.price,
               subtotal: i.product.price * i.quantity,
-            }))
-          );
-        }
-      } catch {
-        /* le miroir analytique ne doit jamais bloquer la commande */
-      }
+            })),
+            notify_user_id: tenant?.id ?? null,
+            notify_sender_id: user?.id ?? 0,
+            notify_message: `Nouvelle commande — ${totalCount} article${totalCount > 1 ? 's' : ''} — ${grandTotal.toLocaleString()} ${currency}`,
+          };
 
-      // Notifier le marchand : cloche du dashboard + notification PWA.
-      // Best-effort : n'empêche jamais la validation de la commande.
-      try {
-        if (tenant?.id) {
-          await supabase.from('notifications').insert({
-            user_id: tenant.id,
-            sender_id: user?.id ?? 0,
-            publication_id: 0,
-            type: 'order',
-            message: `Nouvelle commande n° ${data?.id ?? ''} — ${totalCount} article${totalCount > 1 ? 's' : ''} — ${grandTotal.toLocaleString()} ${currency}`,
-            is_read: 0,
+          const { data: rpcData, error: rpcError } = await supabase.rpc('core_create_order_atomic', {
+            p_org_id: null,
+            p_tenant_id: tenant?.id ?? null,
+            p_order: orderPayload,
           });
-        }
-      } catch {
-        /* la notification ne doit jamais bloquer la commande */
+
+          if (rpcError) throw rpcError;
+          const created = (rpcData || {}) as { commande_id?: number; header_id?: number; items?: number };
+          const createdOrderId = created.commande_id ?? null;
+
+          // Événement du socle (Event Bus + Timeline + invalidation du cache).
+          await emitCoreActivity({
+            commerceId: tenant?.id ?? null,
+            eventKey: 'order.created',
+            entityType: 'order',
+            entityId: createdOrderId ?? 0,
+            title: `Commande #${createdOrderId ?? ''} créée`,
+            description: details,
+            amount: grandTotal,
+            currency,
+            payload: { customer: cleanName, items: totalCount, type: allDigital ? 'digital' : 'physical' },
+            actorName: cleanName,
+            source: 'boutique',
+          });
+
+          return { entityId: createdOrderId, result: { order_id: createdOrderId, header_id: created.header_id ?? null, items: created.items ?? 0 } };
+        },
+      });
+
+      if (!actionResult.ok) {
+        throw new Error(actionResult.error || "Une erreur est survenue lors de l'envoi de votre commande.");
       }
+      idemKeyRef.current = '';
+      const createdId = actionResult.entityId ? Number(actionResult.entityId) : null;
 
       // Suivi Facebook Pixel : achat réalisé
       trackPurchase({
@@ -181,7 +197,7 @@ export default function CommandePublic() {
         num_items: totalCount,
       });
 
-      setOrderId(data?.id ?? null);
+      setOrderId(createdId);
       setDigitalDownloads(
         digitalItems.map((i) => ({ name: i.product.name, url: i.product.digital_file_url || null })),
       );

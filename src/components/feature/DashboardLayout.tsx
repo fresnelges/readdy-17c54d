@@ -19,6 +19,10 @@ import ErrorBoundary from '@/components/feature/ErrorBoundary';
 import SortableNavApp from '@/components/feature/SortableNavApp';
 import { RESTAURANT_TYPE_COMPTE } from '@/lib/accountType';
 import PlatformVersionBadge from '@/components/feature/PlatformVersionBadge';
+import PermissionGuard from '@/components/feature/PermissionGuard';
+import GlobalSearchBar from '@/components/feature/GlobalSearchBar';
+import { usePermissions } from '@/hooks/usePermissions';
+import { requiredPermissionsForPath, roleMeta } from '@/lib/corePermissions';
 import { DndContext, closestCenter, PointerSensor, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
 import { SortableContext, verticalListSortingStrategy, arrayMove } from '@dnd-kit/sortable';
 
@@ -59,6 +63,8 @@ const BASE_NAV_ITEMS: BaseNavItem[] = [
   { icon: 'ri-bank-card-line', label: 'Paiements', tkey: 'dash.payments', path: '/dashboard/payments' },
   { icon: 'ri-wallet-3-line', label: 'Portefeuille', tkey: 'dash.wallet', path: '/dashboard/wallet' },
   { icon: 'ri-store-2-line', label: 'Ma boutique', tkey: 'dash.store', path: '/dashboard/store' },
+  { icon: 'ri-organization-chart', label: 'Mon entreprise', path: '/dashboard/core' },
+  { icon: 'ri-stack-line', label: 'Socle central', path: '/dashboard/socle' },
   { icon: 'ri-edit-line', label: 'Contenu du site', tkey: 'dash.site_content', path: '/dashboard/site-content' },
   { icon: 'ri-layout-masonry-line', label: "Blocs d'accueil", path: '/dashboard/home-blocks' },
   { icon: 'ri-gallery-view-2', label: "Bannières d'accueil", tkey: 'dash.banners', path: '/dashboard/banners' },
@@ -171,6 +177,8 @@ export default function DashboardLayout() {
   const prevUnreadRef = useRef(0);
   const [unreadContactCount, setUnreadContactCount] = useState(0);
   const { currency: displayCurrency } = useDisplayCurrency('MAD');
+  const { has, roleKey, roleLabel } = usePermissions();
+  const roleInfo = roleMeta(roleKey, roleLabel);
   const domainMonitor = useDomainMonitor({ userId: user?.id, userEmail: user?.email, mode: 'merchant' });
 
   const persistMenuOrder = useCallback(
@@ -227,14 +235,19 @@ export default function DashboardLayout() {
     (event: DragEndEvent) => {
       const { active, over } = event;
       if (!over || active.id === over.id) return;
-      const oldIndex = appMenuItems.findIndex((i) => i.nompage === String(active.id));
-      const newIndex = appMenuItems.findIndex((i) => i.nompage === String(over.id));
+      const visible = appMenuItems.filter((i) => has(requiredPermissionsForPath(`/dashboard/${i.nompage}`)));
+      const oldIndex = visible.findIndex((i) => i.nompage === String(active.id));
+      const newIndex = visible.findIndex((i) => i.nompage === String(over.id));
       if (oldIndex < 0 || newIndex < 0) return;
-      const next = arrayMove(appMenuItems, oldIndex, newIndex);
+      const nextVisible = arrayMove(visible, oldIndex, newIndex);
+      // Réapplique l'ordre visible sur la liste complète (les apps masquées gardent leur position).
+      const visibleIds = new Set(visible.map((v) => v.nompage));
+      let cursor = 0;
+      const next = appMenuItems.map((item) => (visibleIds.has(item.nompage) ? nextVisible[cursor++] : item));
       setAppMenuItems(next);
       void persistMenuOrder(next);
     },
-    [appMenuItems, persistMenuOrder]
+    [appMenuItems, persistMenuOrder, has]
   );
 
   const fetchNotifications = useCallback(() => {
@@ -399,8 +412,11 @@ export default function DashboardLayout() {
     ? [BASE_NAV_ITEMS[0], RESTAURANT_NAV_ITEM, ...BASE_NAV_ITEMS.slice(1)]
     : BASE_NAV_ITEMS;
   const baseFiltered = navItemsWithExtras.filter(
-    (item) => !item.appPage || installedAppPages.has(item.appPage)
+    (item) => (!item.appPage || installedAppPages.has(item.appPage)) && has(requiredPermissionsForPath(item.path))
   );
+
+  // Apps épinglées filtrées selon les permissions du rôle connecté.
+  const allowedApps = appMenuItems.filter((a) => has(requiredPermissionsForPath(`/dashboard/${a.nompage}`)));
 
   // Les apps épinglées s'affichent après « Produits », avant « Services ».
   const appsInsertIdx = (() => {
@@ -417,7 +433,7 @@ export default function DashboardLayout() {
     label: i.label,
     tkey: i.tkey,
   }));
-  const appSearchItems = appMenuItems.map((a) => ({
+  const appSearchItems = allowedApps.map((a) => ({
     to: `/dashboard/${a.nompage}`,
     icon: a.icon,
     label: a.label,
@@ -546,16 +562,16 @@ export default function DashboardLayout() {
               ) : (
                 <>
                   {baseBeforeApps.map((item) => renderBaseLink(item))}
-                  {appMenuItems.length > 0 && (
+                  {allowedApps.length > 0 && (
                     <div className="pt-1">
                       <div className="px-3 pb-1 flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-foreground-300">
                         <i className="ri-pushpin-2-fill"></i>
                         Apps épinglées
                       </div>
                       <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
-                        <SortableContext items={appMenuItems.map((a) => a.nompage)} strategy={verticalListSortingStrategy}>
+                        <SortableContext items={allowedApps.map((a) => a.nompage)} strategy={verticalListSortingStrategy}>
                           <div className="space-y-0.5">
-                            {appMenuItems.map((app) => (
+                            {allowedApps.map((app) => (
                               <SortableNavApp
                                 key={app.nompage}
                                 id={app.nompage}
@@ -609,7 +625,7 @@ export default function DashboardLayout() {
       <div className="flex-1 min-w-0 lg:ml-64">
         <header className="sticky top-0 z-30 bg-background-50/95 backdrop-blur-md border-b border-background-200/70">
           <div className="flex items-center justify-between h-14 md:h-16 px-4 md:px-6">
-            <div className="flex items-center gap-3 min-w-0 flex-1">
+            <div className="flex items-center gap-3 min-w-0 flex-1 lg:flex-none">
               <button
                 onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
                 className="lg:hidden w-9 h-9 flex items-center justify-center rounded-md border border-background-200/70 cursor-pointer shrink-0"
@@ -619,6 +635,19 @@ export default function DashboardLayout() {
               <h1 className="text-base sm:text-lg font-bold font-heading text-foreground-950 truncate">
                 {user.nomcommerce}
               </h1>
+              {roleLabel && (
+                <span
+                  className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium whitespace-nowrap flex-shrink-0 ${roleInfo.className}`}
+                  title="Rôle associé à votre compte"
+                >
+                  <i className={roleInfo.icon}></i>
+                  Accès : {roleInfo.label}
+                </span>
+              )}
+            </div>
+
+            <div className="hidden lg:flex flex-1 justify-center px-4">
+              <GlobalSearchBar className="w-full max-w-md" />
             </div>
 
             <div className="flex items-center gap-1 sm:gap-3 shrink-0">
@@ -647,7 +676,6 @@ export default function DashboardLayout() {
                   </div>
                   <i className={`ri-arrow-down-s-line text-sm text-foreground-400 transition-transform hidden md:block ${accountMenuOpen ? 'rotate-180' : ''}`}></i>
 
-                  {/* Infobulle affichant le nom au survol quand l'espace est réduit */}
                   <span className="pointer-events-none absolute left-1/2 top-[calc(100%+6px)] z-50 -translate-x-1/2 whitespace-nowrap rounded-md bg-foreground-900 px-2.5 py-1.5 text-xs font-medium text-background-50 opacity-0 scale-95 transition-all duration-150 group-hover:opacity-100 group-hover:scale-100 hidden sm:block md:hidden">
                     {user.name}
                     <span className="absolute left-1/2 -top-1 h-2 w-2 -translate-x-1/2 rotate-45 bg-foreground-900"></span>
@@ -801,11 +829,11 @@ export default function DashboardLayout() {
               {isSuperAdmin(user.typecompte) && (
                 <Link
                   to="/superadmin"
-                  className="flex items-center gap-1.5 px-2 py-1.5 md:px-3 rounded-full text-sm text-foreground-600 hover:text-foreground-900 hover:bg-background-100 transition-colors cursor-pointer whitespace-nowrap"
+                  className="hidden lg:flex items-center gap-1.5 px-2 py-1.5 md:px-3 rounded-full text-sm text-foreground-600 hover:text-foreground-900 hover:bg-background-100 transition-colors cursor-pointer whitespace-nowrap"
                   title="Revenir à l'espace SuperAdmin"
                 >
                   <i className="ri-shield-keyhole-line"></i>
-                  <span className="hidden md:inline">SuperAdmin</span>
+                  <span className="hidden xl:inline">SuperAdmin</span>
                 </Link>
               )}
               <button
@@ -818,16 +846,16 @@ export default function DashboardLayout() {
                 title="Prévisualiser le site"
               >
                 <i className={previewOpen ? 'ri-eye-off-line' : 'ri-eye-line'}></i>
-                <span className="hidden md:inline">Prévisualiser</span>
+                <span className="hidden xl:inline">Prévisualiser</span>
               </button>
               <a
                 href={siteUrl || '#'}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="flex items-center gap-1.5 px-2 py-1.5 md:px-3 rounded-full text-sm text-foreground-500 hover:text-foreground-700 transition-colors cursor-pointer whitespace-nowrap"
+                className="hidden lg:flex items-center gap-1.5 px-2 py-1.5 md:px-3 rounded-full text-sm text-foreground-500 hover:text-foreground-700 transition-colors cursor-pointer whitespace-nowrap"
               >
                 <i className="ri-global-line"></i>
-                <span className="hidden md:inline">Voir le site</span>
+                <span className="hidden xl:inline">Voir le site</span>
               </a>
             </div>
           </div>
@@ -844,7 +872,9 @@ export default function DashboardLayout() {
             </div>
           )}
           <ErrorBoundary scope="Cette page">
-            <Outlet />
+            <PermissionGuard>
+              <Outlet />
+            </PermissionGuard>
           </ErrorBoundary>
         </main>
 

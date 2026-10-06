@@ -75,6 +75,7 @@ export default function TenantNavbar() {
   const { count: cartCount } = useCart();
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [navCounts, setNavCounts] = useState({ products: 0, services: 0, hebergements: 0 });
+  const [hebergementInstalled, setHebergementInstalled] = useState(false);
   const [bookingInfo, setBookingInfo] = useState<{ hasBooking: boolean; defaultServiceId: number | null }>({ hasBooking: false, defaultServiceId: null });
   const userMenuRef = useRef<HTMLDivElement>(null);
 
@@ -144,6 +145,18 @@ export default function TenantNavbar() {
         if (!cancelled) setNavCounts({ products: prodRes.count || 0, services: svcRes.count || 0, hebergements: hebRes.count || 0 });
       } catch { /* silent */ }
 
+      // L'app « Hébergement » doit être installée ET active pour exposer la
+      // section : on ne l'affiche pas sur un simple compte Produit/Service.
+      try {
+        const { data: hebergApp } = await supabase
+          .from('appvendeur')
+          .select('status')
+          .eq('idcommerce', tenant.id)
+          .eq('nompage', 'hebergement')
+          .maybeSingle();
+        if (!cancelled) setHebergementInstalled(Number(hebergApp?.status) === 1);
+      } catch { if (!cancelled) setHebergementInstalled(false); }
+
       // Réservation : calendrier ZCalendar par défaut du site (s'il existe)
       try {
         const [bkRes, cfgRes] = await Promise.all([
@@ -201,8 +214,9 @@ export default function TenantNavbar() {
       });
     }
   }
-  // Section hébergement : visible dès que le marchand a publié au moins un bien
-  if (navCounts.hebergements > 0) {
+  // Section hébergement : visible uniquement si l'app Hébergement est installée
+  // ET qu'au moins un bien est publié (jamais pour un compte Produit/Service seul).
+  if (hebergementInstalled && navCounts.hebergements > 0) {
     allLinks.push({ key: 'hebergements', path: '/hebergements', label: 'Hébergements', icon: 'ri-hotel-bed-line', isExternal: false });
   }
   // Sur une marketplace : catégories + vendeurs, et l'espace vendeur si connecté en tant que vendeur

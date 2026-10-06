@@ -1,4 +1,7 @@
 import { useMemo, useState } from 'react';
+import { useAuth } from '@/hooks/useAuth';
+import { getCommerceId } from '@/lib/ownership';
+import EntityActivityTabs from '@/components/feature/EntityActivityTabs';
 import {
   formatDate, formatMoney, RESERVATION_STATUS_META, PAYMENT_STATUS_META, RESERVATION_SOURCES,
   type HebergementReservation, type ReservationStatus, type PaymentStatus,
@@ -46,6 +49,9 @@ export default function ReservationsView({
   const [search, setSearch] = useState('');
   const [busy, setBusy] = useState<number | null>(null);
   const [deleting, setDeleting] = useState<HebergementReservation | null>(null);
+  const [expanded, setExpanded] = useState<number | null>(null);
+  const { user } = useAuth();
+  const merchantId = getCommerceId(user);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -127,7 +133,8 @@ export default function ReservationsView({
               const pay = PAYMENT_STATUS_META[r.payment_status];
               const src = RESERVATION_SOURCES.find((s) => s.value === r.source);
               return (
-                <div key={r.id} className="grid grid-cols-1 lg:grid-cols-12 gap-2 lg:gap-4 px-5 py-4 items-center">
+                <div key={r.id} className="border-b border-background-200/70 last:border-b-0">
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-2 lg:gap-4 px-5 py-4 items-center">
                   <div className="lg:col-span-3 min-w-0">
                     <div className="text-sm font-semibold text-foreground-900 truncate">{r.guest_name || 'Client'}</div>
                     <div className="text-xs text-foreground-400 truncate">{r.guest_phone || r.guest_email || src?.label || '—'}</div>
@@ -164,6 +171,22 @@ export default function ReservationsView({
                       className="w-7 h-7 flex items-center justify-center rounded-full hover:bg-red-50 text-foreground-400 hover:text-red-500 transition-colors cursor-pointer">
                       <i className="ri-delete-bin-line text-sm"></i>
                     </button>
+                    <button onClick={() => setExpanded(expanded === r.id ? null : r.id)} title="Timeline & notes"
+                      className="w-7 h-7 flex items-center justify-center rounded-full hover:bg-background-100 text-foreground-400 hover:text-foreground-700 transition-colors cursor-pointer">
+                      <i className={expanded === r.id ? 'ri-arrow-up-s-line text-sm' : 'ri-history-line text-sm'}></i>
+                    </button>
+                  </div>
+                  {expanded === r.id && (
+                    <div className="px-5 pb-5 pt-1">
+                      <EntityActivityTabs
+                        commerceId={merchantId}
+                        entityType="booking"
+                        entityId={r.id}
+                        actorName={user?.name}
+                        actorUserId={user?.id}
+                      />
+                    </div>
+                  )}
                   </div>
                 </div>
               );

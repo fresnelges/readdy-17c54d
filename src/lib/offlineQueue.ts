@@ -35,7 +35,7 @@ export function isNetworkError(err: unknown): boolean {
 
 export interface CreditTxPayload {
   customerId: number;
-  type: 'credit' | 'payment' | 'adjustment';
+  type: 'credit' | 'payment' | 'deposit' | 'adjustment';
   amount: number;
   description: string | null;
   paymentMethod: string | null;
@@ -146,7 +146,7 @@ function isPositiveInt(v: unknown): boolean {
 function isValidCreditTx(payload: unknown): payload is CreditTxPayload {
   const p = payload as CreditTxPayload;
   if (!p || typeof p !== 'object') return false;
-  if (!['credit', 'payment', 'adjustment'].includes(p.type)) return false;
+  if (!['credit', 'payment', 'deposit', 'adjustment'].includes(p.type)) return false;
   if (!isPositiveInt(p.customerId)) return false;
   if (typeof p.amount !== 'number' || !Number.isFinite(p.amount) || p.amount === 0) return false;
   return true;

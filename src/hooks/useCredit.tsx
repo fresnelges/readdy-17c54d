@@ -2,8 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 import { enqueueOp, isOffline, isNetworkError, type CreditTxPayload } from '@/lib/offlineQueue';
-import {
-  computeBalance,
+import { computeBalance,
   groupByCustomer,
   generateToken,
   generateUsername,
@@ -17,6 +16,7 @@ import {
   type CreditTxType,
   type CreditImportBatch,
 } from '@/lib/credit';
+import { linkCreditCustomerToCore } from '@/lib/zifekCore';
 
 export interface NewTransactionInput {
   customerId: number;
@@ -198,6 +198,17 @@ export function useCredit() {
       if (insertError) throw insertError;
       const customer = inserted as CreditCustomer;
       setCustomers((prev) => [...prev, customer].sort((a, b) => a.full_name.localeCompare(b.full_name)));
+      // Fiche client unique : relie ce client du carnet à son organisation (best-effort).
+      if (merchantId) {
+        void linkCreditCustomerToCore({
+          id: customer.id,
+          merchant_id: merchantId,
+          full_name: customer.full_name,
+          phone: customer.phone,
+          email: (customer as { email?: string | null }).email ?? null,
+          linked_user_id: customer.linked_user_id,
+        });
+      }
       return customer;
     },
     [merchantId]
@@ -218,7 +229,20 @@ export function useCredit() {
       .eq('id', id);
     if (updateError) throw updateError;
     setCustomers((prev) => prev.map((c) => (c.id === id ? { ...c, ...data } : c)));
-  }, []);
+    // Re-synchronise le lien vers la fiche client unique (nom / email / tél. modifiés).
+    if (merchantId) {
+      const base: CreditCustomer = customers.find((c) => c.id === id) ?? ( {} as CreditCustomer);
+      const updated: CreditCustomer = { ...base, ...data };
+      void linkCreditCustomerToCore({
+        id,
+        merchant_id: merchantId,
+        full_name: updated.full_name || '',
+        phone: updated.phone ?? null,
+        email: (updated as { email?: string | null }).email ?? null,
+        linked_user_id: updated.linked_user_id ?? null,
+      });
+    }
+  }, [merchantId, customers]);
 
   // Régénère l'identifiant + le mot de passe par défaut d'un client.
   const regenerateCredentials = useCallback(

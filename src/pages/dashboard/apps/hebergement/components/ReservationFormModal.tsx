@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   bookableOptions, computeTotal, nightsBetween, formatMoney, todayISO, addDaysISO,
   RESERVATION_SOURCES, propertyTypeMeta,
   type HebergementProperty, type HebergementUnit,
 } from '@/lib/hebergement';
 import type { ReservationDraft } from '@/hooks/useHebergement';
+import { newIdempotencyKey } from '@/lib/coreActionBridge';
 
 export interface ReservationPrefill {
   propertyId?: number;
@@ -20,7 +21,7 @@ interface Props {
   currency: string;
   prefill?: ReservationPrefill | null;
   checkAvailability: (propertyId: number, unitId: number | null, checkIn: string, checkOut: string) => Promise<boolean>;
-  createReservation: (draft: ReservationDraft) => Promise<number>;
+  createReservation: (draft: ReservationDraft, opts?: { idempotencyKey?: string | null }) => Promise<number>;
   onClose: () => void;
   onCreated: () => void;
 }
@@ -44,6 +45,8 @@ export default function ReservationFormModal({
   const [availability, setAvailability] = useState<'unknown' | 'checking' | 'available' | 'unavailable'>('unknown');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  // Clé d'idempotence mémorisée le temps d'un envoi (retry-safe, spec 47).
+  const idemKeyRef = useRef<string>('');
 
   const property = properties.find((p) => p.id === propertyId) || null;
   const options = useMemo(
@@ -95,21 +98,27 @@ export default function ReservationFormModal({
     if (!guestName.trim()) { setError('Le nom du client est obligatoire.'); return; }
     setSaving(true);
     try {
-      await createReservation({
-        propertyId,
-        unitId,
-        guestName: guestName.trim(),
-        guestEmail: guestEmail.trim(),
-        guestPhone: guestPhone.trim(),
-        checkIn,
-        checkOut,
-        guests: Math.max(1, parseInt(guests, 10) || 1),
-        pricePerNight: parseFloat(pricePerNight) || 0,
-        discount: parseFloat(discount) || 0,
-        fees: parseFloat(fees) || 0,
-        source,
-        notes: notes.trim(),
-      });
+      // Idempotence (47) : un double clic / rejeu réseau ne crée pas 2 réservations.
+      if (!idemKeyRef.current) idemKeyRef.current = newIdempotencyKey('resa');
+      await createReservation(
+        {
+          propertyId,
+          unitId,
+          guestName: guestName.trim(),
+          guestEmail: guestEmail.trim(),
+          guestPhone: guestPhone.trim(),
+          checkIn,
+          checkOut,
+          guests: Math.max(1, parseInt(guests, 10) || 1),
+          pricePerNight: parseFloat(pricePerNight) || 0,
+          discount: parseFloat(discount) || 0,
+          fees: parseFloat(fees) || 0,
+          source,
+          notes: notes.trim(),
+        },
+        { idempotencyKey: idemKeyRef.current },
+      );
+      idemKeyRef.current = '';
       onCreated();
       onClose();
     } catch (err) {

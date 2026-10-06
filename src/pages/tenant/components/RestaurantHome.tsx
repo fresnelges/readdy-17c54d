@@ -8,7 +8,7 @@ import { useCart } from '@/hooks/useCart';
 import { useDisplayCurrency } from '@/hooks/useDisplayCurrency';
 import { normalizeCurrency } from '@/lib/currency';
 import { useHeroBanners } from '@/hooks/useHeroBanners';
-import { heroBannerToItem, isBannerVisible } from '@/lib/heroBanners';
+import { heroBannerToItem, isBannerVisible, buildDefaultHeroBanner } from '@/lib/heroBanners';
 import HeroBannerSlider from '@/components/feature/HeroBannerSlider';
 import { htmlToText, resolveStoreName } from '@/lib/display';
 import { useHomeConfig } from '@/hooks/useHomeConfig';
@@ -75,6 +75,10 @@ export default function RestaurantHome() {
 
   const storeName = resolveStoreName(tenant, theme);
   const heroItems = banners.filter(isBannerVisible).map(heroBannerToItem);
+  const defaultHero = heroItems.length === 0
+    ? buildDefaultHeroBanner({ image: tenant?.imageaboutus, title: storeName, description: tenant?.description || tenant?.aboutus })
+    : null;
+  const heroDisplay = defaultHero ? [defaultHero] : heroItems;
   const storeDescription = htmlToText(tenant?.description || tenant?.aboutus);
   const aboutTitle = config.aboutTitle.trim() || 'À propos';
   const aboutText = config.aboutContent.trim() || storeDescription;
@@ -147,8 +151,8 @@ export default function RestaurantHome() {
     </section>
   ) : null;
 
-  const bannerSection = heroItems.length > 0 ? (
-    <HeroBannerSlider key="banner" banners={heroItems} />
+  const bannerSection = heroDisplay.length > 0 ? (
+    <HeroBannerSlider key="banner" banners={heroDisplay} />
   ) : (
     <section key="banner" className="relative py-14 md:py-20">
       <div className="absolute inset-0 bg-gradient-to-b from-background-100/60 to-transparent"></div>

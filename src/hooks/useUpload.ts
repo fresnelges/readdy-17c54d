@@ -3,6 +3,27 @@ import { uploadToSeaweedFS, formatFileSize } from '@/lib/seaweedfs';
 const MAX_IMAGE_BYTES = 1 * 1024 * 1024;
 const MAX_VIDEO_BYTES = 15 * 1024 * 1024;
 const MAX_DIGITAL_BYTES = 200 * 1024 * 1024;
+const MAX_COURSE_VIDEO_BYTES = 300 * 1024 * 1024;
+
+// Identifiant de l'utilisateur connecté (session locale) : sert à ranger tous
+// ses envois sous son dossier personnel `users/{id}/` afin que le poids de
+// CHAQUE fichier uploadé soit bien compté dans son quota de stockage.
+function currentUserId(): number | null {
+  try {
+    const raw = localStorage.getItem('zifek_user');
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { id?: unknown };
+    const id = Number(parsed?.id);
+    return Number.isFinite(id) && id > 0 ? id : null;
+  } catch {
+    return null;
+  }
+}
+
+function scopedFolder(folder: string): string {
+  const uid = currentUserId();
+  return uid ? `users/${uid}/${folder}` : folder;
+}
 
 export async function uploadMediaFile(file: File, folder: string): Promise<string> {
   const isVideo = file.type.startsWith("video/");
@@ -16,24 +37,26 @@ export async function uploadMediaFile(file: File, folder: string): Promise<strin
     );
   }
 
-  const start = Date.now();
-
-  console.log("[uploadMediaFile] Envoi direct vers SeaweedFS:", {
-    fileName: file.name,
-    fileSize: `${(file.size / 1024).toFixed(1)} Ko`,
-    fileType: file.type,
-    folder,
-  });
-
   const arrayBuffer = await file.arrayBuffer();
   const uint8 = new Uint8Array(arrayBuffer);
 
-  const publicUrl = await uploadToSeaweedFS(uint8, file.name, file.type, folder);
+  return uploadToSeaweedFS(uint8, file.name, file.type, scopedFolder(folder));
+}
 
-  const duration = Date.now() - start;
-  console.log("[uploadMediaFile] Succes:", { url: publicUrl, duration: `${duration}ms` });
-
-  return publicUrl;
+/**
+ * Téléverse une vidéo de cours (superadmin) avec une limite élevée.
+ * Range le fichier dans le dossier `formations/videos`.
+ */
+export async function uploadCourseVideo(file: File): Promise<string> {
+  if (!file.type.startsWith('video/')) {
+    throw new Error('Le fichier sélectionné n\u2019est pas une vidéo.');
+  }
+  if (file.size > MAX_COURSE_VIDEO_BYTES) {
+    throw new Error(`La vidéo dépasse la limite de 300 Mo (${formatFileSize(file.size)}).`);
+  }
+  const arrayBuffer = await file.arrayBuffer();
+  const uint8 = new Uint8Array(arrayBuffer);
+  return uploadToSeaweedFS(uint8, file.name, file.type || 'video/mp4', 'formations/videos');
 }
 
 export { formatFileSize } from '@/lib/seaweedfs';
@@ -52,10 +75,26 @@ export async function uploadDigitalFile(file: File): Promise<string> {
   const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(-80) || 'fichier';
   const arrayBuffer = await file.arrayBuffer();
   const uint8 = new Uint8Array(arrayBuffer);
-  return uploadToSeaweedFS(uint8, safeName, file.type || 'application/octet-stream', 'digital-files');
+  return uploadToSeaweedFS(uint8, safeName, file.type || 'application/octet-stream', scopedFolder('digital-files'));
 }
 
 export const MEDIA_LIMITS = {
   image: { maxBytes: MAX_IMAGE_BYTES, label: "1 Mo", accept: "image/jpeg,image/png,image/webp,image/gif" },
   video: { maxBytes: MAX_VIDEO_BYTES, label: "15 Mo", accept: "video/mp4,video/webm" },
 };
+
+// Limite globale pour la médiathèque centrale (tous types confondus).
+const MAX_LIBRARY_BYTES = 50 * 1024 * 1024;
+
+/**
+ * Téléverse un fichier vers le stockage Zifek pour la médiathèque centrale.
+ * Accepte tous types de médias (image, vidéo, audio, PDF, document).
+ */
+export async function uploadLibraryFile(file: File, folder: string): Promise<string> {
+  if (file.size > MAX_LIBRARY_BYTES) {
+    throw new Error(`Le fichier « ${file.name} » dépasse la limite de 50 Mo (${formatFileSize(file.size)}).`);
+  }
+  const arrayBuffer = await file.arrayBuffer();
+  const uint8 = new Uint8Array(arrayBuffer);
+  return uploadToSeaweedFS(uint8, file.name, file.type || 'application/octet-stream', scopedFolder(folder));
+}

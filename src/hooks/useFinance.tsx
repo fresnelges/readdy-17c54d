@@ -4,6 +4,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { useCredit } from '@/hooks/useCredit';
 import { getCommerceId } from '@/lib/ownership';
 import { revenueCategoryFromOrderType } from '@/lib/financeSync';
+import { linkSupplierToCore } from '@/lib/zifekCore';
 import {
   DEFAULT_ALERT_PREFS,
   accountBalance,
@@ -430,6 +431,15 @@ export function useFinance() {
       if (insErr) throw insErr;
       const supplier = inserted as FinanceSupplier;
       setSuppliers((prev) => [...prev, supplier].sort((a, b) => a.name.localeCompare(b.name)));
+      // Centralise le fournisseur dans le socle Personnes (fiche contact unique).
+      void linkSupplierToCore({
+        id: supplier.id,
+        merchant_id: merchantId,
+        name: supplier.name,
+        phone: supplier.phone,
+        email: supplier.email,
+        notes: supplier.notes,
+      });
       return supplier;
     },
     [merchantId]

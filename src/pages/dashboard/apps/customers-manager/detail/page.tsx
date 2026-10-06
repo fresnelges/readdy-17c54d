@@ -2,6 +2,8 @@ import { useState, useEffect, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
+import EntityActivityTabs from '@/components/feature/EntityActivityTabs';
+import CustomerContextPanel from '@/pages/dashboard/apps/customers-manager/detail/components/CustomerContextPanel';
 
 interface Commande {
   id: number;
@@ -121,9 +123,10 @@ interface DigitalDownload {
   date: string;
 }
 
-type TabKey = 'orders' | 'transactions' | 'visits' | 'cart' | 'contacts' | 'fidelite' | 'downloads' | 'finances' | 'notes';
+type TabKey = 'context' | 'orders' | 'transactions' | 'visits' | 'cart' | 'contacts' | 'fidelite' | 'downloads' | 'finances' | 'activity' | 'notes';
 
 const tabs: { key: TabKey; label: string; icon: string }[] = [
+  { key: 'context', label: 'Contexte client', icon: 'ri-links-line' },
   { key: 'orders', label: 'Commandes', icon: 'ri-file-list-3-line' },
   { key: 'transactions', label: 'Transactions', icon: 'ri-exchange-dollar-line' },
   { key: 'visits', label: 'Visites', icon: 'ri-eye-line' },
@@ -132,7 +135,8 @@ const tabs: { key: TabKey; label: string; icon: string }[] = [
   { key: 'fidelite', label: 'Fidélité', icon: 'ri-star-line' },
   { key: 'downloads', label: 'Téléchargements', icon: 'ri-download-cloud-2-line' },
   { key: 'finances', label: 'Finances', icon: 'ri-bank-line' },
-  { key: 'notes', label: 'Notes', icon: 'ri-sticky-note-line' },
+  { key: 'activity', label: 'Timeline & Notes', icon: 'ri-history-line' },
+  { key: 'notes', label: 'Notes commandes', icon: 'ri-sticky-note-line' },
 ];
 
 function toNum(v: unknown): number {
@@ -552,6 +556,15 @@ export default function CustomerDetailPage({ initialTab = 'orders' }: { initialT
 
       {/* Tab Content */}
       <div className="bg-background-50 border border-background-200/70 rounded-lg overflow-hidden">
+        {activeTab === 'context' && (
+          <CustomerContextPanel
+            commerceId={user?.id}
+            customerId={customerId}
+            clientName={clientInfo.name}
+            clientEmail={clientInfo.email}
+            clientPhone={clientInfo.phone}
+          />
+        )}
         {activeTab === 'orders' && (
           <OrdersTab commandes={commandes} formatDate={formatDate} commandeStatusBadge={commandeStatusBadge} />
         )}
@@ -575,6 +588,17 @@ export default function CustomerDetailPage({ initialTab = 'orders' }: { initialT
         )}
         {activeTab === 'finances' && (
           <FinancesTab creances={creances} factures={factures} devis={devis} formatDate={formatDate} />
+        )}
+        {activeTab === 'activity' && (
+          <div className="p-4">
+            <EntityActivityTabs
+              commerceId={user?.id}
+              entityType="customer"
+              entityId={customerId}
+              actorName={user?.name}
+              actorUserId={user?.id}
+            />
+          </div>
         )}
         {activeTab === 'notes' && (
           <NotesTab commandes={commandes} onNoteSaved={fetchAll} />

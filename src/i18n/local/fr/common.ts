@@ -67,6 +67,7 @@ export default {
   // ── Navigation SuperAdmin ──
   'sa.dashboard': 'Tableau de bord',
   'sa.users': 'Utilisateurs',
+  'sa.core': 'Zifek Core',
   'sa.themes': 'Theme Builder',
   'sa.apps': 'App Builder',
   'sa.homepage': "Page d'accueil",

@@ -4,6 +4,7 @@ import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 import { getCommerceId } from '@/lib/ownership';
 import { uploadMediaFile } from '@/hooks/useUpload';
+import { linkPartnerToCore } from '@/lib/zifekCore';
 
 interface PartnerItem {
   id: number;
@@ -106,7 +107,7 @@ export default function PartenairesPage() {
     setSaving(true);
     setMsg(null);
     try {
-      const { error: insertErr } = await supabase.from('partenaires').insert({
+      const { data: insertedPartner, error: insertErr } = await supabase.from('partenaires').insert({
         titre: formData.titre.trim(),
         description: formData.description.trim(),
         detailssup: formData.detailssup.trim() || null,
@@ -118,8 +119,17 @@ export default function PartenairesPage() {
         pays: user.Pays || null,
         ville: user.Ville || null,
         slug: formData.titre.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''),
-      });
+      }).select('id').maybeSingle();
       if (insertErr) throw insertErr;
+      // Centralise le partenaire dans le socle Personnes (fiche contact unique).
+      if (insertedPartner?.id) {
+        void linkPartnerToCore({
+          id: insertedPartner.id as number,
+          idcommerce: getCommerceId(user),
+          titre: formData.titre.trim(),
+          description: formData.description.trim(),
+        });
+      }
       setMsg({ type: 'success', text: 'Partenaire ajouté avec succès !' });
       setFormData({ titre: '', description: '', detailssup: '', tags: '', product_image: '' });
       fetchPartners();

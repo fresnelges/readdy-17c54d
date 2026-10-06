@@ -3,6 +3,10 @@ import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 import { getCommerceId } from '@/lib/ownership';
 import { useMerchantCurrency } from '@/hooks/useMerchantCurrency';
+import { getOrganizationByCommerce } from '@/lib/zifekCore';
+import { findResourceConflict, reserveResource } from '@/lib/coreConcurrency';
+import { dispatchCoreAction } from '@/lib/coreActionBridge';
+import { emitCoreActivity } from '@/lib/coreEventHooks';
 import {
   nightsBetween,
   computeTotal,
@@ -329,38 +333,136 @@ export function useHebergement() {
   }, [merchantId, load]);
 
   // ── Réservations ───────────────────────────────────────────
-  const createReservation = useCallback(async (draft: ReservationDraft): Promise<number> => {
+  const createReservation = useCallback(async (
+    draft: ReservationDraft,
+    opts?: { idempotencyKey?: string | null },
+  ): Promise<number> => {
     if (!merchantId) throw new Error('Non connecté');
-    const { data, error: rpcErr } = await supabase.rpc('hebergement_create_reservation', {
-      p_merchant_id: merchantId,
-      p_property_id: draft.propertyId,
-      p_unit_id: draft.unitId,
-      p_customer_id: draft.customerId ?? null,
-      p_guest_name: draft.guestName,
-      p_guest_email: draft.guestEmail || null,
-      p_guest_phone: draft.guestPhone || null,
-      p_check_in: draft.checkIn,
-      p_check_out: draft.checkOut,
-      p_guests: draft.guests,
-      p_price_per_night: draft.pricePerNight,
-      p_discount: draft.discount ?? 0,
-      p_fees: draft.fees ?? 0,
-      p_currency: currency,
-      p_source: draft.source || 'manual',
-      p_notes: draft.notes || null,
-    });
-    if (rpcErr) {
-      if (/indisponible/i.test(rpcErr.message)) {
-        throw new Error('Ce bien (ou cette unité) est déjà réservé sur ces dates.');
-      }
-      if (/dates_invalides/i.test(rpcErr.message)) {
-        throw new Error('Dates invalides : la date de départ doit suivre la date d\u2019arrivée.');
-      }
-      throw rpcErr;
+
+    // Organisation Core (concurrence + journalisation).
+    let organizationId: number | null = null;
+    try {
+      const org = await getOrganizationByCommerce(merchantId);
+      organizationId = org?.id ?? null;
+    } catch {
+      organizationId = null;
     }
+
+    // ── Concurrence (spec 48) : une ressource exclusive ne peut pas être
+    // réservée deux fois sur la même plage. Vérification AVANT l'action.
+    const resourceType = draft.unitId != null ? 'room' : 'accommodation';
+    const resourceKey = draft.unitId != null ? `unit-${draft.unitId}` : `property-${draft.propertyId}`;
+    if (organizationId) {
+      const conflict = await findResourceConflict({
+        organizationId,
+        resourceType,
+        resourceId: resourceKey,
+        startAt: draft.checkIn,
+        endAt: draft.checkOut,
+      });
+      if (conflict) throw new Error('Ce bien (ou cette unité) est déjà réservé sur ces dates.');
+    }
+
+    // ── Action Layer (46/47) : création idempotente + journalisation.
+    const actionResult = await dispatchCoreAction({
+      commerceId: merchantId,
+      actionKey: 'create_booking',
+      entityType: 'reservation',
+      resourceType,
+      resourceId: resourceKey,
+      permission: 'products.write',
+      idempotencyKey: opts?.idempotencyKey ?? null,
+      idempotencyScope: 'reservations',
+      source: 'hebergement',
+      actorUserId: user?.id ?? null,
+      actorName: user?.name ?? null,
+      parameters: {
+        property_id: draft.propertyId,
+        unit_id: draft.unitId,
+        check_in: draft.checkIn,
+        check_out: draft.checkOut,
+        guests: draft.guests,
+      },
+      execute: async () => {
+        const { data, error: rpcErr } = await supabase.rpc('hebergement_create_reservation', {
+          p_merchant_id: merchantId,
+          p_property_id: draft.propertyId,
+          p_unit_id: draft.unitId,
+          p_customer_id: draft.customerId ?? null,
+          p_guest_name: draft.guestName,
+          p_guest_email: draft.guestEmail || null,
+          p_guest_phone: draft.guestPhone || null,
+          p_check_in: draft.checkIn,
+          p_check_out: draft.checkOut,
+          p_guests: draft.guests,
+          p_price_per_night: draft.pricePerNight,
+          p_discount: draft.discount ?? 0,
+          p_fees: draft.fees ?? 0,
+          p_currency: currency,
+          p_source: draft.source || 'manual',
+          p_notes: draft.notes || null,
+        });
+        if (rpcErr) {
+          if (/indisponible/i.test(rpcErr.message)) {
+            throw new Error('Ce bien (ou cette unité) est déjà réservé sur ces dates.');
+          }
+          if (/dates_invalides/i.test(rpcErr.message)) {
+            throw new Error('Dates invalides : la date de départ doit suivre la date d\u2019arrivée.');
+          }
+          throw rpcErr;
+        }
+        const resaId = data as number;
+
+        // Pose le verrou de ressource (48, best-effort) reliant le verrou à la
+        // réservation — base de la détection de double booking.
+        if (organizationId) {
+          try {
+            await reserveResource({
+              tenantId: null,
+              organizationId,
+              resourceType,
+              resourceId: resourceKey,
+              label: `Réservation #${resaId}`,
+              holderUserId: user?.id ?? null,
+              holderName: draft.guestName || null,
+              startAt: draft.checkIn,
+              endAt: draft.checkOut,
+              entityType: 'reservation',
+              entityId: resaId,
+            });
+          } catch {
+            /* le verrou ne doit pas annuler une réservation déjà posée */
+          }
+        }
+
+        // Événement du socle : Event Bus + Timeline + notifications + réindexation.
+        await emitCoreActivity({
+          commerceId: merchantId,
+          eventKey: 'booking.created',
+          entityType: 'reservation',
+          entityId: resaId,
+          title: `Réservation #${resaId} · ${draft.guestName}`,
+          description: `${draft.checkIn} → ${draft.checkOut}`,
+          amount: (draft.pricePerNight || 0) * nightsBetween(draft.checkIn, draft.checkOut),
+          currency,
+          payload: { guest: draft.guestName, property_id: draft.propertyId, unit_id: draft.unitId, source: draft.source || 'manual' },
+          actorUserId: user?.id ?? null,
+          actorName: user?.name ?? null,
+          source: 'hebergement',
+        });
+
+        return { entityId: resaId, result: { reservation_id: resaId } };
+      },
+    });
+
+    if (!actionResult.ok) {
+      throw new Error(actionResult.error || 'Erreur lors de la réservation.');
+    }
+
+    const resaId = actionResult.entityId ? Number(actionResult.entityId) : 0;
     await load();
-    return data as number;
-  }, [merchantId, currency, load]);
+    return resaId;
+  }, [merchantId, currency, load, user]);
 
   const updateReservationStatus = useCallback(async (id: number, status: ReservationStatus) => {
     const { error: updErr } = await supabase

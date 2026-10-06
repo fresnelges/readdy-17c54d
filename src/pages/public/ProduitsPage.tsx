@@ -9,6 +9,8 @@ import { useCart } from '@/hooks/useCart';
 import { useDisplayCurrency } from '@/hooks/useDisplayCurrency';
 import { normalizeCurrency } from '@/lib/currency';
 import { isDigitalProduct } from '@/lib/productType';
+import { getOrganizationByCommerce } from '@/lib/zifekCore';
+import { fetchCatalogProductsCached } from '@/lib/coreCatalog';
 
 interface ProductItem {
   id: number;
@@ -49,18 +51,43 @@ export default function ProduitsPublic() {
 
   useEffect(() => {
     setLoading(true);
-    let query = supabase
-      .from('product_items')
-      .select('*')
-      .eq('status', 'active');
+    let cancelled = false;
+    const run = async () => {
+      try {
+        // Vitrine d'un marchand : la liste est servie depuis le cache
+        // tenant-aware (invalidé automatiquement à chaque écriture produit).
+        if (isTenant && tenant?.id) {
+          try {
+            const org = await getOrganizationByCommerce(tenant.id);
+            if (org) {
+              const cachedList = (await fetchCatalogProductsCached({
+                organizationId: org.id,
+                tenantId: org.tenant_id,
+                commerceId: tenant.id,
+              })) as unknown as ProductItem[];
+              if (!cancelled) {
+                setProducts(cachedList);
+                if (cachedList.length > 0) {
+                  trackEvent('ViewContent', {
+                    content_type: 'product',
+                    content_ids: cachedList.map((p) => String(p.id)),
+                  });
+                }
+              }
+              return;
+            }
+          } catch {
+            /* socle indisponible : repli sur la lecture directe */
+          }
+        }
 
-    if (isTenant && tenant) {
-      query = query.eq('idcommerce', tenant.id);
-    }
-
-    query
-      .order('created_at', { ascending: false })
-      .then(({ data, error: fetchError }) => {
+        // Repli (marketplace ou socle non initialisé) : lecture directe.
+        let query = supabase.from('product_items').select('*').eq('status', 'active');
+        if (isTenant && tenant) {
+          query = query.eq('idcommerce', tenant.id);
+        }
+        const { data, error: fetchError } = await query.order('created_at', { ascending: false });
+        if (cancelled) return;
         if (fetchError) setError(fetchError.message);
         else {
           const list = (data as ProductItem[]) || [];
@@ -73,9 +100,14 @@ export default function ProduitsPublic() {
             });
           }
         }
-      })
-      .catch(() => setError('Erreur de chargement'))
-      .finally(() => setLoading(false));
+      } catch {
+        if (!cancelled) setError('Erreur de chargement');
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+    run();
+    return () => { cancelled = true; };
   }, [isTenant, tenant]);
 
   // Catégories créées par le marchand (avec filtre par catégorie sur la boutique).

@@ -1076,3 +1076,861 @@ Avant, seuls le CSS du thème était injecté ; la structure des pages restait d
 #### C. Structure des colonnes directement dans la liste des tables ✅
 - Chaque ligne de l'explorateur de tables se déplie (chevron) pour afficher **la structure complète des colonnes inline** — nom, type, clé primaire (badge PK + icône), nullabilité et valeur par défaut — sans ouvrir la fenêtre d'aperçu.
 - **Fichier clé** : `src/pages/superadmin/database/components/TableExplorer.tsx`.
+
+### Phase 50 : Zifek Core — socle multi-tenant (Tenant / Organisation / Établissements / Adresses / Membres) 🚧 (vague 1)
+- **Objectif** : poser le **socle central réutilisable par tous les modules** (Finance, CRM, Hospitality, Commerce, IA…) au lieu que chaque module recrée ses propres entités. Le Core n'est pas une page : c'est une couche de données commune.
+- **Principe d'intégration** : **réutiliser l'existant** (`users` = identité centrale + compte marchand, `idcommerce` = portée commerce, `userwebsite` = rattachement vendeur) et **ajouter uniquement les entités manquantes**, en les **reliant** par des clés (`legacy_user_id`, `legacy_commerce_id`). Aucune donnée existante n'est dupliquée ni cassée.
+
+#### A. Modèle de données (schéma persisté) ✅
+- `core_tenants` — l'espace isolé d'un commerce. `owner_user_id`, `legacy_commerce_id` (= `users.id` du marchand), `slug`, `status`, devise/langue/pays par défaut, `timezone`.
+- `core_organizations` — l'entreprise / business. `tenant_id`, `owner_user_id`, `legacy_user_id`, dénomination légale/commerciale, `business_type`, `activity_category`/`activity_subcategory`, identifiants (RC, IF), contacts, site, logo, `country`, devise, langue, `status`, spécialités / langues / zones desservies.
+- `core_locations` — les **établissements** d'une organisation. `organization_id`, `is_primary`, `address_id`, téléphone, responsable, GPS, horaires, photos, `status`.
+- `core_addresses` — **adresses réutilisables** (`owner_type` : organisation / établissement / utilisateur / client / fournisseur / facturation / livraison), `is_default`, GPS.
+- `core_memberships` — relation **User ↔ Organisation** avec `role` (owner / admin / manager / employee / vendor / accountant…), `status`, `permissions`, `is_primary` — la base de la sécurité.
+- Contraintes : FK (tenant → org → location/address/membership), index sur les clés de liaison, **RLS** activée avec policies alignées sur le reste de la plateforme.
+
+#### B. Backfill & liaison de l'existant ✅
+- Chaque commerce existant (users avec un `nomcommerce`) a reçu : un **tenant** + une **organisation** + un **établissement principal** + une **adresse principale** + une **membership propriétaire** (`role = owner`).
+- Les rattachements de type staff/vendeur (`userwebsite`) sont convertis en **memberships** (`role = employee`/`vendor`).
+- Résultat vérifié : 8 tenants / 8 organisations / 8 établissements / 8 adresses / 8 memberships, tous reliés.
+
+#### C. Liaison vivante (nouveaux comptes) ✅
+- À l'**inscription marchand** (`useAuth.register`), le socle Core est **provisionné automatiquement** (tenant + organisation + établissement + adresse + membership owner).
+- À l'**inscription vendeur marketplace**, une **membership** est créée vers l'organisation de la marketplace. Tout est best-effort (n'échoue jamais l'inscription).
+
+#### D. Surface SuperAdmin « Zifek Core » ✅
+- **Nouvelle page** `/superadmin/core` (+ entrée de nav « Zifek Core ») : KPI (Tenants / Organisations / Établissements / Membres) et onglets **Organisations** (cartes : tenant, activité, pays, propriétaire, nb établissements/membres), **Établissements**, **Membres** (rôle, organisation, statut), **Adresses** — **lecture seule**, pour vérifier que tout est relié.
+- **Fichiers clés** : `src/lib/zifekCore.ts` (types + lectures + `provisionCoreForMerchant` / `linkUserToOrganization`), `src/pages/superadmin/core/page.tsx` + `components/{OrganizationsPanel,LocationsPanel,MembershipsPanel,AddressesPanel}.tsx`, `src/router/config.tsx`, `src/components/feature/SuperAdminLayout.tsx`, `src/hooks/useAuth.tsx`.
+- **Migration** : `CREATE TABLE core_tenants / core_organizations / core_locations / core_addresses / core_memberships` (+ index + RLS) et **backfill** depuis `users` / `userwebsite` (non destructif).
+
+#### E. Reste à faire (vagues suivantes du Core)
+- **Contacts / Customers / Professionals** (socle personnes) reliés à `core_organizations`.
+- **Employees** (rattachés à une location), **Permissions & Roles** au-dessus des memberships.
+- **Documents, Communications, Calendar, Workflows, Statuses, Numbering, Localization** comme services Core partagés.
+- **API / Events** : exposer le Core via Edge Functions + journal d'audit.
+- **Documents, Calendar, Workflows, Statuses, Numbering, Localization** comme services Core partagés.
+
+### Phase 51 : Zifek Core — socle « personnes », gestion marchand & rôles granulaires ✅
+- **Objectif** : poursuivre le Core avec le **socle personnes** (Contacts / Clients / Professionnels reliés aux organisations), la **gestion marchand** des établissements + membres depuis le dashboard, et les **rôles & permissions granulaires** au-dessus des memberships.
+
+#### A. Socle « personnes » (schéma persisté) ✅
+- `core_contacts` — contacts rattachés à `core_organizations` : `contact_type` (personne / entreprise), `role_type` (client / prospect / fournisseur / partenaire / employé / professionnel / représentant / autre), noms, société, fonction, email / téléphone / WhatsApp, `linked_user_id`, `notes`, `status`.
+- `core_customers` — clients centraux : `user_id` (nullable → client non inscrit), `contact_id`, `display_name`, société, email, téléphone, `customer_type` (particulier / entreprise), `status`.
+- `core_professionals` — professionnels : profession, spécialités, langues, années d'expérience, présentation, certifications, `verification_status` (non vérifié / en attente / vérifié) **distinct des avis**, `public_profile`.
+- RLS activée avec policies permissives (alignées sur le reste de la plateforme). Backfill : clients du carnet de crédit → `core_customers`.
+
+#### B. Rôles & permissions granulaires ✅
+- `core_roles` (systèmes globaux + rôles personnalisés par organisation) et `core_role_permissions` (`role_id` → `permission`, UNIQUE). Colonne `role_id` ajoutée à `core_memberships` (compatibilité conservée avec `role` / `role_label`).
+- **8 rôles système** semés (Propriétaire, Administrateur, Manager, Comptable, Employé, Réceptionniste, Vendeur, Support) + **62 permissions** réparties en groupes (dashboard, produits, services, commandes, clients, finance, crédit, contenu, statistiques, équipe/rôles, établissements, paramètres).
+- Les memberships existants sont reliés à leur rôle système.
+
+#### C. Gestion marchand « Mon entreprise » (`/dashboard/core`) ✅
+- **Établissements** : création / édition (adresse, téléphone), définition de l’établissement principal, activation / désactivation.
+- **Membres** : recherche d’un compte Zifek (nom / pseudo / email), rattachement avec choix du rôle, **changement de rôle** en place, suspension / réactivation.
+- **Rôles & permissions** : liste des rôles système + personnalisés, création d’un rôle personnalisé et attribution des permissions par groupe.
+- **Personnes** : sous-onglets Contacts / Clients / Professionnels avec création.
+- Points d’entrée : menu marchand « Mon entreprise » + route `/dashboard/core`.
+
+#### D. Surface SuperAdmin enrichie ✅
+- La page **Zifek Core** gagne 4 onglets (Contacts, Clients, Professionnels, Rôles & permissions) en **lecture seule**, en plus d’Organisations / Établissements / Membres / Adresses.
+
+- **Fichiers clés** : `src/lib/corePermissions.ts` (catalogue + méta des rôles), `src/lib/zifekCore.ts` (types + lectures + mutations personnes / établissements / membres / rôles), `src/pages/dashboard/core/page.tsx` + `components/{LocationsManager,MembersManager,RolesManager,PeopleManager,Modal}.tsx`, `src/pages/superadmin/core/page.tsx` + `components/{ContactsPanel,CustomersPanel,ProfessionalsPanel,RolesPanel}.tsx`, `src/router/config.tsx`, `src/components/feature/DashboardLayout.tsx`.
+- **Migration** : `CREATE TABLE core_contacts / core_customers / core_professionals / core_roles / core_role_permissions` (+ RLS + index), `ALTER TABLE core_memberships ADD COLUMN role_id`, seed des rôles et permissions, backfill des clients.
+
+### Phase 52 : Zifek Core — permissions appliquées, fiche client unique & gestion des personnes ✅
+- **Objectif** : Faire que les permissions du rôle d'un membre soient **réellement appliquées** (masquer les menus + bloquer l'accès aux pages), unifier la fiche client partout (commandes + carnet de crédit), et pouvoir **modifier / désactiver** les Contacts, Clients et Professionnels depuis le dashboard marchand.
+
+#### A. Application réelle des permissions ✅
+- Nouveau `src/hooks/usePermissions.tsx` : résout le parcours **utilisateur → idcommerce → organisation → membership → permissions** (colonne `core_memberships.permissions`, sinon rôles via `core_role_permissions`). Le propriétaire (`is_primary` / `role owner`) obtient `*` ; le superadmin a toujours l'accès complet ; cache mémoire partagé (une seule résolution par utilisateur) et fallback sûr.
+- Nouveau mapping **chemin → permission** dans `src/lib/corePermissions.ts` (`DASHBOARD_ROUTE_PERMISSIONS`, `requiredPermissionsForPath`) : la règle la plus spécifique gagne ; aucun chemin sans règle ne bloque.
+- Nouveau `src/components/feature/PermissionGuard.tsx` : écran « Accès non autorisé » au lieu de la page quand la permission manque.
+- `DashboardLayout` : les entrées du menu (base **et** apps épinglées) sont filtrées selon les permissions ; l'`<Outlet />` est enveloppé dans le garde. Concrètement, un **Employé** ne voit plus Finance / Statistiques, un **Vendeur** ne voit que tableau de bord / produits / commandes, etc.
+
+#### B. Fiche client unique (commandes + carnet de crédit) ✅
+- **Colonnes de liaison** : `credit_customers.core_customer_id` et `commande.core_customer_id` (non destructif).
+- `src/lib/zifekCore.ts` : `ensureCoreCustomer` (déduplication par compte Zifek → email → téléphone → nom), `linkCreditCustomerToCore`, `syncMerchantCustomersToCore` (rapproche tous les clients crédit **et** toutes les commandes vers le socle Personnes) et `fetchCustomerLinkStats`.
+- **Automatique** : la page `/dashboard/core` synchronise à l'ouverture ; la création d'un client du carnet de crédit (`useCredit.createCustomer`) et sa modification relient aussitôt la fiche unifiée.
+- **Visible** : l'onglet **Clients** du socle Personnes affiche des badges de liaison — **Compte Zifek**, **Carnet crédit**, **N commande(s)** — preuve d'une seule fiche par client.
+
+#### C. Modifier & désactiver les personnes ✅
+- `src/lib/zifekCore.ts` : `updateCoreContact` / `updateCoreCustomer` / `updateCoreProfessional` et `setCorePersonStatus` (activation/désactivation via `status`).
+- `PeopleManager` : bouton **Modifier** (modal réutilisée création/édition), bouton **Désactiver / Réactiver** (mise à jour optimiste avec rafraîchissement), badge de statut, rendu estompé des fiches désactivées et **filtre de statut** (Tous / Actifs / Désactivés).
+- **Fichiers clés** : `src/hooks/usePermissions.tsx`, `src/components/feature/PermissionGuard.tsx`, `src/lib/corePermissions.ts`, `src/components/feature/DashboardLayout.tsx`, `src/lib/zifekCore.ts`, `src/pages/dashboard/core/page.tsx` + `components/PeopleManager.tsx`, `src/hooks/useCredit.tsx`.
+- **Migration** : `ALTER TABLE credit_customers ADD COLUMN core_customer_id bigint` ; `ALTER TABLE commande ADD COLUMN core_customer_id bigint`.
+
+### Phase 53 : Zifek Core — permissions internes, rôle visible, fournisseurs/partenaires & socle RH ✅
+- **Objectif** : appliquer réellement les permissions **à l'intérieur** de « Mon entreprise », rendre le rôle du membre connecté visible, étendre la fiche unique aux fournisseurs/partenaires, et poser le **socle RH** (Employés + Départements) prévu par la spec Core.
+
+#### A. Permissions appliquées aux onglets internes ✅
+- Chaque onglet de « Mon entreprise » porte désormais une **permission requise** : Établissements (`locations.read`), Membres (`members.read`), Départements (`members.read`), Employés (`members.read`), Rôles & permissions (`roles.manage`), Personnes (`customers.read`).
+- Le composant lit `usePermissions()` et **ne rend que les onglets autorisés** ; si l'onglet courant devient interdit, on bascule automatiquement sur le premier permis. Le propriétaire (`*`) et le superadmin voient tout.
+
+#### B. Badge de rôle dans l'en-tête du dashboard ✅
+- `usePermissions` expose désormais `roleKey` / `roleLabel` (résolus depuis le membership : colonne `role`/`role_label`, ou propriétaire par défaut).
+- L'en-tête du dashboard marchand affiche un badge **« Accès : {Rôle} »** (icône + libellé via `roleMeta`), visible dès la résolution.
+
+#### C. Fiche unique étendue aux fournisseurs & partenaires ✅
+- **Colonnes de liaison** : `finance_suppliers.core_contact_id` et `partenaires.core_contact_id`.
+- Nouveau moteur `ensureCoreContact` (déduplication par compte Zifek → email → téléphone → nom, dans le périmètre de l'organisation et par `role_type`) + `linkSupplierToCore` / `linkPartnerToCore` / `syncMerchantPeopleToCore`.
+- **Automatique** : la page `/dashboard/core` rapproche fournisseurs + partenaires vers le socle Personnes à l'ouverture (idempotent) ; la création d'un fournisseur (Finance) et d'un partenaire (boutique) est reliée aussitôt.
+- L'onglet **Personnes → Contacts** affiche des badges **Fournisseur / Partenaire** prouvant la centralisation.
+
+#### D. Socle RH : Employés & Départements ✅
+- **Tables** : `core_departments` (nom, description, `parent_department_id` hiérarchie facultative, responsable) et `core_employees` (compte Zifek facultatif, établissement, département, poste, responsable, statut, dates d'entrée/sortie, email, téléphone, notes, documents). RLS activée + policies alignées sur le reste de la plateforme.
+- **UI marchand** : deux nouveaux onglets de « Mon entreprise » — **Départements** (CRUD, hiérarchie, responsable, activation) et **Employés** (CRUD, liaison à un compte Zifek via recherche, département, établissement, démarrage/sortie, activation).
+- Rappel produit : les fonctions RH avancées seront portées par **Zifek HR**, sur cette base.
+
+- **Fichiers clés** : `src/lib/zifekCore.ts` (types + CRUD départements/employés + moteur contacts), `src/hooks/usePermissions.tsx` (rôle), `src/components/feature/DashboardLayout.tsx` (badge), `src/pages/dashboard/core/page.tsx` (onglets filtrés) + `components/{DepartmentsManager,EmployeesManager,PeopleManager}.tsx`, `src/hooks/useFinance.tsx`, `src/pages/dashboard/services/partenaires/page.tsx`.
+- **Migration** : `CREATE TABLE core_departments / core_employees` (+ RLS + index) ; `ALTER TABLE finance_suppliers ADD COLUMN core_contact_id bigint` ; `ALTER TABLE partenaires ADD COLUMN core_contact_id bigint`.
+
+### Phase 54 : Zifek Core — RH côté SuperAdmin, organigramme, commissions & entités centrales Produit/Service ✅
+- **Objectif** : rendre le socle RH visible au SuperAdmin (départements, employés, organigramme), relier le socle RH aux commandes par l'attribution des ventes/commissions par employé, et poser les **entités centrales Produit (15) & Service (16)** en enrichissant l'existant (pas de tables doublons).
+
+#### A. SuperAdmin — Départements, Employés & Organigramme ✅
+- Nouveaux onglets en **lecture seule** sur `/superadmin/core` : **Départements** (organisation, hiérarchie, responsable, nb d'employés) et **Employés** (organisation, département, commission, statut).
+- Nouvel onglet **Organigramme** (`OrgChartPanel`) : sélection de l'organisation, carte racine (propriétaire + effectif) et **arbre visuel des départements** (hiérarchie parent/enfant, responsable, employés rattachés, employés « sans département »).
+- Lecture globale via `listAllCoreDepartments()` / `listAllCoreEmployees()` (tous les tenants).
+- **Fichiers clés** : `src/pages/superadmin/core/page.tsx`, `components/{DepartmentsPanel,EmployeesPanel,OrgChartPanel}.tsx`.
+
+#### B. Commissions & attribution des ventes par employé ✅
+- **Schéma** : `core_employees.commission_type` (`percentage` | `fixed`) + `commission_value` ; `commande.core_employee_id` + `commande.commission_amount` (non destructif).
+- **Configuration** : le marchand définit la commission de chaque employé dans **Mon entreprise → Employés** (type pourcentage OU montant fixe).
+- **Attribution** : sur la page **Commandes**, une commande peut être attribuée à un employé ; la commission est calculée automatiquement (`computeCommission`) et stockée.
+- **Suivi** : le gestionnaire d'employés affiche les **ventes & commissions cumulées** par employé (`fetchEmployeePerformance`).
+- **Fichiers clés** : `src/lib/coreCatalog.ts` (`COMMISSION_TYPES`, `computeCommission`), `src/lib/zifekCore.ts` (`attributeOrderToEmployee`, `fetchEmployeePerformance`), `src/pages/dashboard/orders/page.tsx`, `src/pages/dashboard/core/components/EmployeesManager.tsx`.
+
+#### C. Entité centrale Produit (spec 15) ✅
+- **Colonnes** ajoutées à `product_items` : `sku`, `barcode`, `subcategory`, `videos`, `tax_config` (jsonb), `stock_tracking_enabled`, `visibility` (+ défauts). `idcommerce` fait office de `business_id` (portée commerce).
+- **Formulaire produit (création & édition)** : nouvelle section **« Entité centrale »** — SKU, code-barres, sous-catégorie, visibilité (Public / Privé / Masqué), taux de TVA + prix TTC, suivi du stock.
+- **Fichiers clés** : `src/pages/dashboard/products/{new,edit}/page.tsx`, `src/lib/coreCatalog.ts` (`PRODUCT_VISIBILITIES`, `normalizeTaxConfig`).
+
+#### D. Entité centrale Service (spec 16) ✅
+- **Colonnes** ajoutées à `nospartenairesservices` : `duration_minutes`, `currency`, `status`, `booking_enabled`, `online_enabled`, `location_type` (`onsite` / `remote` / `client` / `hybrid`), `employee_id`, `media`, `updated_at`. `idcommerce` fait office de `business_id`.
+- **Formulaire service (création & édition)** : nouvelle section **« Entité centrale »** — durée, statut, **employé assigné** (depuis le socle RH), type de lieu (sur place / à distance / chez le client / hybride), réservation activée, visibilité en ligne.
+- **Fichiers clés** : `src/pages/dashboard/services/{new,edit}/page.tsx`, `src/lib/coreCatalog.ts` (`SERVICE_LOCATION_TYPES`, `SERVICE_DURATIONS`, `SERVICE_STATUSES`, `formatDuration`).
+
+- **Migration** : `ALTER TABLE core_employees ADD COLUMN commission_type text DEFAULT 'percentage', commission_value numeric DEFAULT 0` ; `ALTER TABLE commande ADD COLUMN core_employee_id bigint, commission_amount numeric` ; `ALTER TABLE product_items ADD COLUMN sku/barcode/subcategory/videos/tax_config/stock_tracking_enabled/visibility` ; `ALTER TABLE nospartenairesservices ADD COLUMN duration_minutes/currency/status/booking_enabled/online_enabled/location_type/employee_id/media/updated_at`.
+
+### Phase 55 : Socle central (Catégories, Tags, Documents, Média, Calendrier) & performance employés ✅
+- **Objectif** : Poser les **socles transverses** réutilisables par tous les modules (17 Catégories, 18 Tags, 19 Documents, 20 Média, 21 Calendrier) **en enrichissant l'existant** (pas de tables doublons), et étendre le **suivi de performance par employé** (objectifs, top vendeurs, export CSV).
+
+#### A. Performance par employé (objectif de vente, top vendeurs, export CSV) ✅
+- **Colonne ajoutée** à `core_employees` : `sales_target numeric DEFAULT 0` (objectif de vente).
+- **Fiche employé** : nouveau champ **« Objectif de vente »** (devise du marchand) à côté de la commission.
+- **Panneau de performance** (`EmployeePerformancePanel`) affiché en tête de l'onglet Employés : KPI (CA attribué, commissions cumulées, ventes attribuées, vendeurs actifs), **classement des top vendeurs** (médaille, CA, commission, barre de progression vers l'objectif) et **export CSV** (`performance-employes.csv`).
+- Alimenté par l'attribution des ventes aux employés déjà en place (`commande.core_employee_id`).
+
+#### B. 17. Catégories — système réutilisable ✅
+- **Colonnes ajoutées** (non destructif) à `categorie`, `categorieservices` : `slug`, `status`, `translation` ; à `scategorie` : `slug`, `status`, `translation`. La **hiérarchie** existait déjà (`parent_id` sur `categorie`/`categorieservices`, `idcategorie` sur `scategorie`).
+- Onglet **Catégories** du Socle central : bascule Produits / Services, arbre **catégorie → sous-catégories**, création/édition (nom, description, slug), rattachement hiérarchique (catégorie parente), ajout de sous-catégorie et activation/désactivation.
+
+#### C. 18. Tags — réutilisables et filtrables ✅
+- **Nouvelles tables** `core_tags` (nom, slug, couleur, portée, statut) et `core_tag_assignments` (tag → entité, UNIQUE(tag_id, entity_type, entity_id)).
+- Onglet **Tags** : création (dont **suggestions en un clic** : premium, populaire, nouveau, recommandé, famille, business, urgent), édition, activation/désactivation, suppression, compteur d'usage, filtre par portée. Couleurs adossées aux rôles StyleSystem.
+- Helpers de liaison `setEntityTags` / `listTagIdsForEntity` pour taguer produits, services, clients, contacts.
+
+#### D. 19. Documents — couche documentaire centrale ✅
+- **Colonnes ajoutées** (non destructif) à `documents` : `file_id`, `owner`, `entity_type`, `entity_id`, `category`, `visibility`, `uploaded_by`. Les fichiers restent dans le stockage Zifek ; le Core gère les métadonnées.
+- Onglet **Documents** : liste centralisée avec **filtre par entité** (utilisateur, entreprise, client, commande, facture, projet, réservation, employé, produit, service), création/édition des métadonnées, visibilité (Privé / Entreprise / Public), suppression.
+
+#### E. 20. Média — gestion centralisée ✅
+- **Colonnes ajoutées** (non destructif) à `images` : `media_type`, `mime_type`, `size`, `storage_path`, `metadata`, `visibility`, `tenant_id`, `organization_id`, `owner`.
+- Onglet **Média** : galerie avec filtre par type (Image / Vidéo / Audio / PDF / Document), référencement d'un média (titre, URL/chemin, type, visibilité, catégorie), édition et suppression. Type deviné automatiquement depuis l'extension/mime.
+
+#### F. 21. Calendrier — base centrale ✅
+- Réutilise **`booking_services`** (Calendar), **`booking_availabilities`** (Availability) et **`booking_appointments`** (RDV). **Nouvelle table** `core_calendar_events` (title, event_type, start_at, end_at, all_day, location, employee_id, entity_type/id, status) pour réunions / tâches / événements internes.
+- Onglet **Calendrier** : agenda unifié (RDV de réservation + événements internes), regroupé par jour, filtre par type (Rendez-vous, Réservation, Réunion, Tâche, Événement, Disponibilité), création d'événement (date/heure, lieu, **employé assigné** depuis le socle RH, statut), suppression.
+
+#### G. Fichiers clés
+- `src/lib/coreSocle.ts` (types + CRUD catégories / tags / documents / média / calendrier)
+- `src/pages/dashboard/socle/page.tsx` + `components/{CategoriesTab,TagsTab,DocumentsTab,MediaTab,CalendarTab}.tsx`
+- `src/pages/dashboard/core/components/EmployeePerformancePanel.tsx`, `EmployeesManager.tsx`
+- `src/lib/zifekCore.ts` (`sales_target`), `src/router/config.tsx` (route `/dashboard/socle`), `src/components/feature/DashboardLayout.tsx` (entrée « Socle central »)
+
+- **Migration** : `ALTER TABLE core_employees ADD COLUMN sales_target numeric DEFAULT 0` ; `ALTER TABLE categorie/categorieservices/scategorie ADD COLUMN slug text, status text DEFAULT 'active', translation jsonb` ; `ALTER TABLE documents ADD COLUMN file_id text, owner integer, entity_type text, entity_id text, category text, visibility text DEFAULT 'private', uploaded_by integer` ; `ALTER TABLE images ADD COLUMN media_type text DEFAULT 'image', mime_type text, size bigint DEFAULT 0, storage_path text, metadata jsonb, visibility text DEFAULT 'private', tenant_id integer, organization_id integer, owner integer` ; `CREATE TABLE core_tags / core_tag_assignments / core_calendar_events` (+ RLS + index).
+
+### Phase 56 : Câblage des socles dans les fiches (tags produit/service), médiathèque produit & calendrier mensuel ✅
+- **Objectif** : faire que les socles transverses posés en Phase 55 soient **réellement consommés** par les modules — associer des **tags** directement sur les fiches Produit & Service, réutiliser le **socle Média** comme sélecteur d'images des produits, et offrir une **vue calendrier mensuelle visuelle** (grille) dans l'onglet Calendrier.
+
+#### A. Tags sur les fiches Produit & Service ✅
+- Nouveau composant réutilisable **`TagSelector`** (`src/components/feature/TagSelector.tsx`) : charge les tags du socle (`listCoreTags`), filtre par portée (`scope="product"` / `"service"`), puces colorées (rôles StyleSystem), activation/désactivation en un clic, état vide pointant vers **Socle central → Tags**.
+- **Formulaires Produit (création & édition)** : bloc **« Tags »** dans la section *Entité centrale*. À l'enregistrement, la sélection est persistée via `setEntityTags(orgId, 'product', productId, tagIds)` ; en édition, les tags existants sont rechargés via `listTagIdsForEntity('product', id)`.
+- **Formulaires Service (création & édition)** : même composant (`scope="service"`), persistance via `setEntityTags(orgId, 'service', serviceId, tagIds)`. La création de service récupère désormais l'`id` inséré (`.select('id').single()`) pour lier les tags.
+- L'`orgId` est résolu via `getOrganizationByCommerce(getCommerceId(user))` dans chaque formulaire.
+
+#### B. Socle Média réutilisé pour les images produit ✅
+- Nouveau composant **`MediaLibraryPicker`** (`src/components/feature/MediaLibraryPicker.tsx`) : modal branché sur le socle **Média** (`listCoreMedia`, filtré sur les images), recherche, sélection multiple (ou unique), renvoyant les URL choisies.
+- **Nouveau produit** : bouton **« Choisir depuis la médiathèque »** dans la section Médias → ajoute des images réutilisées à la galerie du produit (dédupliquées, supprimables), fusionnées au tableau `media` à l'enregistrement.
+- **Uploads centralisés** : chaque image/vidéo téléversée sur une fiche produit est **enregistrée dans le socle Média** (`createCoreMedia`, best-effort) → la médiathèque s'enrichit au fil des créations et reste la source unique.
+- **Édition produit** : bouton médiathèque pour définir l'image de couverture depuis la bibliothèque.
+- Les médias sont rattachés à l'organisation (`organization_id`) et au marchand (`owner`), visibilité *Entreprise* par défaut.
+
+#### C. Calendrier mensuel visuel (grille) ✅
+- L'onglet **Calendrier** du Socle central gagne un **basculement Liste / Mois** (segmented control).
+- **Vue Mois** : grille 7 colonnes (Lun → Dim), navigation **mois précédent / suivant**, jour courant surligné, **2 événements** affichés par jour (badge type coloré + titre) avec compteur « +N autres ».
+- **Clic sur un jour** → ouverture du formulaire d'événement pré-rempli à cette date. Le filtre par type s'applique aussi à la grille.
+
+#### D. Fichiers clés
+- `src/components/feature/TagSelector.tsx`, `src/components/feature/MediaLibraryPicker.tsx`
+- `src/pages/dashboard/products/{new,edit}/page.tsx`, `src/pages/dashboard/services/{new,edit}/page.tsx`
+- `src/pages/dashboard/socle/components/CalendarTab.tsx`
+
+- **Migration** : aucune nouvelle table (réutilise `core_tags`, `core_tag_assignments`, `images`, `core_calendar_events`).
+
+### Phase 57 : Socle central — glisser-déposer média & 6 nouveaux socles (Disponibilités, Statuts, Numérotation, Devises, Pays/Localisation, Langues) ✅
+- **Objectif** : permettre le **glisser-déposer de fichiers** directement dans la médiathèque (upload + enregistrement auto dans le socle Média), et poser les **socles système transverses** 22 → 27 en **enrichissant l'existant** (pas de tables doublons). Tous ces socles vivent dans **Zifek Core**, exposés en **onglets supplémentaires** de la page Socle central.
+
+#### A. Médiathèque — glisser-déposer ✅
+- Zone de **drag & drop** en tête de l'onglet **Média** : dépose ou clic pour parcourir, accepte **image / vidéo / audio / PDF / document** (50 Mo max par fichier).
+- Chaque fichier est **téléversé vers le stockage Zifek** (`uploadLibraryFile` → SeaweedFS, dossier `users/{commerceId}`) puis **automatiquement enregistré dans le socle Média** (`createCoreMedia` : type deviné depuis l'extension/mime, taille, visibilité Privé). Message de résultat (ajoutés / échecs).
+- Nouvelle fonction `uploadLibraryFile` dans `src/hooks/useUpload.ts` (limite globale 50 Mo, tous médias).
+
+#### B. 22. Disponibilités — couche Availability ✅
+- **Nouvelle table** `core_availability_rules` (tenant, organisation, calendrier, employé, `entity_type`/`entity_id`, `rule_type`, libellé, jour de la semaine, heures début/fin, dates début/fin, `exclusive`, `status`).
+- Types couverts : **disponibilité, horaires, pause, congé, fermeture, réservation, blocage manuel, indisponibilité**.
+- **Détection de conflits** (`findAvailabilityConflict`) : deux règles bloquantes qui se chevauchent sur la même cible et le même jour sont refusées à l'enregistrement → le socle empêche les doubles réservations quand le module exige l'exclusivité.
+- Onglet **Disponibilités** : compteurs par type, liste (type / cible / jour / créneau), création/édition (exclusivité), suppression ; alerte de conflit dans le formulaire.
+
+#### C. 23. Statuts — système standard + statuts métier ✅
+- **Nouvelle table** `core_statuses` (portée, code, libellé, couleur, `is_system`, ordre). **9 statuts standard** semés (active, inactive, draft, pending, confirmed, cancelled, completed, archived, deleted).
+- Chaque module peut définir ses **propres statuts métier** (portées : générique, produit, service, commande, facture, réservation, employé, projet) — **aucun workflow universel imposé**.
+- Onglet **Statuts** : sélecteur par portée, affichage des statuts standard (verrouillés) + statuts métier personnalisés (création/édition/couleur/suppression).
+
+#### D. 24. Numérotation — système central ✅
+- **Nouvelle table** `core_numbering` (organisation, `entity_type`, libellé, `prefix`, `sequence`, `padding`, `year`, `reset_frequency`, `last_reset_at`).
+- Types prêts : devis (DEV), facture (FAC), commande (CMD), réservation (RES), document (DOC), ticket (TCK). **Aperçu live** du prochain numéro (`PREFIX-ANNÉE-00001`).
+- Onglet **Numérotation** : liste des configurations (type, prochain numéro, padding, reset), création/édition (préfixe, padding, année, fréquence de réinitialisation), suppression.
+
+#### E. 25. Devises — devise principale + multi-devises ✅
+- **Colonnes ajoutées** (non destructif) à `monaie` : `precision`, `symbol_position`, `is_active`, `exchange_rate`, `updated_at`. **Nouvelle table** `core_currency_settings` (une **devise principale** par organisation).
+- Onglet **Devises** : sélecteur de **devise principale**, recherche, liste éditable inline (symbole + position, précision, **taux de change**, activation). Aucune devise n'est mélangée implicitement.
+
+#### F. 26. Pays & Localisation ✅
+- **Colonnes ajoutées** (non destructif) à `pays` : `iso2`, `iso3`, `currency_code`, `region`, `locale`, `is_active`. Enrichissement des pays prioritaires (Maroc, Sénégal, Côte d'Ivoire, Cameroun, Bénin, Togo, Gabon, RDC, Guinée, Kenya, Afrique du Sud, France, Belgique, Espagne, Portugal, Allemagne).
+- Le Core ne fournit que les **informations pays/localisation** ; les **règles fiscales** restent dans Finance/Localization.
+- Onglet **Pays & Localisation** : recherche, filtre « configurés uniquement », édition inline (devise, région, locale), activation.
+
+#### G. 27. Langues — internationalisation ✅
+- Réutilise la table `languages` (fr / en / ar / darija déjà présentes). **Helper `TranslationMap`** (`{ fr, en, ar }`) pour stocker plusieurs **versions traduisibles** sans dupliquer l'entité.
+- Onglet **Langues** : cartes par langue (drapeau, nom natif, sens d'écriture), **définition de la langue par défaut** (exclusive), activation/désactivation, création d'une langue (code, libellé, nom natif, drapeau, sens LTR/RTL).
+
+#### H. Fichiers clés
+- `src/lib/coreSystem.ts` (Statuts, Numérotation, Devises, Pays, Langues), `src/lib/coreAvailability.ts` (Disponibilités + conflits)
+- `src/pages/dashboard/socle/components/{MediaTab,AvailabilityTab,StatusesTab,NumberingTab,CurrenciesTab,CountriesTab,LanguagesTab}.tsx`
+- `src/pages/dashboard/socle/page.tsx` (onglets supplémentaires), `src/hooks/useUpload.ts` (`uploadLibraryFile`)
+
+- **Migration** : `ALTER TABLE monaie ADD COLUMN precision int DEFAULT 2, symbol_position text DEFAULT 'before', is_active int DEFAULT 1, exchange_rate numeric(18,8) DEFAULT 1, updated_at timestamptz` ; `ALTER TABLE pays ADD COLUMN iso2 text, iso3 text, currency_code text, region text, locale text, is_active int DEFAULT 1` (+ enrichissement des pays) ; `CREATE TABLE core_statuses / core_numbering / core_currency_settings / core_availability_rules` (+ RLS + index) ; seed des 9 statuts standard.
+
+#### I. Reste à faire (vagues suivantes)
+- Consommer ces socles dans les modules métier (devis/factures → Numérotation, commandes → Statuts métier, réservations → Disponibilités).
+- Traductions de données effectives sur les entités (intitulés produits/services par langue).
+
+### Phase 58 : Zifek Core — 13 nouveaux socles transverses (Communication, Timeline, Notes, Custom Fields, Relations, Rôles, Permissions, API, Events, Workflows, Audit, Soft Delete) ✅
+- **Objectif** : poser les **couches centrales** 30 → 42 décrites par la spec, réutilisables par CRM, Support, Booking, Sales, Marketing, Finance et AI. Chacune vit comme **onglet supplémentaire** de la page **Socle central** (`/dashboard/socle`), en **ajoutant uniquement ce qui manque** (nouvelle table) ou en **enrichissant l'existant** (rôles/permissions déjà là).
+
+#### A. 30. Communication — système central ✅
+- **Nouvelles tables** `core_conversations` et `core_conversation_messages`.
+- Canaux : **message interne, email, WhatsApp, notification** (opérationnels) + **SMS** (référencé, intégration à venir). Chaque conversation peut être **reliée à une entité** (Client, Entreprise, Commande, Réservation, RDV, Ticket).
+- Onglet **Communication** : compteurs par canal, filtres par statut (ouverte / en attente / fermée), création de conversation avec entité liée, **fil de discussion** (messages entrant/sortant) et envoi de messages. Helper `ensureEntityConversation` pour émettre un message depuis un module.
+
+#### B. 31. Activity Timeline — timeline centrale ✅
+- **Nouvelle table** `core_activity_timeline` (entité, type d’événement, titre, description, auteur, montant/devise, référence).
+- Onglet **Timeline** : journal chronologique par entité (RDV, devis, facture, paiement, message…), KPI par type d’entité, recherche par entité, enregistrement manuel d’événements. Helper `logTimelineEvent` réutilisable par CRM/Finance/Support/AI.
+
+#### C. 32. Notes — notes internes ✅
+- **Nouvelle table** `core_notes` (entité, titre, contenu, visibilité interne/privée, épinglage).
+- Onglet **Notes** : création/édition, épinglage, filtre par entité, KPI (total / privées / épinglées). **Les notes privées ne sont jamais exposées à l’AI Client** (`listAiVisibleNotes` ne renvoie que les notes internes).
+
+#### D. 33. Custom Fields — champs personnalisés ✅
+- **Nouvelles tables** `core_custom_fields` (définition) et `core_custom_field_values` (valeur, UNIQUE par entité). Architecture **Entity → Définition → Valeur**.
+- Types validés : **text, number, date, boolean, select, multi-select, relation**. Onglet **Champs perso.** : sélecteur d’entité (client, contact, produit, service, commande, projet, réservation, professionnel), création/édition (options, entité cible pour les relations, champ requis), activation, compteur de valeurs.
+
+#### E. 34. Relations entre entités ✅
+- **Nouvelle table** `core_entity_relations` (source → cible, type de relation, UNIQUE). Types courants : lié à, appartient à, client d’une entreprise, travaille pour, propose, a réservé, assigné à…
+- Onglet **Relations** : création de relations entre n’importe quelles entités du socle, KPI par couple d’entités, suppression.
+
+#### F. 35. Rôles ✅
+- Réutilise **`core_roles`** : **11 rôles standards** semés (Propriétaire, Administrateur, Manager, Employé, Comptable, Commercial, Marketing, Support, Réceptionniste, Éditeur, Lecteur) + **création de rôles personnalisés** par entreprise. Onglet **Rôles & Permissions → Rôles** : cartes (niveau, standard/personnalisé, nb de permissions, nb de membres), création/édition d’un rôle personnalisé avec **sélecteur de permissions par module**.
+
+#### G. 36. Permissions granulaires ✅
+- **Nouvelle table** `core_permissions` (registre : clé, module, ressource, action, libellé) + **26 permissions** semées (`customer.read/create/update/delete`, `appointment.*`, `invoice.*`, `product.*`, `business.settings.*`…). Attribution via `core_role_permissions` (enrichi de `scope`/`scope_id`).
+- Périmètres : **globale, entreprise, établissement, module, ressource**. Onglet **Permissions** : catalogue regroupé par module, ajout/suppression de permissions personnalisées, rappel des périmètres.
+
+#### H. 37. Resource-level security ✅
+- **Nouvelle table** `core_access_scopes` (user → organisation → établissement → module → ressource, droits lire/écrire/supprimer).
+- La sécurité ne s’arrête pas au rôle : on vérifie **User → Business → Branch → Resource** (`checkResourceAccess`). Onglet **Accès aux ressources** : schéma visuel du parcours, **testeur d’accès** (utilisateur + ressource + action → autorisé/refusé), gestion des périmètres (ex. un manager de Fès n’accède pas aux données de Casablanca).
+
+#### I. 38. API-First ✅
+- **Nouvelles tables** `core_api_keys` (nom, préfixe, hash, portées, **rate limiting**, statut, expiration) et `core_webhooks` (URL, événements écoutés, secret, statut, dernier appel). Documentation **vivante des endpoints REST** exposés.
+- Onglet **API & Webhooks** : génération de clés d’API (affichée **une seule fois**), révocation/suppression, gestion des webhooks, et liste des endpoints (méthode, chemin, auth).
+
+#### J. 39. Event Bus ✅
+- **Nouvelles tables** `core_event_types` (registre) et `core_event_log` (journal). **13 événements** semés : `customer.created/updated`, `appointment.created/confirmed/cancelled`, `booking.created/confirmed/cancelled`, `order.created/completed`, `invoice.created/paid`, `payment.received`.
+- Onglet **Événements** : registre des types (activation/désactivation, ajout), **émission** d’événements (avec entité liée), journal filtrable par catégorie, marquage traité/à traiter. Ces événements peuvent déclencher notifications, workflows, marketing, analytics et actions AI.
+
+#### K. 40. Workflow Engine ✅
+- **Nouvelles tables** `core_workflows`, `core_workflow_steps`, `core_workflow_runs`. Infrastructure **générique** : déclencheur (événement) → étapes (action / attente / condition / notification) → exécutions.
+- Actions disponibles : envoyer une notification / un email / un rappel, créer une tâche, demander un avis, mettre à jour un statut, appeler un webhook. Onglet **Workflows** : liste + détail, éditeur d’étapes ordonnées, statut (brouillon/actif/en pause), **simulation** d’exécution journalisée.
+
+#### L. 41. Audit Log ✅
+- **Nouvelle table** `core_audit_log` (utilisateur, action, ressource, **avant/après**, IP). **Immutabilité** : RLS avec policy `SELECT` + `INSERT` uniquement — **aucune policy UPDATE/DELETE** → non modifiable par les utilisateurs standards (y compris anon).
+- Onglet **Audit** : KPI par action, filtres, liste dépliable affichant les valeurs **avant/après**. Helper `logAudit` réutilisable par tous les modules.
+
+#### M. 42. Soft Delete ✅
+- **Colonnes ajoutées** (non destructif) `deleted_at`, `deleted_by`, `archived_at`, `archived_by` sur `core_customers`, `core_contacts`, `core_professionals`, `core_tags`, `core_calendar_events` (+ `deleted_at/by` sur `core_notes`, `core_conversations`).
+- Onglet **Corbeille** : sélection par table, liste des éléments supprimés (dates/auteur), **restauration** en un clic, **suppression définitive** (confirmation) réservée aux données légalement/techniquement supprimables.
+
+#### N. Fichiers clés
+- Bibliothèques : `src/lib/coreCommunication.ts`, `coreTimeline.ts`, `coreNotes.ts`, `coreCustomFields.ts`, `coreRelations.ts`, `coreRoles.ts`, `corePermissions.ts` (enrichi), `coreApi.ts`, `coreEvents.ts`, `coreWorkflow.ts`, `coreAudit.ts`
+- Onglets : `src/pages/dashboard/socle/components/{CommunicationTab,TimelineTab,NotesTab,CustomFieldsTab,RelationsTab,RolesPermissionsTab,ApiTab,EventsTab,WorkflowsTab,AuditTab,TrashTab}.tsx`
+- Branchement : `src/pages/dashboard/socle/page.tsx` (11 onglets supplémentaires)
+
+- **Migration** : `CREATE TABLE core_conversations / core_conversation_messages / core_activity_timeline / core_notes / core_custom_fields / core_custom_field_values / core_entity_relations / core_permissions / core_access_scopes / core_api_keys / core_webhooks / core_event_types / core_event_log / core_workflows / core_workflow_steps / core_workflow_runs / core_audit_log` (+ index + RLS) ; `ALTER TABLE core_role_permissions ADD COLUMN scope text DEFAULT 'global', scope_id bigint` ; seed des **11 rôles standards**, **26 permissions**, des **13 types d’événements** et des droits par défaut (propriétaire/administrateur = toutes les permissions, manager = lecture/écriture, lecteur = lecture).
+
+#### O. Reste à faire (vagues suivantes)
+- Câblage **sortant** module par module : émettre automatiquement les événements (order.created, invoice.paid…), déclencher les workflows réels, envoyer les messages via les canaux (email/WhatsApp actifs, SMS à venir).
+- Brancher l’**envoi réel** des notifications SMS/WhatsApp (intégrations) et l’**exécution effective** des actions de workflow (aujourd’hui le moteur journalise le déroulé).
+- Exploiter la timeline et les notes dans les fiches (client, commande, réservation) et exposer l’API du Core via Edge Functions avec authentification par clé.
+
+### Phase 59 : Zifek Core — événements auto, Timeline/Notes dans les fiches & API Core sécurisée ✅
+- **Objectif** : rendre les socles 30 → 42 réellement **consommés** : émettre automatiquement les événements du socle lors des créations métier, intégrer les panneaux **Timeline** et **Notes** directement dans les fiches (client / commande / réservation), et **exposer l’API du Core** via une Edge Function protégée par **clé d’API** (auth + scopes + rate limiting + logging réels).
+
+#### A. Câblage automatique des événements (Event Bus + Timeline) ✅
+- Nouveau module `src/lib/coreEventHooks.ts` : fonction unique `emitCoreActivity` — résout l’organisation (`getOrganizationByCommerce`), émet l’**événement du socle** (`emitEvent` → `core_event_log`) **et** enrichit la **Timeline** (`logTimelineEvent` → `core_activity_timeline`). Best-effort : ne bloque jamais le métier. Helper `eventKeyToTimelineType` (mapping clé d’événement → étape de timeline).
+- **Commande (boutique publique)** — `CommandePage.tsx` : émission de `order.created` après création de la commande (montant, devise, client, type).
+- **Commande (dashboard)** — `orders/new/page.tsx` : capture de l’id créé (`.select('id').single()`) puis émission de `order.created`.
+- **Factures (Finance)** — `finance/factures/page.tsx` : émission de `invoice.created` à la création (montant, numéro, client) et de `invoice.paid` lorsque le statut passe à **payée**.
+
+#### B. Panneaux Timeline & Notes dans les fiches ✅
+- Composants réutilisables : `src/components/feature/EntityTimelinePanel.tsx` (journal d’interactions + ajout d’un événement), `src/components/feature/EntityNotesPanel.tsx` (notes internes/privées + épinglage + suppression), et `src/components/feature/EntityActivityTabs.tsx` (segmented control **Timeline / Notes**, résolvant l’organisation une seule fois).
+- **Fiche client** (`apps/customers-manager/detail/page.tsx`) : nouvel onglet **« Timeline & Notes »** (entité `customer`).
+- **Fiche commande** (`dashboard/orders/page.tsx`) : panneaux intégrés dans la **ligne dépliée** (entité `order`).
+- **Fiche réservation** (`apps/hebergement/components/ReservationsView.tsx`) : bouton de dépliage par réservation → panneaux (entité `booking`).
+
+#### C. API Core exposée via Edge Function protégée par clé d’API ✅
+- Nouvelle Edge Function **`core-api`** (slug `core-api`, `verify_jwt = false`) déployée : authentification par **clé d’API** (`x-api-key` ou `Authorization: Bearer`), **vérification par hash** identique au frontend (`coreApi.ts`), contrôle du statut et de l’expiration.
+- **Authorization par scopes** (`read` / `write` / `events`), **validation** des corps (422 sur champ requis manquant), **rate limiting réel** (compteur par minute en base dans la nouvelle table `core_api_request_log` → 429 au dépassement) et **logging** de chaque appel + mise à jour de `last_used_at`.
+- **Endpoints** : `GET ping` (santé + scopes + rate limit), `GET/POST customers`, `GET timeline`, `GET/POST events`, `POST notes`.
+- Client **service-role** uniquement (aucun appel `auth.getUser`). Documentation des endpoints ajoutée à `src/lib/coreApi.ts` (`API_ENDPOINTS`).
+- **Migration** : `CREATE TABLE core_api_request_log` (+ index + RLS) pour le rate limiting réel.
+
+#### D. Fichiers clés
+- `src/lib/coreEventHooks.ts`, `src/components/feature/{EntityTimelinePanel,EntityNotesPanel,EntityActivityTabs}.tsx`
+- `src/pages/public/CommandePage.tsx`, `src/pages/dashboard/orders/new/page.tsx`, `src/pages/dashboard/finance/factures/page.tsx`
+- `src/pages/dashboard/apps/customers-manager/detail/page.tsx`, `src/pages/dashboard/orders/page.tsx`, `src/pages/dashboard/apps/hebergement/components/ReservationsView.tsx`
+- `supabase/functions/core-api/index.ts` (Edge Function déployée), `src/lib/coreApi.ts`
+
+#### E. Reste à faire (vagues suivantes)
+- Brancher les **consommateurs** d’événements : exécuter les workflows, envoyer les notifications, alimenter le marketing/analytics.
+- Émettre les événements restants (réservation confirmée/annulée, paiement reçu) depuis les modules concernés.
+- Enregistrer également les appels API dans `core_audit_log` et ajouter une page marchand de gestion des clés d’API / journal d’appels.
+
+### Phase 60 : Zifek Core — Search Engine interne, Global Search & AI Ready (Tool Gateway) ✅
+- **Objectif** : poser les couches **43. Search Engine interne**, **44. Global Search** et **45. AI Ready**, réutilisables par tous les modules et par **Zifek AI** — sans jamais laisser l’IA accéder directement à la base.
+
+#### A. 43. Search Engine interne ✅
+- **Nouvelles tables** `core_search_index` (index centralisé : entité, titre, sous-titre, mots-clés, URL, type, métadonnées, UNIQUE(org, type, id)) et `core_search_history` (recherches récentes).
+- Couvre **clients, entreprises, produits, services, documents, commandes, factures, rendez-vous, réservations, hébergements** (`SEARCH_ENTITY_TYPES`).
+- **La recherche RESPECTE LES PERMISSIONS** : chaque type d’entité porte une **permission requise** ; les types non autorisés sont **retirés avant l’affichage** (un utilisateur ne découvre jamais une ressource simplement parce qu’elle est indexée). `searchGlobal({ organizationId, query, canAccess })` applique ce filtrage.
+- **Réindexation en un clic** (`reindexOrganization`) : reconstruit l’index depuis les données réelles de façon **idempotente** et multi-sources (clients, commandes, factures, produits, services, documents, hébergements, réservations, rendez-vous).
+- Bibliothèque : `src/lib/coreSearch.ts`.
+
+#### B. 44. Global Search (dashboard) ✅
+- Nouvelle barre **Recherche globale** dans l’en-tête du dashboard (`src/components/feature/GlobalSearchBar.tsx`) : résultats **groupés** par catégorie, chaque groupe coloré par rôle StyleSystem.
+- Résultats **filtrés par permissions** (via `usePermissions`), navigation SPA au clic, **recherches récentes**, compteur d’éléments indexés.
+- Ex : « Ahmed » → Clients, Commandes, Factures, Rendez-vous, Documents.
+
+#### C. 45. AI Ready — Zifek AI Tool Gateway ✅
+- **Nouvelles tables** `core_ai_tools` (registre des outils : clé, libellé, permission requise, entité, activation) et `core_ai_tool_calls` (journal des appels).
+- **9 outils semés** : `search_customers`, `search_businesses`, `search_services`, `search_products`, `search_accommodations`, `search_activities`, `get_customer_orders`, `get_customer_appointments`, `get_customer_bookings`.
+- **Flux garanti** : AI → `tool()` → **Authorization** → Zifek Core → **Validated result**. `invokeAiTool` vérifie l’activation, la **permission requise**, valide les paramètres, exécute la requête scopée et **journalise chaque appel**.
+- Bibliothèque : `src/lib/coreAiTools.ts`.
+
+#### D. Onglets Socle central & API ✅
+- **Recherche** (`SearchTab`) et **Passerelle AI** (`AiGatewayTab`) ajoutés à `src/pages/dashboard/socle/page.tsx`.
+- Edge Function **`core-api`** enrichie : `GET /core-api/ai/tools` et `POST /core-api/ai/invoke` (authorization par scopes, validation, exécution, journalisation).
+
+#### E. Fichiers clés
+- `src/lib/{coreSearch,coreAiTools}.ts`, `src/components/feature/{GlobalSearchBar,DashboardLayout}.tsx`
+- `src/pages/dashboard/socle/components/{SearchTab,AiGatewayTab}.tsx`, `src/pages/dashboard/socle/page.tsx`
+- `supabase/functions/core-api/index.ts`, `src/lib/coreApi.ts`
+
+#### F. Reste à faire (vagues suivantes)
+- Réindexation **automatique** à la création/modification des entités.
+- Câbler les consommateurs d’événements (workflows, notifications).
+- Étendre le Tool Gateway (agenda, incidents) et un mode **function-calling** multi-étapes.
+
+### Phase 61 : Zifek Core — réindexation auto, consommateurs d’événements & function-calling multi-étapes ✅
+- **Objectif** : clôturer les trois « restes à faire » de la Phase 60 — l’index de recherche se met à jour **tout seul**, les événements du socle **déclenchent réellement** leurs consommateurs (workflows + notifications), et le Tool Gateway sait **enchaîner plusieurs outils** pour Zifek AI.
+
+#### A. Réindexation automatique (spec 43) ✅
+- Nouvelle fonction **`reindexOne({ tenantId, organizationId, commerceId, entityType, entityId })`** dans `src/lib/coreSearch.ts` : relit **une seule entité** dans sa table source et fait un `upsert` dans `core_search_index` (client, commande, facture, produit, service, document, hébergement, réservation, RDV). Idempotent, best-effort, ne lève jamais.
+- **Branchement central** dans `emitCoreActivity` (`src/lib/coreEventHooks.ts`) : toute émission d’événement déclenche aussi la réindexation de l’entité — donc **plus besoin du bouton manuel** pour les flux métier.
+- **Émissions ajoutées** pour couvrir les entités demandées : **client** (`PeopleManager` → `customer.created` / `customer.updated`), **produit** (`products/new` → `product.created`, `products/edit` → `product.updated`). Les **commandes** et **factures** émettaient déjà (`order.created`, `invoice.created`, `invoice.paid`).
+- La réindexation de la **fiche client unifiée** est aussi déclenchée à la création d’un client via `ensureCoreCustomer` (`zifekCore.ts`).
+- Le lecteur « produit » de la réindexation globale pointe désormais vers **`product_items`** (le catalogue réellement utilisé) au lieu de l’ancienne table `product`.
+
+#### B. Consommateurs d’événements — workflows + notifications (spec 39 → 40) ✅
+- Nouveau module **`src/lib/coreEventConsumers.ts`** : `consumeCoreEvent({ tenantId, organizationId, eventKey, entityType, entityId, payload })` branche un événement sur ses consommateurs :
+  1. **Workflow Engine** : exécute les **workflows actifs** dont le déclencheur correspond (`listActiveWorkflowsForEvent`).
+  2. **Notifications** : émet la **notification par défaut** de l’événement (`EVENT_NOTIFICATION_MAP` : order.created, invoice.paid, booking.confirmed, appointment.*, customer.created, payment.received…).
+- Le moteur de workflow gagne un **runner réel** : **`executeWorkflowRun`** (`src/lib/coreWorkflow.ts`) déroule les étapes — `wait` (attente journalisée), `condition` (évaluée), actions de notification (`send_notification`, `send_reminder`, `ask_review`, `create_reminder`, `create_task`, `update_status`, `send_email`) → **émission effective** d’une notification du socle, `call_webhook` (référencé, non configuré → ignoré). Deux modes : **`live`** (défaut, effets réels) et **`simulate`** (bouton « Simuler »). `runWorkflow` est conservé (compatibilité onglet Workflows).
+- **Câblage** : `emitCoreActivity` appelle désormais, après l’émission, **`consumeCoreEvent`** (workflows + notification) puis **`reindexOne`** — chaque étape en try/catch, aucun consommateur ne bloque le métier.
+- Onglets concernés : **Événements** (le journal se remplit, les événements sont désormais « consommés »), **Workflows** (les runs s’exécutent réellement), **Notifications** (les notifications arrivent automatiquement).
+
+#### C. Tool Gateway — function-calling multi-étapes (spec 45) ✅
+- **`invokeAiToolChain(steps, ctx, opts)`** dans `src/lib/coreAiTools.ts` : exécute une **suite d’outils** dans l’ordre. Chaque étape passe par la même authorization + validation + journalisation que `invokeAiTool`.
+- **Réutilisation des résultats** : une étape peut référencer le résultat d’une précédente via **`{{alias.chemin}}`** (ex. `{{customers.0.id}}`), `{{step_N.chemin}}`, `$prev` / `$last`. Les alias sont posés par l’étape (`alias: "customers"`).
+- **Exécution conditionnelle** : `ifPrevious` = `always` | `has_results` | `no_results` (enchaînement intelligent selon ce que l’étape précédente a renvoyé).
+- **Garde-fous** : maximum d’étapes (10 par défaut, 25 max), **arrêt** si une étape échoue en autorisation/outil inconnu (`stoppedAt` + message).
+- **API Core** : nouvel endpoint **`POST /core-api/ai/chain`** (Edge Function `core-api`) — renvoie les résultats de chaque étape ; gestion des scopes par outil, résolution des `{{…}}` côté serveur, journalisation de chaque appel (`source: api_chain`).
+- **UI** : l’onglet **Passerelle AI** gagne un basculement **Appel simple / Multi-étapes** — éditeur d’étapes (outil, alias, paramètres JSON avec `{{…}}`, condition), bouton **Enchaîner**, et affichage étape par étape des résultats (ou de l’étape d’arrêt en cas d’échec).
+
+#### D. Fichiers clés
+- `src/lib/coreSearch.ts` (`reindexOne`, `reindexOrganization` produit → `product_items`), `src/lib/coreEventHooks.ts` (consommateurs + réindex), `src/lib/coreEventConsumers.ts` (nouveau), `src/lib/coreWorkflow.ts` (`executeWorkflowRun`, `listActiveWorkflowsForEvent`), `src/lib/coreAiTools.ts` (`invokeAiToolChain`), `src/lib/zifekCore.ts` (`ensureCoreCustomer` → réindex)
+- `src/pages/dashboard/core/components/PeopleManager.tsx`, `src/pages/dashboard/products/{new,edit}/page.tsx`, `src/pages/dashboard/socle/components/AiGatewayTab.tsx`, `src/pages/dashboard/socle/components/EventsTab.tsx`
+- `supabase/functions/core-api/index.ts` (`/ai/chain`), `src/lib/coreApi.ts` (doc endpoint)
+
+#### E. Reste à faire (vagues suivantes)
+- **Consommateurs additionnels** : marketing (segments), analytics, appels webhook réels signés.
+- **Appel de webhooks sortants** configurés dans les workflows et les abonnements `core_webhooks`.
+- Envoi **email/SMS réel** depuis les actions de workflow (aujourd'hui notification du socle en in-app/email logique).
+
+### Phase 62 : Zifek Core — Action Layer, Idempotence, Concurrence, Stockage, Paramètres, Onboarding, Profil business & Vérification (specs 46 → 53) ✅
+- **Objectif** : poser les huit dernières fondations du Core — l'**Action Layer** (46), l'**idempotence** (47), la **gestion de concurrence / double booking** (48), l'**abstraction de stockage** (49), les **paramètres multi-niveaux** (50), l'**onboarding** (51), le **profil business public** (52) et la **vérification** (53). Chaque brique est exposée comme **onglet supplémentaire** de la page **Socle central** (`/dashboard/socle`) et, pour l'essentiel, comme **endpoint de l'API Core**.
+
+#### A. 46. API / Action Layer ✅
+- **Nouvelle table `core_actions`** : `action_id`, `actor_user_id`/`actor_name`, `tenant_id`/`organization_id`, `resource_type`/`resource_id`, `permission`, `parameters`, `status`, `result`, `error`, `idempotency_key`, `duration_ms`, `source`, `created_at`.
+- **`src/lib/coreActions.ts`** : `runCoreAction()` exécute une action de bout en bout — **permission → (idempotence) → exécution → journalisation**. Ne lève jamais : renvoie un résultat normalisé (`success` / `failed` / `denied` / `duplicate`). Catalogue `CORE_ACTIONS` (create_customer, create_appointment, create_booking, create_order, create_invoice, record_payment, reserve_resource, update_status…).
+- Onglet **Actions** : KPI (journalisées / succès / rejouées / refusées), catalogue des actions standard, **testeur** (exécution d'une action avec ou sans clé d'idempotence, contrôle de permission) et **journal** des actions.
+
+#### B. 47. Idempotence ✅
+- **Nouvelle table `core_idempotency_keys`** (organisation, `scope`, `idempotency_key`, `request_hash`, `entity_type`/`entity_id`, `status`, `response`, `created_at`) + index unique. Domaines critiques : **commandes, réservations, paiements, rendez-vous, factures**.
+- **`src/lib/coreIdempotency.ts`** : `withIdempotency()` — un second appel avec la **même clé** renvoie la **réponse mémorisée** au lieu de ré-exécuter (anti double traitement concurrent via `in_progress`). `generateIdempotencyKey()`, `hashRequest()`.
+- Onglet **Idempotence** : KPI, **démonstration** « 2 envois → 1 seul effet », liste des clés mémorisées.
+
+#### C. 48. Concurrency / Double booking ✅
+- **Nouvelle table `core_resource_locks`** (ressource, détenteur, plage début/fin, `exclusive`, statut). Types : rendez-vous, chambre, appartement, villa, équipement, table, véhicule, ressource.
+- **`src/lib/coreConcurrency.ts`** : `reserveResource()` refuse la réservation si la ressource est **déjà prise sur une plage qui se chevauche** (`findResourceConflict`, `overlaps`) → la vérification finale est faite **au moment de l'action**, y compris **côté serveur** dans l'Edge Function.
+- Onglet **Concurrence** : KPI, **testeur** (réserver une ressource sur une plage → conflit détecté), liste des verrous avec libération.
+
+#### D. 49. File Storage — abstraction ✅
+- **Nouvelle table `core_storage_providers`** (fournisseur par défaut plateforme/société : SeaweedFS, Readdy Backend Storage, S3 compatible…). Seed des fournisseurs.
+- **`src/lib/coreStorage.ts`** : contract `StorageProvider` + registre (`seaweedfs`, `readdy`) et **API agnostique** `upload()` / `download()` / `remove()` / `getUrl()`. Les modules n'appellent QUE ces fonctions, sans connaître le fournisseur.
+- Onglet **Stockage** : liste des fournisseurs (définir par défaut, activer/désactiver), doc de l'API agnostique, **test d'upload** réel.
+
+#### E. 50. Settings — paramètres multi-niveaux ✅
+- **Nouvelle table `core_settings`** — cascade **Platform → Country → Business → Branch → User** (le niveau le plus précis l'emporte). Clés : langue, devise, fuseau horaire, notifications (email/push/SMS), facturation (délai, TVA, mention), affichage (densité, thème).
+- **`src/lib/coreSettings.ts`** : `setSetting()`, `listSettings()`, `resolveSettings()` (fusion de la cascade + valeurs par défaut), `fetchSettingStats()`.
+- Onglet **Paramètres** : schéma de la cascade, sélecteur de niveau, édition inline des valeurs par niveau, aperçu de la **valeur effective** résolue.
+
+#### F. 51. Onboarding ✅
+- **Nouvelle table `core_onboarding`** (étapes complétées, curseur, `business_created` / `location_created` / `professional_created`, modules activés, statut) + index unique par organisation.
+- **`src/lib/coreOnboarding.ts`** : parcours **Compte → Activité → Nom → Ville → Services/produits → Horaires → Logo/photos → Coordonnées**, puis **création automatique** du Business (réutilise `provisionCoreForMerchant`), du **premier établissement**, du **profil professionnel**, du **profil public** et activation des **modules choisis**. Aucune obligation de tout configurer : progression sauvegardée et reprenable.
+- Onglet **Onboarding** : barre de progression, étapes validables, formulaire d'activité, sélection des modules, bouton **« Créer mon activité »**.
+
+#### G. 52. Business Profile ✅
+- **Nouvelle table `core_business_profiles`** (une ligne par organisation) : nom, logo, cover, description, catégorie, services/produits, photos/vidéos, adresse, **horaires**, téléphone, WhatsApp, site, **réseaux sociaux**, avis (note + nombre), **langues**, localisation, `verification_level`, `is_public`, SEO.
+- **`src/lib/coreBusinessProfile.ts`** : `upsertBusinessProfile()`, `getBusinessProfile()`, `listPublicBusinessProfiles()`, `buildProfileSeo()` (→ SEO / recherche), `buildProfileSummary()` (→ Zifek AI), `toPublicProfile()` (→ Zifek Space / pages publiques), `profileCompleteness()`.
+- Onglet **Profil business** : éditeur complet (Informations / Horaires / Contact & réseaux / SEO & aperçu), jauge de complétion, bascule **public/privé**, aperçu Google et résumé AI.
+
+#### H. 53. Vérification ✅
+- **Nouvelle table `core_verifications`** (entité, niveau, statut, critères, documents, notes, relecteur, dates).
+- **`src/lib/coreVerification.ts`** : 4 niveaux — **Unverified · Basic Verified · Business Verified · Professional Verified** — avec critères par niveau, `requestVerification()` et `reviewVerification()` (répercute le niveau sur le profil public / professionnel). **Avertissement explicite** : une vérification n'est **jamais** une garantie de qualité.
+- Onglet **Vérification** : cartes des 4 niveaux avec critères, demande de vérification (cases à cocher), historique des demandes, bandeau d'avertissement.
+
+#### I. API Core étendue (Edge Function `core-api`) ✅
+- Nouveaux endpoints (auth par clé d'API + scopes + rate limiting + journalisation) :
+  - `GET /core-api/actions` (read) · `POST /core-api/actions` (write) — Action Layer avec **idempotence** (`idempotency_key`) et deux actions à effet réel : **`create_customer`** et **`reserve_resource`** (la **vérification de conflit est faite côté serveur**, réponse **409** en cas de chevauchement).
+  - `GET /core-api/idempotency` (read), `GET /core-api/storage` (read), `GET /core-api/settings` (read, paramètres résolus), `GET /core-api/profile` (read), `GET/POST /core-api/verifications` (read/write).
+- Documentation des endpoints mise à jour dans `src/lib/coreApi.ts`.
+
+#### J. Fichiers clés
+- Bibliothèques : `src/lib/coreActions.ts`, `coreIdempotency.ts`, `coreConcurrency.ts`, `coreStorage.ts`, `coreSettings.ts`, `coreOnboarding.ts`, `coreBusinessProfile.ts`, `coreVerification.ts`
+- Onglets : `src/pages/dashboard/socle/components/{ActionLayerTab,IdempotenceTab,ConcurrencyTab,StorageTab,SettingsTab,OnboardingTab,BusinessProfileTab,VerificationTab}.tsx`
+- Branchement : `src/pages/dashboard/socle/page.tsx` (8 onglets supplémentaires) ; API : `supabase/functions/core-api/index.ts`, `src/lib/coreApi.ts`
+
+- **Migration** : `CREATE TABLE core_actions / core_idempotency_keys / core_resource_locks / core_storage_providers / core_settings / core_onboarding / core_business_profiles / core_verifications` (+ RLS + index uniques) ; seed des fournisseurs de stockage et des paramètres plateforme par défaut.
+
+#### K. Reste à faire (vagues suivantes)
+- Brancher `runCoreAction` sur les flux métier existants (commandes, réservations, factures) pour dédupliquer réellement les créations. _(traité en Phase 63)_
+- Consommer la cascade de paramètres dans les modules (langue/devise/notifications) au lieu de valeurs locales. _(traité en Phase 63)_
+- Finaliser l'**onboarding auto-provisionné** à l'inscription (déclencher `finalizeOnboarding` dès le choix d'activité).
+- Exposer le profil business public comme **page publique** (`/business/:slug`) alimentée par `toPublicProfile`. _(traité en Phase 63)_
+
+### Phase 63 : Zifek Core — Action Layer câblé aux créations réelles, cascade de paramètres consommée & profil business public ✅
+- **Objectif** : transformer les fondations 46 → 53 en **comportement réel** : (A) dédupliquer + journaliser automatiquement chaque création métier via l'Action Layer, (B) faire consommer la cascade de paramètres par les modules au lieu de valeurs locales, (C) exposer le profil business comme page publique `/business/:slug`.
+
+#### A. Action Layer branché sur les créations réelles (spec 46/47) ✅
+- **Nouveau pont `src/lib/coreActionBridge.ts`** : `dispatchCoreAction()` résout l'organisation du marchand, applique l'**idempotence** (`idempotencyKey`) et journalise l'action — sans jamais bloquer le métier (renvoie `success` / `duplicate` / `denied` / `failed`). Fallback transparent si aucune organisation Core (compte legacy). Helper `newIdempotencyKey()`.
+- **Commandes** :
+  - Dashboard (`orders/new`) : la création `commande` + événement `order.created` passe par `dispatchCoreAction` (`create_order`, permission `orders.write`, scope `orders`).
+  - Boutique publique (`CommandePage`) : idem (`create_order`, scope `orders`, source `boutique`), avec clé d'idempotence mémorisée le temps de l'envoi.
+- **Factures** (`finance/factures`) : la création `finance.createInvoice` + événement `invoice.created` passe par `dispatchCoreAction` (`create_invoice`, permission `finance.write`, scope `invoices`).
+- **Réservations hébergement** (`useHebergement.createReservation`) : **vérification de conflit de ressource** (`findResourceConflict`, type `room`/`accommodation`) AVANT l'action, création idempotente (`create_booking`, scope `reservations`), puis **pose du verrou** (`reserveResource`) relié à la réservation ; le type de ressource `accommodation` a été ajouté à `EXCLUSIVE_RESOURCE_TYPES`.
+- **Résultat** : un double clic / rejeu réseau renvoie `duplicate` (aucune création en double) et **chaque opération est tracée** dans `core_actions` avec sa clé d'idempotence.
+- **Fichiers clés** : `src/lib/coreActionBridge.ts`, `src/lib/coreConcurrency.ts`, `src/pages/dashboard/orders/new/page.tsx`, `src/pages/public/CommandePage.tsx`, `src/pages/dashboard/finance/factures/page.tsx`, `src/hooks/useHebergement.ts`, `src/pages/dashboard/apps/hebergement/components/ReservationFormModal.tsx`.
+
+#### B. Cascade de paramètres consommée par les modules (spec 50) ✅
+- **Nouveau provider `src/hooks/useCoreSettings.tsx`** : résout les paramètres effectifs de l'organisation (Plateforme → Pays → Entreprise → Établissement → Utilisateur) via `resolveSettings`, expose `get()`, `language`, `currency`, `timezone` et `notifications` (email/push/sms), et **applique la langue de la cascade** à i18n tant que l'utilisateur n'a pas choisi manuellement.
+- **Devise** : `useMerchantCurrency` consomme désormais `useCoreSettings().currency` (repli sur `users.monaie`) → les modules qui l'utilisent (dashboard, apps, boutique) s'alignent sur la cascade.
+- **Notifications** : `consumeCoreEvent` résout les paramètres et ne diffuse que les canaux **activés** (in-app toujours ; email/push/SMS selon `notifications_*`) au lieu d'un canal figé.
+- **Branchement** : `CoreSettingsProvider` enveloppe les routes dans `App.tsx`.
+- **Fichiers clés** : `src/hooks/useCoreSettings.tsx`, `src/hooks/useMerchantCurrency.ts`, `src/lib/coreEventConsumers.ts`, `src/App.tsx`.
+
+#### C. Profil business public `/business/:slug` (spec 52) ✅
+- **Lecture par slug** : nouvelle `getBusinessProfileBySlug()` (n'expose **jamais** un profil `is_public = false`).
+- **Nouvelle page publique** `src/pages/public/BusinessProfilePage.tsx`, alimentée par le profil validé : couverture + logo + nom, catégorie/ville/avis, **badge de vérification** (avec avertissement « vérifié ≠ garantie de qualité »), description, galerie photos, **services / produits**, carte **Google Maps embed**, coordonnées, réseaux sociaux, horaires, langues, et section « Autres entreprises ». États chargement / introuvable gérés.
+- **SEO** : titre, meta description + keywords, canonical et **données structurées LocalBusiness** (JSON-LD) générés depuis `buildProfileSeo`.
+- **Route** : `/business/:slug` ajoutée à `src/router/config.tsx`.
+- **Fichiers clés** : `src/pages/public/BusinessProfilePage.tsx`, `src/lib/coreBusinessProfile.ts`, `src/router/config.tsx`.
+
+#### D. Migration & vérification
+- **Aucune nouvelle table** : réutilise `core_actions`, `core_idempotency_keys`, `core_resource_locks`, `core_settings`, `core_business_profiles`.
+- **Build tout vert** ✅ après câblage.
+
+### Phase 64 : Zifek Core — Avis, Favoris, Consentements, Vie privée, Dashboard central, Modularité/Registre, Extensibilité, Feature Flags & Versioning API (specs 54 → 63) ✅
+- **Objectif** : poser les **dernières fondations** du socle 54 → 63 — infrastructure commune d'avis, favoris exploitables par l'IA, consentements centralisés, confidentialité (minimisation/journalisation/export/suppression), dashboard central sobre, modularité + registre de modules + extensibilité, feature flags et versioning des APIs.
+
+#### A. 54. Rating / Reviews ✅
+- **Tables** `core_reviews` (auteur, entreprise, entité service/produit/résa/professionnel, rating, comment, date, status, `is_verified`, `is_factual`, réponse du pro, compteurs) et `core_review_reports` (signalement). RLS activée.
+- **Lib** `src/lib/coreReviews.ts` : `createReview` (status *pending* par défaut), `moderateReview` (publier/refuser/masquer), `replyToReview` (réponse du professionnel), `reportReview` + `resolveReport`, `fetchReviewStats`, `fetchEntityRating`. **Les avis (opinions) sont distingués des données factuelles** via `is_factual`.
+- **Onglet Avis** : note moyenne publiée, répartition par étoiles, filtres type/statut, modération en un clic, réponse inline, signalements (traiter/rejeter).
+
+#### B. 55. Favorites ✅
+- **Table** `core_favorites` (user, type d'entité, entité, libellé, métadonnées, UNIQUE(user, type, entity)).
+- **Lib** `src/lib/coreFavorites.ts` : `listFavorites`, `toggleFavorite` (idempotent), `addFavorite`, `removeFavorite`, `fetchFavoriteStats`, et `buildFavoritesSummary()` → **résumé exploitable par Zifek AI** (« Trouve-moi quelque chose parmi mes favoris »).
+- **Onglet Favoris** : compteurs par type, ajout, filtre, suppression, encart « Résumé exploité par Zifek AI ».
+
+#### C. 56. Consentements ✅
+- **Tables** `core_consents` (user, finalité, canal, `granted`, source, dates, UNIQUE(user, purpose)) et `core_consent_log` (traçabilité des changements).
+- **Lib** `src/lib/coreConsent.ts` : 5 finalités (marketing, notifications, communications, traitement de données, partage avec tiers), `setConsent` (journalisé), `getConsentMap`, `isConsented`, `fetchConsentStats`. **Aucune communication n'est consentie par défaut** (opt-in requis pour marketing/partage).
+- **Onglet Consentements** : interrupteurs par finalité + canaux, journal des consentements.
+
+#### D. 57. Privacy ✅
+- **Tables** `core_privacy_requests` (accès/export/rectification/suppression, statut) et `core_data_access_log` (journalisation des accès). RLS activée.
+- **Lib** `src/lib/corePrivacy.ts` : `createPrivacyRequest`, `handlePrivacyRequest`, `exportSubjectData` (compile les données d'une personne **scopées à l'organisation**, minimisation), `logDataAccess`, `listAccessLog`, et la **matrice de minimisation** `DATA_MINIMIZATION_MATRIX` (ce que chaque module peut lire / ne peut pas lire).
+- **Onglet Confidentialité** : KPI, matrice d'accès par module, création/traitement des demandes (l'export compile réellement les données), journal des accès.
+
+#### E. 58. Dashboard Core ✅
+- **Lib** `src/lib/coreDashboard.ts` : `fetchCoreDashboard()` agrège **Aujourd'hui** (rendez-vous, ventes, commandes, paiements, tâches, notifications) puis **activité, clients, revenus, actions à faire**, chaque bloc en best-effort (un module absent ne casse rien).
+- **Onglet Tableau de bord** (désormais **onglet par défaut** du Socle central) : cartes du jour, totaux clés, actions à faire, activité récente, à venir, aperçu du socle. Volontairement **sobre** : le Core n'est pas un dashboard métier.
+
+#### F. 59. Modularité · 60. Extensibilité · 61. Module Registry ✅
+- **Tables** `core_modules` (status, version, permissions, tools, entities, events, pages, workflows, settings) et `core_extension_registry` (déclarations d'entités/permissions/événements/tools IA/pages/workflows/paramètres).
+- **Lib** `src/lib/coreModules.ts` : catalogue `MODULE_CATALOG` (Core, Agenda, CRM, Finance, Hospitality, Booking, Commerce, Inventory, POS), `listModules` (fusion plateforme → entreprise, garantit la présence du Core), `enableModule` / `disableModule` / `registerModule`, `fetchModuleStats`, et `recommendedModulesFor(profile)` → **le Core fonctionne même sans module avancé** (freelance / hôtel / boutique).
+- **Lib** `src/lib/coreExtensibility.ts` : `registerExtension` (idempotent, entité/permission/événement/tool IA/page/workflow/paramètre), `listExtensions`, `SAMPLE_MODULE_EXTENSIONS` (module « Loyalty » de démonstration).
+- **Onglet Modules & Extensions** : combinaisons recommandées par activité, registre par catégorie (activation/désactivation, version, détail complet), et enregistrement d'extensions (dont un module « Loyalty » en un clic) **sans toucher au Core**. Le Core est toujours actif et non désactivable.
+
+#### G. 62. Feature Flags ✅
+- **Table** `core_feature_flags` (flag, `enabled`, `rollout_percentage`, portée). 4 flags semés au niveau plateforme (`new_ai_booking_engine`, `advanced_inventory`, `new_dashboard`, `mobile_payments`).
+- **Lib** `src/lib/coreFeatureFlags.ts` : `listFeatureFlags` (fusion), `setFeatureFlag`, `createFeatureFlag`, `isFlagEnabled` (déploiement progressif **déterministe** par organisation).
+- **Onglet Feature Flags** : interrupteurs, **curseur de déploiement progressif** (0→100 %), création depuis des modèles, suppression du surcharge.
+
+#### H. 63. API Versioning ✅
+- **Table** `core_api_versions` (`v1` seedé actif et par défaut).
+- **Lib** `src/lib/coreApiVersioning.ts` : `listApiVersions`, `createApiVersion`, `setApiVersionStatus` (active → deprecated → retired), `setDefaultApiVersion`, `versionedPath()` (`/api/v1/customers`), `parseVersionFromPath()`, politique de compatibilité.
+- **Edge Function `core-api`** : détection du préfixe **`/core-api/v1/...`** et **`/core-api/v2/...`** (version exposée dans les réponses), plus les nouveaux endpoints `reviews`, `favorites`, `consents`, `privacy`, `modules`, `flags`, `versions` (scopes + rate limiting + journalisation conservés).
+- **Onglet Versions API** : versions, cycle de vie, version par défaut, publication d'une nouvelle version, aperçu du chemin versionné.
+
+#### I. Fichiers clés
+- DB : `core_reviews`, `core_review_reports`, `core_favorites`, `core_consents`, `core_consent_log`, `core_privacy_requests`, `core_data_access_log`, `core_modules`, `core_extension_registry`, `core_feature_flags`, `core_api_versions` (+ RLS + seeds).
+- Libs : `coreReviews.ts`, `coreFavorites.ts`, `coreConsent.ts`, `corePrivacy.ts`, `coreDashboard.ts`, `coreModules.ts`, `coreExtensibility.ts`, `coreFeatureFlags.ts`, `coreApiVersioning.ts`.
+- Onglets : `CoreDashboardTab`, `ReviewsTab`, `FavoritesTab`, `ConsentsTab`, `PrivacyTab`, `ModulesTab`, `FeatureFlagsTab`, `ApiVersionsTab` (+ branchement `socle/page.tsx`).
+- Edge Function : `supabase/functions/core-api/index.ts` (versioning + 13 endpoints).
+
+#### J. Migration & vérification
+- **Nouvelles tables** : 11 tables listées ci-dessus (RLS activée, policies alignées sur le reste de la plateforme), seeds (modules plateforme, 4 flags, version `v1`, avis/favoris/consentements/demandes de démo).
+- **Build tout vert** ✅ + Edge Function `core-api` redéployée.
+
+### Phase 65 : Zifek Core — avis publics, consentements appliqués aux sorties & onboarding par type d'activité ✅
+- **Objectif** : rendre visibles les avis publiés côté public, faire que les consentements **filtrent réellement** les notifications/emails sortants, et proposer un **choix de type d'activité** à l'onboarding qui active automatiquement les modules recommandés.
+
+#### A. Avis publiés sur les pages publiques ✅
+- **Lib** `src/lib/coreReviews.ts` : `listPublishedReviews(organizationId, { entityType, entityId, limit })` (uniquement `status = 'published'`), `computeRating()` (note moyenne + répartition), `formatReviewDate()`.
+- **Composant** `src/components/feature/ReviewsSection.tsx` (réutilisable) : résumé de note + répartition par étoiles, liste des avis publiés (auteur, étoiles, date, titre, commentaire, badge *Achat vérifié* / *Donnée factuelle*, **réponse du professionnel**), bouton **Utile** (helpful), **signalement** (modale + motifs), et **dépôt d'avis** par un visiteur (mise en attente de modération). L'*in-app* des avis est distinct des données factuelles.
+- **Branchement** :
+  - `/business/:slug` (`BusinessProfilePage`) → section **Avis sur cette entreprise** (tous les avis business publiés de l'organisation).
+  - **Fiche produit** (`DetailProduitPage`) → résout l'organisation du vendeur via `getOrganizationByCommerce(idcommerce || owner)` + section **Avis sur ce produit**.
+  - **Fiche service** (`DetailServicePage`) → idem (idem résolution org) + section **Avis sur ce service**.
+- **Seed** : profils publics `beautybyfatima` (org 1) & `wapi-wapi` (org 5), avis business publiés supplémentaires + avis produit publiés (dont une réponse du pro).
+
+#### B. Consentements appliqués aux communications sortantes ✅
+- **Lib** `src/lib/coreConsent.ts` : `isOutboundChannel()`, `filterOutboundByConsent({ userId, purpose, channels })` (bloque les canaux sortants non consentis, `in_app` jamais bloqué), `canSendOutbound()`, `MARKETING_PURPOSE`.
+- **Consommateur d'événements** `src/lib/coreEventConsumers.ts` : ajout de `recipientUserId` + cartographie `EVENT_CONSENT_PURPOSE` ; les canaux sortants (email/push/sms) demandés par la cascade de paramètres sont **filtrés par le consentement** du destinataire avant émission (`blockedChannels` comptabilisés).
+- **Câblage** `src/lib/coreEventHooks.ts` : `emitCoreActivity` transmet l'acteur comme destinataire → un email/push n'est envoyé que si la finalité correspondante est consentie (marketing opt-in).
+
+#### C. Onboarding — type d'activité → modules recommandés ✅
+- **Lib** `src/lib/coreOnboarding.ts` : catalogue `ACTIVITY_TYPES` (10 types : commerce de détail, restauration, hébergement, beauté, santé, services pro, artisanat, éducation, mixte, autre), chacun rattaché à un profil (`freelance`/`hotel`/`shop`) et à une liste de **modules recommandés** ; helpers `activityTypeMeta()`, `recommendedModulesForActivity()`, et correspondance `ONBOARDING_MODULE_TO_CORE` (module d'onboarding → modules du registre Core).
+- **Finalisation** : `finalizeOnboarding()` **active réellement** les modules recommandés dans le registre (`enableModule`) en plus de la création Business + établissement + profil + rôle. Best-effort : un module en échec n'annule pas les autres.
+- **UI** `OnboardingTab` : le sélecteur de type d'activité utilise le catalogue ; à la sélection, les **modules recommandés sont présélectionnés** automatiquement (toujours ajustables), l'étape *Activité* est validée et un libellé de type est stocké.
+
+#### D. Fichiers clés
+- `src/lib/coreReviews.ts`, `src/components/feature/ReviewsSection.tsx`
+- `src/pages/public/BusinessProfilePage.tsx`, `src/pages/public/DetailProduitPage.tsx`, `src/pages/public/DetailServicePage.tsx`
+- `src/lib/coreConsent.ts`, `src/lib/coreEventConsumers.ts`, `src/lib/coreEventHooks.ts`
+- `src/lib/coreOnboarding.ts`, `src/pages/dashboard/socle/components/OnboardingTab.tsx`
+
+#### E. Migration & vérification
+- Aucune nouvelle table (réutilise `core_reviews`, `core_consents`, `core_modules`, `core_onboarding`). Seeds d'avis/profils publics.
+- **Build tout vert** ✅.
+
+### Phase 66 : Zifek Core — Rate limiting, Cache, Performance, Observabilité, Backup/Recovery, Data integrity, Transactions, Migrations, Seed & Architecture des tables (specs 64 → 73) ✅
+- **Objectif** : poser les **fondations d'exploitation** du socle : protéger les surfaces exposées, mettre en cache sans jamais exposer de données sensibles, documenter la montée en charge, observer le système, garantir la sauvegarde/restauration, sécuriser l'intégrité et l'atomicité des données, versionner le schéma, fournir les données par défaut et formaliser l'architecture relationnelle. Chacune vit comme **onglet supplémentaire** de la page **Socle central** (`/dashboard/socle`).
+
+#### A. 64. Rate limiting ✅
+- **Tables** `core_rate_limit_policies` (règle par portée + sujet) et `core_rate_limit_events` (passages réels, autorisés/bloqués).
+- **Portées** : API, recherche, authentification, AI Tools, actions, webhooks. **Sujets** : utilisateur, entreprise, endpoint, outil, adresse IP.
+- **Lib** `src/lib/coreRateLimit.ts` : `listRateLimitPolicies()` (fusion plateforme → entreprise), `saveRateLimitPolicy`, `toggleRateLimitPolicy`, `listRateLimitEvents`, `fetchRateLimitStats`, `simulateLimitCheck`.
+- **Onglet** *Rate limiting* : KPI (politiques / actives / surfaces / bloqués 24 h), édition inline des limites, activation/désactivation, création de politique, journal des événements.
+- **Seed** : 7 politiques par défaut (API 600/min, endpoint 300/min, recherche 60/min, auth 10/min par IP, AI Tools 30/min, actions 120/min, webhooks 300/min).
+
+#### B. 65. Cache ✅
+- **Table** `core_cache_entries` (clé tenant-aware, scope, valeur JSONB, TTL, expiration, tags, privé). **Lib** `src/lib/coreCache.ts`.
+- **Précaution obligatoire** : jamais mis en cache → disponibilité temps réel, données privées sensibles, autorisations (`isCacheable` + refus explicite en écriture).
+- **Tenant-aware** : chaque clé est préfixée `org:{id}:` (`tenantAwareKey`) → isolation stricte entre entreprises.
+- **Onglet** *Cache* : KPI (entrées / hits / taux de hit / expirées), encart « Jamais mis en cache », liste des entrées (invalidation unitaire ou par tag), purge des expirées, écriture d'une entrée.
+
+#### C. 66. Performance ✅
+- **Table** `core_performance_targets` (métrique, catégorie, unité, cible, horizon). **Lib** `src/lib/corePerformance.ts`.
+- **Cibles progressives semées** : milliers d'entreprises → centaines de milliers d'utilisateurs → millions de clients / commandes / événements, + latences (API p95 300 ms, recherche 500 ms), dashboard < 2 s, uptime 99,9 %.
+- **Piliers d'architecture** affichés (isolation par tenant, pagination systématique, indexation ciblée, traitement asynchrone, observabilité). Principe affirmé : **jamais d'architecture bâtie sur un nombre fixe de clients**.
+- **Onglet** *Performance* : KPI, liste des cibles groupées, piliers, ajout de cible.
+
+#### D. 67. Observability ✅
+- **Tables** `core_observability_metrics` (métriques) et `core_traces` (traces + spans). **Lib** `src/lib/coreObservability.ts`.
+- **Signaux suivis** : logs, métriques, erreurs, traces, temps de réponse, usage API, usage AI Tools — pour identifier vite erreurs, lenteurs, conflits, appels excessifs et **fuites d'isolation tenant**.
+- **Onglet** *Observabilité* : KPI (métriques / latence moyenne / alertes), signaux à surveiller, métriques par catégorie (Trafic, Latence, Erreurs, IA, Sécurité, Cache, Système), traces récentes, enregistrement d'une métrique, simulation d'une trace.
+- **Seed** : 10 métriques réalistes (dont `tenant_isolation_violations = 0`).
+
+#### E. 68. Backup / Recovery ✅
+- **Table** `core_backups` (type, portée, statut, taille, nb tables, point de restauration). **Lib** `src/lib/coreBackup.ts`.
+- Compatible **sauvegarde / restauration / réplication / export**, avec **préservation des relations** entre entités (garanties affichées : relations préservées, cohérence transactionnelle, export portable, réplication).
+- **Onglet** *Sauvegardes* : KPI (total / terminées / volume / dernière), garanties, historique (Restaurer / Supprimer), déclenchement d'une sauvegarde complète/incrémentale/export.
+
+#### F. 69. Data integrity ✅
+- **Table** `core_integrity_checks` (contrôle, type de règle, table cible, sévérité, statut, message). **Lib** `src/lib/coreIntegrity.ts`.
+- **Contrôles semés** : RDV → professionnel existant, commande → client cohérent, facture → client existant, email client unique, note d'avis 1–5, stock jamais négatif, paramètres avec périmètre valide.
+- `runIntegrityChecks()` exécute **réellement** les contrôles vérifiables en base (bornes de note, unicité email, périmètre) et met à jour les statuts.
+- **Onglet** *Intégrité* : KPI (conformes / anomalies / à vérifier), principes (FK, unique, validations, indexes, transactions), liste des contrôles + **lancer la vérification**.
+
+#### G. 70. Transactions ✅
+- **Table** `core_transaction_log` (id, nom, étapes, statut, compensation, durée). **Lib** `src/lib/coreTransactions.ts`.
+- `runTransaction()` orchestre les opérations multi-étapes avec **compensation** des étapes déjà réalisées en cas d'échec → **jamais d'état partiellement créé**.
+- **Modèles** : créer une commande (Order + Items + Payment + Inventory Reservation), créer une facture, créer une réservation (conflit + verrou), transfert de fonds.
+- **Onglet** *Transactions* : KPI (validées / annulées / durée moyenne), modèles, **test d'une transaction** (avec option « forcer un échec critique » pour visualiser le rollback), journal avec déroulé des étapes.
+
+#### H. 71. Migrations ✅
+- **Table** `core_migrations` (version, nom, checksum, statut, rollback, auteur, date). **Lib** `src/lib/coreMigrations.ts`.
+- Versionnage horodaté (`nextVersion`), **rollback lorsque possible**, application contrôlée, documentation. **Onglet** *Migrations* : KPI, règles, historique (Appliquer / Rollback / Supprimer), création d'une migration avec version auto et rollback SQL.
+
+#### I. 72. Seed / Default data ✅
+- **Table** `core_seed_registry` (jeu de données, catégorie, statut, nb d'éléments, version). **Lib** `src/lib/coreSeedData.ts`.
+- **Jeux semés** : pays (195), devises (32), langues (12), catégories principales (24), rôles standards (5), permissions (48), statuts (18).
+- **Onglet** *Données par défaut* : KPI (jeux / appliqués / à appliquer / éléments couverts), liste avec état d'application et action « Appliquer ».
+
+#### J. 73. Architecture des tables ✅
+- **Table** `core_schema_registry` (entité, table, module, socle ?, description, colonnes, relations). **Lib** `src/lib/coreSchemaMap.ts`.
+- **38 entités centrales semées** (users, organizations, organization_members, branches, employees, contacts, customers, professionals, addresses, products, services, categories, tags, media, documents, calendars, calendar_events, availability, roles, permissions, role_permissions, user_roles, notifications, conversations, activities, notes, custom_fields, custom_field_values, reviews, favorites, settings, audit_logs, events, workflows, workflow_runs, module_registry, api_keys, webhooks).
+- **Groupes de modules** affichés : Finance (invoices, invoice_items, payments…), Hospitality (properties, rooms, bookings…), Commerce (orders, order_items, products…).
+- **Onglet** *Architecture* : KPI (entités / socle / tables de modules / modules), tables par module, liste filtrable des entités avec colonnes + compteur de relations, déclaration d'une nouvelle entité.
+
+#### K. API Core étendue ✅
+- Edge Function `core-api` **re-déployée** avec 14 nouveaux endpoints sous clé d'API + scopes + rate limiting : `rate-limits` (GET/POST), `cache` (GET/POST, refuse les scopes non cachables), `performance`, `observability` (GET/POST), `backups`, `integrity`, `transactions`, `migrations`, `seed`, `schema`. Documentation vivante mise à jour dans `src/lib/coreApi.ts`.
+
+#### L. Fichiers clés
+- Libs : `src/lib/coreRateLimit.ts`, `coreCache.ts`, `corePerformance.ts`, `coreObservability.ts`, `coreBackup.ts`, `coreIntegrity.ts`, `coreTransactions.ts`, `coreMigrations.ts`, `coreSeedData.ts`, `coreSchemaMap.ts`
+- Onglets : `src/pages/dashboard/socle/components/{RateLimitsTab,CacheTab,PerformanceTab,ObservabilityTab,BackupTab,IntegrityTab,TransactionsTab,MigrationsTab,SeedDataTab,SchemaTab}.tsx`
+- Branchement : `src/pages/dashboard/socle/page.tsx` (10 onglets supplémentaires) ; `supabase/functions/core-api/index.ts` ; `src/lib/coreApi.ts`
+
+#### M. Migration & vérification
+- `CREATE TABLE core_rate_limit_policies, core_rate_limit_events, core_cache_entries, core_performance_targets, core_observability_metrics, core_traces, core_backups, core_integrity_checks, core_transaction_log, core_migrations, core_seed_registry, core_schema_registry` (+ RLS + policies alignées sur le reste de la plateforme) ; seeds de politiques, cibles, métriques, contrôles, migrations, registre de seed et architecture.
+- **Build tout vert** ✅ · **Edge Function `core-api` redéployée** ✅.
+
+#### N. Reste à faire (vagues suivantes)
+- Le **rate limiting** est appliqué côté Edge Function (compteur réel par clé d'API) ; l'étendre aux appels **authentifiés par utilisateur/JWT** (recherche, auth, AI Tools côté app).
+- Le **cache** est posé et tenant-aware ; faire consommer la couche de cache par les modules lourds (catalogue, rapports, dashboard).
+- Les **transactions** s'exécutent côté client/orchestrateur ; pour une atomicité DB stricte sur les flux critiques (commande), un wrapper RPC `plpgsql` transactionnel serait la suite logique.
+
+### Phase 67 : Câblage transversal — cache consommé par les modules lourds, rate limiting applicatif & RPC transactionnel de commande ✅
+- **Objectif** : transformer les fondations 64 → 70 en **câblage réel** : faire réellement consommer la couche de cache par les modules lourds (avec invalidation automatique sur événement), étendre le rate limiting aux appels **authentifiés par utilisateur** côté application, et garantir l'**atomicité base** de la création de commande via un wrapper RPC `plpgsql`.
+
+#### A. 65. Cache — consommé par les modules lourds + invalidation sur événement ✅
+- `src/lib/coreCache.ts` : ajout de **`getOrSetCache`** (lecture traversante : hit → instantané, miss → calcul + mise en cache, best-effort), du registre **`CACHE_CONSUMERS`** (modules par scope) et de la table **`CACHE_INVALIDATION_MAP`** (préfixe d'événement → scopes/tags).
+- **`invalidateForEvent(orgId, eventKey)`** : invalide automatiquement le cache concerné (par tags puis par scopes). Appelée par le **câblage d'événements** (`coreEventHooks.emitCoreActivity`) après chaque écriture métier → jamais de donnée périmée.
+- **Consommateurs réels** :
+  - **Dashboard** : `fetchCoreDashboard` lit désormais via `getOrSetCache` (scope `dashboard`, TTL 300 s, tag `dashboard`).
+  - **Catalogue** : `fetchCatalogProductsCached` / `fetchCatalogServicesCached` (scope `catalog`, tag `catalog/products|services`) — la **vitrine publique produits** (`ProduitsPage`) les consomme (avec repli sur lecture directe si le socle n'est pas initialisé).
+  - **Rapports** : `fetchObservabilityStats` (scope `reports`, tag `reports`) est servi depuis le cache.
+- L'onglet **Cache** affiche les **modules consommateurs** et les **règles d'invalidation par événement**.
+
+#### B. 64. Rate limiting — étendu aux appels authentifiés côté application ✅
+- `src/lib/coreRateLimit.ts` : **`checkRateLimit`** (fenêtre glissante comptée sur `core_rate_limit_events`, journalisation de chaque décision, best-effort → autorise si vérif indisponible), `countRecentRateLimitEvents`, `resolvePolicyForScope`, `rateLimitMessage`, et le registre **`APP_ENFORCED_SCOPES`**.
+- **Surfaces protégées côté app** : **Recherche** (`searchGlobal`, sujet = utilisateur), **Connexion** (`useAuth.login`, anti brute-force par identifiant), **AI Tools** (`invokeAiTool`, par outil).
+- L'onglet **Rate limiting** affiche un encart « Appliqué côté application ».
+
+#### C. 70. Transactions — wrap RPC `plpgsql` pour la création de commande ✅
+- Fonction **`public.core_create_order_atomic(p_org_id, p_tenant_id, p_order jsonb)`** (`SECURITY DEFINER`, `search_path = public`) : insère dans **une seule transaction** la `commande` + son `order_headers` + ses `order_items` + la notification marchand, puis renvoie `{ commande_id, header_id, items }`. Si une étape échoue, **rien n'est créé** (aucun état partiel).
+- `src/pages/public/CommandePage.tsx` appelle désormais ce RPC (au lieu des insertions séquentielles), puis émet l'événement `order.created` (qui déclenche l'invalidation du cache).
+- Testé en base (smoke test) puis données de test nettoyées. L'onglet **Transactions** référence le RPC dans le modèle « Créer une commande ».
+
+#### D. Build & validation ✅
+- **Build tout vert** ✅ — aucune nouvelle table (réutilise `core_rate_limit_events`, `core_cache_entries`, `commande`, `order_headers`, `order_items`, `notifications`) ; seule la fonction `core_create_order_atomic` est ajoutée.
+
+### Phase 68 : Zifek Core — frontières Core/modules, relation globale client, scénarios, sécurite IA & fondation permanente (specs 74 → 80) ✅
+- **Objectif** : poser les dernières règles fondatrices : **ne pas tout mettre dans Core**, formaliser la **relation globale client** (sans duplication), documenter les **scénarios entrepreneur / client**, installer la **règle absolue de sécurité** IA (Tool Gateway), et acter l'**objectif final** (Zifek Core = fondation permanente).
+
+#### A. 74. Frontières Core / modules ✅
+- **Nouvelle table `core_boundaries`** (capability, area, ownership `core`|`module`, module_key, description, rationale, is_core_foundation). **27 capacités semées** : 20 fondations du Core (users, businesses, customers, contacts, employees, products, services, documents, calendar, locations, permissions, notifications, events, workflows, files, reviews, settings, api, audit, search) + **7 domaines réservés aux modules** (comptabilité complète, paie, stock avancé, PMS hôtelier, CRM avancé, fabrication, campagnes marketing complexes).
+- `src/lib/coreBoundaries.ts` : `listBoundaries`, `listCoreFoundations`, `listModuleOwnedDomains`, `classifyCapability`, **`assertInCoreScope`** (garde-fou : capacité `module` refusée dans le périmètre Core), `fetchBoundaryStats`.
+- **Garde-fou branché** : `coreModules.registerModule` refuse désormais d'enregistrer comme « module » une capacité qui est déjà une **fondation du Core**.
+
+#### B. 75. Relation globale client ✅
+- `src/lib/coreCustomerContext.ts` : **`resolveCustomerContext`** agrège en un appel les relations RÉELLES d'un client **sans dupliquer** les données — Rendez-vous, Réservations, Commandes, Avis, Favoris, Documents, Conversations (User → Customer profile → Business relationship). `CUSTOMER_RELATION_CHAIN`, `resolveCustomerContextByUser`.
+
+#### C. 76 & 77. Scénarios entrepreneur / client ✅
+- **Nouvelle table `core_scenarios`** : scénario **Cabinet d'architecte** (côté entrepreneur : Core = Business + Branch + Users + Employees + Customers + Services + Documents + Calendar ; modules = Agenda + CRM + Finance + Projects + Documents + AI) et scénario **Trouver un architecte à Fès** (côté client : `search_professionals` → `check_availability` → `get_reviews` → `create_appointment`, relation enregistrée par le Core).
+- `src/lib/coreScenarios.ts` : types, côtés, `CLIENT_RELATION_CHAIN`, lectures, création/suppression, stats.
+- **3 nouveaux outils IA** implémentés réellement (client + Edge Function) : **`search_professionals`** (annuaire PUBLIC uniquement), **`check_availability`** (fenêtres de `booking_availabilities` + comptage des RDV du jour), **`get_reviews`** (avis `published`). Enregistrés dans `core_ai_tools` et le catalogue de secours.
+
+#### D. 78 & 79. Intégration Zifek AI & règle absolue de sécurité ✅
+- **Nouvelle table `core_ai_gateway_policies`** : pipeline (AI → AI Tool → Tool Gateway → Authorization → Zifek Core Service → Business Module → Database) + règles dures (jamais de credentials, SQL, tables complètes, ni données d'un autre tenant).
+- **Nouvelle table `core_ai_security_events`** : chaque décision (allow/deny) journalisée (outil, étape, raison).
+- `src/lib/coreAiGateway.ts` : **`guardAiRequest`** applique la règle absolue — Authentication → Tenant isolation → Authorization → Validation → Business rules (aucune étape contournable) ; **`runThroughGateway`** (point d'entrée unique recommandé : garde + journalisation + exécution Core) ; `listGatewayPolicies`, `listSecurityEvents`, `fetchSecurityStats`. Un refus de données privées sans permission est explicitement produit.
+
+#### E. 80. Fondation permanente ✅
+- **Nouvelle table `core_foundation_registry`** : les **20 systèmes fondamentaux** (Users, Businesses, Customers, Contacts, Employees, Products, Services, Documents, Calendar, Locations, Permissions, Notifications, Events, Workflows, Files, Reviews, Settings, API, Audit, Search).
+- `src/lib/coreFoundation.ts` : **`fetchFoundationStatus`** vérifie l'état RÉEL de chaque fondation (compte les lignes de sa table source) ; `FOUNDATION_LAYERS` (Core → Modules → Zifek AI/Action Layer), `CORE_READY_PRINCIPLES` (central, stable, sécurisé, multi-tenant, API-first, AI-ready).
+
+#### F. Interface (Socle central) ✅
+- **5 nouveaux onglets** branchés dans `/dashboard/socle` : **Frontières Core** (`BoundariesTab` : fondations vs domaines de modules, vérificateur de périmètre), **Contexte client** (`CustomerContextTab` : sélection d'un client + graphe de ses relations réelles), **Scénarios** (`ScenariosTab` : entrepreneur / client + enchaînements d'outils), **Sécurité IA** (`AiSecurityTab` : pipeline, règles, testeur via la passerelle, journal des décisions), **Fondation** (`FoundationTab` : architecture cible + 20 systèmes vérifiés en base).
+
+#### G. API & validation ✅
+- Edge Function **`core-api`** étendue : `GET /boundaries`, `GET /scenarios`, `GET /ai/security`, `GET /foundation` (+ outils `search_professionals`, `check_availability`, `get_reviews` dans `/ai/invoke` et `/ai/chain`). Endpoints documentés dans `coreApi.ts`.
+- **Build tout vert** ✅ ; Edge Function **redéployée**. Tables : `core_boundaries`, `core_scenarios`, `core_ai_gateway_policies`, `core_ai_security_events`, `core_foundation_registry` (+ RLS + seeds).
+- **Fichiers clés** : `src/lib/{coreBoundaries,coreCustomerContext,coreScenarios,coreAiGateway,coreFoundation}.ts`, `src/lib/coreAiTools.ts`, `src/lib/coreModules.ts`, `src/pages/dashboard/socle/components/{BoundariesTab,CustomerContextTab,ScenariosTab,AiSecurityTab,FoundationTab}.tsx`, `src/pages/dashboard/socle/page.tsx`, `supabase/functions/core-api/index.ts`.
+
+### Phase 69 : Câblage transversal v2 — create_appointment en outil IA d'écriture (Action Layer), encart Contexte client & cache catalogue invalidé sur avis publié ✅
+- **Objectif** : fermer trois boucles de câblage : (1) une **écriture IA** ne touche jamais la base en direct — elle passe par l'**Action Layer** (autorisation + idempotence) ; (2) rendre le **contexte global client** visible directement dans la **fiche client** du dashboard ; (3) garantir que le **cache catalogue** est invalidé **automatiquement** dès qu'un **avis est publié** (préfixe `review.`).
+
+#### A. `create_appointment` — outil IA d'ÉCRITURE via l'Action Layer ✅
+- **Nouveau cas d'outil** dans `invokeAiTool` (`src/lib/coreAiTools.ts`) : `create_appointment` (catégorie **write**, permission `appointment.create`, entité `appointment`). Enregistré dans `core_ai_tools` + catalogue de secours.
+- Le cas : **validation** (fullname/date/time requis) → **règle métier** (spec 69 : refus si `professional_id` inexistant dans `core_professionals`) → **`runCoreAction`** (`actionKey = create_appointment`, permission `appointment.create`, `canAccess` de la passerelle, **clé d'idempotence** générée ou fournie, scope `appointments`) → exécution réelle (insert `booking_appointments`, statut `pending`) + relation Appointment → Professional dans `core_entity_relations` (best-effort) + événement `appointment.created` (timeline + invalidation cache).
+- **Garanties** : une écriture IA ne peut **jamais** contourner l'autorisation (garde + Action Layer + permission) ni créer de **doublon** (rejeu idempotent → action `duplicate`, aucun 2e RDV).
+- **Testeur** (`AiGatewayTab`) : les outils de catégorie `write` affichent un champ **Paramètres JSON** (au lieu de la recherche `q`) et rappellent que l'appel passe par l'Action Layer.
+
+#### B. Encart « Contexte client » dans la fiche client ✅
+- **Nouveau composant** `src/pages/dashboard/apps/customers-manager/detail/components/CustomerContextPanel.tsx` : résout l'organisation Core puis la **fiche client du Core** (par `user_id` puis par email), appelle **`resolveCustomerContext`** (spec 75) et affiche :
+  - la **relation globale** (User → Customer profile → Business relationship) avec état résolu/à relier ;
+  - le **profil client Core** (nom, email, téléphone, société, compteurs relations/catégories) ;
+  - les **relations groupées** réelles (RDV, réservations, commandes, factures, paiements, avis, favoris, documents, conversations) — **sans duplication** ;
+  - la **timeline** du client (`core_activity_timeline`).
+- **Branchement** : nouvel onglet **« Contexte client »** (premier de la liste) dans la fiche client du dashboard (`detail/page.tsx`), avec repli élégant si le commerce n'a pas d'organisation Core ou si le client n'est pas encore relié à une fiche Core.
+
+#### C. Cache catalogue invalidé automatiquement sur avis publié ✅
+- `CACHE_INVALIDATION_MAP` (`src/lib/coreCache.ts`) relie déjà le préfixe **`review.`** aux scopes **`dashboard` + `catalog` + `reports`** ; `emitCoreActivity` appelle `invalidateForEvent` après chaque événement.
+- **Boucle fermée** : `moderateReview` (`src/lib/coreReviews.ts`) et `createReview` (si `status = 'published'`) **émettent désormais un événement `review.published`** (ou `review.moderated`) via `emitCoreActivity` → l'invalidation du cache catalogue est **automatique** dès la publication d'un avis. `ReviewsTab` transmet le `commerceId` à `moderateReview`.
+
+#### D. Fichiers clés
+- `src/lib/{coreAiTools,coreReviews}.ts`, `src/pages/dashboard/socle/components/AiGatewayTab.tsx`, `src/pages/dashboard/apps/customers-manager/detail/page.tsx` + `components/CustomerContextPanel.tsx`, `src/pages/dashboard/socle/components/ReviewsTab.tsx`
+- **DB** : `core_ai_tools` (ligne `create_appointment`, catégorie `write`) — aucune nouvelle table.
+
+### Phase 70 : Câblage transversal v3 — create_booking & create_invoice en outils IA d'écriture, écritures du Core exposées côté serveur & compteur refusées/rejouées ✅
+- **Objectif** : prolonger le modèle validé en Phase 69 et fermer trois nouvelles boucles : (1) `create_booking` (hébergement) devient un **outil IA d'écriture** passant par l'Action Layer, comme les rendez-vous ; (2) les **écritures du Core** (`create_appointment`, `create_booking`, `create_invoice`) sont **exposées côté serveur** dans l'Edge Function `core-api` pour que Zifek AI les appelle sans accès SQL direct ; (3) l'onglet **Action Layer** affiche un **compteur « refusées / rejouées »** pour visualiser l'effet réel de l'autorisation et de l'idempotence.
+
+#### A. `create_booking` (hébergement) — outil IA d'ÉCRITURE via l'Action Layer ✅
+- **Nouveau cas d'outil** dans `invokeAiTool` (`src/lib/coreAiTools.ts`) : `create_booking` (catégorie **write**, permission `products.write`, entité `booking`). Enregistré dans `core_ai_tools` + catalogue de secours. `create_invoice` (permission `finance.write`) est également ajouté pour que le registre et le testeur restent cohérents.
+- Le cas `create_booking` : **validation** (property_id/guest_name/check_in/check_out requis, check-out postérieur) → **règle métier** (spec 69 : le bien doit exister ET appartenir au commerce ; l'unité doit appartenir au bien) → **`runCoreAction`** (`actionKey = create_booking`, `resourceType = room`/`accommodation`, **clé d'idempotence**, scope `reservations`) → exécution réelle via le RPC serveur `hebergement_create_reservation` (anti-double-booking conservé) + relation Réservation → Client dans `core_entity_relations` (best-effort) + événement `booking.created` (timeline + invalidation cache).
+- Le cas `create_invoice` suit le même contrat : validation (customer_name/amount) → Action Layer (scope `invoices`) → insertion réelle dans `finance_invoices` (numéro `FAC-…`, statut `draft`) + événement `invoice.created`.
+- **Garanties** : aucune écriture IA ne touche la base en direct ; un rejeu idempotent renvoie `duplicate` **sans** créer de doublon.
+- **Correctif au passage** : l'émission d'événement de `create_appointment` référençait la variable `action` en cours d'initialisation (zone morte) → l'événement n'était jamais émis. Corrigé en émet `appointment.created` directement dans l'exécution (un rejeu n'exécute pas la fonction → aucun faux événement).
+- **Testeur** (`AiGatewayTab`) : placeholder JSON dédié par outil d'écriture (`create_booking`, `create_invoice`, `create_appointment`).
+
+#### B. Écritures du Core exposées côté serveur (Edge Function `core-api`) ✅
+- Nouvel exécuteur **`executeCoreWriteTool`** (serveur) : contrat identique à l'Action Layer du front — **idempotence** via `core_idempotency_keys` (scopes `appointments` / `reservations` / `invoices`) → **écriture réelle** → **journalisation** `core_actions` (`actor_name = 'Zifek AI'`, `source = 'api_ai_write'`).
+  - **`create_appointment`** : validation (`fullname`/`date`/`time`) + règle métier (`professional_id` inexistant refusé) → insert `booking_appointments` (`status = pending`, contrainte respectée).
+  - **`create_booking`** : validation + règle métier (bien appartenant au commerce) → RPC `hebergement_create_reservation`.
+  - **`create_invoice`** : validation → insert `finance_invoices` (`status = draft`, `number` généré).
+- **Branchement** : dans **`/ai/invoke`** (appel simple) et **`/ai/chain`** (function-calling multi-étapes) — le modèle IA n'exécute jamais un INSERT brut sans ce passage obligé (authorization par scope + idempotence + journal).
+- **Robustesse** : un rejeu renvoie `duplicate: true` avec la réponse mémorisée ; une validation échouée renvoie **422** ; un `unknown_tool` renvoie **404**.
+- **Doc** : `API_ENDPOINTS` (`src/lib/coreApi.ts`) précise que `ai/invoke` exécute les écritures du Core via l'Action Layer serveur (scope `write`).
+
+#### C. Compteur « actions refusées / rejouées » (onglet Action Layer) ✅
+- Nouveau panneau **« Effet réel de l'autorisation & de l'idempotence »** (`ActionLayerTab`) : trois compteurs explicites — **Refusées (autorisation)** = `denied`, **Rejouées (idempotence)** = `duplicate`, **Échouées (métier)** = `failed` — chacun avec son **taux** (% des actions) et une explication (« permission manquante, écriture bloquée avant toute exécution », « rejeu détecté, réponse mémorisée, aucun doublon créé »).
+- Bandeau **« Derniers effets observés »** : pastilles des dernières actions refusées / rejouées.
+- La carte de statistiques « Refusées » est désormais **distincte** (elle cumulait auparavant refusées + échouées).
+
+#### D. Fichiers clés
+- `src/lib/coreAiTools.ts` (outils `create_booking` / `create_invoice`, correction événement RDV), `src/pages/dashboard/socle/components/AiGatewayTab.tsx` (placeholders), `src/pages/dashboard/socle/components/ActionLayerTab.tsx` (panneau d'effet), `src/lib/coreApi.ts` (doc), `supabase/functions/core-api/index.ts` (`executeCoreWriteTool` + branchements `ai/invoke` & `ai/chain`).
+- **DB** : `core_ai_tools` (lignes `create_booking`, `create_invoice`, catégorie `write`) — aucune nouvelle table.
+- **Edge Function `core-api` redéployée** ✅.
+- **Build tout vert** ✅.
+- **Build tout vert** ✅.
+
+### Phase 71 : Vérification globale, chat IA client relié au Zifek Core & durcissement du carnet de crédit ✅
+- **Objectif** : Vérifier le build, la persistance du carnet de crédit, la bannière par défaut (image d'identité), l'état du Zifek Core, et **relier l'Assistant IA client (`zifek-client-chat`) au Zifek Core** pour des échanges plus fluides.
+
+#### A. Vérifications ✅
+- **Build** : `build_project_check` → **tout vert**, aucune erreur de compilation.
+- **Carnet de crédit** : injection + relecture d'un versement (type `deposit`) confirmées en base (aller-retour réussi, donnée de test nettoyée). Colonnes et politiques INSERT/SELECT conformes au code.
+- **Bannière par défaut** : confirmé — les 4 accueils publics (`BoutiqueHome`, `ServicesHome`, `MixteHome`, `RestaurantHome`) utilisent `buildDefaultHeroBanner({ image: tenant?.imageaboutus, … })` quand aucune bannière n'existe.
+- **Zifek Core** : fonctionnel (organisations, socles, 15 outils IA) ; `core_search_index` / `core_event_log` / `core_conversations` étaient **vides** car rien n'y écrivait côté chat client.
+
+#### B. Assistant IA client relié au Zifek Core ✅
+- **Nouvelle trace Core** dans `zifek-client-chat` : chaque échange (message, intention, catégorie, localisation, fournisseur IA, nombre de résultats) est journalisé dans `core_event_log` (`event_key = ai.chat.message`, `source = ai-client-chat`). L'organisation Core du **premier commerce concerné** est résolue via `core_organizations.legacy_user_id` → l'événement apparaît dans le suivi du marchand concerné. **Best-effort** : ne bloque jamais la réponse.
+- **Performance (échanges fluides)** : les recherches `booking_services` et `services` récupéraient le propriétaire **ligne par ligne** ; elles font désormais **une seule requête groupée** (`.in('id', ownerIds)`) → beaucoup moins d'allers-retours.
+- Fonction redéployée ✅.
+
+#### C. Robustesse du carnet de crédit ✅
+- **Cause probable des « disparitions » écartée** : INSERT/SELECT conformes. **Ajout des politiques manquantes `UPDATE` et `DELETE`** sur `credit_transactions` → supprimer un client ou annuler un import (`revertImportBatch`) ne échoue plus en silence.
+
+#### D. Fichiers clés
+- `supabase/functions/zifek-client-chat/index.ts` (trace Core + requêtes groupées), `project_plan.md`
+- **DB** : politiques `credit_transactions_update` / `credit_transactions_delete`.
+
+### Phase 72 : Historique du chat IA client persisté dans le Core, Timeline marchand & notifications de recherche IA ✅
+- **Objectif** : Faire **survivre le chat IA client au rafraîchissement**, le rendre **consultable côté marchand**, afficher les **échanges IA des clients dans la Timeline** du Socle central, et **notifier le marchand** lorsqu'un client recherche son service ou son produit via l'assistant.
+
+#### A. Historique persistant (conversations du Core) ✅
+- L'Edge Function `zifek-client-chat` **persiste chaque échange** dans les conversations du Core : une **conversation par client** (`channel = ai_chat`, `entity_type = ai_client`, `entity_id = userId`), réutilisée à chaque message, avec les **messages entrant (client) et sortant (assistant)** dans `core_conversation_messages` (le message IA conserve ses cartes de résultats dans `attachments`).
+- Nouveau module `src/lib/coreClientChat.ts` : `loadClientAiConversation(userId)` recharge le fil (messages + cartes de résultats) et `clearClientAiConversation` masque le fil.
+- `ClientChatTab` recharge l'historique **au montage** → le chat **survit au rafraîchissement** de la page.
+
+#### B. Échanges IA dans la Timeline du marchand ✅
+- Nouveaux types de Timeline : entité `ai_chat` (« Assistant IA ») et événement `ai_chat` (« Échange IA »).
+- L'Edge Function écrit, **pour chaque marchand concerné** par les résultats, un événement `core_activity_timeline` : titre « Client à la recherche d'un service/produit/offre via l'IA », description (message + localisation), acteur = le client, métadonnées (message, intention, catégorie, localisation, nombre de résultats). Le marchand voit donc les **demandes qui le concernent** dans **Socle central → Timeline** (filtrable par entité « Assistant IA »).
+
+#### C. Notification du marchand ✅
+- Nouveau type de notification `ai_customer_search` (« Recherche client IA »).
+- À chaque recherche IA qui remonte l'offre d'un marchand, une **notification in-app** est émise dans `core_notifications` (destinataire = le marchand, `type = ai_customer_search`, `status = pending`, entité `ai_chat`) → visible dans **Socle central → Notifications**.
+- **Produits inclus** : la recherche produit rattache désormais la **boutique propriétaire** (`product_items.owner` / `idcommerce` → `users`) → les produits déclenchent aussi Timeline + notification (et les cartes du chat affichent la boutique).
+- **Anti-doublon** : une seule notification par marchand et par échange (déduplication par identifiant de commerce).
+
+#### D. Fichiers clés
+- `supabase/functions/zifek-client-chat/index.ts` (`persistAiExchange` : conversation + Timeline + notifications + Event Bus), `src/lib/coreClientChat.ts`, `src/lib/coreTimeline.ts`, `src/lib/coreNotification.ts`, `src/pages/client/dashboard/components/ClientChatTab.tsx`, `src/pages/dashboard/socle/components/TimelineTab.tsx`
+- **DB** : aucune nouvelle table (`core_conversations`, `core_conversation_messages`, `core_activity_timeline`, `core_notifications`, `core_event_log` réutilisées ; RLS `ALL` permissive en place).
+
+### Phase 73 : Recherche IA côté marchand (compteur, conversation, réponse) & navigation publique assainie ✅
+- **Objectif** : rendre la recherche IA client réellement **exploitable par le marchand** (compteur sur l'accueil, ouverture de la conversation depuis la notification, réponse depuis la Communication), réduire la hauteur des bannières publiques et n'exposer « Hébergements » que sur les comptes qui en proposent.
+
+#### A. Badge compteur « Recherches IA » sur l'accueil marchand ✅
+- Nouvelle **carte statistique** « Recherches IA » dans la rangée des KPI + **raccourci cliquable** dans « Actions rapides », avec **pastille compteur** des nouvelles recherches (`core_notifications` de type `ai_customer_search`, destinataire = le marchand). La carte et le raccourci pointent vers `Socle central → Notifications` (`/dashboard/socle?tab=notifications`).
+- **Deep-link d'onglet** : la page Socle central lit désormais `?tab=…` pour ouvrir directement le bon onglet.
+
+#### B. Ouvrir la conversation IA depuis la notification ✅
+- Nouveau composant partagé `AiClientThreadModal` : affiche le **fil complet** d'un client (`core_conversations` `entity_type = ai_client` + messages) et permet au marchand de **répondre** (message `author_type = agent`).
+- Dans **Socle central → Notifications**, chaque notification « Recherche client IA » propose un bouton **« Ouvrir la conversation IA »** (marque au passage la notification comme lue).
+
+#### C. Fil IA client dans l'onglet Communication ✅
+- Le canal `ai_chat` (« Assistant IA ») et l'entité `ai_client` (« Client (Assistant IA) ») sont ajoutés aux métadonnées du Core Communication.
+- Nouvelle section **« Fils Assistant IA (clients) »** dans l'onglet **Communication** : elle est déduite des notifications IA reçues (`listAiClientThreadsForOrganization`), donc **chaque marchand concerné** peut rouvrir et répondre au fil — même si la conversation est rattachée à une autre organisation.
+
+#### D. Bannière publique plus courte ✅
+- Hauteur par défaut du slider `HeroBannerSlider` réduite (`h-[240px] md:h-[360px]`) → bannières moins hautes sur le site public (touche les 4 accueils : Boutique, Services, Mixte, Restaurant).
+
+#### E. Navigation publique — bouton Hébergements ✅
+- Le lien **« Hébergements »** n'apparaît plus dès qu'un bien est publié : il est conditionné à **l'app Hébergement installée ET active** (`appvendeur.nompage = hebergement`, `status = 1`) **et** à au moins un bien publié. Il ne s'affiche donc plus sur un simple compte Produit / Service.
+
+#### F. Fichiers clés
+- `src/pages/dashboard/page.tsx`, `src/pages/dashboard/socle/page.tsx`, `src/pages/dashboard/socle/components/{NotificationsTab,CommunicationTab,AiClientThreadModal}.tsx`, `src/lib/coreCommunication.ts`, `src/lib/coreClientChat.ts`, `src/components/feature/HeroBannerSlider.tsx`, `src/pages/tenant/TenantNavbar.tsx`.
+- **DB** : aucune nouvelle table (réutilise `core_conversations`, `core_conversation_messages`, `core_notifications`, `appvendeur`).

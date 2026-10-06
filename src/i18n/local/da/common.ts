@@ -62,6 +62,7 @@ export default {
 
   'sa.dashboard': 'لوحة التحكم',
   'sa.users': 'المستعملين',
+  'sa.core': 'Zifek Core',
   'sa.themes': 'بانّي القوالب',
   'sa.apps': 'بانّي التطبيقات',
   'sa.homepage': 'الصفحة الرئيسية',

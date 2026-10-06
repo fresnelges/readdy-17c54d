@@ -178,14 +178,24 @@ async function searchBookingServices(supabase: any, category?: string, location?
   if (!data || data.length === 0) return [];
 
   const rows = data as unknown as Array<Record<string, unknown>>;
-  const results: Record<string, unknown>[] = [];
-  for (const bs of rows) {
-    const ownerRes = await supabase
+
+  // Zifek Core : un seul lot de propriétaires au lieu d'une requête par ligne
+  // (échanges plus rapides et fluides).
+  const ownerIds = Array.from(new Set(
+    rows.map((r) => r.owner).filter((v): v is number => typeof v === "number"),
+  ));
+  const ownerMap: Record<number, Record<string, unknown>> = {};
+  if (ownerIds.length > 0) {
+    const { data: owners } = await supabase
       .from("users")
       .select("id, name, nomcommerce, user_name, telephone, Ville, Pays, image")
-      .eq("id", bs.owner as number)
-      .maybeSingle();
-    const ownerData = (ownerRes.data || null) as unknown as Record<string, unknown> | null;
+      .in("id", ownerIds);
+    (owners || []).forEach((o: Record<string, unknown>) => { ownerMap[o.id as number] = o; });
+  }
+
+  const results: Record<string, unknown>[] = [];
+  for (const bs of rows) {
+    const ownerData = ownerMap[bs.owner as number] || null;
 
     if (location && ownerData && ownerData.Ville) {
       const ownerVille = String(ownerData.Ville).toLowerCase();
@@ -223,6 +233,19 @@ async function searchServices(supabase: any, category?: string, location?: strin
   const services = (servicesRaw || []) as unknown as Array<Record<string, unknown>>;
   if (services.length === 0) return [];
 
+  // Zifek Core : un seul lot de propriétaires (au lieu d'une requête par service).
+  const ownerIds = Array.from(new Set(
+    services.map((s) => (s.owner || s.idvendeur)).filter((v): v is number => typeof v === "number"),
+  ));
+  const ownerMap: Record<number, Record<string, unknown>> = {};
+  if (ownerIds.length > 0) {
+    const { data: owners } = await supabase
+      .from("users")
+      .select("id, name, nomcommerce, user_name, telephone, Ville, Pays, image")
+      .in("id", ownerIds);
+    (owners || []).forEach((o: Record<string, unknown>) => { ownerMap[o.id as number] = o; });
+  }
+
   const results: Record<string, unknown>[] = [];
   for (const svc of services) {
     if (location) {
@@ -231,12 +254,7 @@ async function searchServices(supabase: any, category?: string, location?: strin
       if (!svcVille.includes(location) && !svcPays.includes(location)) continue;
     }
 
-    const ownerRes = await supabase
-      .from("users")
-      .select("id, name, nomcommerce, user_name, telephone, Ville, Pays, image")
-      .eq("id", (svc.owner || svc.idvendeur) as number)
-      .maybeSingle();
-    const ownerData = (ownerRes.data || null) as unknown as Record<string, unknown> | null;
+    const ownerData = ownerMap[(svc.owner || svc.idvendeur) as number] || null;
 
     results.push({
       type: "service",
@@ -270,8 +288,23 @@ async function searchProducts(supabase: any, category?: string): Promise<Record<
   const products = (productsRaw || []) as unknown as Array<Record<string, unknown>>;
   if (products.length === 0) return [];
 
+  // Zifek Core : un seul lot de propriétaires (au lieu d'une requête par produit)
+  // et rattachement de la boutique, pour afficher ET notifier le marchand.
+  const ownerIds = Array.from(new Set(
+    products.map((p) => (p.owner || p.idcommerce)).filter((v): v is number => typeof v === "number"),
+  ));
+  const ownerMap: Record<number, Record<string, unknown>> = {};
+  if (ownerIds.length > 0) {
+    const { data: owners } = await supabase
+      .from("users")
+      .select("id, name, nomcommerce, user_name, telephone, Ville, Pays, image")
+      .in("id", ownerIds);
+    (owners || []).forEach((o: Record<string, unknown>) => { ownerMap[o.id as number] = o; });
+  }
+
   return products.map((p) => {
     const cat = p.product_categories as Record<string, unknown> | null;
+    const ownerData = ownerMap[(p.owner || p.idcommerce) as number] || null;
     return {
       type: "produit",
       id: p.id,
@@ -282,6 +315,16 @@ async function searchProducts(supabase: any, category?: string): Promise<Record<
       discount_enabled: p.discount_enabled,
       media: p.media,
       category: cat?.name || null,
+      boutique: ownerData ? {
+        id: ownerData.id,
+        name: ownerData.nomcommerce || ownerData.name,
+        user_name: ownerData.user_name,
+        telephone: ownerData.telephone,
+        ville: ownerData.Ville,
+        pays: ownerData.Pays,
+        image: ownerData.image,
+        url: `https://${ownerData.user_name}.zifek.fr`,
+      } : null,
     };
   });
 }
@@ -354,6 +397,222 @@ function parseAiIntent(aiText: string): {
   return { intent: "general", cleanReply: aiText };
 }
 
+// ── Zifek Core : persistance & diffusion de l'échange IA (best-effort) ──
+// 1) Le fil du client est enregistré dans les conversations du Core (il survit
+//    au rafraîchissement et reste consultable côté marchand).
+// 2) Chaque marchand concerné reçoit un événement Timeline + une notification.
+// 3) L'échange est journalisé dans l'Event Bus du Core.
+// Aucune dépendance : ne bloque jamais la réponse au client.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function resolveOrgsByMerchant(supabase: any, merchantIds: number[]): Promise<Record<number, Record<string, unknown>>> {
+  const map: Record<number, Record<string, unknown>> = {};
+  const unique = Array.from(new Set(merchantIds.filter((n) => typeof n === "number" && n > 0)));
+  if (unique.length === 0) return map;
+  const { data } = await supabase
+    .from("core_organizations")
+    .select("id, tenant_id, legacy_user_id, commercial_name")
+    .in("legacy_user_id", unique);
+  (data || []).forEach((o: Record<string, unknown>) => {
+    map[o.legacy_user_id as number] = o;
+  });
+  return map;
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function collectMerchants(results: Record<string, unknown>[]): { id: number; name: string | null }[] {
+  const map: Record<number, string | null> = {};
+  for (const r of results) {
+    const b = r.boutique as Record<string, unknown> | null | undefined;
+    if (b && typeof b.id === "number") {
+      map[b.id as number] = (b.name as string) || null;
+    }
+  }
+  return Object.keys(map).map((k) => ({ id: Number(k), name: map[Number(k)] }));
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function persistAiExchange(supabase: any, params: {
+  userId: number;
+  userName: string | null;
+  message: string;
+  reply: string;
+  intent: string;
+  category?: string;
+  location?: string;
+  provider: string;
+  results: Record<string, unknown>[];
+}): Promise<number | null> {
+  const merchantList = collectMerchants(params.results);
+  const merchantIds = merchantList.map((m) => m.id);
+  const orgMap = await resolveOrgsByMerchant(supabase, merchantIds);
+  const topOrg = merchantList.length > 0 ? orgMap[merchantList[0].id] : null;
+  const tenantId = (topOrg?.tenant_id as number) ?? null;
+  const organizationId = (topOrg?.id as number) ?? null;
+  const nowIso = new Date().toISOString();
+
+  // 1) Fil du client (conversation globale réutilisée à chaque échange).
+  let convId: number | null = null;
+  try {
+    const { data: existing } = await supabase
+      .from("core_conversations")
+      .select("id")
+      .eq("entity_type", "ai_client")
+      .eq("entity_id", String(params.userId))
+      .is("deleted_at", null)
+      .order("created_at", { ascending: true })
+      .limit(1)
+      .maybeSingle();
+    if (existing?.id) {
+      convId = existing.id as number;
+    } else {
+      const { data: created } = await supabase
+        .from("core_conversations")
+        .insert({
+          tenant_id: tenantId,
+          organization_id: organizationId,
+          channel: "ai_chat",
+          subject: "Assistant IA Zifek",
+          entity_type: "ai_client",
+          entity_id: String(params.userId),
+          status: "open",
+          unread_count: 0,
+          last_message_at: nowIso,
+          metadata: { client_user_id: params.userId },
+        })
+        .select("id")
+        .maybeSingle();
+      convId = (created?.id as number) ?? null;
+    }
+  } catch { /* best-effort */ }
+
+  if (convId) {
+    try {
+      await supabase.from("core_conversation_messages").insert([
+        {
+          conversation_id: convId,
+          tenant_id: tenantId,
+          organization_id: organizationId,
+          direction: "inbound",
+          channel: "ai_chat",
+          author_type: "customer",
+          author_user_id: params.userId,
+          author_name: params.userName || "Client",
+          body: params.message.slice(0, 4000),
+          attachments: [],
+          is_internal: false,
+        },
+        {
+          conversation_id: convId,
+          tenant_id: tenantId,
+          organization_id: organizationId,
+          direction: "outbound",
+          channel: "ai_chat",
+          author_type: "ai",
+          author_user_id: null,
+          author_name: "Assistant IA Zifek",
+          body: (params.reply || "").slice(0, 8000),
+          attachments: params.results.slice(0, 12),
+          is_internal: false,
+        },
+      ]);
+      await supabase
+        .from("core_conversations")
+        .update({ last_message_at: nowIso, updated_at: nowIso })
+        .eq("id", convId);
+    } catch { /* best-effort */ }
+  }
+
+  // 2) Timeline + notification pour chaque marchand concerné.
+  const offreKey = params.intent.includes("product")
+    ? "produit"
+    : params.intent.includes("booking") || params.intent.includes("service")
+      ? "service"
+      : "offre";
+  const summary = `${params.message.slice(0, 180)}${params.location ? ` · ${params.location}` : ""}`;
+
+  for (const m of merchantList) {
+    const org = orgMap[m.id];
+    if (!org) continue;
+    const merchantOrgId = org.id as number;
+    const merchantTenantId = (org.tenant_id as number) ?? null;
+
+    try {
+      await supabase.from("core_activity_timeline").insert({
+        tenant_id: merchantTenantId,
+        organization_id: merchantOrgId,
+        entity_type: "ai_chat",
+        entity_id: String(params.userId),
+        event_type: "ai_chat",
+        title: `Client à la recherche d'un ${offreKey} via l'IA`,
+        description: summary,
+        actor_user_id: params.userId,
+        actor_name: params.userName || "Client",
+        icon: "ri-robot-2-line",
+        color: "accent",
+        ref_table: "core_conversations",
+        ref_id: convId ? String(convId) : null,
+        occurred_at: nowIso,
+        metadata: {
+          message: params.message.slice(0, 500),
+          intent: params.intent,
+          category: params.category ?? null,
+          location: params.location ?? null,
+          resultCount: params.results.length,
+          clientUserId: params.userId,
+        },
+      });
+    } catch { /* best-effort */ }
+
+    try {
+      await supabase.from("core_notifications").insert({
+        tenant_id: merchantTenantId,
+        organization_id: merchantOrgId,
+        channel: "in_app",
+        type: "ai_customer_search",
+        title: "Un client cherche votre offre via l'IA",
+        body: `« ${summary} »`,
+        entity_type: "ai_chat",
+        entity_id: String(params.userId),
+        recipient_user_id: m.id,
+        status: "pending",
+        metadata: {
+          message: params.message.slice(0, 500),
+          intent: params.intent,
+          category: params.category ?? null,
+          location: params.location ?? null,
+          clientUserId: params.userId,
+        },
+      });
+    } catch { /* best-effort */ }
+  }
+
+  // 3) Event Bus (organisation principale du résultat).
+  try {
+    await supabase.from("core_event_log").insert({
+      tenant_id: tenantId,
+      organization_id: organizationId,
+      event_key: "ai.chat.message",
+      entity_type: "ai_chat",
+      entity_id: String(params.userId),
+      payload: {
+        message: params.message.slice(0, 500),
+        intent: params.intent,
+        category: params.category ?? null,
+        location: params.location ?? null,
+        provider: params.provider,
+        resultCount: params.results.length,
+        merchants: merchantIds,
+        conversationId: convId,
+      },
+      actor_user_id: params.userId,
+      source: "ai-client-chat",
+      processed: false,
+    });
+  } catch { /* best-effort */ }
+
+  return convId;
+}
+
 // ── Main serve handler ──
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
@@ -386,6 +645,17 @@ Deno.serve(async (req: Request) => {
     const supabaseKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
     const { createClient } = await import("jsr:@supabase/supabase-js@2");
     const supabase = createClient(supabaseClient, supabaseKey);
+
+    // Nom du client (pour l'affichage marchand), best-effort.
+    let clientName: string | null = null;
+    try {
+      const { data: clientUser } = await supabase
+        .from("users")
+        .select("id, name, user_name")
+        .eq("id", userId)
+        .maybeSingle();
+      clientName = (clientUser?.name as string) || (clientUser?.user_name as string) || null;
+    } catch { /* best-effort */ }
 
     const { data: zifekConfig } = await supabase
       .from("zifek")
@@ -522,6 +792,19 @@ Deno.serve(async (req: Request) => {
       if (productResults.length > 0) { resultType.push("produits"); results.push(...productResults); }
     }
 
+    // Zifek Core — persiste le fil + diffuse Timeline/notifications (best-effort).
+    const conversationId = await persistAiExchange(supabase, {
+      userId,
+      userName: clientName,
+      message,
+      reply: replyText,
+      intent: searchIntent,
+      category,
+      location,
+      provider: activeProvider?.name || "keyword",
+      results,
+    });
+
     if (results.length === 0 && activeProvider && replyText && replyText !== "✅ Je recherche ce que vous demandez...") {
       return new Response(
         JSON.stringify({
@@ -530,6 +813,7 @@ Deno.serve(async (req: Request) => {
           resultTypes: [],
           intent: searchIntent,
           provider: activeProvider.name,
+          conversationId,
         }),
         { headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
@@ -551,6 +835,7 @@ Deno.serve(async (req: Request) => {
         resultTypes: resultType,
         intent: searchIntent,
         provider: activeProvider?.name || "keyword",
+        conversationId,
       }),
       { headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );

@@ -4,6 +4,13 @@ import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 import { getCommerceId } from '@/lib/ownership';
 import { uploadMediaFile, formatFileSize, MEDIA_LIMITS } from '@/hooks/useUpload';
+import { getOrganizationByCommerce, listOrganizationEmployees, type CoreEmployee } from '@/lib/zifekCore';
+import { SERVICE_LOCATION_TYPES, SERVICE_DURATIONS, SERVICE_STATUSES } from '@/lib/coreCatalog';
+import { setEntityTags } from '@/lib/coreSocle';
+import { listCoreLanguages } from '@/lib/coreSystem';
+import TagSelector from '@/components/feature/TagSelector';
+import TranslationEditor, { type EntityTranslation, type TranslationLanguage } from '@/components/feature/TranslationEditor';
+import { normalizeCurrency } from '@/lib/currency';
 
 interface ServiceCategory {
   id: number;
@@ -42,6 +49,20 @@ export default function NewServicePage() {
   const [serviceTypes, setServiceTypes] = useState<string[]>([]);
   const [forms, setForms] = useState<{ id: number; title: string }[]>([]);
   const [formId, setFormId] = useState('');
+  const currency = normalizeCurrency(user?.monaie || 'MAD');
+  // Entité centrale Service (champs transverses multi-modules)
+  const [durationMinutes, setDurationMinutes] = useState('');
+  const [serviceStatus, setServiceStatus] = useState('active');
+  const [bookingEnabled, setBookingEnabled] = useState(false);
+  const [onlineEnabled, setOnlineEnabled] = useState(true);
+  const [locationType, setLocationType] = useState('onsite');
+  const [employeeId, setEmployeeId] = useState('');
+  const [employees, setEmployees] = useState<CoreEmployee[]>([]);
+  const [orgId, setOrgId] = useState<number | null>(null);
+  const [tagIds, setTagIds] = useState<number[]>([]);
+  // Socle Langues : versions traduites (intitulé/description par langue)
+  const [translationLangs, setTranslationLangs] = useState<TranslationLanguage[]>([]);
+  const [translations, setTranslations] = useState<EntityTranslation>({});
   const [form, setForm] = useState<FormData>(initialFormData);
   const [promoEnabled, setPromoEnabled] = useState(false);
   const [prixPromo, setPrixPromo] = useState('');
@@ -97,6 +118,29 @@ export default function NewServicePage() {
           .then(({ data }) => setForms((data as { id: number; title: string }[]) || []));
       });
   }, [user]);
+
+  useEffect(() => {
+    if (!user) return;
+    const cid = getCommerceId(user);
+    if (!cid) return;
+    (async () => {
+      try {
+        const org = await getOrganizationByCommerce(cid);
+        if (org) {
+          setOrgId(org.id);
+          setEmployees(await listOrganizationEmployees(org.id));
+        }
+      } catch { /* best-effort */ }
+    })();
+  }, [user]);
+
+  useEffect(() => {
+    listCoreLanguages()
+      .then((langs) => setTranslationLangs(
+        langs.filter((l) => l.active && !l.is_default).map((l) => ({ code: l.code, label: l.label, flag: l.flag, isDefault: false })),
+      ))
+      .catch(() => setTranslationLangs([]));
+  }, []);
 
   const createPreview = useCallback((file: File): string => URL.createObjectURL(file), []);
 
@@ -252,13 +296,24 @@ export default function NewServicePage() {
         ville: user.Ville || null,
         typeservice: form.typeservice || null,
         form_id: formId ? parseInt(formId, 10) : 0,
+        duration_minutes: durationMinutes ? parseInt(durationMinutes, 10) : null,
+        currency,
+        status: serviceStatus,
+        booking_enabled: bookingEnabled,
+        online_enabled: onlineEnabled,
+        location_type: locationType,
+        employee_id: employeeId ? parseInt(employeeId, 10) : null,
+        translation: translations,
         owner: user.id,
         idcommerce: getCommerceId(user),
         slug,
       };
 
-      const { error: insertError } = await supabase.from('nospartenairesservices').insert(payload);
+      const { data: inserted, error: insertError } = await supabase.from('nospartenairesservices').insert(payload).select('id').single();
       if (insertError) throw insertError;
+      if (orgId && inserted?.id) {
+        try { await setEntityTags(orgId, 'service', inserted.id, tagIds); } catch { /* best-effort */ }
+      }
 
       setMsg({ type: 'success', text: 'Service créé avec succès !' });
       setTimeout(() => navigate('/dashboard/services'), 1200);
@@ -433,6 +488,87 @@ export default function NewServicePage() {
               Un bouton « Remplir le formulaire » apparaîtra sur la page du service.
             </p>
           </div>
+        </div>
+
+        {/* Entité centrale — champs partagés par tous les modules */}
+        <div className="bg-background-50 border border-background-200/70 rounded-xl p-6 space-y-5">
+          <div className="flex items-start gap-3 pb-3 border-b border-background-200/70">
+            <div className="w-9 h-9 rounded-lg bg-secondary-100 text-secondary-700 flex items-center justify-center flex-shrink-0">
+              <i className="ri-database-2-line"></i>
+            </div>
+            <div>
+              <h3 className="text-base font-bold font-heading text-foreground-900">Entité centrale</h3>
+              <p className="text-xs text-foreground-500 mt-0.5">Champs partagés par tous les modules Zifek (Réservations, Caisse, Agenda, Finance).</p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div>
+              <label className="block text-sm font-semibold text-foreground-800 mb-1.5">Durée (minutes)</label>
+              <input list="service-durations" type="number" min="0" value={durationMinutes} onChange={(e) => setDurationMinutes(e.target.value)} placeholder="Ex : 60"
+                className="w-full px-3 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300 transition-colors" />
+              <datalist id="service-durations">
+                {SERVICE_DURATIONS.map((d) => (<option key={d} value={d} />))}
+              </datalist>
+            </div>
+            <div>
+              <label className="block text-sm font-semibold text-foreground-800 mb-1.5">Statut</label>
+              <select value={serviceStatus} onChange={(e) => setServiceStatus(e.target.value)}
+                className="w-full px-3 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 focus:outline-none focus:border-primary-300 cursor-pointer">
+                {SERVICE_STATUSES.map((s) => (<option key={s.key} value={s.key}>{s.label}</option>))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-sm font-semibold text-foreground-800 mb-1.5">Employé assigné</label>
+              <select value={employeeId} onChange={(e) => setEmployeeId(e.target.value)}
+                className="w-full px-3 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 focus:outline-none focus:border-primary-300 cursor-pointer">
+                <option value="">Aucun</option>
+                {employees.map((emp) => (<option key={emp.id} value={String(emp.id)}>{emp.job_title || emp.email || `Employé #${emp.id}`}</option>))}
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-sm font-semibold text-foreground-800 mb-1.5">Type de lieu</label>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              {SERVICE_LOCATION_TYPES.map((lt) => (
+                <button key={lt.key} type="button" onClick={() => setLocationType(lt.key)}
+                  className={`flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${locationType === lt.key ? 'border-primary-400 bg-primary-50/60 text-primary-700' : 'border-background-200/70 text-foreground-600 hover:bg-background-100'}`}>
+                  <i className={lt.icon}></i>
+                  {lt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-6">
+            <label className="flex items-center gap-3 cursor-pointer">
+              <input type="checkbox" checked={bookingEnabled} onChange={(e) => setBookingEnabled(e.target.checked)}
+                className="w-4 h-4 rounded border-background-300/60 text-primary-500 focus:ring-primary-400 cursor-pointer" />
+              <span className="text-sm text-foreground-700">Réservation activée (agenda)</span>
+            </label>
+            <label className="flex items-center gap-3 cursor-pointer">
+              <input type="checkbox" checked={onlineEnabled} onChange={(e) => setOnlineEnabled(e.target.checked)}
+                className="w-4 h-4 rounded border-background-300/60 text-primary-500 focus:ring-primary-400 cursor-pointer" />
+              <span className="text-sm text-foreground-700">Visible en ligne</span>
+            </label>
+          </div>
+
+          <TagSelector
+            organizationId={orgId}
+            value={tagIds}
+            onChange={setTagIds}
+            scope="service"
+            label="Tags"
+          />
+
+          <TranslationEditor
+            languages={translationLangs}
+            value={translations}
+            onChange={setTranslations}
+            label="Traductions du service"
+            hint="Renseignez l'intitulé et la description du service dans chaque langue (une seule fiche, plusieurs versions)."
+          />
         </div>
 
         {/* Médias */}

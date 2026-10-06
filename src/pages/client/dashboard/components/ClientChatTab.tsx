@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 import { useBrand } from '@/hooks/useBrand';
+import { loadClientAiConversation } from '@/lib/coreClientChat';
 import QuickBookingModal from './QuickBookingModal';
 
 interface ChatMessage {
@@ -79,6 +80,19 @@ export default function ClientChatTab() {
 
   useEffect(() => { chatEndRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages]);
   useEffect(() => { setSelected(null); }, []);
+
+  // Recharge le fil persistant depuis le Core (le chat survit au rafraîchissement).
+  useEffect(() => {
+    if (!user?.id) return;
+    let cancelled = false;
+    loadClientAiConversation(user.id).then((conv) => {
+      if (cancelled) return;
+      if (conv.messages.length > 0) {
+        setMessages(conv.messages as ChatMessage[]);
+      }
+    });
+    return () => { cancelled = true; };
+  }, [user?.id]);
 
   const handleSend = useCallback(async (raw?: string) => {
     const text = (raw ?? input).trim();
