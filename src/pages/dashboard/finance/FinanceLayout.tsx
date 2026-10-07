@@ -1,5 +1,6 @@
 import { NavLink, Outlet } from 'react-router-dom';
 import ErrorBoundary from '@/components/feature/ErrorBoundary';
+import AppGate from '@/components/feature/AppGate';
 
 const TABS: { to: string; label: string; icon: string; end?: boolean }[] = [
   { to: '/dashboard/finance', label: "Vue d'ensemble", icon: 'ri-dashboard-3-line', end: true },
@@ -17,7 +18,13 @@ const TABS: { to: string; label: string; icon: string; end?: boolean }[] = [
 
 export default function FinanceLayout() {
   return (
-    <div className="p-4 md:p-6">
+    <AppGate
+      nompage="finance"
+      appName="Zifek Finance"
+      appDescription="Suivez vos revenus, dépenses, trésorerie, factures et la rentabilité de votre commerce — en un seul endroit."
+      icon="ri-funds-line"
+    >
+      <div className="p-4 md:p-6">
       <div className="mb-5">
         <h2 className="text-xl md:text-2xl font-bold font-heading text-foreground-950 flex items-center gap-2">
           <i className="ri-wallet-3-line text-primary-500"></i>
@@ -51,6 +58,7 @@ export default function FinanceLayout() {
       <ErrorBoundary scope="Finance">
         <Outlet />
       </ErrorBoundary>
-    </div>
+      </div>
+    </AppGate>
   );
 }

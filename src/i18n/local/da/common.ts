@@ -42,6 +42,7 @@ export default {
   'dash.payments': 'الأداء',
   'dash.wallet': 'البورتفاي',
   'dash.store': 'الحانوت',
+  'dash.my_website': 'Mit website',
   'dash.site_content': 'محتوى السيت',
   'dash.media': 'الميديا',
   'dash.documents': 'الوثائق',

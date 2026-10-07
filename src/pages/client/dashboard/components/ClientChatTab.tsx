@@ -4,7 +4,14 @@ import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 import { useBrand } from '@/hooks/useBrand';
 import { loadClientAiConversation } from '@/lib/coreClientChat';
+import { useCart } from '@/hooks/useCart';
+import { placeOrderFromCart, fetchClientOrders, type ClientOrderRow } from '@/lib/chatOrder';
 import QuickBookingModal from './QuickBookingModal';
+import { trackAiChatEvents, trackAiChatEvent } from '@/lib/aiChatTracking';
+import { extractChatMedia, firstChatImage } from '@/lib/aiChatMedia';
+import { isOutOfStock, effectivePrice, type ChatSearchResult, type ChatBoutique } from '@/lib/chatResult';
+import ChatMediaGallery from './ChatMediaGallery';
+import MerchantCardModal from './MerchantCardModal';
 
 interface ChatMessage {
   role: 'user' | 'assistant';
@@ -12,32 +19,7 @@ interface ChatMessage {
   results?: SearchResult[];
 }
 
-interface SearchResult {
-  type: string;
-  id: number;
-  name: string;
-  description?: string;
-  price?: number;
-  discount_price?: number;
-  discount_enabled?: boolean;
-  duration?: number;
-  location?: string;
-  ville?: string;
-  pays?: string;
-  image?: string;
-  media?: string;
-  category?: string;
-  boutique?: {
-    id: number;
-    name: string;
-    user_name: string;
-    telephone?: string;
-    ville?: string;
-    pays?: string;
-    image?: string;
-    url: string;
-  } | null;
-}
+type SearchResult = ChatSearchResult;
 
 const SUGGESTIONS = [
   { icon: 'ri-scissors-line', text: 'Je veux me coiffer à Fès' },
@@ -45,6 +27,7 @@ const SUGGESTIONS = [
   { icon: 'ri-service-line', text: 'Je cherche un service de beauté' },
   { icon: 'ri-shopping-bag-3-line', text: 'Quels produits sont disponibles ?' },
   { icon: 'ri-store-2-line', text: 'Montre-moi les boutiques de la plateforme' },
+  { icon: 'ri-truck-line', text: 'Où est ma commande ?' },
 ];
 
 /** Action primary label per result type. */
@@ -62,10 +45,104 @@ function resultIcon(type: string): string {
   return 'ri-service-line';
 }
 
+/** Médias complets d'un résultat (images + vidéos). */
+function resultMedia(r: SearchResult) {
+  return extractChatMedia({ media: r.media, image: r.image, videos: r.videos });
+}
+
+/** Nombre de vidéos (indicateur de carte). */
+function countVideos(r: SearchResult): number {
+  return resultMedia(r).filter((m) => m.type === 'video').length;
+}
+
+/** Détecte une demande explicite de passage de commande (et non une recherche). */
+const ORDER_REQUEST_RE = /(passe|passer|passez|lance|lancer|lancez|valide|valider|validez|finalise|finaliser|finalisez|confirme|confirmer|confirmez|envoie|envoyer)\s+(la|ma|mon|le|une|des|mes|nos)?\s*(commande|achats?|panier)/i;
+function isOrderRequest(text: string): boolean {
+  return ORDER_REQUEST_RE.test(text) || /(commander|valider)\s+(le|mon|ma)?\s*panier/i.test(text);
+}
+
+/** Détecte une demande de SUIVI de commande (« où est ma commande ? »). */
+const ORDER_TRACK_RE = /(o[\u00f9u]\s+(est|sont|en\s+est)|suivi|suivre|statut|\u00e9tat|etat|c'est\s+o[\u00f9u]\s+quand|retard).{0,40}(commande|colis|livraison|achat)|(commande|colis|livraison|achat).{0,40}(o[\u00f9u]\s+en\s+suis|en\s+est\s+o[\u00f9u]|suivi|statut|arrive\s+quand)|mes\s+commandes/i;
+function isOrderTrackRequest(text: string): boolean {
+  return ORDER_TRACK_RE.test(text);
+}
+
+const ORDER_STATUS_LABELS: Record<string, string> = {
+  'En attente': 'En attente',
+  'en attente': 'En attente',
+  'Confirmée': 'Confirmée',
+  'Expédiée': 'Expédiée',
+  'Livrée': 'Livrée',
+  'Annulée': 'Annulée',
+};
+
+function orderStatusLabel(row: ClientOrderRow): string {
+  const raw = row.statut_com_client || row.statut_com_vendeur || '';
+  return ORDER_STATUS_LABELS[raw] || raw || 'En cours';
+}
+
+interface OrderLineItem {
+  name: string;
+  quantity: number;
+  price?: number;
+}
+
+/**
+ * Reconstitue les articles d'une commande : on privilégie `items_json`
+ * (snapshot structuré) et on retombe sur `details` (« Produit ×2, ... »)
+ * pour les commandes plus anciennes.
+ */
+function parseOrderItems(row: ClientOrderRow): OrderLineItem[] {
+  const raw = row.items_json;
+  if (Array.isArray(raw) && raw.length > 0) {
+    return raw
+      .filter((it) => it && it.name)
+      .map((it) => {
+        const price = it.price != null && !Number.isNaN(Number(it.price)) ? Number(it.price) : undefined;
+        return { name: String(it.name), quantity: Number(it.quantity) || 1, price };
+      });
+  }
+  if (row.details) {
+    return row.details
+      .split(',')
+      .map((chunk) => chunk.trim())
+      .filter(Boolean)
+      .map((chunk) => {
+        const m = chunk.match(/^(.*?)\s*[\u00d7x]\s*(\d+)\s*$/i);
+        if (m) return { name: m[1].trim(), quantity: parseInt(m[2], 10) };
+        return { name: chunk, quantity: 1 };
+      });
+  }
+  return [];
+}
+
+/** Bloc de suivi détaillé d'une commande : entête + un article par ligne. */
+function formatOrderBlock(row: ClientOrderRow): string {
+  const value = parseFloat(String(row.totalttc ?? row.sp ?? '0'));
+  const amount = Number.isNaN(value) ? 0 : value;
+  const cur = row.monaie || 'MAD';
+  const money = `${amount.toLocaleString('fr-FR')} ${cur}`.trim();
+  const date = row.date_time
+    ? new Date(row.date_time).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' })
+    : '';
+  const label = row.titre || `Commande #${row.id}`;
+  const head = `• #${row.id} — ${label}\n   ${orderStatusLabel(row)} · ${money}${date ? ` · ${date}` : ''}`;
+  const items = parseOrderItems(row);
+  if (items.length === 0) return head;
+  const lines = items
+    .map((it) => {
+      const lineTotal = it.price != null ? ` — ${(it.price * it.quantity).toLocaleString('fr-FR')} ${cur}` : '';
+      return `      – ${it.name} ×${it.quantity}${lineTotal}`;
+    })
+    .join('\n');
+  return `${head}\n   Articles :\n${lines}`;
+}
+
 export default function ClientChatTab() {
   const { user } = useAuth();
   const { brand } = useBrand();
   const navigate = useNavigate();
+  const { items, count, subtotal, currency, addToCart, removeFromCart, updateQuantity, clearCart } = useCart();
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
       role: 'assistant',
@@ -75,8 +152,12 @@ export default function ClientChatTab() {
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [selected, setSelected] = useState<SearchResult | null>(null);
+  const [merchant, setMerchant] = useState<ChatBoutique | null>(null);
   const [booking, setBooking] = useState<{ id: number; name: string } | null>(null);
+  const [cartOpen, setCartOpen] = useState(false);
   const chatEndRef = useRef<HTMLDivElement>(null);
+  // Dernière requête du client (contexte pour les stats du marchand).
+  const lastQueryRef = useRef('');
 
   useEffect(() => { chatEndRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages]);
   useEffect(() => { setSelected(null); }, []);
@@ -94,6 +175,10 @@ export default function ClientChatTab() {
     return () => { cancelled = true; };
   }, [user?.id]);
 
+  const pushAssistant = useCallback((content: string) => {
+    setMessages((prev) => [...prev, { role: 'assistant', content }]);
+  }, []);
+
   const handleSend = useCallback(async (raw?: string) => {
     const text = (raw ?? input).trim();
     if (!text || loading || !user) return;
@@ -104,7 +189,61 @@ export default function ClientChatTab() {
     const userMsg: ChatMessage = { role: 'user', content: text };
     setMessages((prev) => [...prev, userMsg]);
     setInput('');
+    lastQueryRef.current = text;
     setLoading(true);
+
+    // ── Suivi de commande : l'assistant lit l'historique du client. ──
+    // Tout se passe dans le fil, réponse immédiate (pas d'appel IA nécessaire).
+    if (isOrderTrackRequest(text)) {
+      try {
+        const orders = await fetchClientOrders({
+          id: user.id,
+          name: user.name,
+          email: user.email,
+          telephone: user.telephone,
+        });
+        if (orders.length === 0) {
+          pushAssistant("📦 Je ne trouve encore aucune commande sur votre compte. Dès que vous passez une commande (ici même ou sur une boutique Zifek), son suivi apparaîtra dans cette conversation.");
+        } else {
+          const lines = orders.slice(0, 6).map(formatOrderBlock).join('\n\n');
+          const first = orders[0];
+          const head = `📦 Voici vos dernières commandes :\n\n${lines}`;
+          const foot = `\n\nDernière commande : ${orderStatusLabel(first)}. Ajoutez des articles au panier puis dites-moi « passe ma commande » pour une nouvelle commande.`;
+          pushAssistant(head + foot);
+        }
+      } catch {
+        pushAssistant("❌ Je n'ai pas pu récupérer vos commandes pour le moment. Réessayez dans un instant.");
+      }
+      setLoading(false);
+      return;
+    }
+
+    // ── Demande de passage de commande : tout se passe DANS le chat. ──
+    // On prend les articles du panier, on crée la commande (Circuit du Core)
+    // et on confirme dans le fil. Aucune redirection hors du chat.
+    if (isOrderRequest(text)) {
+      if (items.length === 0) {
+        pushAssistant("🛒 Votre panier est vide pour l'instant. Demandez-moi de trouver un produit, puis cliquez sur « Commander » pour l'ajouter au panier.");
+        setLoading(false);
+        return;
+      }
+      const total = items.reduce((s, i) => s + i.product.price * i.quantity, 0);
+      const itemCount = items.reduce((s, i) => s + i.quantity, 0);
+      const result = await placeOrderFromCart({
+        items,
+        currency,
+        buyer: { id: user.id, name: user.name, email: user.email, telephone: user.telephone },
+      });
+      if (result.ok) {
+        const ids = result.orderIds.map((id) => `#${id}`).join(', ');
+        pushAssistant(`✅ Commande confirmée${ids ? ` (${ids})` : ''} — ${itemCount} article${itemCount > 1 ? 's' : ''} pour ${total.toLocaleString()} ${currency}. Les marchands concernés ont été notifiés et vous recontacteront pour la livraison.`);
+        clearCart();
+      } else {
+        pushAssistant('❌ Je n\'ai pas pu finaliser la commande. Réessayez dans un instant.');
+      }
+      setLoading(false);
+      return;
+    }
 
     try {
       const { data, error } = await supabase.functions.invoke('zifek-client-chat', {
@@ -114,7 +253,22 @@ export default function ClientChatTab() {
       if (error) throw error;
 
       const reply = data?.reply || "Désolé, je n'ai pas pu analyser votre demande.";
-      const results = data?.results || [];
+      const results = (data?.results || []) as SearchResult[];
+
+      // 📊 Statistiques marchand : on journalise l'affichage des produits
+      // du chat IA (avec l'id du client qui a fait la recherche).
+      const productResults = results.filter((r) => r.type === 'produit');
+      if (productResults.length > 0) {
+        void trackAiChatEvents(productResults.map((r) => ({
+          clientUserId: user.id,
+          clientName: user.name,
+          eventType: 'display' as const,
+          productId: r.id,
+          productName: r.name,
+          merchantId: r.boutique?.id ?? null,
+          query: text,
+        })));
+      }
 
       setMessages((prev) => [...prev, { role: 'assistant', content: reply, results }]);
     } catch {
@@ -124,26 +278,178 @@ export default function ClientChatTab() {
       }]);
     }
     setLoading(false);
-  }, [input, loading, user, messages]);
+  }, [input, loading, user, messages, items, currency, clearCart, pushAssistant]);
+
+  // Ajoute un produit du chat au panier — SANS quitter le chat.
+  const addProductToCart = useCallback((r: SearchResult) => {
+    const price = effectivePrice(r);
+    // Stock réel (si suivi activé) pour brider la quantité dans le panier.
+    const tracked = r.stock_tracking_enabled && r.product_type !== 'digital';
+    addToCart({
+      id: r.id,
+      name: r.name,
+      price,
+      original_price: r.price ?? null,
+      media: firstChatImage({ media: r.media, image: r.image, videos: r.videos }),
+      stock: tracked ? (Number(r.stock ?? 0) || 0) : 0,
+      product_type: r.product_type || 'physical',
+      owner_id: r.boutique?.id,
+      owner_name: r.boutique?.name,
+    }, 1);
+    // 📊 Statistiques marchand : ajout au panier depuis le chat IA.
+    trackAiChatEvent({
+      clientUserId: user?.id ?? null,
+      clientName: user?.name ?? null,
+      eventType: 'cart',
+      productId: r.id,
+      productName: r.name,
+      merchantId: r.boutique?.id ?? null,
+      query: lastQueryRef.current,
+    });
+  }, [addToCart, user]);
+
+  // Ouverture d'un résultat depuis le chat → stat « consultation » ou fiche commerce.
+  const openResult = useCallback((r: SearchResult) => {
+    if (r.type === 'produit') {
+      trackAiChatEvent({
+        clientUserId: user?.id ?? null,
+        clientName: user?.name ?? null,
+        eventType: 'click',
+        productId: r.id,
+        productName: r.name,
+        merchantId: r.boutique?.id ?? null,
+        query: lastQueryRef.current,
+      });
+    }
+    // Un résultat « boutique » ouvre directement la fiche du commerce.
+    if (r.type === 'boutique' && r.boutique) {
+      setMerchant(r.boutique);
+      return;
+    }
+    setSelected(r);
+  }, [user]);
 
   const handleAction = (r: SearchResult) => {
     if (r.type === 'service_réservation') navigate(`/booking/${r.id}`);
-    else if (r.type === 'produit') navigate(`/product/${r.id}`);
+    else if (r.type === 'produit') addProductToCart(r);
     else if (r.type === 'service') navigate(`/service/${r.id}`);
-    else if (r.boutique?.url) window.open(r.boutique.url, '_blank');
+    else if (r.boutique) setMerchant(r.boutique);
   };
 
   return (
     <div className="max-w-3xl mx-auto">
-      <div className="mb-6">
-        <h2 className="text-xl md:text-2xl font-bold font-heading text-foreground-950">
-          <i className="ri-robot-2-line mr-2 text-accent-500"></i>
-          Assistant IA {brand.name}
-        </h2>
-        <p className="text-sm text-foreground-500 mt-1">
-          Connecté à toute la base de données {brand.name} — services, réservations, boutiques, produits...
-        </p>
+      <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h2 className="text-xl md:text-2xl font-bold font-heading text-foreground-950">
+            <i className="ri-robot-2-line mr-2 text-accent-500"></i>
+            Assistant IA {brand.name}
+          </h2>
+          <p className="text-sm text-foreground-500 mt-1">
+            Connecté à toute la base de données {brand.name} — services, réservations, boutiques, produits.
+            Ajoutez des articles au panier puis dites-moi « passe ma commande ».
+          </p>
+        </div>
       </div>
+
+      {/* Mini-récap panier interactif (géré sans quitter la conversation) */}
+      {count > 0 && (
+        <div className="mb-3 bg-background-50 border border-primary-200/60 rounded-xl overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setCartOpen((v) => !v)}
+            className="w-full flex items-center gap-3 px-4 py-3 cursor-pointer hover:bg-background-100/60 transition-colors"
+          >
+            <span className="w-9 h-9 rounded-full bg-primary-100 text-primary-700 flex items-center justify-center flex-shrink-0">
+              <i className="ri-shopping-cart-2-line"></i>
+            </span>
+            <span className="flex-1 min-w-0 text-left">
+              <span className="block text-sm font-semibold text-foreground-900">
+                Mon panier · {count} article{count > 1 ? 's' : ''}
+              </span>
+              <span className="block text-xs text-foreground-500">
+                Total {subtotal.toLocaleString()} {currency} — modifiez la quantité sans quitter le chat
+              </span>
+            </span>
+            <i className={`ri-arrow-down-s-line text-lg text-foreground-500 transition-transform ${cartOpen ? 'rotate-180' : ''}`}></i>
+          </button>
+
+          {cartOpen && (
+            <div className="border-t border-background-200/60">
+              <div className="divide-y divide-background-200/50">
+                {items.map((item) => (
+                  <div key={item.product.id} className="flex items-center gap-3 px-4 py-2.5">
+                    <div className="w-11 h-11 rounded-lg bg-background-100 overflow-hidden flex-shrink-0">
+                      {item.product.media ? (
+                        <img
+                          src={item.product.media}
+                          alt={item.product.name}
+                          className="w-full h-full object-cover"
+                          onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }}
+                        />
+                      ) : (
+                        <div className="w-full h-full flex items-center justify-center">
+                          <i className="ri-shopping-bag-3-line text-foreground-300"></i>
+                        </div>
+                      )}
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-medium text-foreground-800 truncate">{item.product.name}</p>
+                      <p className="text-xs text-foreground-500">
+                        {(item.product.price * item.quantity).toLocaleString()} {currency}
+                        {item.quantity > 1 && <span className="text-foreground-400"> · {item.product.price.toLocaleString()} l&apos;unité</span>}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-0.5 flex-shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => updateQuantity(item.product.id, -1)}
+                        className="w-7 h-7 flex items-center justify-center rounded-full border border-background-200/70 text-foreground-600 hover:bg-background-100 transition-colors cursor-pointer"
+                        title="Diminuer"
+                      >
+                        <i className="ri-subtract-line text-sm"></i>
+                      </button>
+                      <span className="w-7 text-center text-sm font-semibold text-foreground-900">{item.quantity}</span>
+                      <button
+                        type="button"
+                        onClick={() => updateQuantity(item.product.id, 1)}
+                        className="w-7 h-7 flex items-center justify-center rounded-full border border-background-200/70 text-foreground-600 hover:bg-background-100 transition-colors cursor-pointer"
+                        title="Augmenter"
+                      >
+                        <i className="ri-add-line text-sm"></i>
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => removeFromCart(item.product.id)}
+                      className="w-7 h-7 flex items-center justify-center rounded-full text-foreground-400 hover:text-red-500 hover:bg-red-50 transition-colors cursor-pointer flex-shrink-0"
+                      title="Retirer du panier"
+                    >
+                      <i className="ri-delete-bin-line text-sm"></i>
+                    </button>
+                  </div>
+                ))}
+              </div>
+              <div className="flex items-center justify-between gap-3 px-4 py-3 bg-background-100/50">
+                <button
+                  type="button"
+                  onClick={() => clearCart()}
+                  className="text-xs text-foreground-500 hover:text-red-500 transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  Vider le panier
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setCartOpen(false); handleSend('passe ma commande'); }}
+                  className="flex items-center gap-2 px-4 py-2 bg-primary-500 text-background-50 rounded-full text-sm font-semibold whitespace-nowrap hover:bg-primary-600 transition-colors cursor-pointer"
+                >
+                  <i className="ri-check-double-line"></i>
+                  Passer la commande
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Chat container */}
       <div className="bg-background-50 border border-background-200/70 rounded-xl flex flex-col h-[550px] overflow-hidden">
@@ -170,17 +476,19 @@ export default function ClientChatTab() {
               {msg.results && msg.results.length > 0 && (
                 <div className="mt-3 ml-11 space-y-2">
                   {msg.results.map((result, ri) => (
-                    <button
+                    <div
                       key={`${result.type}-${result.id}-${ri}`}
-                      type="button"
-                      onClick={() => setSelected(result)}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => openResult(result)}
+                      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openResult(result); } }}
                       className="w-full text-left bg-background-50 border border-background-200/70 rounded-lg p-3 hover:border-accent-300 transition-colors cursor-pointer"
                     >
                       <div className="flex items-start gap-3">
-                        <div className="w-14 h-14 rounded-lg bg-background-100 flex-shrink-0 overflow-hidden">
-                          {(result.image || (result.media && typeof result.media === 'string')) ? (
+                        <div className="relative w-14 h-14 rounded-lg bg-background-100 flex-shrink-0 overflow-hidden">
+                          {firstChatImage({ media: result.media, image: result.image, videos: result.videos }) ? (
                             <img
-                              src={result.image || (typeof result.media === 'string' ? result.media : '')}
+                              src={firstChatImage({ media: result.media, image: result.image, videos: result.videos })}
                               alt={result.name}
                               className="w-full h-full object-cover"
                               onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }}
@@ -189,6 +497,11 @@ export default function ClientChatTab() {
                             <div className="w-full h-full flex items-center justify-center">
                               <i className={`${resultIcon(result.type)} text-foreground-300 text-lg`}></i>
                             </div>
+                          )}
+                          {countVideos(result) > 0 && (
+                            <span className="absolute bottom-0.5 right-0.5 w-4 h-4 rounded-full bg-black/60 flex items-center justify-center">
+                              <i className="ri-play-fill text-white text-[9px]"></i>
+                            </span>
                           )}
                         </div>
 
@@ -202,7 +515,7 @@ export default function ClientChatTab() {
                             </div>
                             {result.price ? (
                               <span className="text-sm font-bold text-accent-600 whitespace-nowrap">
-                                {result.discount_enabled && result.discount_price ? `${result.discount_price} MAD` : `${result.price} MAD`}
+                                {effectivePrice(result).toLocaleString('fr-FR')} {result.currency || 'MAD'}
                               </span>
                             ) : null}
                           </div>
@@ -211,6 +524,11 @@ export default function ClientChatTab() {
                             {result.type === 'service_réservation' && (
                               <span className="inline-flex items-center gap-1 text-[10px] text-accent-600 bg-accent-50 px-1.5 py-0.5 rounded">
                                 <i className="ri-calendar-check-line text-xs"></i>Réservation
+                              </span>
+                            )}
+                            {result.type === 'produit' && isOutOfStock(result) && (
+                              <span className="inline-flex items-center gap-1 text-[10px] text-red-600 bg-red-50 px-1.5 py-0.5 rounded">
+                                <i className="ri-forbid-2-line text-xs"></i>Rupture de stock
                               </span>
                             )}
                             {result.duration ? <span className="text-[10px] text-foreground-500">{result.duration} min</span> : null}
@@ -226,20 +544,27 @@ export default function ClientChatTab() {
 
                           {result.boutique && (
                             <div className="flex items-center gap-2 mt-2 pt-2 border-t border-background-200/50">
-                              <div className="w-5 h-5 rounded-full bg-accent-100 flex items-center justify-center overflow-hidden flex-shrink-0">
-                                {result.boutique.image ? (
-                                  <img src={result.boutique.image} alt="" className="w-full h-full object-cover" />
-                                ) : (
-                                  <span className="text-[8px] text-accent-600 font-bold">{result.boutique.name?.charAt(0)?.toUpperCase() || '?'}</span>
-                                )}
-                              </div>
-                              <span className="text-[10px] text-foreground-600 font-medium truncate">{result.boutique.name}</span>
-                              <span className="ml-auto text-[10px] text-accent-600 font-semibold whitespace-nowrap">{actionLabel(result.type)} →</span>
+                              <button
+                                type="button"
+                                onClick={(e) => { e.stopPropagation(); setMerchant(result.boutique!); }}
+                                className="flex items-center gap-2 min-w-0 mr-auto cursor-pointer group"
+                                title="Voir la fiche du commerce"
+                              >
+                                <div className="w-5 h-5 rounded-full bg-accent-100 flex items-center justify-center overflow-hidden flex-shrink-0">
+                                  {result.boutique.image ? (
+                                    <img src={result.boutique.image} alt="" className="w-full h-full object-cover" />
+                                  ) : (
+                                    <span className="text-[8px] text-accent-600 font-bold">{result.boutique.name?.charAt(0)?.toUpperCase() || '?'}</span>
+                                  )}
+                                </div>
+                                <span className="text-[10px] text-foreground-600 font-medium truncate group-hover:text-accent-700 group-hover:underline underline-offset-2">{result.boutique.name}</span>
+                              </button>
+                              <span className="text-[10px] text-accent-600 font-semibold whitespace-nowrap flex-shrink-0">{actionLabel(result.type)} →</span>
                             </div>
                           )}
                         </div>
                       </div>
-                    </button>
+                    </div>
                   ))}
                 </div>
               )}
@@ -301,37 +626,44 @@ export default function ClientChatTab() {
 
       {/* Modal détail d'un résultat */}
       {selected && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true">
+        <div className="fixed inset-0 z-[70] flex items-center justify-center p-4" role="dialog" aria-modal="true">
           <div className="absolute inset-0 bg-black/40" onClick={() => setSelected(null)}></div>
-          <div className="relative w-full max-w-md bg-background-50 rounded-xl overflow-hidden">
-            <div className="relative h-48 bg-background-100">
-              {(selected.image || (selected.media && typeof selected.media === 'string')) ? (
-                <img
-                  src={selected.image || (typeof selected.media === 'string' ? selected.media : '')}
-                  alt={selected.name}
-                  className="w-full h-full object-cover"
-                />
-              ) : (
-                <div className="w-full h-full flex items-center justify-center">
-                  <i className={`${resultIcon(selected.type)} text-4xl text-foreground-300`}></i>
-                </div>
-              )}
+          <div className="relative w-full max-w-md bg-background-50 rounded-xl overflow-hidden max-h-[90vh] flex flex-col">
+            <div className="relative flex-shrink-0 p-3 pb-0">
+              <ChatMediaGallery
+                media={resultMedia(selected)}
+                alt={selected.name}
+                coverClassName="h-48 rounded-lg"
+              />
               <button
                 onClick={() => setSelected(null)}
-                className="absolute top-3 right-3 w-8 h-8 rounded-full bg-background-50/90 flex items-center justify-center cursor-pointer hover:bg-background-50 transition-colors"
+                className="absolute top-5 right-5 w-8 h-8 rounded-full bg-background-50/90 flex items-center justify-center cursor-pointer hover:bg-background-50 transition-colors z-20"
                 aria-label="Fermer"
               >
                 <i className="ri-close-line text-foreground-700"></i>
               </button>
             </div>
 
-            <div className="p-5">
+            <div className="p-5 overflow-y-auto">
               <div className="flex items-start justify-between gap-3 mb-2">
                 <h3 className="text-lg font-bold font-heading text-foreground-950">{selected.name}</h3>
                 {selected.price ? (
-                  <span className="text-lg font-bold text-accent-600 whitespace-nowrap">
-                    {selected.discount_enabled && selected.discount_price ? `${selected.discount_price} MAD` : `${selected.price} MAD`}
-                  </span>
+                  <div className="text-right flex-shrink-0">
+                    {selected.discount_enabled && selected.discount_price ? (
+                      <>
+                        <span className="block text-lg font-bold text-accent-600 whitespace-nowrap">
+                          {effectivePrice(selected).toLocaleString('fr-FR')} {selected.currency || 'MAD'}
+                        </span>
+                        <span className="block text-xs text-foreground-400 line-through whitespace-nowrap">
+                          {(Number(selected.price) || 0).toLocaleString('fr-FR')} {selected.currency || 'MAD'}
+                        </span>
+                      </>
+                    ) : (
+                      <span className="text-lg font-bold text-accent-600 whitespace-nowrap">
+                        {effectivePrice(selected).toLocaleString('fr-FR')} {selected.currency || 'MAD'}
+                      </span>
+                    )}
+                  </div>
                 ) : null}
               </div>
 
@@ -339,6 +671,16 @@ export default function ClientChatTab() {
                 {selected.type === 'service_réservation' && (
                   <span className="inline-flex items-center gap-1 text-xs text-accent-600 bg-accent-50 px-2 py-0.5 rounded-full">
                     <i className="ri-calendar-check-line"></i>Réservable
+                  </span>
+                )}
+                {selected.type === 'produit' && isOutOfStock(selected) && (
+                  <span className="inline-flex items-center gap-1 text-xs text-red-600 bg-red-50 px-2 py-0.5 rounded-full">
+                    <i className="ri-forbid-2-line"></i>Rupture de stock
+                  </span>
+                )}
+                {selected.type === 'produit' && !isOutOfStock(selected) && selected.stock_tracking_enabled && typeof selected.stock === 'number' && (
+                  <span className="inline-flex items-center gap-1 text-xs text-accent-700 bg-accent-50 px-2 py-0.5 rounded-full">
+                    <i className="ri-archive-line"></i>{selected.stock} en stock
                   </span>
                 )}
                 {selected.duration ? <span className="text-xs text-foreground-500">{selected.duration} min</span> : null}
@@ -357,7 +699,12 @@ export default function ClientChatTab() {
               )}
 
               {selected.boutique && (
-                <div className="flex items-center gap-3 p-3 bg-background-100 rounded-lg mb-4">
+                <button
+                  type="button"
+                  onClick={() => setMerchant(selected.boutique!)}
+                  className="w-full text-left flex items-center gap-3 p-3 bg-background-100 rounded-lg mb-4 hover:bg-background-200/70 transition-colors cursor-pointer"
+                  title="Voir la fiche du commerce"
+                >
                   <div className="w-9 h-9 rounded-full bg-accent-100 flex items-center justify-center overflow-hidden flex-shrink-0">
                     {selected.boutique.image ? (
                       <img src={selected.boutique.image} alt="" className="w-full h-full object-cover" />
@@ -365,13 +712,12 @@ export default function ClientChatTab() {
                       <span className="text-xs text-accent-600 font-bold">{selected.boutique.name?.charAt(0)?.toUpperCase() || '?'}</span>
                     )}
                   </div>
-                  <div className="min-w-0">
+                  <div className="min-w-0 flex-1">
                     <p className="text-sm font-semibold text-foreground-800 truncate">{selected.boutique.name}</p>
-                    {selected.boutique.telephone && (
-                      <p className="text-xs text-foreground-500">{selected.boutique.telephone}</p>
-                    )}
+                    <p className="text-[11px] text-foreground-500">Voir la fiche du commerce, ses produits & services</p>
                   </div>
-                </div>
+                  <i className="ri-arrow-right-s-line text-foreground-400 text-lg"></i>
+                </button>
               )}
 
               {selected.type === 'service_réservation' ? (
@@ -391,6 +737,29 @@ export default function ClientChatTab() {
                     Voir la page du service
                   </button>
                 </div>
+              ) : selected.type === 'produit' ? (
+                isOutOfStock(selected) ? (
+                  <button
+                    type="button"
+                    disabled
+                    className="w-full py-3 bg-background-200/70 text-foreground-400 rounded-full text-sm font-bold cursor-not-allowed flex items-center justify-center gap-2 whitespace-nowrap"
+                  >
+                    <i className="ri-forbid-2-line"></i>
+                    Produit en rupture de stock
+                  </button>
+                ) : (
+                  <button
+                    onClick={() => {
+                      addProductToCart(selected);
+                      pushAssistant(`🛒 « ${selected.name} » a été ajouté à votre panier. Dites-moi « passe ma commande » quand vous êtes prêt et je m'occupe de tout.`);
+                      setSelected(null);
+                    }}
+                    className="w-full py-3 bg-primary-500 text-background-50 rounded-full text-sm font-bold hover:bg-primary-600 transition-colors cursor-pointer flex items-center justify-center gap-2 whitespace-nowrap"
+                  >
+                    <i className="ri-shopping-cart-2-line"></i>
+                    Commander
+                  </button>
+                )
               ) : (
                 <button
                   onClick={() => { handleAction(selected); setSelected(null); }}
@@ -403,6 +772,22 @@ export default function ClientChatTab() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Fiche commerce (message privé + catalogue + commande, sans quitter le compte) */}
+      {merchant && (
+        <MerchantCardModal
+          merchant={merchant}
+          clientUserId={user?.id ?? null}
+          clientName={user?.name ?? null}
+          lastQuery={lastQueryRef.current}
+          onClose={() => setMerchant(null)}
+          onAddToCart={(r) => {
+            addProductToCart(r);
+            pushAssistant(`🛒 « ${r.name} » a été ajouté à votre panier depuis la boutique ${merchant.name}. Dites-moi « passe ma commande » quand vous êtes prêt.`);
+          }}
+          onBook={(id, name) => { setMerchant(null); setBooking({ id, name }); }}
+        />
       )}
 
       {/* Réservation directe (date + service pré-remplis, RDV en un clic) */}

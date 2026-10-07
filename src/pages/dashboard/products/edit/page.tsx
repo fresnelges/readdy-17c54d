@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { supabase } from '@/lib/supabase';
-import { useAuth } from '@/hooks/useAuth';
+import { useAuth, isSuperAdmin } from '@/hooks/useAuth';
 import { getCommerceId } from '@/lib/ownership';
 import { normalizeCurrency } from '@/lib/currency';
 import { uploadDigitalFile, DIGITAL_FILE_LIMIT_LABEL } from '@/hooks/useUpload';
@@ -174,7 +174,10 @@ export default function EditProductPage() {
           .order('nom');
         setCategories((cats || []).map((c: { id: number; nom: string }) => ({ id: c.id, name: c.nom })));
 
-        const { data: product, error: prodErr } = await supabase.from('product_items').select('*').eq('id', productId).maybeSingle();
+        // Isolation : un marchand n'ouvre que SES produits. Le super-admin garde l'accès global.
+        let productQuery = supabase.from('product_items').select('*').eq('id', productId);
+        if (!isSuperAdmin(user.typecompte)) productQuery = productQuery.eq('idcommerce', getCommerceId(user));
+        const { data: product, error: prodErr } = await productQuery.maybeSingle();
         if (prodErr || !product) { navigate('/dashboard/products'); return; }
 
         setName(product.name || '');
@@ -424,13 +427,14 @@ export default function EditProductPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!validate()) return;
+    if (!user) return;
     setSaving(true);
     setMsg(null);
 
     try {
       const media: { url: string; type: string }[] = mediaUrl.trim() ? [{ url: mediaUrl.trim(), type: 'image' }] : [];
 
-      await supabase.from('product_items').update({
+      let productUpdate = supabase.from('product_items').update({
         name: name.trim(),
         description: description.trim() || null,
         category_id: categoryId ? parseInt(categoryId, 10) : null,
@@ -459,6 +463,9 @@ export default function EditProductPage() {
         seo_description: seoDescription.trim() || null,
         seo_keywords: seoKeywords.trim() || null,
       }).eq('id', productId);
+      if (!isSuperAdmin(user.typecompte)) productUpdate = productUpdate.eq('idcommerce', getCommerceId(user));
+      const { error: updateErr } = await productUpdate;
+      if (updateErr) throw updateErr;
 
       // Handle variants: delete all, re-insert
       await supabase.from('product_variants').delete().eq('product_id', productId);

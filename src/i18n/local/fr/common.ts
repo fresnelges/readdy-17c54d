@@ -46,6 +46,7 @@ export default {
   'dash.payments': 'Paiements',
   'dash.wallet': 'Portefeuille',
   'dash.store': 'Ma boutique',
+  'dash.my_website': 'Mon siteweb',
   'dash.site_content': 'Contenu du site',
   'dash.media': 'Médias',
   'dash.documents': 'Documents',

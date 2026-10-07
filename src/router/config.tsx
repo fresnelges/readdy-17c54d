@@ -35,6 +35,7 @@ import SiteContentPage from "../pages/dashboard/site-content/page";
 import BannersPage from "../pages/dashboard/banners/page";
 import CustomPagesPage from "../pages/dashboard/custom-pages/page";
 import HomeBlocksPage from "../pages/dashboard/home-blocks/page";
+import MonSitewebPage from "../pages/dashboard/mon-siteweb/page";
 import RestaurantDashboardPage from "../pages/dashboard/restaurant/page";
 import DashboardCorePage from "../pages/dashboard/core/page";
 import DashboardSoclePage from "../pages/dashboard/socle/page";
@@ -103,6 +104,7 @@ import SuperAdminAccountTypes from "../pages/superadmin/account-types/page";
 import SuperAdminCore from "../pages/superadmin/core/page";
 import ThemeDevPage from "../pages/developpeur/page";
 import ProduitsPublic from "../pages/public/ProduitsPage";
+import RecherchePublic from "../pages/public/RecherchePage";
 import HebergementsPage from "../pages/public/HebergementsPage";
 import DetailHebergementPage from "../pages/public/DetailHebergementPage";
 import DetailProduitPage from "../pages/public/DetailProduitPage";
@@ -217,6 +219,10 @@ const routes: RouteObject[] = [
     element: <ProduitsPublic />,
   },
   {
+    path: "/recherche",
+    element: <RecherchePublic />,
+  },
+  {
     path: "/hebergements",
     element: <HebergementsPage />,
   },
@@ -327,6 +333,7 @@ const routes: RouteObject[] = [
       { path: "banners", element: <BannersPage /> },
       { path: "custom-pages", element: <CustomPagesPage /> },
       { path: "home-blocks", element: <HomeBlocksPage /> },
+      { path: "mon-siteweb", element: <MonSitewebPage /> },
       { path: "media", element: <MediaPage /> },
       { path: "analytics", element: <AnalyticsPage /> },
       { path: "settings", element: <SettingsPage /> },

@@ -13,6 +13,7 @@ import {
 } from 'recharts';
 import TrafficByPage from './components/TrafficByPage';
 import ChatLiveUsage from './components/ChatLiveUsage';
+import AiChatStats from './components/AiChatStats';
 
 interface VisitData {
   date: string;
@@ -265,6 +266,8 @@ export default function AnalyticsPage() {
           </button>
         </div>
       )}
+
+      <AiChatStats />
 
       <TrafficByPage />
 

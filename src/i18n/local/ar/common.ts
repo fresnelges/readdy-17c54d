@@ -42,6 +42,7 @@ export default {
   'dash.payments': 'المدفوعات',
   'dash.wallet': 'المحفظة',
   'dash.store': 'متجري',
+  'dash.my_website': 'موقعي الإلكتروني',
   'dash.site_content': 'محتوى الموقع',
   'dash.media': 'الوسائط',
   'dash.documents': 'الوثائق',

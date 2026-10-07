@@ -2069,3 +2069,193 @@ Avant, seuls le CSS du thème était injecté ; la structure des pages restait d
 - `src/lib/storeBalance.ts` (historique, comptes client, destinataires, notifications), `src/components/feature/StoreTransferHistory.tsx` (nouveau)
 - `src/pages/client/dashboard/components/StoreBalancesTab.tsx` (nouveau), `src/pages/client/dashboard/page.tsx` (onglet)
 - `src/pages/dashboard/apps/customers-manager/detail/page.tsx`, `src/pages/dashboard/credit/customer/page.tsx` (historique intégré)
+
+### Phase 79 : Solde magasin — filtre/export, notifications complètes, récap consolidé & correctifs fidélité/UX fiche client ✅
+- **Objectif** : finaliser l'expérience « solde magasin » (historique filtrable et exportable, notifications complètes avec pastille), afficher un récap consolidé côté client, et corriger trois bugs bloquants sur la fiche client : boutons en désordre, rechargement complet de la page à chaque action, et **erreur d'insertion des points de fidélité** (`pointtransactions` / `pointfidelite`).
+
+#### A. Historique des transferts — filtre par date + export CSV ✅
+- `getStoreTransferHistory(merchantId, creditCustomerId, limit, days)` accepte désormais une **fenêtre en jours** (`days`), traduite en filtre `created_at >= now() - N jours` côté requête.
+- `StoreTransferHistory` gagne un **filtre par période (7 jours / 30 jours / Tout)** sous forme de segmented control, et un **bouton d'export CSV** (`downloadCSV`) qui exporte les mouvements de la période sélectionnée (`transferts-solde-magasin-{7j|30j|tout}.csv`). Les totaux « Envoyé / Reçu » reflètent la période filtrée.
+
+#### B. Notifications complètes + pastille « nouveau transfert » ✅
+- `notifyStoreTransfer` notifie désormais **trois parties** : le **commerçant**, le **destinataire** ET **l'émetteur** (confirmation « Vous avez envoyé X à Y »). Un événement `notifications-changed` est émis après insertion.
+- `DashboardLayout` (cloche) : metadata de notification dédiée pour `store_transfer` / `loyalty_points` / `money_request` ; **rafraîchissement live** via l'écoute de `notifications-changed` + **abonnement temps réel** (`postgres_changes` sur `notifications` filtré par `user_id`) ; **pastille « Nouveau transfert »** affichée sur les notifications `store_transfer` non lues (en plus du compteur global sur l'icône).
+
+#### C. Récap consolidé côté client ✅
+- `StoreBalancesTab` affiche en tête un **bandeau récapitulatif « Total de solde magasin détenu chez tous les commerçants »**, groupé **par devise**, avec le nombre de commerces concernés et le rappel que chaque solde reste utilisable chez son commerçant.
+
+#### D. Correctifs fiche client ✅
+- **Erreur points de fidélité (cause racine)** : la base n'accepte pour `pointtransactions.type` que `earn | redeem | transfer` (contrainte CHECK) — le code insérait `gain` / `utilisation` → rejet. Corrigé : `earn`/`redeem`. Le solde agrégé `pointfidelite` (colonnes NOT NULL `totalttc`, `idcommande`, `raison`) est désormais renseigné correctement (best-effort). `getLoyaltyPoints` calcule le solde depuis le **registre `pointtransactions`** (source de vérité).
+- **Plus de rechargement complet de page** : `fetchAll(silent)` sur la fiche client et `reloadSilent()` sur le hook `useCredit` permettent un rafraîchissement **discret** après chaque action (crédit, dépôt, transfert, points…) — la page ne repasse plus par l'écran de chargement, la modale et le message de confirmation restent visibles.
+- **Boutons d'action réorganisés** : `ClientZifekActions` présente désormais une **grille de tuiles** claire (icône + libellé + sous-titre) regroupant crédit, encaissement, dépôt magasin, dépôt portefeuille, transfert et fidélité + accès au carnet, au lieu d'une rangée de boutons désordonnée.
+
+#### E. Fichiers clés
+- `src/lib/loyalty.ts` (types valides + `pointfidelite` complet + solde depuis le registre), `src/lib/storeBalance.ts` (filtre jours + notif émetteur + évènement)
+- `src/components/feature/StoreTransferHistory.tsx` (filtre + export CSV), `src/components/feature/DashboardLayout.tsx` (types, temps réel, pastille)
+- `src/pages/client/dashboard/components/StoreBalancesTab.tsx` (récap consolidé)
+- `src/pages/dashboard/apps/customers-manager/detail/components/ClientZifekActions.tsx` (grille), `src/pages/dashboard/apps/customers-manager/detail/page.tsx` (refresh silencieux, fidélité)
+- `src/hooks/useCredit.tsx` (`reloadSilent`), `src/pages/dashboard/credit/customer/page.tsx`
+
+### Phase 80 : Page « Mon siteweb » (regroupement des outils publics) & Zifek Finance en application installable ✅
+- **Objectif** : centraliser dans **une seule page** de navigation tout ce qui touche au **site public** (boutique, contenu, blocs, bannières, pages perso) pour désencombrer le menu, et transformer **Zifek Finance** en **application installable** au même titre que les autres apps (AppStore → installation → menu).
+
+#### A. Nouvelle page « Mon siteweb » (`/dashboard/mon-siteweb`) ✅
+- Nouvelle entrée de menu **« Mon siteweb »** (`ri-global-line`, `tkey = dash.my_website`) placée à l'emplacement de l'ancienne « Ma boutique ».
+- La page regroupe, en cartes cliquables, les cinq outils du site public :
+  - **Ma boutique** → `/dashboard/store`
+  - **Contenu du site** → `/dashboard/site-content`
+  - **Blocs d'accueil** → `/dashboard/home-blocks`
+  - **Bannières d'accueil** → `/dashboard/banners`
+  - **Pages personnalisées** → `/dashboard/custom-pages`
+- Bandeau **« Le lien de votre site »** (sous-domaine, ouverture externe + bouton « Copier le lien »).
+- **Ces 5 entrées sont retirées du menu principal** (elles restent accessibles via cette page) → menu allégé, modifications du site public centralisées.
+
+#### B. Zifek Finance devient une application installable ✅
+- **Retirée du menu de base** (`BASE_NAV_ITEMS`) et **ajoutée à `INSTALLABLE_APPS`** (`nompage = 'finance'`, libellé « Zifek Finance », icône `ri-funds-line`) → elle apparaît dans la section **« Apps épinglées »** une fois installée et ajoutée au menu.
+- **Nouvelle ligne `appstore`** : `nompage = finance`, `typeapp = finance`, **gratuite**, `active = 1`, avec visuel — l'app est donc visible dans l'AppStore, installable / activable / désactivable comme les autres.
+- **Route protégée par `AppGate`** : `/dashboard/finance` (et tout le sous-module `FinanceLayout`) affiche l'écran d'installation si l'app n'est pas installée/active (cohérent avec Zifek Crédit / Hébergement).
+- **Intégration conservée** : le nouveau type d'app `finance` est reconnu dans `AppFormModal` (SuperAdmin) et dans les libellés de l'AppStore / Mes Apps ; la permission `finance.read` et la règle de route `/dashboard/finance` restent en place dans le Zifek Core.
+
+#### C. Fichiers clés
+- `src/pages/dashboard/mon-siteweb/page.tsx` (nouvelle page hub), `src/router/config.tsx` (route `mon-siteweb`)
+- `src/components/feature/DashboardLayout.tsx` (menu : « Mon siteweb » ajouté, 5 entrées retirées, Finance retirée du menu de base, `INSTALLABLE_APPS`)
+- `src/pages/dashboard/finance/FinanceLayout.tsx` (`AppGate`)
+- `src/pages/superadmin/apps/components/AppFormModal.tsx` (`typeapp = finance`), `src/pages/dashboard/appstore/page.tsx` + `src/pages/dashboard/apps/page.tsx` (libellés)
+- `src/i18n/local/{fr,en,ar,da}/common.ts` (`dash.my_website`)
+- **Migration** : `INSERT INTO appstore (... nompage = 'finance' ...)`
+
+### Phase 81 : Accueil dashboard — carte « Mon siteweb » & page 404 publique propre✅
+- **Objectif** : donner un accès direct au hub « Mon siteweb » depuis l'accueil du dashboard, et **remplacer le texte de développement Readdy** (« This page has not been generated… ») affiché sur le site public quand une URL n'existe pas, par une vraie page « Cette page n'existe pas ».
+
+#### A. Carte « Mon siteweb » dans les Actions rapides ✅
+- Nouvelle entrée **« Mon siteweb »** (`ri-global-line`) dans les **Actions rapides** de `/dashboard` (juste avant « Ma boutique »), pointant vers `/dashboard/mon-siteweb`.
+
+#### B. Page 404 publique ✅
+- **Cause** : la route catch-all `*` rendait `src/pages/NotFound.tsx`, qui contenait encore le texte anglais de développement Readdy (« This page has not been generated » + « Tell me more about this page, so I can generate it »).
+- **Réécriture complète** de `src/pages/NotFound.tsx` : page publique « Cette page n'existe pas », brandée Zifek, cohérente avec le design (tokens `background/foreground/primary/accent`), avec en-tête + pied de page, grand « 404 », chemin demandé affiché discrètement, boutons **Retour à l'accueil** et **Mon compte**, et un encart d'aide (marchand / boutique). Plus aucun texte technique exposé.
+- **Fichiers clés** : `src/pages/dashboard/page.tsx`, `src/pages/NotFound.tsx`
+
+### Phase 82 : 404 → recherche catalogue, recherche IA fiabilisée & commande depuis le chat client ✅
+- **Objectif** : transformer la page 404 publique en **recherche interne du catalogue** (rattraper les visiteurs au lieu d'une impasse), rendre la **recherche de l'Assistant IA Zifek** fiable (titre **et** description, mots-clés multiples), et faire que **tout se passe dans le chat client** (ajout au panier + passage de commande, sans redirection vers le site public).
+
+#### A. 404 publique → recherche interne du catalogue ✅
+- `src/pages/NotFound.tsx` réécrite : un **mot-clé est déduit de l'URL demandée**, la recherche du catalogue se lance automatiquement, et les **produits/services réels** s'affichent sous forme de cartes cliquables (`/product/:id`, `/service/:id`).
+- Barre de recherche intégrée (relance une recherche), et **raccourcis** vers Produits / Services / Hébergements / Réserver quand rien ne correspond. Plus jamais de page vide.
+- Nouvelle route publique **`/recherche`** (`RecherchePublic`) ajoutée au site principal.
+- **Fichiers clés** : `src/pages/NotFound.tsx`, `src/router/config.tsx`.
+
+#### B. Assistant IA Zifek — recherche fiabilisée (titre + description, multi-termes) ✅
+- **Cause** : `zifek-client-chat` ne cherchait que dans le **titre** (`name` / `titre` / `service_name`) et uniquement avec **un mot-clé unique** fourni par l'IA → une demande comme « trouve-moi une perche à selfie » ne retrouvait pas « Perche a selfie ».
+- Nouveau **`extractSearchTerms`** (tokenisation + suppression des mots vides, 6 termes max) et **`buildOrFilter`** (chaque terme cherché dans **titre + description** via `.or()`).
+- **Filet de sécurité « recherche générale »** : si l'intention détectée ne renvoie rien, l'IA élargit automatiquement à **tout le catalogue** (réservations + services + produits + boutiques) → elle ne répond plus « aucun résultat » à tort.
+- **Prompt IA** enrichi : les objets / articles / accessoires sont classés en `products`, et la catégorie reprend les mots-clés utiles (« perche selfie »…).
+- **Connexion Zifek Core confirmée** : l'échange est persisté (`core_conversations` / `core_conversation_messages`), avec émission d'une **Timeline** + **Notification** marchand et journalisation dans l'**Event Bus** (`core_event_log`).
+- **Fichiers clés** : `supabase/functions/zifek-client-chat/index.ts`.
+
+#### C. Chat client — « Commander » ajoute au panier, la commande se lance dans le chat ✅
+- Le bouton **« Commander »** du modal produit n'ouvre plus le site public : il **ajoute l'article au panier** et confirme en message assistant, **sans quitter le chat**.
+- **Badge panier** (nombre d'articles + total, devise) dans l'en-tête du chat.
+- Nouvelle détection **« passe ma commande / lance la commande / valide ma commande… »** → `src/lib/chatOrder.ts` crée la commande via la fonction atomique du Core **`core_create_order_atomic`** (regroupée par marchand), puis vide le panier et confirme (n° de commande) **dans le fil du chat**. Panier vide → l'assistant l'indique.
+- Les articles ajoutés depuis le chat portent le marchand (`owner_id` / `owner_name`) dans le panier (extension non destructive de `CartProduct`).
+- **Fichiers clés** : `src/pages/client/dashboard/components/ClientChatTab.tsx`, `src/lib/chatOrder.ts`, `src/hooks/useCart.tsx`.
+
+### Phase 83 : Chat IA — panier interactif, suivi de commandes, réponses accélérées, devise produits & navbar mobile ✅
+- **Objectif** : rendre le chat client plus utile et plus rapide (panier éditable dans le fil + suivi des commandes), corriger l'incohérence de devise du catalogue produits (MAD vs USD), et supprimer le débordement de la barre de navigation du dashboard en version mobile.
+
+#### A. Mini-récap panier interactif dans le chat ✅
+- Nouveau panneau dépliable en tête de la conversation (`ClientChatTab`) : compteur d'articles + total, et par article **quantité +/-** et **retirer** (`updateQuantity` / `removeFromCart` du panier global), plus **Vider le panier** et **Passer la commande** — **sans quitter la conversation**.
+- `useCart.updateQuantity` corrigé : un **stock à 0** (article ajouté depuis le chat, ou produit sans gestion de stock) signifie désormais « quantité libre » (l'augmentation n'est plus bloquée).
+- **Fichiers clés** : `src/pages/client/dashboard/components/ClientChatTab.tsx`, `src/hooks/useCart.tsx`.
+
+#### B. Suivi des commandes (« où est ma commande ? ») ✅
+- Nouveau `fetchClientOrders` (`src/lib/chatOrder.ts`) : lit l'historique de la table `commande` en rapprochant le client par **id / email / téléphone** (même logique que l'espace « Mon compte »).
+- Détection **`isOrderTrackRequest`** dans le chat : « où est ma commande », « suivi de commande », « mes commandes »… → réponse **immédiate dans le fil** (statut, montant, date) sans appel IA. Suggestion dédiée « Où est ma commande ? ».
+- **Fichiers clés** : `src/lib/chatOrder.ts`, `src/pages/client/dashboard/components/ClientChatTab.tsx`.
+
+#### C. Réponses de l'Assistant IA accélérées ✅
+- **Cause principale** : `persistAiExchange` (recherche de conversation + insertion des messages + Timeline + notifications marchand + Event Bus) était **attendue avant** de renvoyer la réponse → 6-8 écritures en série ajoutées à chaque message.
+- La persistance Core est désormais **non bloquante** (lancée en arrière-plan via `EdgeRuntime.waitUntil`), et les recherches `<booking + service>` sont **parallélisées** (`Promise.all`). `max_tokens` réduit (800 → 450) pour des réponses plus rapides.
+- **Fichiers clés** : `supabase/functions/zifek-client-chat/index.ts` (redéployée).
+
+#### D. Devise des produits — alignement sur la devise du marchand ✅
+- **Cause** : `dashboard/products` affichait `product.currency` (les produits stockaient `USD`) au lieu de la devise du compte (`MAD`).
+- La page consomme désormais **`useMerchantCurrency()`** et affiche **tous** les prix (cartes + fiche détail + devise) dans la devise unique du marchand → plus d'incohérence MAD/USD.
+- **Fichiers clés** : `src/pages/dashboard/products/page.tsx`, `src/hooks/useMerchantCurrency.ts`.
+
+#### E. Navbar mobile du dashboard — plus de débordement ✅
+- **Cause** : l'en-tête empilait les sélecteurs **langue** + **devise** + le bouton **Aperçu** à côté des notifications et du compte → largeur excessive sur mobile.
+- Ces éléments sont désormais **masqués sur mobile** (`hidden md:flex`) ; l'en-tête se limite au menu, au titre (tronqué), aux notifications et au compte → plus aucun débordement.
+- **Fichiers clés** : `src/components/feature/DashboardLayout.tsx`.
+
+### Phase 84 : Chat IA — détail des articles au suivi, « Nos réalisations » 3×3 & isolation édition ✅
+- **Objectif** : afficher le détail des articles d'une commande lors du suivi dans le chat, ajouter la section « Nos réalisations » (portfolio 3×3) sur les accueils publics Services/Mixte, et durcir l'isolation par commerce sur les pages d'édition.
+
+#### A. Suivi de commande — détail des articles (au lieu d'une seule ligne) ✅
+- `ClientOrderRow` enrichi du champ **`items_json`** (snapshot structuré des articles de la commande) ; `fetchClientOrders` le sélectionne désormais.
+- Nouvelle fonction **`formatOrderBlock`** : entête de commande (#id, statut, montant, date) **suivi d'un article par ligne** (« – Perche à selfie ×2 — 120 MAD »). Repli sur le champ `details` (« Produit ×2, … ») pour les commandes sans `items_json`.
+- **Fichiers clés** : `src/lib/chatOrder.ts`, `src/pages/client/dashboard/components/ClientChatTab.tsx`.
+
+#### B. Accueil public Services & Mixte — section « Nos réalisations » (3×3) ✅
+- Le bloc `portfolio` est renommé **« Nos réalisations »** dans le registre des blocs (`homeBlocks`) et affiché en **grille 3×3** (jusqu'à 9 réalisations) sur les accueils `ServicesHome` et `MixteHome`.
+- Le bloc reste activable/réordonnable depuis **Blocs d'accueil** ; le rendu utilise `PortfolioGrid` (déjà en `lg:grid-cols-3`).
+- **Fichiers clés** : `src/lib/homeBlocks.ts`, `src/pages/tenant/components/ServicesHome.tsx`, `src/pages/tenant/components/MixteHome.tsx`.
+
+#### C. Isolation par commerce — pages d'édition ✅
+- Les pages **édition produit** et **édition service** chargeaient et modifiaient un élément par `id` **sans vérifier le commerce** (l'isolation des listes existait déjà). Désormais la lecture **et** l'écriture sont scopées par `idcommerce = getCommerceId(user)`, sauf pour le super-admin (`isSuperAdmin`).
+- La liste produits/services/commandes filtrait déjà par `idcommerce`/`idvendeur` ; les créations estampillent déjà `owner` + `idcommerce`. L'isolation est donc complète en lecture comme en écriture.
+- **Fichiers clés** : `src/pages/dashboard/products/edit/page.tsx`, `src/pages/dashboard/services/edit/page.tsx`.
+
+#### D. Bandeau du haut du dashboard mobile — fin du débordement ✅
+- **Cause confirmée** : le bandeau supérieur débordait horizontalement sur mobile à cause (1) du **tooltip absolu du compte** (`whitespace-nowrap`, centré près du bord droit → dépassait de l'écran) et (2) du **badge de rôle** non tronquable affiché dès `sm`.
+- **Correctifs** : suppression du tooltip flottant ; badge de rôle affiché à partir de `md` seulement ; réductions des paddings/gaps en mobile (`px-3 sm:px-4`, `gap-0.5 sm:gap-2`) ; `min-w-0` sur la ligne ; `overflow-x-hidden` sur le conteneur racine. Le titre reste tronqué ; les menus déroulants (compte / notifications) ne sont pas coupés.
+- **Fichiers clés** : `src/components/feature/DashboardLayout.tsx`.
+
+### Phase 85 : Chat IA client — statistiques trackées & visibles côté marchand (source « Chat IA ZIFEK ») ✅
+- **Objectif** : tracer les interactions produit du chat IA client (produits affichés, fiche ouverte, ajout au panier) avec l'id de l'utilisateur qui recherche, et exposer ces statistiques dans le dashboard marchand avec une source explicite « Chat IA ZIFEK ».
+
+#### A. Table `ai_chat_product_events` ✅
+- Colonnes : `client_user_id`, `client_name`, `event_type` (`display` | `click` | `cart`), `product_id`, `product_name`, `merchant_id`, `query`, `created_at`.
+- Index sur `(merchant_id, created_at DESC)`, `client_user_id`, `product_id` ; RLS activée (policies INSERT + SELECT anon/authenticated, aucune UPDATE/DELETE).
+
+#### B. Tracking front (`src/lib/aiChatTracking.ts`) ✅
+- `trackAiChatEvents` / `trackAiChatEvent` : écriture **best-effort** (ne bloque jamais le chat).
+- Branché dans `ClientChatTab` : **`display`** à l'affichage des produits renvoyés par l'assistant, **`click`** à l'ouverture de la fiche produit, **`cart`** à l'ajout au panier (avec l'id + nom du client, le marchand, et la requête).
+
+#### C. Dashboard marchand — section « Assistant IA ZIFEK » ✅
+- Nouveau composant `AiChatStats` intégré à la page **Statistiques** (`/dashboard/analytics`), scopé par `getCommerceId(user)`.
+- Métriques (7/30 jours) : produits affichés, fiches ouvertes, ajouts au panier, **clients uniques** ; **Top produits vus via l'IA** ; **dernières interactions** (client, produit, requête).
+- Badge de **source** bien visible (« Source : chat IA ») pour distinguer ces statistiques de celles du site public.
+- **Fichiers clés** : `src/lib/aiChatTracking.ts`, `src/pages/client/dashboard/components/ClientChatTab.tsx`, `src/pages/dashboard/analytics/components/AiChatStats.tsx`, `src/pages/dashboard/analytics/page.tsx`.
+- **Migration** : `CREATE TABLE ai_chat_product_events` (+ index + RLS).
+
+### Phase 86 : Chat IA — fiche produit par produit, galerie médias, rupture de stock & fiche commerce interne ✅
+- **Objectif** : enrichir le chat IA client et son dashboard marchand — fiche détaillée par produit (qui a vu / commandé via l'IA), pastille « vu via l'IA », affichage réel des images ET vidéos (galerie), blocage de la commande en rupture de stock, et une fiche commerce complète ouverte **sans quitter** `/mon-compte`.
+
+#### A. Fiche détaillée par produit (côté marchand) ✅
+- Nouveau composant `src/pages/dashboard/products/components/AiProductStatsModal.tsx` : liste **qui** a vu / ouvert / ajouté au panier un produit via le chat IA — **nom du client + requête + date**, avec métriques (vues, fiches, paniers, clients uniques) et badge de source « chat IA ZIFEK ».
+- Scopé par `merchant_id` (isolation par commerce).
+
+#### B. Pastille « vu via l'IA » sur la liste produits ✅
+- `src/pages/dashboard/products/page.tsx` charge les compteurs d'interactions IA par produit (`ai_chat_product_events` filtré par `getCommerceId`) et affiche une **pastille cliquable « Vu via l'IA · N »** sur chaque carte concernée → ouvre la fiche détaillée.
+
+#### C. Galerie médias du chat IA (images + vidéos) ✅
+- Nouveau helper `src/lib/aiChatMedia.ts` (`extractChatMedia`, `firstChatImage`) normalisant `media` / `image` / `videos` (tableau mixte, JSON, URL simple).
+- Nouveau composant `src/pages/client/dashboard/components/ChatMediaGallery.tsx` : cover + miniatures + **visionneuse plein écran** (navigation clavier, lecture **vidéo**). Utilisé par la carte de résultat et le modal détail ; indicateur ▶ sur les cartes qui contiennent une vidéo.
+- Backend `zifek-client-chat` enrichi : les résultats produits renvoient `stock`, `stock_tracking_enabled`, `videos`, `product_type`, `currency`, `ville`, `pays`.
+
+#### D. Rupture de stock bloquée dans le chat ✅
+- Nouveau type partagé `src/lib/chatResult.ts` (`ChatSearchResult`, `isOutOfStock`, `effectivePrice`). Un produit avec suivi de stock actif et quantité nulle est **non commandable** : badge « Rupture de stock » sur la carte et bouton « Produit en rupture de stock » désactivé dans le modal.
+- L'ajout au panier transmet le **stock réel** (quantité bridée) quand le suivi est activé.
+
+#### E. Fiche commerce interne (sans quitter le compte) ✅
+- Nouveau composant `src/pages/client/dashboard/components/MerchantCardModal.tsx` : en cliquant sur le **nom du commerce** (carte de résultat ou modal), une fiche s'ouvre avec :
+  - **envoi de message privé** au commerce (table `messages`, `sender_id`/`receiver_id`) + fil de discussion + notification Core au marchand ;
+  - **le reste du catalogue du commerce** : produits (détail + galerie + **commande**), services et réservations (bouton **Réserver** via `QuickBookingModal`).
+- Tout se passe **à l'intérieur de `/mon-compte`** : plus de redirection externe (`window.open`) pour les boutiques.
+- Résultats de type `boutique` → ouverture directe de la fiche commerce.
+
+#### F. Fichiers clés
+- `src/lib/aiChatMedia.ts`, `src/lib/chatResult.ts`
+- `src/pages/client/dashboard/components/{ChatMediaGallery,MerchantCardModal,ClientChatTab}.tsx`
+- `src/pages/dashboard/products/page.tsx`, `src/pages/dashboard/products/components/AiProductStatsModal.tsx`
+- `supabase/functions/zifek-client-chat/index.ts` (champs produits enrichis)

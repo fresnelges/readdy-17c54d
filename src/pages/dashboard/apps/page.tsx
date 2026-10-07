@@ -206,6 +206,7 @@ export default function AppsManagementPage() {
       inventory: 'Stock', social: 'Réseaux', security: 'Sécurité',
       analytics: 'Analytics', loyalty: 'Fidélité', pos: 'Caisse',
       crm: 'CRM', ai: 'IA', support: 'Support', payment: 'Paiement',
+      finance: 'Finance',
       media: 'Médias', forms: 'Formulaires', booking: 'Réservation',
       project: 'Projet', training: 'Formation',
     };

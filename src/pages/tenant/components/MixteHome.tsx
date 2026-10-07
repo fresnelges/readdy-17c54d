@@ -106,7 +106,7 @@ export default function MixteHome() {
             .select('id, titre, description, product_image, prix, tags, ville, pays')
             .eq('idcommerce', merchantId)
             .order('created_at', { ascending: false })
-            .limit(6),
+            .limit(9),
           supabase
             .from('temoignage')
             .select('id, titre, description, detailssup, product_image, tags')
@@ -241,7 +241,7 @@ export default function MixteHome() {
         return projects.length > 0 ? (
           <section key="portfolio" className="py-10 md:py-16">
             <div className="w-full px-4 md:px-6 max-w-7xl mx-auto">
-              <SectionHeading icon="ri-briefcase-line" title="Notre portfolio" linkTo="/portfolio" />
+              <SectionHeading icon="ri-briefcase-line" title="Nos réalisations" linkTo="/portfolio" />
               <PortfolioGrid items={projects} monaie={monaie} />
             </div>
           </section>

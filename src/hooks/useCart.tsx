@@ -20,6 +20,9 @@ export interface CartProduct {
   product_type?: string;
   /** Fichier mis à disposition après l'achat (produit digital). */
   digital_file_url?: string | null;
+  /** Marchand vendeur (rempli quand l'article vient du chat IA) — sert à créer la commande. */
+  owner_id?: number;
+  owner_name?: string;
 }
 
 export interface CartItem {
@@ -103,7 +106,9 @@ export function CartProvider({ children }: { children: ReactNode }) {
           if (i.product.id !== id) return i;
           const qty = i.quantity + delta;
           if (qty <= 0) return null;
-          if (qty > i.product.stock) return i;
+          // Un stock à 0 (article ajouté depuis le chat IA, ou produit sans
+          // gestion de stock) signifie « quantité libre » : on ne bloque pas.
+          if (i.product.stock > 0 && qty > i.product.stock) return i;
           return { ...i, quantity: qty };
         })
         .filter((i): i is CartItem => i !== null)

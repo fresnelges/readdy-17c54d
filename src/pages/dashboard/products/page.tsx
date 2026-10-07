@@ -5,12 +5,14 @@ import { supabase } from '@/lib/supabase';
 import { useAuth, isSuperAdmin } from '@/hooks/useAuth';
 import { getCommerceId } from '@/lib/ownership';
 import { normalizeCurrency } from '@/lib/currency';
+import { useMerchantCurrency } from '@/hooks/useMerchantCurrency';
 import { getStoreCapabilities } from '@/lib/accountType';
 import { menuRoleLabel, MENU_ROLES } from '@/lib/menuRole';
 import { uploadMediaFile, MEDIA_LIMITS } from '@/hooks/useUpload';
 import IconPicker from '@/components/feature/IconPicker';
 import ImagePicker from '@/components/feature/ImagePicker';
 import SortableCategoryItem from '@/components/feature/SortableCategoryItem';
+import AiProductStatsModal from './components/AiProductStatsModal';
 import { DndContext, closestCenter, PointerSensor, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
 import { SortableContext, verticalListSortingStrategy, arrayMove } from '@dnd-kit/sortable';
 
@@ -74,6 +76,10 @@ export default function ProductsPage() {
   const { user } = useAuth();
   const navigate = useNavigate();
   const { t } = useTranslation();
+  // Devise unique du marchand : les prix du catalogue sont TOUJOURS affichés
+  // dans cette devise (et non dans celle, éventuellement obsolète, stockée
+  // par produit). Évite l'incohérence « compte en MAD, produits en USD ».
+  const merchantCurrency = useMerchantCurrency();
   // Le rôle au menu ne concerne que les comptes Restauration.
   const caps = getStoreCapabilities(user?.type, user?.typecompte);
   const isRestaurant = caps.restaurant;
@@ -125,6 +131,9 @@ export default function ProductsPage() {
   const [imagePickerOpen, setImagePickerOpen] = useState(false);
   const [selectedLibraryUrl, setSelectedLibraryUrl] = useState<string | null>(null);
   const [productCounts, setProductCounts] = useState<Record<number, number>>({});
+  const [aiStatsProduct, setAiStatsProduct] = useState<ProductItem | null>(null);
+  // Produits vus via l'assistant IA (id produit → nombre d'interactions).
+  const [aiSeen, setAiSeen] = useState<Record<number, number>>({});
   const categoryFileRef = useRef<HTMLInputElement>(null);
 
   const fetchCategories = useCallback(async () => {
@@ -158,6 +167,24 @@ export default function ProductsPage() {
       setProductCounts(counts);
     } catch {
       // silent
+    }
+  }, [user]);
+
+  // Produits vus via l'assistant IA : pastille + fiche détaillée par produit.
+  const fetchAiStats = useCallback(async () => {
+    if (!user) return;
+    try {
+      const { data } = await supabase
+        .from('ai_chat_product_events')
+        .select('product_id')
+        .eq('merchant_id', getCommerceId(user));
+      const counts: Record<number, number> = {};
+      (data || []).forEach((row: { product_id: number | null }) => {
+        if (row.product_id != null) counts[row.product_id] = (counts[row.product_id] || 0) + 1;
+      });
+      setAiSeen(counts);
+    } catch {
+      // silent : le tracking ne doit jamais bloquer la page
     }
   }, [user]);
 
@@ -204,7 +231,8 @@ export default function ProductsPage() {
     fetchProducts();
     fetchCategories();
     fetchCategoryCounts();
-  }, [fetchProducts, fetchCategories, fetchCategoryCounts]);
+    fetchAiStats();
+  }, [fetchProducts, fetchCategories, fetchCategoryCounts, fetchAiStats]);
 
   const handleCreateCategory = async () => {
     if (!newCategoryName.trim() || !user) return;
@@ -435,7 +463,7 @@ export default function ProductsPage() {
     setEditDiscountEnabled(product.discount_enabled || false);
     setEditDiscountPrice(String(product.discount_price ?? ''));
     setEditStock(String(product.stock ?? ''));
-    setEditCurrency(normalizeCurrency(user?.monaie || 'MAD'));
+    setEditCurrency(normalizeCurrency(merchantCurrency || user?.monaie || 'MAD'));
     setEditStatus(product.status || 'active');
     setEditCategoryId(String(product.category_id ?? ''));
     setEditPricingMode(product.pricing_mode || 0);
@@ -764,11 +792,11 @@ export default function ProductsPage() {
                     <div className="flex flex-col items-end flex-shrink-0">
                       {product.discount_enabled && product.discount_price ? (
                         <>
-                          <span className="text-sm font-bold text-primary-600 whitespace-nowrap">{product.discount_price.toLocaleString()} {product.currency || 'MAD'}</span>
-                          <span className="text-xs text-foreground-400 line-through">{product.price.toLocaleString()} {product.currency || 'MAD'}</span>
+                          <span className="text-sm font-bold text-primary-600 whitespace-nowrap">{product.discount_price.toLocaleString()} {merchantCurrency}</span>
+                          <span className="text-xs text-foreground-400 line-through">{product.price.toLocaleString()} {merchantCurrency}</span>
                         </>
                       ) : (
-                        <span className="text-sm font-bold text-primary-600 whitespace-nowrap">{product.price?.toLocaleString() || '—'} {product.currency || 'MAD'}</span>
+                        <span className="text-sm font-bold text-primary-600 whitespace-nowrap">{product.price?.toLocaleString() || '—'} {merchantCurrency}</span>
                       )}
                     </div>
                   </div>
@@ -797,6 +825,16 @@ export default function ProductsPage() {
                         <i className="ri-restaurant-2-line mr-0.5"></i>{menuRoleLabel(product.menu_role)}
                       </span>
                     )}
+                    {aiSeen[product.id] ? (
+                      <button
+                        type="button"
+                        onClick={() => setAiStatsProduct(product)}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 bg-accent-500 text-background-50 rounded-full text-xs font-medium cursor-pointer hover:bg-accent-600 transition-colors"
+                        title="Voir qui a vu ce produit via l'assistant IA"
+                      >
+                        <i className="ri-robot-2-line"></i>Vu via l&apos;IA · {aiSeen[product.id]}
+                      </button>
+                    ) : null}
                   </div>
 
                   <div className="flex items-center justify-between">
@@ -1495,10 +1533,10 @@ export default function ProductsPage() {
                       {detailProduct.discount_enabled && detailProduct.discount_price ? (
                         <>
                           <span className="text-xl font-bold text-primary-600">
-                            {detailProduct.discount_price.toLocaleString()} {detailProduct.currency || 'MAD'}
+                            {detailProduct.discount_price.toLocaleString()} {merchantCurrency}
                           </span>
                           <span className="text-sm text-foreground-400 line-through">
-                            {detailProduct.price?.toLocaleString()} {detailProduct.currency || 'MAD'}
+                            {detailProduct.price?.toLocaleString()} {merchantCurrency}
                           </span>
                           <span className="px-2 py-0.5 bg-accent-50 text-accent-700 rounded-full text-xs font-semibold">
                             Promo
@@ -1506,7 +1544,7 @@ export default function ProductsPage() {
                         </>
                       ) : (
                         <span className="text-xl font-bold text-primary-600">
-                          {detailProduct.price?.toLocaleString() || '—'} {detailProduct.currency || 'MAD'}
+                          {detailProduct.price?.toLocaleString() || '—'} {merchantCurrency}
                         </span>
                       )}
                       <span className="ml-1">{getStatusBadge(detailProduct.status)}</span>
@@ -1655,7 +1693,7 @@ export default function ProductsPage() {
                     <span className="block text-xs text-foreground-400 mb-0.5">Devise</span>
                     <span className="text-sm font-medium text-foreground-800">
                       <i className="ri-money-dollar-circle-line mr-1 text-foreground-400"></i>
-                      {detailProduct.currency || 'MAD'}
+                      {merchantCurrency}
                     </span>
                   </div>
                   {(detailProduct.ville || detailProduct.pays) && (
@@ -1848,6 +1886,16 @@ export default function ProductsPage() {
             }}
           />
         </div>
+      )}
+
+      {/* Fiche détaillée par produit : interactions via l'assistant IA */}
+      {aiStatsProduct && (
+        <AiProductStatsModal
+          productId={aiStatsProduct.id}
+          productName={aiStatsProduct.name}
+          merchantId={getCommerceId(user)}
+          onClose={() => setAiStatsProduct(null)}
+        />
       )}
 
       {/* Icon Picker Modal */}

@@ -23,7 +23,7 @@ export default function CreditCustomerPage() {
   const { id } = useParams<{ id: string }>();
   const [searchParams] = useSearchParams();
   const credit = useCredit();
-  const { customers, currency, loading, error, reload } = credit;
+  const { customers, currency, loading, error, reload, reloadSilent } = credit;
   const customerId = Number(id);
 
   const [txModal, setTxModal] = useState<{ mode: CreditTxType; reversesId?: number } | null>(null);
@@ -203,7 +203,7 @@ export default function CreditCustomerPage() {
           clientUserId={customer.linked_user_id}
           clientName={customer.full_name}
           creditCustomerId={customer.id}
-          onDone={reload}
+          onDone={reloadSilent}
         />
       </div>
 

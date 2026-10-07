@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
-import { useAuth } from '@/hooks/useAuth';
+import { useAuth, isSuperAdmin } from '@/hooks/useAuth';
 import { uploadMediaFile, formatFileSize, MEDIA_LIMITS } from '@/hooks/useUpload';
 import { getCommerceId } from '@/lib/ownership';
 import { getOrganizationByCommerce, listOrganizationEmployees, type CoreEmployee } from '@/lib/zifekCore';
@@ -96,7 +96,10 @@ export default function EditServicePage() {
         }
 
         // Load service data regardless
-        const { data: service, error: svcErr } = await supabase.from('nospartenairesservices').select('*').eq('id', serviceId).maybeSingle();
+        // Isolation : un marchand n'ouvre que SES services. Le super-admin garde l'accès global.
+        let serviceQuery = supabase.from('nospartenairesservices').select('*').eq('id', serviceId);
+        if (!isSuperAdmin(user.typecompte)) serviceQuery = serviceQuery.eq('idcommerce', getCommerceId(user));
+        const { data: service, error: svcErr } = await serviceQuery.maybeSingle();
         if (svcErr || !service) { navigate('/dashboard/services'); return; }
 
         setTitre(service.titre || '');
@@ -268,6 +271,7 @@ export default function EditServicePage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!validate()) return;
+    if (!user) return;
     if (mediaError) { setMsg({ type: 'error', text: mediaError }); return; }
 
     setSaving(true);
@@ -317,7 +321,7 @@ export default function EditServicePage() {
         .trim()
         .replace(/^-+|-+$/g, '');
 
-      const { error: updateErr } = await supabase.from('nospartenairesservices').update({
+      let serviceUpdate = supabase.from('nospartenairesservices').update({
         titre: titre.trim(),
         description: description.trim(),
         detailssup: detailssup.trim() || '',
@@ -340,6 +344,8 @@ export default function EditServicePage() {
         translation: translations,
         slug,
       }).eq('id', serviceId);
+      if (!isSuperAdmin(user.typecompte)) serviceUpdate = serviceUpdate.eq('idcommerce', getCommerceId(user));
+      const { error: updateErr } = await serviceUpdate;
 
       if (updateErr) throw updateErr;
 

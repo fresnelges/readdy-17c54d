@@ -36,6 +36,7 @@ function AppPreviewModal({ app, installed, active, actionLoading, onToggle, onCl
       inventory: 'Stock', social: 'Réseaux', security: 'Sécurité',
       analytics: 'Analytics', loyalty: 'Fidélité', pos: 'Caisse',
       crm: 'CRM', ai: 'IA', support: 'Support', payment: 'Paiement',
+      finance: 'Finance',
       media: 'Médias', forms: 'Formulaires', booking: 'Réservation',
       project: 'Projet', training: 'Formation',
     };
@@ -316,6 +317,7 @@ export default function AppStorePage() {
       inventory: 'Stock', social: 'Réseaux', security: 'Sécurité',
       analytics: 'Analytics', loyalty: 'Fidélité', pos: 'Caisse',
       crm: 'CRM', ai: 'IA', support: 'Support', payment: 'Paiement',
+      finance: 'Finance',
       media: 'Médias', forms: 'Formulaires', booking: 'Réservation',
       project: 'Projet', training: 'Formation',
     };

@@ -33,7 +33,7 @@ function getProviders(): AiProvider[] {
           { role: "user", content: user },
         ],
         temperature: 0.7,
-        max_tokens: 800,
+        max_tokens: 450,
       }),
     },
     {
@@ -54,7 +54,7 @@ function getProviders(): AiProvider[] {
           { role: "user", content: user },
         ],
         temperature: 0.7,
-        max_tokens: 800,
+        max_tokens: 450,
       }),
     },
     {
@@ -73,7 +73,7 @@ function getProviders(): AiProvider[] {
           { role: "user", content: user },
         ],
         temperature: 0.7,
-        max_tokens: 800,
+        max_tokens: 450,
       }),
     },
     {
@@ -106,6 +106,8 @@ Règles :
 - Pose AU PLUS une seule question de clarification vraiment utile (par exemple « pour homme ou pour femme ? » pour un coiffeur), puis propose. Si tu as assez d'infos, cherche au lieu de reposer une question.
 - Tiens compte de TOUTE la conversation précédente (si l'utilisateur précise « un homme », garde le contexte).
 - Base-toi UNIQUEMENT sur les données réelles de la plateforme. N'invente jamais un service, un prix ou une boutique. Si rien ne correspond, dis-le honnêtement.
+- Si l'utilisateur cherche un OBJET, un article ou un accessoire (vêtement, chaussure, téléphone, perche à selfie, cosmétique, appareil, meuble...), le type est TOUJOURS products.
+- Le champ « catégorie » doit reprendre les MOTS-CLÉS UTILES de l'objet recherché (ex: « perche selfie », « robe rouge », « coiffure homme »). N'utilise « none » que si vraiment aucun mot-clé utile ne se dégage.
 - Ne renvoie JAMAIS de bloc de code markdown (pas de \`\`\`).
 
 À la fin de ta réponse, ajoute TOUJOURS une ligne technique au format exact :
@@ -118,7 +120,9 @@ Où :
 Exemples :
 - « je veux me coiffer à fès » → « Très bien ! C'est pour homme ou pour femme ? » puis ---INTENT:bookings|coiffure|fès---
 - « homme » (suite) → « Parfait, voici des coiffeurs pour homme à Fès. » puis ---INTENT:bookings|coiffure|fès---
-- « je veux aller à marrakech et visiter le désert » → « Excellente idée ! Quel est votre budget par personne ? » puis ---INTENT:bookings|tourisme|marrakech---`;
+- « je veux aller à marrakech et visiter le désert » → « Excellente idée ! Quel est votre budget par personne ? » puis ---INTENT:bookings|tourisme|marrakech---
+- « trouve-moi une perche à selfie » → « J'ai trouvé une perche à selfie pour vous ! » puis ---INTENT:products|perche selfie|none---
+- « je cherche une robe rouge pas cher » → « Voici des robes rouges disponibles. » puis ---INTENT:products|robe rouge|none---`;
 
 // ── Keyword-based fallback (quand aucune API IA n'est configurée) ──
 function detectIntentFallback(message: string): {
@@ -169,11 +173,60 @@ function detectIntentFallback(message: string): {
   return { intent: "search_services", keywords: [message], location, category };
 }
 
+// ── Search helpers ──
+// Mots vides inutiles pour la recherche (ne portent pas de sens « catalogue »).
+const SEARCH_STOPWORDS = new Set([
+  "je", "tu", "il", "elle", "on", "nous", "vous", "ils", "elles",
+  "veux", "veut", "voulez", "cherche", "chercher", "trouve", "trouver",
+  "moi", "toi", "lui", "un", "une", "des", "du", "de", "le", "la", "les",
+  "pour", "avec", "sans", "qui", "que", "quoi", "dont", "est", "sont",
+  "ai", "as", "a", "au", "aux", "en", "et", "ou", "sur", "dans", "ce",
+  "cet", "cette", "ces", "mon", "ma", "mes", "ton", "ta", "tes", "son",
+  "sa", "ses", "pas", "plus", "peux", "peut", "peuvent", "acheter", "achete",
+  "commander", "commande", "prix", "produit", "produits", "article", "articles",
+  "service", "services", "besoin", "aimerais", "voudrais", "pouvez", "svp",
+  "merci", "bonjour", "salut", "dis", "donne", "montre", "affiche", "voir",
+  "quel", "quelle", "quels", "quelles", "existe", "existent", "avez", "avoir",
+  "the", "for", "and", "with", "you", "me", "my", "find", "look", "looking",
+]);
+
+/**
+ * Extrait les mots-clés de recherche à partir du message brut + de la catégorie
+ * détectée par l'IA. On tokenise, on retire les mots vides, on dédoublonne et
+ * on borne à 6 termes pour rester rapide.
+ */
+function extractSearchTerms(message: string, category?: string): string[] {
+  const base = `${category || ""} ${message || ""}`.toLowerCase();
+  const raw = base.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const terms: string[] = [];
+  for (const t of raw) {
+    const term = t.trim();
+    if (term.length < 3) continue;
+    if (SEARCH_STOPWORDS.has(term)) continue;
+    if (terms.includes(term)) continue;
+    terms.push(term);
+    if (terms.length >= 6) break;
+  }
+  return terms;
+}
+
+/** Construit un filtre `.or()` qui cherche chaque terme dans plusieurs colonnes. */
+function buildOrFilter(terms: string[], columns: string[]): string {
+  const parts: string[] = [];
+  for (const t of terms) {
+    const safe = t.replace(/[%,()*\\]/g, " ").trim();
+    if (!safe) continue;
+    for (const col of columns) parts.push(`${col}.ilike.%${safe}%`);
+  }
+  return parts.join(",");
+}
+
 // ── Search functions ──
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-async function searchBookingServices(supabase: any, category?: string, location?: string): Promise<Record<string, unknown>[]> {
+async function searchBookingServices(supabase: any, terms: string[], location?: string): Promise<Record<string, unknown>[]> {
   let query = supabase.from("booking_services").select("*").eq("statut", 1);
-  if (category) query = query.ilike("service_name", `%${category}%`);
+  const filter = buildOrFilter(terms, ["service_name", "description"]);
+  if (filter) query = query.or(filter);
   const { data } = await query.limit(10);
   if (!data || data.length === 0) return [];
 
@@ -226,9 +279,10 @@ async function searchBookingServices(supabase: any, category?: string, location?
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-async function searchServices(supabase: any, category?: string, location?: string): Promise<Record<string, unknown>[]> {
+async function searchServices(supabase: any, terms: string[], location?: string): Promise<Record<string, unknown>[]> {
   let servicesQuery = supabase.from("services").select("*").limit(10);
-  if (category) servicesQuery = servicesQuery.ilike("titre", `%${category}%`);
+  const filter = buildOrFilter(terms, ["titre", "description"]);
+  if (filter) servicesQuery = servicesQuery.or(filter);
   const { data: servicesRaw } = await servicesQuery;
   const services = (servicesRaw || []) as unknown as Array<Record<string, unknown>>;
   if (services.length === 0) return [];
@@ -281,9 +335,12 @@ async function searchServices(supabase: any, category?: string, location?: strin
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-async function searchProducts(supabase: any, category?: string): Promise<Record<string, unknown>[]> {
+async function searchProducts(supabase: any, terms: string[]): Promise<Record<string, unknown>[]> {
   let query = supabase.from("product_items").select("*, product_categories(id, name)").eq("status", "active");
-  if (category) query = query.ilike("name", `%${category}%`);
+  // Recherche par TITRE **et** DESCRIPTION, sur chaque mot-clé (donc « selfie »
+  // trouve « Perche a selfie » même si l'utilisateur a tapé un phrase entière).
+  const filter = buildOrFilter(terms, ["name", "description"]);
+  if (filter) query = query.or(filter);
   const { data: productsRaw } = await query.limit(10);
   const products = (productsRaw || []) as unknown as Array<Record<string, unknown>>;
   if (products.length === 0) return [];
@@ -313,7 +370,14 @@ async function searchProducts(supabase: any, category?: string): Promise<Record<
       price: p.price,
       discount_price: p.discount_price,
       discount_enabled: p.discount_enabled,
+      currency: p.currency || null,
+      stock: typeof p.stock === "number" ? p.stock : null,
+      stock_tracking_enabled: p.stock_tracking_enabled === true,
+      product_type: (p.product_type as string) || "physical",
       media: p.media,
+      videos: p.videos,
+      ville: p.ville || null,
+      pays: p.pays || null,
       category: cat?.name || null,
       boutique: ownerData ? {
         id: ownerData.id,
@@ -750,14 +814,32 @@ Deno.serve(async (req: Request) => {
     const results: Record<string, unknown>[] = [];
     const resultType: string[] = [];
 
+    // Mots-clés de recherche extraits du message brut + de la catégorie IA.
+    const searchTerms = extractSearchTerms(message, category);
+
+    const runGeneralSearch = async () => {
+      const [bookingResults, serviceResults, productResults, boutiqueResults] = await Promise.all([
+        searchBookingServices(supabase, searchTerms, location),
+        searchServices(supabase, searchTerms, location),
+        searchProducts(supabase, searchTerms),
+        searchBoutiques(supabase, category, location),
+      ]);
+      if (bookingResults.length > 0) { resultType.push("services_réservation"); results.push(...bookingResults); }
+      if (serviceResults.length > 0) { resultType.push("services_généraux"); results.push(...serviceResults); }
+      if (productResults.length > 0) { resultType.push("produits"); results.push(...productResults); }
+      if (boutiqueResults.length > 0) { resultType.push("boutiques"); results.push(...boutiqueResults); }
+    };
+
+    // ── Recherches en parallèle (booking + service) pour des réponses rapides. ──
     if (searchIntent === "search_bookings" || searchIntent === "search_services") {
-      const bookingResults = await searchBookingServices(supabase, category, location);
+      const [bookingResults, serviceResults] = await Promise.all([
+        searchBookingServices(supabase, searchTerms, location),
+        searchServices(supabase, searchTerms, location),
+      ]);
       if (bookingResults.length > 0) {
         resultType.push("services_réservation");
         results.push(...bookingResults);
       }
-
-      const serviceResults = await searchServices(supabase, category, location);
       if (serviceResults.length > 0) {
         resultType.push("services_généraux");
         results.push(...serviceResults);
@@ -765,7 +847,7 @@ Deno.serve(async (req: Request) => {
     }
 
     if (searchIntent === "search_products") {
-      const productResults = await searchProducts(supabase, category);
+      const productResults = await searchProducts(supabase, searchTerms);
       if (productResults.length > 0) {
         resultType.push("produits");
         results.push(...productResults);
@@ -781,19 +863,23 @@ Deno.serve(async (req: Request) => {
     }
 
     if (searchIntent === "general") {
-      const [bookingResults, serviceResults, productResults] = await Promise.all([
-        searchBookingServices(supabase, category, location),
-        searchServices(supabase, category, location),
-        searchProducts(supabase, category),
-      ]);
+      await runGeneralSearch();
+    }
 
-      if (bookingResults.length > 0) { resultType.push("services_réservation"); results.push(...bookingResults); }
-      if (serviceResults.length > 0) { resultType.push("services_généraux"); results.push(...serviceResults); }
-      if (productResults.length > 0) { resultType.push("produits"); results.push(...productResults); }
+    // Filet de sécurité : si l'intention détectée ne renvoie RIEN, on élargit
+    // automatiquement à tout le catalogue. Ainsi l'assistant ne répond jamais
+    // « il n'y a pas de résultat » alors qu'un produit/service correspond
+    // (recherche par titre ET description).
+    if (results.length === 0 && searchIntent !== "general") {
+      await runGeneralSearch();
     }
 
     // Zifek Core — persiste le fil + diffuse Timeline/notifications (best-effort).
-    const conversationId = await persistAiExchange(supabase, {
+    // ⚡ On NE l'attend PAS : la réponse au client part immédiatement, la
+    // persistance se termine en arrière-plan via EdgeRuntime.waitUntil.
+    // C'est le principal gain de vitesse (évite 6-8 écritures en série).
+    const conversationId: number | null = null;
+    const persistTask = persistAiExchange(supabase, {
       userId,
       userName: clientName,
       message,
@@ -803,7 +889,17 @@ Deno.serve(async (req: Request) => {
       location,
       provider: activeProvider?.name || "keyword",
       results,
+    }).catch((e) => {
+      console.error("[persist] background error:", e instanceof Error ? e.message : e);
+      return null;
     });
+    // deno-lint-ignore no-explicit-any
+    const runtime = (globalThis as any).EdgeRuntime;
+    if (runtime && typeof runtime.waitUntil === "function") {
+      runtime.waitUntil(persistTask);
+    } else {
+      void persistTask;
+    }
 
     if (results.length === 0 && activeProvider && replyText && replyText !== "✅ Je recherche ce que vous demandez...") {
       return new Response(

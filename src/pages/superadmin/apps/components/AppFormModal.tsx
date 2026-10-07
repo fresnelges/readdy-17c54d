@@ -28,6 +28,7 @@ export const APP_TYPES: { value: string; label: string }[] = [
   { value: 'ai', label: 'Intelligence Artificielle' },
   { value: 'support', label: 'Support' },
   { value: 'payment', label: 'Paiement' },
+  { value: 'finance', label: 'Finance' },
   { value: 'media', label: 'Médias' },
   { value: 'forms', label: 'Formulaires' },
   { value: 'booking', label: 'Réservation' },

@@ -286,50 +286,45 @@ export default function ClientZifekActions({ clientUserId, clientName, creditCus
   const isTransfer = kind === 'transfer';
   const meta = kind && !isTransfer ? ACTION_META[kind] : null;
 
+  // Boutons d'action regroupés, organisés en tuiles claires.
+  const ACTION_TILES: { kind: ActionKind; label: string; sub: string; icon: string; tone: string }[] = [
+    { kind: 'credit', label: 'Ajouter un crédit', sub: 'Le client prend à crédit', icon: 'ri-add-circle-line', tone: 'bg-primary-100 text-primary-700' },
+    { kind: 'payment', label: 'Encaisser un paiement', sub: 'Le client rembourse sa dette', icon: 'ri-hand-coin-line', tone: 'bg-primary-100 text-primary-700' },
+    { kind: 'storeDeposit', label: 'Dépôt solde magasin', sub: 'Fonds gardés chez vous', icon: 'ri-store-2-line', tone: 'bg-secondary-100 text-secondary-700' },
+    { kind: 'walletDeposit', label: 'Dépôt portefeuille', sub: 'Crédité sur le portefeuille Zifek', icon: 'ri-wallet-3-line', tone: 'bg-accent-100 text-accent-700' },
+    { kind: 'transfer', label: 'Transférer le solde magasin', sub: 'Vers un autre client du commerce', icon: 'ri-send-plane-line', tone: 'bg-secondary-100 text-secondary-700' },
+    { kind: 'loyalty', label: 'Points fidélité', sub: 'Ajouter ou retirer des points', icon: 'ri-star-line', tone: 'bg-accent-100 text-accent-700' },
+  ];
+
   return (
     <>
-      <div className="flex flex-wrap items-center gap-2">
-        <button
-          onClick={() => setKind('credit')}
-          className="flex items-center gap-2 px-4 py-2.5 rounded-full text-sm font-semibold whitespace-nowrap bg-primary-500 text-background-50 hover:bg-primary-600 transition-colors cursor-pointer"
-        >
-          <i className="ri-add-line"></i>Ajouter un crédit
-        </button>
-        <button
-          onClick={() => setKind('storeDeposit')}
-          className="flex items-center gap-2 px-4 py-2.5 rounded-full text-sm font-semibold whitespace-nowrap bg-secondary-500 text-background-50 hover:bg-secondary-600 transition-colors cursor-pointer"
-        >
-          <i className="ri-store-2-line"></i>Dépôt solde magasin
-        </button>
-        <button
-          onClick={() => setKind('walletDeposit')}
-          className="flex items-center gap-2 px-4 py-2.5 rounded-full text-sm font-semibold whitespace-nowrap bg-accent-500 text-background-50 hover:bg-accent-600 transition-colors cursor-pointer"
-        >
-          <i className="ri-wallet-3-line"></i>Dépôt portefeuille
-        </button>
-        <button
-          onClick={() => setKind('transfer')}
-          className="flex items-center gap-2 px-4 py-2.5 rounded-full text-sm font-semibold whitespace-nowrap bg-background-100 border border-secondary-300/60 text-secondary-700 hover:bg-secondary-50 transition-colors cursor-pointer"
-        >
-          <i className="ri-send-plane-line"></i>Transférer le solde magasin
-        </button>
-        <button
-          onClick={() => setKind('loyalty')}
-          className="flex items-center gap-2 px-4 py-2.5 rounded-full text-sm font-semibold whitespace-nowrap bg-background-100 border border-accent-300/60 text-accent-700 hover:bg-accent-50 transition-colors cursor-pointer"
-        >
-          <i className="ri-star-line"></i>Points fidélité
-        </button>
-        <button
-          onClick={() => setKind('payment')}
-          className="flex items-center gap-2 px-4 py-2.5 rounded-full text-sm font-medium whitespace-nowrap bg-background-100 border border-background-200/70 text-foreground-700 hover:bg-background-200/70 transition-colors cursor-pointer"
-        >
-          <i className="ri-hand-coin-line"></i>Encaisser un paiement
-        </button>
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2.5">
+        {ACTION_TILES.map((tile) => (
+          <button
+            key={tile.kind}
+            onClick={() => setKind(tile.kind)}
+            className="group flex items-start gap-3 p-3.5 rounded-lg border border-background-200/70 bg-background-50 hover:border-primary-300 hover:bg-primary-50/40 transition-colors text-left cursor-pointer"
+          >
+            <span className={`w-9 h-9 rounded-lg flex items-center justify-center flex-shrink-0 ${tile.tone}`}>
+              <i className={`${tile.icon} text-base`}></i>
+            </span>
+            <span className="min-w-0">
+              <span className="block text-sm font-semibold text-foreground-900 leading-snug">{tile.label}</span>
+              <span className="block text-[11px] text-foreground-500 leading-snug mt-0.5">{tile.sub}</span>
+            </span>
+          </button>
+        ))}
         <button
           onClick={() => navigate('/dashboard/credit')}
-          className="flex items-center gap-2 px-4 py-2.5 rounded-full text-sm font-medium whitespace-nowrap bg-background-100 border border-background-200/70 text-foreground-700 hover:bg-background-200/70 transition-colors cursor-pointer"
+          className="group flex items-start gap-3 p-3.5 rounded-lg border border-background-200/70 bg-background-50 hover:border-foreground-300 hover:bg-background-100 transition-colors text-left cursor-pointer"
         >
-          <i className="ri-book-2-line"></i>Ouvrir le carnet
+          <span className="w-9 h-9 rounded-lg flex items-center justify-center flex-shrink-0 bg-background-100 text-foreground-600">
+            <i className="ri-book-2-line text-base"></i>
+          </span>
+          <span className="min-w-0">
+            <span className="block text-sm font-semibold text-foreground-900 leading-snug">Ouvrir le carnet</span>
+            <span className="block text-[11px] text-foreground-500 leading-snug mt-0.5">Voir l&apos;historique complet</span>
+          </span>
         </button>
       </div>
 

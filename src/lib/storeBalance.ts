@@ -69,16 +69,21 @@ export interface StoreTransferMovement {
 export async function getStoreTransferHistory(
   merchantId: number,
   creditCustomerId: number,
-  limit = 50
+  limit = 50,
+  /** Ne remonter que les mouvements des N derniers jours (7 / 30). 0 ou absent = tout. */
+  days = 0
 ): Promise<StoreTransferMovement[]> {
-  const { data, error } = await supabase
+  let query = supabase
     .from('credit_transactions')
     .select('id, type, amount, description, created_at')
     .eq('merchant_id', merchantId)
     .eq('customer_id', creditCustomerId)
-    .in('type', ['transfer_in', 'transfer_out'])
-    .order('created_at', { ascending: false })
-    .limit(limit);
+    .in('type', ['transfer_in', 'transfer_out']);
+  if (days && days > 0) {
+    const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+    query = query.gte('created_at', since);
+  }
+  const { data, error } = await query.order('created_at', { ascending: false }).limit(limit);
   if (error) return [];
   return (data || []) as StoreTransferMovement[];
 }
@@ -218,8 +223,24 @@ async function notifyStoreTransfer(input: {
     });
   }
 
+  // 3. À l'émetteur (le client qui envoie) reçoit une confirmation
+  if (fromLinked != null && fromLinked !== toLinked) {
+    notifications.push({
+      user_id: fromLinked,
+      sender_id: actorId ?? merchantId,
+      publication_id: 0,
+      type: 'store_transfer',
+      message: `Vous avez envoyé ${amountLabel} de solde magasin à ${toName}`,
+      is_read: 0,
+    });
+  }
+
   try {
     await supabase.from('notifications').insert(notifications);
+    // Prévient la cloche de notifications (même onglet) de se rafraîchir immédiatement.
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('notifications-changed'));
+    }
   } catch {
     /* notification best-effort */
   }

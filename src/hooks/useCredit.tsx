@@ -64,12 +64,14 @@ export function useCredit() {
 
   const currency = settings?.currency || user?.monaie || 'MAD';
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (silent = false) => {
     if (!merchantId) {
       setLoading(false);
       return;
     }
-    setLoading(true);
+    // `silent === true` : rafraîchissement discret (pas de spinner plein écran),
+    // utile après une action lancée depuis une modale (points, transfert, dépôt...).
+    if (silent !== true) setLoading(true);
     setError(null);
     try {
       const [customersRes, txRes, settingsRes, remindersRes, batchesRes] = await Promise.all([
@@ -109,7 +111,7 @@ export function useCredit() {
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erreur de chargement du carnet de crédit');
     } finally {
-      setLoading(false);
+      if (silent !== true) setLoading(false);
     }
   }, [merchantId]);
 
@@ -521,6 +523,7 @@ export function useCredit() {
     loading,
     error,
     reload: load,
+    reloadSilent: () => load(true),
     stats,
     balances,
     balanceFor,

@@ -91,8 +91,8 @@ export const HOME_BLOCKS: HomeBlockDef[] = [
   },
   {
     key: 'portfolio',
-    label: 'Portfolio',
-    description: 'Vos projets déjà réalisés.',
+    label: 'Nos réalisations',
+    description: 'Vos projets déjà réalisés (grille 3×3).',
     icon: 'ri-briefcase-line',
     scope: 'services',
     defaultEnabled: true,

@@ -128,6 +128,14 @@ export default function StoreBalancesTab() {
 
   if (!user) return null;
 
+  // Récap consolidé : total détenu chez tous les commerçants (groupé par devise).
+  const totalsByCurrency = accounts.reduce<Record<string, number>>((acc, a) => {
+    acc[a.currency] = (acc[a.currency] || 0) + a.store;
+    return acc;
+  }, {});
+  const totalCurrencies = Object.keys(totalsByCurrency);
+  const merchantsWithBalance = accounts.filter((a) => a.store > 0).length;
+
   return (
     <div className="max-w-4xl xl:max-w-5xl mx-auto space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
@@ -151,6 +159,42 @@ export default function StoreBalancesTab() {
           <i className="ri-error-warning-line"></i>
           {error}
           <button onClick={load} className="ml-auto underline cursor-pointer">Réessayer</button>
+        </div>
+      )}
+
+      {/* Récap consolidé : total de solde magasin détenu chez tous les commerçants */}
+      {!loading && accounts.length > 0 && (
+        <div className="bg-secondary-500 text-background-50 rounded-xl p-5 md:p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+          <div className="flex items-start gap-3.5">
+            <span className="w-12 h-12 rounded-xl bg-background-50/15 flex items-center justify-center flex-shrink-0">
+              <i className="ri-safe-2-line text-2xl"></i>
+            </span>
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wider text-background-50/80">
+                Total de solde magasin détenu chez tous les commerçants
+              </p>
+              <div className="mt-1.5 flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                {totalCurrencies.length === 0 ? (
+                  <span className="text-2xl font-bold font-heading">{formatMoney(0, 'MAD')}</span>
+                ) : (
+                  totalCurrencies.map((cur) => (
+                    <span key={cur} className="text-2xl font-bold font-heading">
+                      {formatMoney(totalsByCurrency[cur], cur)}
+                    </span>
+                  ))
+                )}
+              </div>
+              <p className="text-[11px] text-background-50/80 mt-1.5">
+                Réparti sur {merchantsWithBalance} commerce{merchantsWithBalance > 1 ? 's' : ''} · utilisable uniquement chez chaque commerçant.
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 sm:flex-col sm:items-end sm:gap-1 text-xs">
+            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-background-50/15 font-medium whitespace-nowrap">
+              <i className="ri-store-2-line"></i>
+              {accounts.length} commerce{accounts.length > 1 ? 's' : ''}
+            </span>
+          </div>
         </div>
       )}
 

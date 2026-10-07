@@ -65,16 +65,11 @@ const BASE_NAV_ITEMS: BaseNavItem[] = [
   { icon: 'ri-file-list-3-line', label: 'Commandes', tkey: 'dash.orders', path: '/dashboard/orders' },
   { icon: 'ri-user-line', label: 'Clients', tkey: 'dash.customers', path: '/dashboard/customers' },
   { icon: 'ri-book-2-line', label: 'Crédit', tkey: 'dash.credit', path: '/dashboard/credit' },
-  { icon: 'ri-funds-line', label: 'Finance', tkey: 'dash.finance', path: '/dashboard/finance' },
   { icon: 'ri-bank-card-line', label: 'Paiements', tkey: 'dash.payments', path: '/dashboard/payments' },
   { icon: 'ri-wallet-3-line', label: 'Portefeuille', tkey: 'dash.wallet', path: '/dashboard/wallet' },
-  { icon: 'ri-store-2-line', label: 'Ma boutique', tkey: 'dash.store', path: '/dashboard/store' },
+  { icon: 'ri-global-line', label: 'Mon siteweb', tkey: 'dash.my_website', path: '/dashboard/mon-siteweb' },
   { icon: 'ri-organization-chart', label: 'Mon entreprise', path: '/dashboard/core' },
   { icon: 'ri-stack-line', label: 'Socle central', path: '/dashboard/socle' },
-  { icon: 'ri-edit-line', label: 'Contenu du site', tkey: 'dash.site_content', path: '/dashboard/site-content' },
-  { icon: 'ri-layout-masonry-line', label: "Blocs d'accueil", path: '/dashboard/home-blocks' },
-  { icon: 'ri-gallery-view-2', label: "Bannières d'accueil", tkey: 'dash.banners', path: '/dashboard/banners' },
-  { icon: 'ri-pages-line', label: 'Pages personnalisées', tkey: 'dash.custom_pages', path: '/dashboard/custom-pages' },
   { icon: 'ri-image-line', label: 'Médias', tkey: 'dash.media', path: '/dashboard/media' },
   { icon: 'ri-file-text-line', label: 'Documents', tkey: 'dash.documents', path: '/dashboard/documents' },
   { icon: 'ri-database-2-line', label: 'Stockage', tkey: 'dash.storage', path: '/dashboard/storage' },
@@ -112,6 +107,7 @@ const INSTALLABLE_APPS: AppLink[] = [
   { nompage: 'zcall', label: 'ZCall', icon: 'ri-vidicon-line' },
   { nompage: 'formation', label: 'Formation', icon: 'ri-graduation-cap-line' },
   { nompage: 'hebergement', label: 'Hébergement', icon: 'ri-hotel-line' },
+  { nompage: 'finance', label: 'Zifek Finance', icon: 'ri-funds-line' },
 ];
 
 type PreviewDevice = 'mobile' | 'tablet' | 'desktop';
@@ -134,6 +130,9 @@ const NOTIF_TYPE_META: Record<string, { icon: string; className: string }> = {
   follow: { icon: 'ri-user-add-line', className: 'text-accent-600 bg-accent-50' },
   message: { icon: 'ri-message-3-line', className: 'text-primary-600 bg-primary-50' },
   mention: { icon: 'ri-at-line', className: 'text-secondary-600 bg-secondary-50' },
+  store_transfer: { icon: 'ri-exchange-funds-line', className: 'text-secondary-700 bg-secondary-100' },
+  loyalty_points: { icon: 'ri-star-line', className: 'text-accent-700 bg-accent-100' },
+  money_request: { icon: 'ri-hand-heart-line', className: 'text-primary-600 bg-primary-50' },
   system: { icon: 'ri-information-line', className: 'text-foreground-600 bg-background-100' },
 };
 
@@ -374,6 +373,31 @@ export default function DashboardLayout() {
     if (user) fetchNotifications();
   }, [user, fetchNotifications]);
 
+  // Rafraîchit la cloche dès qu'un transfert / une action Zifek est effectué dans l'app.
+  useEffect(() => {
+    const handler = () => {
+      if (user) fetchNotifications();
+    };
+    window.addEventListener('notifications-changed', handler);
+    return () => window.removeEventListener('notifications-changed', handler);
+  }, [user, fetchNotifications]);
+
+  // Rafraîchissement temps réel des notifications entrantes (destinataire / commerçant).
+  useEffect(() => {
+    if (!user) return;
+    const channel = supabase
+      .channel('notifications-bell')
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'notifications', filter: `user_id=eq.${user.id}` },
+        () => fetchNotifications()
+      )
+      .subscribe();
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [user, fetchNotifications]);
+
   // Charge les recherches IA clients quand l'utilisateur est disponible
   useEffect(() => {
     if (user) fetchAiNotifications();
@@ -545,7 +569,7 @@ export default function DashboardLayout() {
   );
 
   return (
-    <div className="min-h-screen bg-background-100 flex">
+    <div className="min-h-screen bg-background-100 flex overflow-x-hidden">
       {mobileMenuOpen && (
         <div
           className="fixed inset-0 bg-black/30 z-40 lg:hidden"
@@ -706,8 +730,8 @@ export default function DashboardLayout() {
 
       <div className="flex-1 min-w-0 lg:ml-64 pb-16 lg:pb-0">
         <header className="sticky top-0 z-30 bg-background-50/95 backdrop-blur-md border-b border-background-200/70">
-          <div className="flex items-center justify-between h-14 md:h-16 px-4 md:px-6">
-            <div className="flex items-center gap-3 min-w-0 flex-1 lg:flex-none">
+          <div className="flex items-center justify-between gap-2 h-14 md:h-16 px-3 sm:px-4 md:px-6 max-w-full min-w-0">
+            <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1 lg:flex-none">
               <button
                 onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
                 className="lg:hidden w-9 h-9 flex items-center justify-center rounded-md border border-background-200/70 cursor-pointer shrink-0"
@@ -719,7 +743,7 @@ export default function DashboardLayout() {
               </h1>
               {roleLabel && (
                 <span
-                  className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium whitespace-nowrap flex-shrink-0 ${roleInfo.className}`}
+                  className={`hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium whitespace-nowrap flex-shrink-0 ${roleInfo.className}`}
                   title="Rôle associé à votre compte"
                 >
                   <i className={roleInfo.icon}></i>
@@ -732,7 +756,7 @@ export default function DashboardLayout() {
               <GlobalSearchBar className="w-full max-w-md" />
             </div>
 
-            <div className="flex items-center gap-1 sm:gap-3 shrink-0">
+            <div className="flex items-center gap-0.5 sm:gap-2 md:gap-3 shrink-0">
               <div className="relative pr-3 border-r border-background-200/70" ref={accountMenuRef}>
                 <button
                   onClick={() => setAccountMenuOpen((v) => !v)}
@@ -757,11 +781,6 @@ export default function DashboardLayout() {
                     </div>
                   </div>
                   <i className={`ri-arrow-down-s-line text-sm text-foreground-400 transition-transform hidden md:block ${accountMenuOpen ? 'rotate-180' : ''}`}></i>
-
-                  <span className="pointer-events-none absolute left-1/2 top-[calc(100%+6px)] z-50 -translate-x-1/2 whitespace-nowrap rounded-md bg-foreground-900 px-2.5 py-1.5 text-xs font-medium text-background-50 opacity-0 scale-95 transition-all duration-150 group-hover:opacity-100 group-hover:scale-100 hidden sm:block md:hidden">
-                    {user.name}
-                    <span className="absolute left-1/2 -top-1 h-2 w-2 -translate-x-1/2 rotate-45 bg-foreground-900"></span>
-                  </span>
                 </button>
 
                 {accountMenuOpen && (
@@ -913,6 +932,11 @@ export default function DashboardLayout() {
                                   <i className={`${meta.icon} text-base`}></i>
                                 </div>
                                 <div className="min-w-0 flex-1">
+                                  {n.type === 'store_transfer' && n.is_read === 0 && (
+                                    <span className="inline-flex items-center gap-1 mb-1 px-1.5 py-0.5 rounded-full bg-secondary-500 text-background-50 text-[10px] font-semibold whitespace-nowrap">
+                                      <i className="ri-exchange-funds-line"></i>Nouveau transfert
+                                    </span>
+                                  )}
                                   <p className="text-sm text-foreground-800 leading-snug break-words">{appendCurrencyEquivalence(n.message, 'MAD', displayCurrency)}</p>
                                   <p className="mt-1 text-xs text-foreground-400">{timeAgo(n.created_at)}</p>
                                 </div>
@@ -947,8 +971,8 @@ export default function DashboardLayout() {
                   <i className="ri-shield-keyhole-line text-lg"></i>
                 </Link>
               )}
-              <LanguageSwitcher className="mr-1" />
-              <CurrencySwitcher nativeCurrency={user.monaie || 'MAD'} className="mr-1" />
+              <LanguageSwitcher className="mr-1 hidden md:flex" />
+              <CurrencySwitcher nativeCurrency={user.monaie || 'MAD'} className="mr-1 hidden md:flex" />
               {isSuperAdmin(user.typecompte) && (
                 <Link
                   to="/superadmin"
@@ -961,7 +985,7 @@ export default function DashboardLayout() {
               )}
               <button
                 onClick={() => setPreviewOpen(!previewOpen)}
-                className={`flex items-center gap-1.5 px-2 py-1.5 md:px-3 rounded-full text-sm whitespace-nowrap transition-colors cursor-pointer ${
+                className={`hidden md:flex items-center gap-1.5 px-2 py-1.5 md:px-3 rounded-full text-sm whitespace-nowrap transition-colors cursor-pointer ${
                   previewOpen
                     ? 'bg-primary-50 text-primary-700'
                     : 'text-foreground-500 hover:text-foreground-700'

@@ -7,6 +7,7 @@ import ClientBalanceCards from '@/components/feature/ClientBalanceCards';
 import StoreTransferHistory from '@/components/feature/StoreTransferHistory';
 import CustomerContextPanel from '@/pages/dashboard/apps/customers-manager/detail/components/CustomerContextPanel';
 import ClientZifekActions from '@/pages/dashboard/apps/customers-manager/detail/components/ClientZifekActions';
+import { getLoyaltyPoints } from '@/lib/loyalty';
 
 interface Commande {
   id: number;
@@ -174,9 +175,9 @@ export default function CustomerDetailPage({ initialTab = 'orders' }: { initialT
   const [devis, setDevis] = useState<Devis[]>([]);
   const [digitalDownloads, setDigitalDownloads] = useState<DigitalDownload[]>([]);
 
-  const fetchAll = useCallback(async () => {
+  const fetchAll = useCallback(async (silent = false) => {
     if (!user || !customerId) return;
-    setLoading(true);
+    if (!silent) setLoading(true);
     setError(null);
     try {
       const commerceId = user.id;
@@ -325,17 +326,10 @@ export default function CustomerDetailPage({ initialTab = 'orders' }: { initialT
         setDigitalDownloads(downloads);
       }
 
-      // Fidélité
+      // Fidélité (solde calculé depuis le registre pointtransactions)
       if (hasIntId) {
-        const { data: fideliteData } = await supabase
-          .from('pointfidelite')
-          .select('*')
-          .eq('iduser', clientInt)
-          .eq('idcommerce', commerceId)
-          .maybeSingle();
-        if (fideliteData) {
-          setFidelitePoints(toNum(fideliteData.points));
-        }
+        const pts = await getLoyaltyPoints(commerceId, clientInt);
+        setFidelitePoints(pts);
 
         const { data: fideliteTransData } = await supabase
           .from('pointtransactions')
@@ -376,7 +370,7 @@ export default function CustomerDetailPage({ initialTab = 'orders' }: { initialT
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Erreur lors du chargement');
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [user, customerId]);
 
@@ -567,7 +561,7 @@ export default function CustomerDetailPage({ initialTab = 'orders' }: { initialT
         <ClientZifekActions
           clientUserId={clientUserId}
           clientName={clientInfo.name}
-          onDone={() => { setBalanceKey((k) => k + 1); fetchAll(); }}
+          onDone={() => { setBalanceKey((k) => k + 1); fetchAll(true); }}
         />
       </div>
 
