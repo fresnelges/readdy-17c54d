@@ -5,6 +5,7 @@
 //   • type « Services »            → services uniquement
 //   • type « Mixte »               → produits ET services
 //   • type « Restauration »        → menu (produits) + affichage resto
+//   • type « Marketplace … »       → agrège les contenus des vendeurs
 //   • tout autre type              → comportement adaptatif (selon le contenu réel)
 // ─────────────────────────────────────────────────────────────
 
@@ -18,6 +19,8 @@ export interface StoreCapabilities {
   services: boolean;
   /** S'agit-il d'un commerce de restauration (menu + horaires) ? */
   restaurant: boolean;
+  /** S'agit-il d'un compte marchand de type marketplace (multi-vendeurs) ? */
+  marketplace: boolean;
 }
 
 export function getStoreCapabilities(
@@ -26,24 +29,31 @@ export function getStoreCapabilities(
 ): StoreCapabilities {
   const t = (type || '').trim().toLowerCase();
 
+  // Marketplace : identifié par l'id de type de compte OU par le libellé.
+  const marketplace = t.includes('marketplace') || t.includes('market place');
+
   // Restauration : identifié par l'id de type de compte OU par le libellé.
   const isRestaurant =
     Number(typecompte) === RESTAURANT_TYPE_COMPTE ||
     t.includes('restaur') ||
     t.includes('resto');
   if (isRestaurant) {
-    return { products: true, services: false, restaurant: true };
+    return { products: true, services: false, restaurant: true, marketplace };
   }
 
   const hasMix = t.includes('mix');
-  if (hasMix) return { products: true, services: true, restaurant: false };
+  if (hasMix) return { products: true, services: true, restaurant: false, marketplace };
 
   const hasBoutique = t.includes('boutique');
   const hasService = t.includes('service');
 
-  if (hasBoutique && !hasService) return { products: true, services: false, restaurant: false };
-  if (hasService && !hasBoutique) return { products: false, services: true, restaurant: false };
+  if (hasBoutique && !hasService) {
+    return { products: true, services: false, restaurant: false, marketplace };
+  }
+  if (hasService && !hasBoutique) {
+    return { products: false, services: true, restaurant: false, marketplace };
+  }
 
   // Type inconnu (ou non listé) : on laisse le contenu décider.
-  return { products: true, services: true, restaurant: false };
+  return { products: true, services: true, restaurant: false, marketplace };
 }

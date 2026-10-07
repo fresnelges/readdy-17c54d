@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useCredit } from '@/hooks/useCredit';
+import { useCompanyProfile } from '@/hooks/useCompanyProfile';
 import {
   buildCustomerQrData,
   buildStatement,
@@ -19,10 +20,16 @@ import ClientZifekActions from '@/pages/dashboard/apps/customers-manager/detail/
 import ClientBalanceCards from '@/components/feature/ClientBalanceCards';
 import StoreTransferHistory from '@/components/feature/StoreTransferHistory';
 
+/** Échappe le texte injecté dans la fenêtre d'impression. */
+function escapeHtml(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
 export default function CreditCustomerPage() {
   const { id } = useParams<{ id: string }>();
   const [searchParams] = useSearchParams();
   const credit = useCredit();
+  const { profile } = useCompanyProfile();
   const { customers, currency, loading, error, reload, reloadSilent } = credit;
   const customerId = Number(id);
 
@@ -50,7 +57,7 @@ export default function CreditCustomerPage() {
 
   const statementText = customer
     ? buildStatement({
-        merchantName: 'Mon commerce',
+        merchantName: profile.company_name || 'Mon commerce',
         customerName: customer.full_name,
         currency,
         balance,
@@ -85,6 +92,69 @@ export default function CreditCustomerPage() {
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
+  };
+
+  // Ouvre le relevé dans une fenêtre d'impression : l'utilisateur peut alors
+  // imprimer directement ou choisir « Enregistrer au format PDF ».
+  const printStatement = () => {
+    const safeName = customer?.full_name || 'Client';
+    // Couleur du thème du commerce (celle de son site) pour l'en-tête imprimé.
+    let accent = '#111827';
+    try {
+      const raw = getComputedStyle(document.documentElement).getPropertyValue('--primary-500').trim();
+      if (raw) accent = `oklch(${raw})`;
+    } catch { /* ignore */ }
+    const shopName = profile.company_name || 'Mon commerce';
+    const logoSrc = profile.logo_url || '';
+    const contacts = [profile.phone, profile.email, [profile.address, profile.city].filter(Boolean).join(', ')]
+      .filter((v) => v && String(v).trim())
+      .map((v) => escapeHtml(String(v)))
+      .join(' • ');
+    const logoHtml = logoSrc
+      ? `<img src="${escapeHtml(logoSrc)}" alt="" />`
+      : `<span class="logo-ph">${escapeHtml(shopName.charAt(0).toUpperCase())}</span>`;
+    const frame = document.createElement('iframe');
+    frame.style.position = 'fixed';
+    frame.style.right = '0';
+    frame.style.bottom = '0';
+    frame.style.width = '0';
+    frame.style.height = '0';
+    frame.style.border = '0';
+    document.body.appendChild(frame);
+    const frameDoc = frame.contentWindow?.document;
+    if (!frameDoc) {
+      document.body.removeChild(frame);
+      return;
+    }
+    frameDoc.open();
+    frameDoc.write(
+      `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><title>Relev\u00e9 - ${escapeHtml(safeName)}</title><style>` +
+      `*{box-sizing:border-box;}` +
+      `body{font-family:Arial,Helvetica,sans-serif;color:#111;margin:0;padding:32px;position:relative;}` +
+      `.wm{position:fixed;top:46%;left:50%;transform:translate(-50%,-50%) rotate(-28deg);font-size:96px;font-weight:800;color:rgba(0,0,0,0.045);white-space:nowrap;pointer-events:none;letter-spacing:2px;}` +
+      `.header{display:flex;align-items:center;gap:14px;border-bottom:3px solid ${accent};padding-bottom:14px;margin-bottom:20px;position:relative;z-index:1;}` +
+      `.header img{width:58px;height:58px;object-fit:contain;border-radius:10px;background:#f3f4f6;}` +
+      `.logo-ph{width:58px;height:58px;border-radius:12px;display:flex;align-items:center;justify-content:center;font-size:26px;font-weight:800;color:#fff;background:${accent};}` +
+      `.brand{font-size:19px;font-weight:800;margin:0;color:${accent};}` +
+      `.contacts{font-size:11px;color:#555;margin:3px 0 0;}` +
+      `h1{font-size:16px;margin:0 0 4px;position:relative;z-index:1;}` +
+      `p.sub{color:#666;font-size:12px;margin:0 0 20px;position:relative;z-index:1;}` +
+      `pre{white-space:pre-wrap;font-family:'Courier New',monospace;font-size:12px;line-height:1.55;border:1px solid #ddd;border-radius:8px;padding:16px;position:relative;z-index:1;background:#fff;}` +
+      `</style></head><body>` +
+      `<div class="wm">${escapeHtml(shopName)}</div>` +
+      `<div class="header">${logoHtml}<div><p class="brand">${escapeHtml(shopName)}</p>${contacts ? `<p class="contacts">${contacts}</p>` : ''}</div></div>` +
+      `<h1>Relev\u00e9 de compte</h1><p class="sub">${escapeHtml(safeName)} \u2022 ${escapeHtml(new Date().toLocaleDateString('fr-FR'))}</p>` +
+      `<pre>${escapeHtml(statementText)}</pre>` +
+      `</body></html>`,
+    );
+    frameDoc.close();
+    window.setTimeout(() => {
+      frame.contentWindow?.focus();
+      frame.contentWindow?.print();
+      window.setTimeout(() => {
+        if (frame.parentNode) document.body.removeChild(frame);
+      }, 1500);
+    }, 350);
   };
 
   if (loading) {
@@ -315,12 +385,15 @@ export default function CreditCustomerPage() {
               <div className="p-5 overflow-y-auto">
                 <pre className="text-xs text-foreground-700 whitespace-pre-wrap font-mono bg-background-100 rounded-lg p-3">{statementText}</pre>
               </div>
-              <div className="p-4 border-t border-background-200/70 flex gap-2 flex-shrink-0">
-                <button onClick={copyStatement} className="flex-1 h-11 rounded-full bg-background-100 border border-background-200/70 text-sm font-medium text-foreground-700 hover:bg-background-200/70 transition-colors cursor-pointer flex items-center justify-center gap-2">
+              <div className="p-4 border-t border-background-200/70 grid grid-cols-1 sm:grid-cols-3 gap-2 flex-shrink-0">
+                <button onClick={copyStatement} className="h-11 rounded-full bg-background-100 border border-background-200/70 text-sm font-medium text-foreground-700 hover:bg-background-200/70 transition-colors cursor-pointer flex items-center justify-center gap-2 whitespace-nowrap">
                   <i className={copied ? 'ri-check-line' : 'ri-file-copy-line'}></i>{copied ? 'Copié !' : 'Copier'}
                 </button>
-                <button onClick={downloadStatement} className="flex-1 h-11 rounded-full bg-primary-500 text-background-50 text-sm font-semibold hover:bg-primary-600 transition-colors cursor-pointer flex items-center justify-center gap-2">
+                <button onClick={downloadStatement} className="h-11 rounded-full bg-background-100 border border-background-200/70 text-sm font-medium text-foreground-700 hover:bg-background-200/70 transition-colors cursor-pointer flex items-center justify-center gap-2 whitespace-nowrap">
                   <i className="ri-download-2-line"></i>Télécharger
+                </button>
+                <button onClick={printStatement} className="h-11 rounded-full bg-primary-500 text-background-50 text-sm font-semibold hover:bg-primary-600 transition-colors cursor-pointer flex items-center justify-center gap-2 whitespace-nowrap">
+                  <i className="ri-printer-line"></i>Imprimer / PDF
                 </button>
               </div>
             </div>

@@ -8,6 +8,7 @@ import StoreTransferHistory from '@/components/feature/StoreTransferHistory';
 import CustomerContextPanel from '@/pages/dashboard/apps/customers-manager/detail/components/CustomerContextPanel';
 import ClientZifekActions from '@/pages/dashboard/apps/customers-manager/detail/components/ClientZifekActions';
 import { getLoyaltyPoints } from '@/lib/loyalty';
+import { buildExcelWorkbook } from '@/lib/excelExport';
 
 interface Commande {
   id: number;
@@ -160,6 +161,7 @@ export default function CustomerDetailPage({ initialTab = 'orders' }: { initialT
   const [error, setError] = useState<string | null>(null);
   const [contactOpen, setContactOpen] = useState(false);
   const [balanceKey, setBalanceKey] = useState(0);
+  const [creatingExcel, setCreatingExcel] = useState(false);
 
   const [clientInfo, setClientInfo] = useState<ClientInfo>({ name: '', email: '', phone: '', address: '' });
   const [commandes, setCommandes] = useState<Commande[]>([]);
@@ -404,6 +406,110 @@ export default function CustomerDetailPage({ initialTab = 'orders' }: { initialT
   const totalSpent = commandes.reduce((s, o) => s + (toNum(o.sommepayee) || toNum(o.totalttc)), 0)
     + transactions.reduce((s, t) => s + toNum(t.montant), 0);
 
+  // Exporte tout le dossier du client dans un classeur Excel multi-feuilles.
+  const handleOpenInExcel = async () => {
+    if (!user) return;
+    setCreatingExcel(true);
+    try {
+      const fmtDay = (d: string) => (d ? new Date(d).toLocaleDateString('fr-FR') : '');
+      const sheets = [
+        {
+          name: 'Fiche client',
+          headers: ['Champ', 'Valeur'],
+          rows: [
+            ['ID', customerId],
+            ['Nom', clientInfo.name],
+            ['Email', clientInfo.email],
+            ['Téléphone', clientInfo.phone],
+            ['Adresse', clientInfo.address],
+            ['Points fidélité', String(fidelitePoints)],
+            ['Total dépensé', String(totalSpent)],
+          ],
+        },
+        {
+          name: 'Commandes',
+          headers: ['N°', 'Date', 'Détail', 'Statut', 'Total', 'Payé', 'Paiement'],
+          rows: commandes.map((o) => [
+            String(o.id),
+            formatDate(o.date_time),
+            o.titre || o.details || '',
+            o.statut_com_vendeur || '',
+            String(toNum(o.totalttc || o.sommepayee)),
+            String(toNum(o.sommepayee)),
+            o.methodepayment || '',
+          ]),
+        },
+        {
+          name: 'Transactions',
+          headers: ['N°', 'Date', 'Montant', 'Méthode', 'Statut'],
+          rows: transactions.map((t) => [String(t.id), formatDate(t.date_time), String(toNum(t.montant)), t.methode || '', t.statut || '']),
+        },
+        {
+          name: 'Visites site',
+          headers: ['Date', 'IP', 'Page', 'Source'],
+          rows: siteVisits.map((v) => [formatDate(v.date), v.ip || '', v.page || '', v.source || '']),
+        },
+        {
+          name: 'Visites produits',
+          headers: ['Date', 'Produit', 'Lien', 'IP'],
+          rows: productVisits.map((v) => [formatDate(v.date), `#${v.id_produit}`, v.lien || '', v.ip || '']),
+        },
+        {
+          name: 'Panier',
+          headers: ['Date', 'Produit', 'Qté', 'Prix'],
+          rows: cartItems.map((it) => [formatDate(it.date), it.product_name || '', it.product_quantity || '1', it.prix || '0']),
+        },
+        {
+          name: 'Messages',
+          headers: ['Date', 'Nom', 'Email', 'Objet', 'Message', 'Statut'],
+          rows: contactMessages.map((m) => [
+            formatDate(m.created_at),
+            m.name || '',
+            m.email || '',
+            m.subject || '',
+            m.message || '',
+            m.statusdemande === 1 ? 'Traité' : 'En attente',
+          ]),
+        },
+        {
+          name: 'Fidélité',
+          headers: ['Date', 'Type', 'Points', 'Description'],
+          rows: fideliteTrans.map((t) => [formatDate(t.created_at), t.type === 'gain' ? 'Gagné' : 'Utilisé', String(t.points), t.description || '']),
+        },
+        {
+          name: 'Téléchargements',
+          headers: ['Date', 'Produit', 'Fichier', 'Commande'],
+          rows: digitalDownloads.map((d) => [formatDate(d.date), d.product_name || '', d.file_name || '', `#${d.order_id}`]),
+        },
+        {
+          name: 'Factures',
+          headers: ['N°', 'Objet', 'HT', 'TTC', 'Statut', 'Échéance'],
+          rows: factures.map((f) => [f.numero || '', f.objet || '', String(toNum(f.montant_ht)), String(toNum(f.montant_ttc)), f.statut || '', fmtDay(f.date_echeance)]),
+        },
+        {
+          name: 'Devis',
+          headers: ['N°', 'Objet', 'HT', 'TTC', 'Statut', 'Date'],
+          rows: devis.map((d) => [d.numero || '', d.objet || '', String(toNum(d.montant_ht)), String(toNum(d.montant_ttc)), d.statut || '', formatDate(d.created_at)]),
+        },
+        {
+          name: 'Créances',
+          headers: ['Client', 'Montant', 'Reçu', 'Reste', 'Échéance', 'Statut'],
+          rows: creances.map((c) => [c.client_nom || '', String(toNum(c.montant)), String(toNum(c.montant_recu)), String(toNum(c.montant - c.montant_recu)), fmtDay(c.date_echeance), c.statut || '']),
+        },
+      ];
+      await buildExcelWorkbook(
+        user.id,
+        `Client ${clientInfo.name || customerId} ${new Date().toISOString().slice(0, 10)}`,
+        sheets,
+      );
+      navigate('/dashboard/file-manager');
+    } catch {
+      /* erreur déjà gérée par le module documents */
+    } finally {
+      setCreatingExcel(false);
+    }
+  };
+
   return (
     <div className="p-4 md:p-6">
       {/* Back + Header */}
@@ -471,6 +577,18 @@ export default function CustomerDetailPage({ initialTab = 'orders' }: { initialT
               >
                 <i className="ri-add-circle-line"></i>
                 <span>Créer une commande</span>
+              </button>
+              <button
+                onClick={handleOpenInExcel}
+                disabled={creatingExcel}
+                className="flex items-center gap-2 px-4 py-2.5 bg-background-50 border border-background-200/70 text-foreground-700 rounded-full text-sm font-medium hover:bg-background-100 disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap"
+                title="Exporter tout le dossier du client (plusieurs feuilles) dans l'application Documents"
+              >
+                {creatingExcel ? (
+                  <><i className="ri-loader-4-line animate-spin"></i><span>Création...</span></>
+                ) : (
+                  <><i className="ri-file-excel-2-line text-green-600"></i><span>Ouvrir dans Excel</span></>
+                )}
               </button>
               {hasContact && (
                 <div className="relative">

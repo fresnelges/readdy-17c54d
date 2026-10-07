@@ -1,6 +1,8 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useNavigate } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
+import { buildExcelDocument } from '@/lib/excelExport';
 import { useAuth } from '@/hooks/useAuth';
 import { useDisplayCurrency } from '@/hooks/useDisplayCurrency';
 import { getCommerceId } from '@/lib/ownership';
@@ -56,7 +58,9 @@ function toAmount(value: string | number | null): number {
 export default function OrdersPage() {
   const { user } = useAuth();
   const { t } = useTranslation();
+  const navigate = useNavigate();
   const [orders, setOrders] = useState<CommandeRow[]>([]);
+  const [creatingExcel, setCreatingExcel] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<string>('all');
@@ -135,6 +139,37 @@ export default function OrdersPage() {
   );
   const statusClassOf = (value: string | null) =>
     statusOptions.find((o) => o.value === value)?.className || 'bg-background-200/70 text-foreground-600';
+
+  const handleOpenInExcel = async () => {
+    if (!user || orders.length === 0) return;
+    setCreatingExcel(true);
+    setActionMsg(null);
+    try {
+      const headers = ['N°', 'Date', 'Client', 'Email', 'Téléphone', 'Ville', 'Articles', 'Quantité', 'Total', 'Devise', 'Statut', 'Paiement', 'Déjà payé', 'Restant'];
+      const rows = orders.map((o) => [
+        String(o.id),
+        o.date_time ? new Date(o.date_time).toLocaleDateString('fr-FR') : '',
+        o.nomclient || '',
+        o.email || '',
+        o.tel || '',
+        o.ville || '',
+        o.details || '',
+        String(o.quantite ?? 1),
+        String(toAmount(o.totalttc)),
+        o.monaie || user?.monaie || 'MAD',
+        o.statut_com_vendeur || '',
+        o.methodepayment || '',
+        String(toAmount(o.sommepayee)),
+        String(toAmount(o.restant)),
+      ]);
+      await buildExcelDocument(user.id, `Commandes ${new Date().toISOString().slice(0, 10)}`, headers, rows, { sheetName: 'Commandes' });
+      navigate('/dashboard/file-manager');
+    } catch {
+      setActionMsg("Impossible de créer le fichier Excel. Réessayez.");
+    } finally {
+      setCreatingExcel(false);
+    }
+  };
 
   const attributeOrder = async (order: CommandeRow, employeeId: number | null) => {
     setAttrBusy(order.id);
@@ -281,6 +316,18 @@ export default function OrdersPage() {
           <h2 className="text-xl md:text-2xl font-bold font-heading text-foreground-950">{t('orders.title', { defaultValue: 'Commandes' })}</h2>
           <p className="text-sm text-foreground-500 mt-1">{t('orders.subtitle', { defaultValue: 'Suivez et gérez toutes les commandes de votre boutique' })}</p>
         </div>
+        <button
+          onClick={handleOpenInExcel}
+          disabled={creatingExcel || orders.length === 0}
+          className="flex items-center gap-2 px-4 py-2.5 bg-accent-500 text-background-50 rounded-full text-sm font-medium cursor-pointer hover:bg-accent-600 disabled:opacity-50 transition-colors whitespace-nowrap"
+          title="Créer une feuille Excel modifiable dans l'application Documents"
+        >
+          {creatingExcel ? (
+            <><i className="ri-loader-4-line animate-spin"></i>Création...</>
+          ) : (
+            <><i className="ri-file-excel-2-line"></i>Ouvrir dans Excel</>
+          )}
+        </button>
       </div>
 
       {/* Status filters */}

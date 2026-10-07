@@ -193,6 +193,7 @@ export const DASHBOARD_ROUTE_PERMISSIONS: RoutePermissionRule[] = [
   { prefix: '/dashboard/orders', permission: 'orders.read' },
   { prefix: '/dashboard/customers-manager', permission: 'customers.read' },
   { prefix: '/dashboard/customers', permission: 'customers.read' },
+  { prefix: '/dashboard/messages', permission: 'customers.read' },
   { prefix: '/dashboard/credit', permission: 'credit.read' },
   { prefix: '/dashboard/finance', permission: 'finance.read' },
   { prefix: '/dashboard/wallet', permission: 'finance.read' },

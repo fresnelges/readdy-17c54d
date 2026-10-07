@@ -3,7 +3,6 @@ import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import { useTenant } from '@/hooks/useTenant';
 import { getMainSiteUrl } from '@/lib/domain';
 import { resolveStoreName } from '@/lib/display';
-import { isMarketplaceTheme } from '@/lib/marketplace';
 import { THEME_BASE_CSS } from '@/lib/themeBaseCss';
 import { isStyledTheme } from '@/lib/themeUsability';
 import TenantThemeShell from './TenantThemeShell';
@@ -28,6 +27,10 @@ import TenantThemePage from './TenantThemePage';
 import VendeurRegisterPage from './VendeurRegisterPage';
 import VendeursPage from '@/pages/public/VendeursPage';
 import CategoriesPage from '@/pages/public/CategoriesPage';
+import AnnoncesPage from '@/pages/public/AnnoncesPage';
+import MarketplaceCatalogPage from '@/pages/public/MarketplaceCatalogPage';
+import CategorySellersPage from '@/pages/public/CategorySellersPage';
+import VendorShopPage from '@/pages/public/VendorShopPage';
 import VendeurEspacePage from './vendeur/page';
 import FacebookPixel from '@/components/feature/FacebookPixel';
 import TenantVisitTracker, { ProductViewTracker } from '@/components/feature/TenantVisitTracker';
@@ -177,8 +180,13 @@ export default function TenantStore() {
             ))}
             <Route path="/vendeur/inscription" element={<VendeurRegisterPage />} />
             <Route path="/vendeur/espace" element={<VendeurEspacePage />} />
-            {isMarketplaceTheme(theme) && <Route path="/vendeurs" element={<VendeursPage />} />}
-            {isMarketplaceTheme(theme) && <Route path="/categories" element={<CategoriesPage />} />}
+            <Route path="/vendeurs" element={<VendeursPage />} />
+            <Route path="/categories" element={<CategoriesPage />} />
+            <Route path="/annonces" element={<AnnoncesPage />} />
+            <Route path="/marketplace/produits" element={<MarketplaceCatalogPage annonceType="produits" />} />
+            <Route path="/marketplace/services" element={<MarketplaceCatalogPage annonceType="services" />} />
+            <Route path="/marketplace/categorie/:id" element={<CategorySellersPage />} />
+            <Route path="/boutique/:id" element={<VendorShopPage />} />
             <Route path="*" element={<NotFound />} />
           </Routes>
         </TenantThemeShell>

@@ -6,6 +6,10 @@ import { useTenant } from '@/hooks/useTenant';
 import { resolveStoreName } from '@/lib/display';
 import { TYPE_COMPTE_VENDEUR } from '@/lib/marketplace';
 import VendorProductForm, { type AnnonceItem } from './components/VendorProductForm';
+import VendorStatsTab from './components/VendorStatsTab';
+import VendorBannersTab from './components/VendorBannersTab';
+import VendorAppsTab from './components/VendorAppsTab';
+import { fetchVendorRelation, type VendorValidation } from '@/lib/marketplaceCatalog';
 
 interface CommandeItem {
   id: number;
@@ -18,7 +22,7 @@ interface CommandeItem {
   ville: string | null;
 }
 
-type Tab = 'produits' | 'commandes';
+type Tab = 'produits' | 'commandes' | 'statistiques' | 'bannieres' | 'applications';
 
 const ORDER_STATUSES = ['En attente', 'Confirmée', 'Livrée'] as const;
 type OrderStatus = (typeof ORDER_STATUSES)[number];
@@ -40,6 +44,7 @@ export default function VendeurEspacePage() {
   const { tenant, theme } = useTenant();
 
   const [tab, setTab] = useState<Tab>('produits');
+  const [validation, setValidation] = useState<VendorValidation | null>(null);
   const [produits, setProduits] = useState<AnnonceItem[]>([]);
   const [commandes, setCommandes] = useState<CommandeItem[]>([]);
   const [statusFilter, setStatusFilter] = useState<'all' | OrderStatus>('all');
@@ -48,9 +53,24 @@ export default function VendeurEspacePage() {
   const [showForm, setShowForm] = useState(false);
   const [editing, setEditing] = useState<AnnonceItem | null>(null);
   const [deleting, setDeleting] = useState<AnnonceItem | null>(null);
+  const [copied, setCopied] = useState(false);
 
   const storeName = resolveStoreName(tenant, theme);
   const isVendor = !!user && (user.typecompte === TYPE_COMPTE_VENDEUR || user.type === 'Vendeur');
+
+  // Lien public de la boutique du vendeur (page /boutique/:id du site marketplace).
+  const copyShopLink = async () => {
+    if (!user) return;
+    const base = String(__BASE_PATH__ || '/').replace(/\/$/, '');
+    const url = `${window.location.origin}${base}/boutique/${user.id}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setCopied(false);
+    }
+  };
 
   const loadData = useCallback(async () => {
     if (!user) return;
@@ -78,6 +98,16 @@ export default function VendeurEspacePage() {
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  // État de validation de la demande de vente auprès de la marketplace.
+  useEffect(() => {
+    if (!user || !tenant?.id) return;
+    let active = true;
+    fetchVendorRelation(Number(tenant.id), user.id)
+      .then((rel) => { if (active) setValidation(rel?.validation ?? null); })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [user, tenant?.id]);
 
   const confirmDelete = async () => {
     if (!deleting) return;
@@ -206,14 +236,43 @@ export default function VendeurEspacePage() {
               </div>
             </div>
           </div>
+          <div className="mt-4 flex flex-wrap items-center gap-2">
+            <Link
+              to={`/boutique/${user.id}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex items-center gap-2 px-4 py-2 rounded-full bg-primary-500 text-background-50 text-sm font-semibold no-underline hover:bg-primary-600 transition-colors whitespace-nowrap"
+            >
+              <i className="ri-external-link-line"></i>
+              Voir ma boutique publique
+            </Link>
+            <button
+              onClick={copyShopLink}
+              className="flex items-center gap-2 px-4 py-2 rounded-full bg-background-100 text-foreground-700 text-sm font-medium hover:bg-background-200/70 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <i className={copied ? 'ri-check-line' : 'ri-link'}></i>
+              {copied ? 'Lien copié !' : 'Copier le lien'}
+            </button>
+          </div>
         </div>
       </section>
 
       <section className="py-8">
         <div className="w-full px-4 md:px-6 max-w-7xl mx-auto">
+          {validation && validation !== 'approuve' && (
+            <div className={`mb-5 px-4 py-3 rounded-lg border text-xs flex items-start gap-2 ${validation === 'refuse' ? 'bg-red-50 border-red-100 text-red-700' : 'bg-accent-100/70 border-accent-200 text-accent-900'}`}>
+              <i className={validation === 'refuse' ? 'ri-alert-line mt-0.5' : 'ri-time-line mt-0.5'}></i>
+              <span>
+                {validation === 'refuse'
+                  ? 'Votre demande de vente n\u2019a pas été acceptée pour le moment. Un avertissement vous a été adressé par la marketplace.'
+                  : 'Votre demande de vente est en attente de validation. Vos annonces ne sont pas encore visibles publiquement sur la marketplace.'}
+              </span>
+            </div>
+          )}
+
           {/* Tabs + action */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-6">
-            <div className="flex items-center gap-1 bg-background-100 rounded-full p-1 w-fit">
+            <div className="flex flex-wrap items-center gap-1 bg-background-100 rounded-full p-1 w-fit">
               <button
                 onClick={() => setTab('produits')}
                 className={`flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
@@ -231,6 +290,33 @@ export default function VendeurEspacePage() {
               >
                 <i className="ri-shopping-cart-line"></i>
                 Mes commandes
+              </button>
+              <button
+                onClick={() => setTab('statistiques')}
+                className={`flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+                  tab === 'statistiques' ? 'bg-background-50 text-foreground-950 shadow-sm' : 'text-foreground-500 hover:text-foreground-800'
+                }`}
+              >
+                <i className="ri-line-chart-line"></i>
+                Statistiques
+              </button>
+              <button
+                onClick={() => setTab('bannieres')}
+                className={`flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+                  tab === 'bannieres' ? 'bg-background-50 text-foreground-950 shadow-sm' : 'text-foreground-500 hover:text-foreground-800'
+                }`}
+              >
+                <i className="ri-image-2-line"></i>
+                Bannières
+              </button>
+              <button
+                onClick={() => setTab('applications')}
+                className={`flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+                  tab === 'applications' ? 'bg-background-50 text-foreground-950 shadow-sm' : 'text-foreground-500 hover:text-foreground-800'
+                }`}
+              >
+                <i className="ri-apps-2-line"></i>
+                Applications
               </button>
             </div>
 
@@ -351,6 +437,16 @@ export default function VendeurEspacePage() {
                 ))}
               </div>
             )
+          ) : tab === 'statistiques' ? (
+            <VendorStatsTab
+              vendorId={user.id}
+              annonceIds={produits.map((p) => p.id)}
+              currency={tenant?.monaie || 'MAD'}
+            />
+          ) : tab === 'bannieres' ? (
+            <VendorBannersTab marketplaceId={tenant?.id} vendorId={user.id} annonces={produits} />
+          ) : tab === 'applications' ? (
+            <VendorAppsTab marketplaceId={tenant?.id} vendorId={user.id} />
           ) : filteredCommandes.length === 0 ? (
             <EmptyState
               icon="ri-shopping-cart-line"

@@ -1,5 +1,8 @@
 import { useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
+import { useAuth } from '@/hooks/useAuth';
+import { buildExcelDocument } from '@/lib/excelExport';
 import { useFinance } from '@/hooks/useFinance';
 import { formatDate, formatMoney, inRange, periodRange, REVENUE_CATEGORIES, type Period } from '@/lib/finance';
 import { REVENUE_SOURCE_META } from '@/lib/financeSync';
@@ -9,6 +12,8 @@ const PAID_STATUSES = ['paid', 'processing', 'shipped', 'delivered'];
 
 export default function FinanceRevenusPage() {
   const finance = useFinance();
+  const { user } = useAuth();
+  const navigate = useNavigate();
   const { currency, merchantId, transactions, accounts } = finance;
   const [period, setPeriod] = useState<Period>('month');
   const [customStart, setCustomStart] = useState('');
@@ -17,6 +22,7 @@ export default function FinanceRevenusPage() {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [collecting, setCollecting] = useState(false);
+  const [creatingExcel, setCreatingExcel] = useState(false);
 
   const [amount, setAmount] = useState('');
   const [category, setCategory] = useState(REVENUE_CATEGORIES[0]);
@@ -56,6 +62,34 @@ export default function FinanceRevenusPage() {
       setMsg(err instanceof Error ? err.message : 'Erreur');
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleOpenInExcel = async () => {
+    if (!user || revenue.length === 0) return;
+    setCreatingExcel(true);
+    try {
+      const headers = ['Date', 'Catégorie', 'Description', 'Client / source', 'Montant', 'Devise'];
+      const rows = revenue.map((t) => [
+        formatDate(t.occurred_at),
+        t.category || '',
+        t.description || '',
+        t.counterparty || '',
+        String(Number(t.amount)),
+        currency,
+      ]);
+      await buildExcelDocument(
+        user.id,
+        `Revenus ${new Date().toISOString().slice(0, 10)}`,
+        headers,
+        rows,
+        { sheetName: 'Revenus' },
+      );
+      navigate('/dashboard/file-manager');
+    } catch {
+      /* erreur déjà gérée côté documents */
+    } finally {
+      setCreatingExcel(false);
     }
   };
 
@@ -113,6 +147,10 @@ export default function FinanceRevenusPage() {
           <button onClick={collectOrders} disabled={collecting} className="flex items-center gap-1.5 px-3.5 py-2 bg-background-50 border border-background-200/70 text-foreground-700 rounded-full text-sm font-medium whitespace-nowrap hover:bg-background-100 disabled:opacity-50 transition-colors cursor-pointer">
             {collecting ? <i className="ri-loader-4-line animate-spin"></i> : <i className="ri-refresh-line"></i>}
             Collecter les commandes
+          </button>
+          <button onClick={handleOpenInExcel} disabled={creatingExcel || revenue.length === 0} className="flex items-center gap-1.5 px-3.5 py-2 bg-accent-500 text-background-50 rounded-full text-sm font-medium whitespace-nowrap hover:bg-accent-600 disabled:opacity-50 transition-colors cursor-pointer">
+            {creatingExcel ? <i className="ri-loader-4-line animate-spin"></i> : <i className="ri-file-excel-2-line"></i>}
+            Ouvrir dans Excel
           </button>
           <button onClick={() => { reset(); setModalOpen(true); }} className="flex items-center gap-1.5 px-4 py-2 bg-primary-500 text-background-50 rounded-full text-sm font-semibold whitespace-nowrap hover:bg-primary-600 transition-colors cursor-pointer">
             <i className="ri-add-line"></i>Ajouter un revenu

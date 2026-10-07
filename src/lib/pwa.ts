@@ -20,6 +20,23 @@ export function isStandalone(): boolean {
 }
 
 let registrationPromise: Promise<ServiceWorkerRegistration | null> | null = null;
+let reloadedForNewController = false;
+
+/**
+ * Recharge la page une seule fois lorsqu'un nouveau service worker prend le
+ * contrôle. Cela permet de remplacer immédiatement une ancienne version
+ * défaillante du service worker par la version corrigée, sans boucle de
+ * rechargement.
+ */
+function ensureOneTimeReloadOnNewController(): void {
+  if (!isPwaSupported()) return;
+  if (navigator.serviceWorker.controller == null) return;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (reloadedForNewController) return;
+    reloadedForNewController = true;
+    window.location.reload();
+  });
+}
 
 export function registerServiceWorker(): Promise<ServiceWorkerRegistration | null> {
   if (!isPwaSupported()) return Promise.resolve(null);
@@ -42,9 +59,15 @@ export function registerServiceWorker(): Promise<ServiceWorkerRegistration | nul
           }
         });
       });
+      // Vérifie activement une mise à jour du service worker au démarrage
+      reg.update().catch(() => {});
       return reg;
     })
-    .catch(() => null);
+    .catch(() => null)
+    .then((reg) => {
+      ensureOneTimeReloadOnNewController();
+      return reg;
+    });
 
   return registrationPromise;
 }
@@ -52,6 +75,60 @@ export function registerServiceWorker(): Promise<ServiceWorkerRegistration | nul
 export function getServiceWorkerRegistration(): Promise<ServiceWorkerRegistration | null> {
   if (!isPwaSupported()) return Promise.resolve(null);
   return navigator.serviceWorker.ready.catch(() => null);
+}
+
+export interface CacheRepairResult {
+  ok: boolean;
+  clearedCaches: number;
+  updated: boolean;
+  message: string;
+}
+
+/**
+ * « Réparer / Vider le cache » : supprime tous les caches de l'application,
+ * demande au service worker de les vider, force la vérification d'une mise à
+ * jour puis active immédiatement la nouvelle version si elle est en attente.
+ * Idéal quand un utilisateur voit une ancienne version figée du site.
+ */
+export async function repairAppCache(): Promise<CacheRepairResult> {
+  let clearedCaches = 0;
+  let updated = false;
+
+  try {
+    if (typeof caches !== 'undefined') {
+      const keys = await caches.keys();
+      const results = await Promise.all(
+        keys.map((k) => caches.delete(k).then((done) => (done ? 1 : 0)).catch(() => 0)),
+      );
+      clearedCaches = results.reduce((sum, n) => sum + n, 0);
+    }
+  } catch {
+    /* CacheStorage indisponible : on continue quand même */
+  }
+
+  if (isPwaSupported()) {
+    try {
+      const reg = await navigator.serviceWorker.getRegistration();
+      if (reg) {
+        try { reg.active?.postMessage({ type: 'CLEAR_CACHE' }); } catch { /* ignore */ }
+        try { reg.waiting?.postMessage({ type: 'SKIP_WAITING' }); } catch { /* ignore */ }
+        try { await reg.update(); updated = true; } catch { /* ignore */ }
+        // Un nouveau SW en attente doit prendre le contrôle de la page.
+        if (reg.waiting) {
+          try { reg.waiting.postMessage({ type: 'SKIP_WAITING' }); } catch { /* ignore */ }
+        }
+      }
+    } catch {
+      /* pas de service worker : simple vider de cache suffit */
+    }
+  }
+
+  return {
+    ok: true,
+    clearedCaches,
+    updated,
+    message: 'Cache vidé et mise à jour forcée. Rechargement…',
+  };
 }
 
 export type NotifPermission = 'default' | 'granted' | 'denied' | 'unsupported';
@@ -112,4 +189,16 @@ export async function showLocalNotification(
   } catch {
     /* notifications indisponibles */
   }
+}
+
+/** Recharge la page après un court délai (le temps de propager l'état UI). */
+export function hardReload(delayMs = 700): void {
+  if (typeof window === 'undefined') return;
+  window.setTimeout(() => {
+    try {
+      window.location.reload();
+    } catch {
+      /* ignore */
+    }
+  }, delayMs);
 }

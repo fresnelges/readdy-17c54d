@@ -5,7 +5,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { useCart } from '@/hooks/useCart';
 import { supabase } from '@/lib/supabase';
 import { resolveStoreName } from '@/lib/display';
-import { isMarketplaceTheme, TYPE_COMPTE_VENDEUR } from '@/lib/marketplace';
+import { isMarketplaceTheme, isMarketplaceMixedAccount, TYPE_COMPTE_VENDEUR } from '@/lib/marketplace';
 import LanguageSwitcher from '@/components/feature/LanguageSwitcher';
 import CurrencySwitcher from '@/components/feature/CurrencySwitcher';
 import { getStoreCapabilities } from '@/lib/accountType';
@@ -200,6 +200,12 @@ export default function TenantNavbar() {
   if (caps.restaurant) {
     // Compte Restauration : Accueil → Menu (la carte) → panier → compte.
     allLinks.push({ key: 'menu', path: '/products', label: 'Menu', icon: 'ri-restaurant-2-line', isExternal: false });
+  } else if (isMarketplaceMixedAccount(tenant.type, tenant.typecompte)) {
+    // Compte Marketplace mixte : Accueil → Services → Produits → Professionnels.
+    // Le panier et le compte sont affichés à droite de la barre.
+    allLinks.push({ key: 'services', path: '/marketplace/services', label: 'Services', icon: 'ri-service-line', isExternal: false });
+    allLinks.push({ key: 'produits', path: '/marketplace/produits', label: 'Produits', icon: 'ri-shopping-bag-line', isExternal: false });
+    allLinks.push({ key: 'professionnels', path: '/vendeurs', label: 'Professionnels', icon: 'ri-store-2-line', isExternal: false });
   } else {
     // Ordre demandé : Services AVANT Produits (comptes Mixtes), puis Réserver.
     if (caps.services && navCounts.services > 0) {
@@ -225,7 +231,7 @@ export default function TenantNavbar() {
     allLinks.push({ key: 'hebergements', path: '/hebergements', label: 'Hébergements', icon: 'ri-hotel-bed-line', isExternal: false });
   }
   // Sur une marketplace : catégories + vendeurs, et l'espace vendeur si connecté en tant que vendeur
-  if (isMarketplaceTheme(theme)) {
+  if (isMarketplaceTheme(theme) && !isMarketplaceMixedAccount(tenant.type, tenant.typecompte)) {
     allLinks.push({ key: 'categories', path: '/categories', label: 'Catégories', icon: 'ri-apps-2-line', isExternal: false });
     allLinks.push({ key: 'vendeurs', path: '/vendeurs', label: 'Nos vendeurs', icon: 'ri-store-2-line', isExternal: false });
     if (user && (user.typecompte === TYPE_COMPTE_VENDEUR || user.type === 'Vendeur')) {

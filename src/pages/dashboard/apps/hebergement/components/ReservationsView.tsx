@@ -1,6 +1,8 @@
 import { useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
 import { getCommerceId } from '@/lib/ownership';
+import { buildExcelDocument } from '@/lib/excelExport';
 import EntityActivityTabs from '@/components/feature/EntityActivityTabs';
 import {
   formatDate, formatMoney, RESERVATION_STATUS_META, PAYMENT_STATUS_META, RESERVATION_SOURCES,
@@ -50,8 +52,40 @@ export default function ReservationsView({
   const [busy, setBusy] = useState<number | null>(null);
   const [deleting, setDeleting] = useState<HebergementReservation | null>(null);
   const [expanded, setExpanded] = useState<number | null>(null);
+  const [creatingExcel, setCreatingExcel] = useState(false);
   const { user } = useAuth();
+  const navigate = useNavigate();
   const merchantId = getCommerceId(user);
+
+  // Export des réservations vers une feuille Excel modifiable (app Documents).
+  const handleOpenInExcel = async () => {
+    if (!user || filtered.length === 0) return;
+    setCreatingExcel(true);
+    try {
+      const headers = ['N°', 'Client', 'Email', 'Téléphone', 'Bien', 'Unité', 'Arrivée', 'Départ', 'Nuits', 'Personnes', 'Total', 'Devise', 'Statut', 'Paiement', 'Source'];
+      const rows = filtered.map((r) => [
+        String(r.id),
+        r.guest_name || '',
+        r.guest_email || '',
+        r.guest_phone || '',
+        propertyName(r.property_id),
+        unitName(r.unit_id),
+        r.check_in ? new Date(r.check_in).toLocaleDateString('fr-FR') : '',
+        r.check_out ? new Date(r.check_out).toLocaleDateString('fr-FR') : '',
+        String(r.nights ?? ''),
+        String(r.guests ?? ''),
+        String(Number(r.total) || 0),
+        currency,
+        RESERVATION_STATUS_META[r.status]?.label || r.status,
+        PAYMENT_STATUS_META[r.payment_status]?.label || r.payment_status,
+        RESERVATION_SOURCES.find((s) => s.value === r.source)?.label || r.source || '',
+      ]);
+      await buildExcelDocument(user.id, `Reservations ${new Date().toISOString().slice(0, 10)}`, headers, rows, { sheetName: 'Réservations' });
+      navigate('/dashboard/file-manager');
+    } catch { /* best-effort */ } finally {
+      setCreatingExcel(false);
+    }
+  };
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -96,10 +130,18 @@ export default function ReservationsView({
           <input type="text" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Client, email, bien…"
             className="w-full pl-9 pr-3 py-2.5 rounded-full text-sm bg-background-50 border border-background-200/70 focus:outline-none focus:border-primary-300" />
         </div>
-        <button onClick={onNew}
-          className="flex items-center gap-2 px-4 py-2.5 bg-primary-500 text-background-50 rounded-full text-sm font-semibold whitespace-nowrap hover:bg-primary-600 transition-colors cursor-pointer ml-auto">
-          <i className="ri-add-line"></i>Nouvelle réservation
-        </button>
+        <div className="flex items-center gap-2 ml-auto">
+          <button onClick={handleOpenInExcel} disabled={creatingExcel || filtered.length === 0}
+            title="Créer une feuille Excel modifiable dans l'application Documents"
+            className="flex items-center gap-2 px-4 py-2.5 bg-accent-500 text-background-50 rounded-full text-sm font-semibold whitespace-nowrap hover:bg-accent-600 disabled:opacity-50 transition-colors cursor-pointer">
+            {creatingExcel ? <i className="ri-loader-4-line animate-spin"></i> : <i className="ri-file-excel-2-line"></i>}
+            <span className="hidden sm:inline">Ouvrir dans Excel</span>
+          </button>
+          <button onClick={onNew}
+            className="flex items-center gap-2 px-4 py-2.5 bg-primary-500 text-background-50 rounded-full text-sm font-semibold whitespace-nowrap hover:bg-primary-600 transition-colors cursor-pointer">
+            <i className="ri-add-line"></i>Nouvelle réservation
+          </button>
+        </div>
       </div>
 
       <div className="flex items-center gap-1 bg-background-100 rounded-full p-1 w-fit overflow-x-auto max-w-full">

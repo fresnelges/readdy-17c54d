@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { useTenant } from '@/hooks/useTenant';
 import { resolveStoreName } from '@/lib/display';
 import { isMarketplaceTheme } from '@/lib/marketplace';
+import { getStoreCapabilities } from '@/lib/accountType';
 import MarketplaceSellersTag from '@/components/feature/template-tags/MarketplaceSellersTag';
 import MarketplaceSearchTag from '@/components/feature/template-tags/MarketplaceSearchTag';
 
@@ -16,7 +17,8 @@ export default function VendeursPage() {
   }, []);
 
   const storeName = resolveStoreName(tenant, theme);
-  const marketplace = isMarketplaceTheme(theme);
+  const marketplace =
+    isMarketplaceTheme(theme) || getStoreCapabilities(tenant?.type, tenant?.typecompte).marketplace;
 
   return (
     <div className="min-h-screen bg-background-50">

@@ -550,6 +550,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           user_name: normalized,
           image: '',
           statut: 1,
+          validation: 'en_attente',
         });
 
         // Zifek Core — rattache le vendeur à l'organisation de la marketplace.

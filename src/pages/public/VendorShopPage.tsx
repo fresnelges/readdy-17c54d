@@ -1,0 +1,247 @@
+import { useEffect, useMemo, useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import { useTenant } from '@/hooks/useTenant';
+import { normalizeCurrency } from '@/lib/currency';
+import { resolveStoreName } from '@/lib/display';
+import { resolveMediaUrl } from '@/lib/mediaUrl';
+import { buildWhatsAppUrl, cleanWhatsAppNumber } from '@/hooks/useStoreWhatsApp';
+import AnnonceCard from '@/components/feature/marketplace/AnnonceCard';
+import {
+  fetchSellersByIds,
+  fetchVendorPublishedAnnonces,
+  fetchVendorBanners,
+  incrementBannerClick,
+  type MarketplaceSeller,
+  type MarketplaceAnnonce,
+  type VendorBanner,
+} from '@/lib/marketplaceCatalog';
+
+// ─────────────────────────────────────────────────────────────
+// Page publique « Boutique d'un vendeur » (marketplace).
+// Affiche le profil du vendeur, ses bannières publicitaires
+// (rattachées à ses annonces) et toutes ses annonces publiées.
+// ─────────────────────────────────────────────────────────────
+
+export default function VendorShopPage() {
+  const { id } = useParams<{ id: string }>();
+  const vendorId = Number(id);
+  const { tenant, theme, isTenant } = useTenant();
+  const merchantId = isTenant && tenant ? Number(tenant.id) : null;
+  const monaie = normalizeCurrency(tenant?.monaie || 'MAD');
+  const storeName = resolveStoreName(tenant, theme);
+
+  const [seller, setSeller] = useState<MarketplaceSeller | null>(null);
+  const [banners, setBanners] = useState<VendorBanner[]>([]);
+  const [annonces, setAnnonces] = useState<MarketplaceAnnonce[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    if (!Number.isFinite(vendorId) || vendorId <= 0) {
+      setLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setLoading(true);
+    (async () => {
+      try {
+        const [list, ann, bann] = await Promise.all([
+          fetchSellersByIds([vendorId]),
+          fetchVendorPublishedAnnonces(vendorId),
+          merchantId ? fetchVendorBanners(merchantId, vendorId) : Promise.resolve([]),
+        ]);
+        if (cancelled) return;
+        setSeller(list[0] ?? null);
+        setAnnonces(ann);
+        setBanners(bann);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [vendorId, merchantId]);
+
+  useEffect(() => {
+    document.title = seller ? `${seller.nomcommerce} — ${storeName}` : `Boutique — ${storeName}`;
+  }, [seller, storeName]);
+
+  const sellerImg = resolveMediaUrl(seller?.image);
+  const phoneDigits = cleanWhatsAppNumber(seller?.telephone || '');
+  const whatsappUrl = phoneDigits
+    ? buildWhatsAppUrl(phoneDigits, `Bonjour ${seller?.nomcommerce || ''}, je vous contacte via ${storeName}.`)
+    : '';
+
+  const visibleBanners = useMemo(() => banners.filter((b) => b.image || b.titre), [banners]);
+
+  if (loading) {
+    return (
+      <div className="min-h-[60vh] flex items-center justify-center">
+        <i className="ri-loader-4-line animate-spin text-2xl text-primary-500"></i>
+      </div>
+    );
+  }
+
+  if (!seller) {
+    return (
+      <div className="min-h-[60vh] flex flex-col items-center justify-center px-4 text-center">
+        <div className="w-16 h-16 rounded-full bg-background-100 flex items-center justify-center mb-4">
+          <i className="ri-store-2-line text-2xl text-foreground-400"></i>
+        </div>
+        <h2 className="text-xl font-bold font-heading text-foreground-950 mb-2">Boutique introuvable</h2>
+        <p className="text-sm text-foreground-500 mb-6">Ce vendeur n&apos;existe pas ou n&apos;est plus disponible.</p>
+        <Link
+          to="/vendeurs"
+          className="px-6 py-2.5 bg-primary-500 text-background-50 rounded-full text-sm font-medium no-underline hover:bg-primary-600 transition-colors whitespace-nowrap"
+        >
+          Voir les vendeurs
+        </Link>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-background-50">
+      <div className="w-full px-4 md:px-6 max-w-7xl mx-auto py-6 md:py-10">
+        {/* Fil d'ariane */}
+        <nav className="flex items-center gap-1.5 text-xs text-foreground-400 mb-6 flex-wrap">
+          <Link to="/" className="hover:text-foreground-700 no-underline whitespace-nowrap">Accueil</Link>
+          <i className="ri-arrow-right-s-line"></i>
+          <Link to="/vendeurs" className="hover:text-foreground-700 no-underline whitespace-nowrap">Vendeurs</Link>
+          <i className="ri-arrow-right-s-line"></i>
+          <span className="text-foreground-600 truncate max-w-[220px]">{seller.nomcommerce}</span>
+        </nav>
+
+        {/* Carte boutique */}
+        <div className="bg-background-50 border border-background-200/70 rounded-xl p-5 md:p-6 mb-8">
+          <div className="flex flex-col md:flex-row md:items-center gap-5">
+            <div className="w-20 h-20 rounded-2xl bg-background-100 overflow-hidden flex items-center justify-center flex-shrink-0">
+              {sellerImg ? (
+                <img src={sellerImg} alt={seller.nomcommerce} className="w-full h-full object-cover" />
+              ) : (
+                <span className="text-3xl font-bold text-foreground-400 font-heading">
+                  {seller.nomcommerce.charAt(0).toUpperCase()}
+                </span>
+              )}
+            </div>
+            <div className="min-w-0 flex-1">
+              <h1 className="text-2xl md:text-3xl font-bold font-heading text-foreground-950 mb-1">{seller.nomcommerce}</h1>
+              <div className="flex items-center gap-3 flex-wrap text-sm text-foreground-500">
+                <span className="inline-flex items-center gap-1.5">
+                  <i className="ri-store-2-line text-primary-500"></i>
+                  Vendeur sur {storeName}
+                </span>
+                {(seller.ville || seller.pays) && (
+                  <span className="inline-flex items-center gap-1.5">
+                    <i className="ri-map-pin-line text-primary-500"></i>
+                    {[seller.ville, seller.pays].filter(Boolean).join(', ')}
+                  </span>
+                )}
+                <span className="inline-flex items-center gap-1.5">
+                  <i className="ri-shopping-bag-3-line text-primary-500"></i>
+                  {annonces.length} annonce{annonces.length > 1 ? 's' : ''}
+                </span>
+              </div>
+              {seller.description && (
+                <p className="text-sm text-foreground-600 mt-3 leading-relaxed">{seller.description}</p>
+              )}
+            </div>
+            <div className="flex flex-wrap gap-2 flex-shrink-0">
+              {whatsappUrl && (
+                <a
+                  href={whatsappUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-full bg-green-500 text-white text-sm font-semibold no-underline hover:bg-green-600 transition-colors whitespace-nowrap"
+                >
+                  <i className="ri-whatsapp-line"></i>
+                  WhatsApp
+                </a>
+              )}
+              {seller.telephone && (
+                <a
+                  href={`tel:${seller.telephone}`}
+                  className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-full bg-primary-500 text-background-50 text-sm font-semibold no-underline hover:bg-primary-600 transition-colors whitespace-nowrap"
+                >
+                  <i className="ri-phone-line"></i>
+                  Appeler
+                </a>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Bannières publicitaires du vendeur */}
+        {visibleBanners.length > 0 && (
+          <section className="mb-10">
+            <h2 className="text-lg font-bold font-heading text-foreground-950 mb-4 flex items-center gap-2">
+              <i className="ri-image-2-line text-primary-500"></i>
+              À la une de la boutique
+            </h2>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 md:gap-5">
+              {visibleBanners.map((b) => (
+                <BannerCard key={b.id} banner={b} />
+              ))}
+            </div>
+          </section>
+        )}
+
+        {/* Annonces du vendeur */}
+        <section>
+          <h2 className="text-lg font-bold font-heading text-foreground-950 mb-4 flex items-center gap-2">
+            <i className="ri-shopping-bag-3-line text-primary-500"></i>
+            Les annonces de {seller.nomcommerce}
+          </h2>
+          {annonces.length === 0 ? (
+            <div className="flex flex-col items-center justify-center py-16 text-center">
+              <div className="w-14 h-14 rounded-full bg-background-100 flex items-center justify-center mb-3">
+                <i className="ri-shopping-bag-line text-xl text-foreground-400"></i>
+              </div>
+              <p className="text-sm text-foreground-500">Ce vendeur n&apos;a pas encore publié d&apos;annonce.</p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-5">
+              {annonces.map((a) => (
+                <AnnonceCard key={a.id} annonce={a} monaie={monaie} />
+              ))}
+            </div>
+          )}
+        </section>
+      </div>
+    </div>
+  );
+}
+
+function BannerCard({ banner }: { banner: VendorBanner }) {
+  const img = resolveMediaUrl(banner.image);
+  const content = (
+    <div
+      className="relative rounded-xl overflow-hidden border border-background-200/70 bg-background-100 h-40 md:h-52"
+    >
+      {img ? (
+        <img src={img} alt={banner.titre || 'Bannière'} className="w-full h-full object-cover object-top" />
+      ) : (
+        <div className="w-full h-full flex items-center justify-center">
+          <i className="ri-image-line text-3xl text-foreground-300"></i>
+        </div>
+      )}
+      {(banner.titre || banner.description) && (
+        <div className="absolute inset-0 bg-gradient-to-t from-black/55 via-black/10 to-transparent flex flex-col justify-end p-4">
+          {banner.titre && <h3 className="text-base md:text-lg font-bold text-white">{banner.titre}</h3>}
+          {banner.description && <p className="text-xs text-white/80 line-clamp-1">{banner.description}</p>}
+        </div>
+      )}
+    </div>
+  );
+
+  if (banner.idannonce > 0) {
+    return (
+      <Link
+        to={`/annonce/${banner.idannonce}`}
+        onClick={() => { void incrementBannerClick(banner.id, banner.click); }}
+        className="block no-underline cursor-pointer"
+      >
+        {content}
+      </Link>
+    );
+  }
+  return content;
+}

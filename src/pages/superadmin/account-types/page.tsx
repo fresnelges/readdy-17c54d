@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth } from '@/hooks/useAuth';
+import { uploadMediaFile } from '@/hooks/useUpload';
 import {
   createAccountType,
   listAccountTypes,
@@ -40,6 +41,9 @@ export default function SuperAdminAccountTypesPage() {
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState('');
   const [togglingId, setTogglingId] = useState<number | null>(null);
+  const [uploadingImage, setUploadingImage] = useState(false);
+  const [uploadImageError, setUploadImageError] = useState('');
+  const imageInputRef = useRef<HTMLInputElement>(null);
 
   const identity = user ? { userId: user.id, email: user.email } : null;
 
@@ -97,6 +101,21 @@ export default function SuperAdminAccountTypesPage() {
     }
   };
 
+  // Téléverse une image depuis l'appareil et l'assigne au type de compte.
+  const handleImageFile = async (file: File | null) => {
+    if (!file) return;
+    setUploadImageError('');
+    setUploadingImage(true);
+    try {
+      const url = await uploadMediaFile(file, 'account-types');
+      setForm((prev) => ({ ...prev, image: url }));
+    } catch (e) {
+      setUploadImageError(e instanceof Error ? e.message : 'Échec de l\u2019envoi de l\u2019image.');
+    } finally {
+      setUploadingImage(false);
+    }
+  };
+
   const save = async () => {
     if (!identity) return;
     if (!form.nom.trim()) {
@@ -127,7 +146,8 @@ export default function SuperAdminAccountTypesPage() {
 
   const merchants = types.filter((t) => t.statustypecompte !== 1).length;
   const clients = types.filter((t) => t.statustypecompte === 1).length;
-  const actives = types.filter((t) => t.actif !== false).length;
+  const visibleAtSignup = types.filter((t) => t.actif !== false).length;
+  const hiddenAtSignup = types.length - visibleAtSignup;
 
   return (
     <div className="p-4 md:p-6">
@@ -135,7 +155,8 @@ export default function SuperAdminAccountTypesPage() {
         <div>
           <h2 className="text-xl md:text-2xl font-bold font-heading text-foreground-950">Types de compte</h2>
           <p className="text-sm text-foreground-500 mt-1">
-            {types.length} types · {merchants} commerçant(s) · {clients} client(s) · {actives} actif(s)
+            {types.length} types · {merchants} commerçant(s) · {clients} client(s) · {visibleAtSignup} visible(s) à l&apos;inscription
+            {hiddenAtSignup > 0 ? ` · ${hiddenAtSignup} masqué(s)` : ''}
           </p>
         </div>
         <button
@@ -195,10 +216,11 @@ export default function SuperAdminAccountTypesPage() {
                     }`}>
                       {isClient ? 'Client' : 'Commerçant'}
                     </span>
-                    <span className={`text-[10px] px-2 py-0.5 rounded-full font-medium whitespace-nowrap ${
+                    <span className={`text-[10px] px-2 py-0.5 rounded-full font-medium whitespace-nowrap inline-flex items-center gap-1 ${
                       isActive ? 'bg-accent-100 text-accent-900' : 'bg-foreground-100 text-foreground-600'
                     }`}>
-                      {isActive ? 'Actif' : 'Désactivé'}
+                      <i className={isActive ? 'ri-eye-line' : 'ri-eye-off-line'}></i>
+                      {isActive ? 'Visible à l\u2019inscription' : 'Masqué à l\u2019inscription'}
                     </span>
                   </div>
                 </div>
@@ -235,9 +257,9 @@ export default function SuperAdminAccountTypesPage() {
                     {togglingId === t.id ? (
                       <i className="ri-loader-4-line animate-spin"></i>
                     ) : (
-                      <i className={isActive ? 'ri-toggle-line text-base' : 'ri-toggle-fill text-base'}></i>
+                      <i className={isActive ? 'ri-eye-off-line text-base' : 'ri-eye-line text-base'}></i>
                     )}
-                    {isActive ? 'Désactiver' : 'Activer'}
+                    {isActive ? 'Masquer' : 'Afficher'}
                   </button>
                 </div>
               </div>
@@ -308,26 +330,66 @@ export default function SuperAdminAccountTypesPage() {
                 </select>
               </div>
 
-              <div className="grid grid-cols-3 gap-3">
-                <div className="col-span-2">
-                  <label className="block text-xs font-medium text-foreground-500 mb-1.5">Image (fichier / URL)</label>
-                  <input
-                    type="text"
-                    value={form.image}
-                    onChange={(e) => setForm({ ...form, image: e.target.value })}
-                    placeholder="ex. restaurant.png"
-                    className="w-full px-3 py-2.5 bg-background-100 border border-background-200/70 rounded-lg text-sm text-foreground-900 focus:outline-none focus:border-primary-300"
-                  />
+              <div>
+                <label className="block text-xs font-medium text-foreground-500 mb-1.5">Image du type de compte</label>
+                <div className="flex items-center gap-3">
+                  <div className="w-16 h-16 rounded-lg bg-background-100 border border-background-200/70 flex items-center justify-center overflow-hidden flex-shrink-0">
+                    {form.image ? (
+                      <img src={form.image} alt="" className="w-full h-full object-cover" />
+                    ) : (
+                      <i className="ri-image-line text-xl text-foreground-400"></i>
+                    )}
+                  </div>
+                  <div className="flex-1 min-w-0 space-y-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => imageInputRef.current?.click()}
+                        disabled={uploadingImage}
+                        className="flex items-center gap-1.5 px-3 py-2 rounded-full bg-primary-500 text-background-50 text-xs font-medium whitespace-nowrap cursor-pointer hover:bg-primary-600 disabled:opacity-50 transition-colors"
+                      >
+                        {uploadingImage ? <i className="ri-loader-4-line animate-spin"></i> : <i className="ri-upload-2-line"></i>}
+                        {uploadingImage ? 'Envoi...' : 'Téléverser une image'}
+                      </button>
+                      {form.image && (
+                        <button
+                          type="button"
+                          onClick={() => setForm({ ...form, image: '' })}
+                          className="flex items-center gap-1 px-3 py-2 rounded-full bg-background-100 text-foreground-600 text-xs font-medium whitespace-nowrap cursor-pointer hover:bg-background-200/70 transition-colors"
+                        >
+                          <i className="ri-delete-bin-line"></i>Retirer
+                        </button>
+                      )}
+                    </div>
+                    <input
+                      ref={imageInputRef}
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp,image/gif"
+                      className="hidden"
+                      onChange={(e) => { handleImageFile(e.target.files?.[0] ?? null); e.target.value = ''; }}
+                    />
+                    <input
+                      type="text"
+                      value={form.image}
+                      onChange={(e) => setForm({ ...form, image: e.target.value })}
+                      placeholder="… ou collez une URL / un nom de fichier"
+                      className="w-full px-3 py-2.5 bg-background-100 border border-background-200/70 rounded-lg text-sm text-foreground-900 focus:outline-none focus:border-primary-300"
+                    />
+                    {uploadImageError && (
+                      <p className="text-[11px] text-red-600 flex items-center gap-1"><i className="ri-error-warning-line"></i>{uploadImageError}</p>
+                    )}
+                  </div>
                 </div>
-                <div>
-                  <label className="block text-xs font-medium text-foreground-500 mb-1.5">Ordre</label>
-                  <input
-                    type="number"
-                    value={form.ordre}
-                    onChange={(e) => setForm({ ...form, ordre: Number(e.target.value) })}
-                    className="w-full px-3 py-2.5 bg-background-100 border border-background-200/70 rounded-lg text-sm text-foreground-900 focus:outline-none focus:border-primary-300"
-                  />
-                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-foreground-500 mb-1.5">Ordre</label>
+                <input
+                  type="number"
+                  value={form.ordre}
+                  onChange={(e) => setForm({ ...form, ordre: Number(e.target.value) })}
+                  className="w-full px-3 py-2.5 bg-background-100 border border-background-200/70 rounded-lg text-sm text-foreground-900 focus:outline-none focus:border-primary-300"
+                />
               </div>
 
               <div className="flex items-center justify-between p-3 bg-background-100 rounded-lg">

@@ -28,6 +28,7 @@ import CaissePage from "../pages/dashboard/caisse/page";
 import OrdersPage from "../pages/dashboard/orders/page";
 import NewOrderPage from "../pages/dashboard/orders/new/page";
 import CustomersPage from "../pages/dashboard/customers/page";
+import MerchantMessagesPage from "../pages/dashboard/messages/page";
 import PaymentsPage from "../pages/dashboard/payments/page";
 import WalletPage from "../pages/dashboard/wallet/page";
 import StorePage from "../pages/dashboard/store/page";
@@ -77,6 +78,7 @@ import ZCallPage from "../pages/dashboard/apps/zcall/page";
 import FormationAppPage from "../pages/dashboard/apps/formation/page";
 import FormationDetailPage from "../pages/dashboard/apps/formation/detail/page";
 import HebergementPage from "../pages/dashboard/apps/hebergement/page";
+import MarketplaceAdminPage from "../pages/dashboard/marketplace/page";
 import DashboardStoragePage from "../pages/dashboard/storage/page";
 import DynamicAppPage from "../pages/dashboard/app/dynamic/page";
 import SuperAdminLayout from "../components/feature/SuperAdminLayout";
@@ -108,6 +110,7 @@ import RecherchePublic from "../pages/public/RecherchePage";
 import HebergementsPage from "../pages/public/HebergementsPage";
 import DetailHebergementPage from "../pages/public/DetailHebergementPage";
 import DetailProduitPage from "../pages/public/DetailProduitPage";
+import DetailAnnoncePage from "../pages/public/DetailAnnoncePage";
 import DetailServicePage from "../pages/public/DetailServicePage";
 import ServicesPublic from "../pages/public/ServicesPage";
 import PartenairesPublic from "../pages/public/PartenairesPage";
@@ -235,6 +238,10 @@ const routes: RouteObject[] = [
     element: <DetailProduitPage />,
   },
   {
+    path: "/annonce/:id",
+    element: <DetailAnnoncePage />,
+  },
+  {
     path: "/services",
     element: <ServicesPublic />,
   },
@@ -307,6 +314,7 @@ const routes: RouteObject[] = [
       { path: "orders", element: <OrdersPage /> },
       { path: "customers/:clientId", element: <CustomerDetailPage /> },
       { path: "customers", element: <CustomersPage /> },
+      { path: "messages", element: <MerchantMessagesPage /> },
       { path: "credit", element: <CreditPage /> },
       { path: "credit/customer/:id", element: <CreditCustomerPage /> },
       {
@@ -374,6 +382,7 @@ const routes: RouteObject[] = [
       { path: "formation", element: <FormationAppPage /> },
       { path: "formation/:id", element: <FormationDetailPage /> },
       { path: "hebergement", element: <HebergementPage /> },
+      { path: "marketplace", element: <MarketplaceAdminPage /> },
       { path: "*", element: <DynamicAppPage /> },
     ],
   },

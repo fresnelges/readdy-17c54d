@@ -8,6 +8,7 @@ import ClientDashboardNavbar from './components/ClientDashboardNavbar';
 import ClosetTab from './components/ClosetTab';
 import OutfitBuilderTab from './components/OutfitBuilderTab';
 import ClientChatTab from './components/ClientChatTab';
+import ClientMessagesTab from './components/ClientMessagesTab';
 import LookDuJour from './components/LookDuJour';
 import OverviewTab from './components/OverviewTab';
 import DownloadsTab from './components/DownloadsTab';
@@ -37,7 +38,7 @@ export default function ClientDashboardPage() {
   const navigate = useNavigate();
   const { upcomingCount, todayOutfit, todayLoading } = useOutfitReminders();
 
-  const [activeTab, setActiveTab] = useState<'overview' | 'files' | 'downloads' | 'closet' | 'outfits' | 'planning' | 'chat' | 'profile' | 'orders' | 'store'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'files' | 'downloads' | 'closet' | 'outfits' | 'planning' | 'chat' | 'messages' | 'profile' | 'orders' | 'store'>('overview');
   const [files, setFiles] = useState<SeaweedFile[]>([]);
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
@@ -157,6 +158,7 @@ export default function ClientDashboardPage() {
                   { id: 'profile' as const, icon: 'ri-user-settings-line', label: 'Mon profil' },
                   { id: 'store' as const, icon: 'ri-store-2-line', label: 'Mes soldes magasin' },
                   { id: 'chat' as const, icon: 'ri-robot-2-line', label: 'Chat IA' },
+                  { id: 'messages' as const, icon: 'ri-chat-smile-3-line', label: 'Messages' },
                   { id: 'orders' as const, icon: 'ri-shopping-bag-3-line', label: 'Mes achats' },
                 ].map((item) => (
                   <button
@@ -302,6 +304,17 @@ export default function ClientDashboardPage() {
               >
                 <i className={`ri-robot-2-line text-base ${activeTab === 'chat' ? 'text-foreground-800' : ''}`}></i>
                 Chat IA
+              </button>
+              <button
+                onClick={() => setActiveTab('messages')}
+                className={`group flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all cursor-pointer whitespace-nowrap border-l-[3px] ${
+                  activeTab === 'messages'
+                    ? 'bg-foreground-100/60 text-foreground-900 border-l-foreground-900'
+                    : 'text-foreground-500 border-l-transparent hover:text-foreground-700 hover:bg-background-100 hover:border-l-foreground-200'
+                }`}
+              >
+                <i className={`ri-chat-smile-3-line text-base ${activeTab === 'messages' ? 'text-foreground-800' : ''}`}></i>
+                Messages
               </button>
               <button
                 onClick={() => setActiveTab('orders')}
@@ -550,6 +563,8 @@ export default function ClientDashboardPage() {
             {activeTab === 'outfits' && <OutfitBuilderTab />}
 
             {activeTab === 'chat' && <ClientChatTab />}
+
+            {activeTab === 'messages' && <ClientMessagesTab />}
 
             {activeTab === 'profile' && (
               <div className="max-w-3xl xl:max-w-4xl mx-auto">

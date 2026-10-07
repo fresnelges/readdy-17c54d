@@ -2,6 +2,9 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 import { getCommerceId } from '@/lib/ownership';
+import { isMarketplaceAccount } from '@/lib/marketplace';
+import { fetchMarketplaceVendors, type MarketplaceVendorRow } from '@/lib/marketplaceCatalog';
+import AppShareModal from './components/AppShareModal';
 
 interface InstalledApp {
   id: number;
@@ -12,6 +15,8 @@ interface InstalledApp {
   prix: number;
   typeapp: number;
   afficher_menu?: number;
+  partage_vendeurs?: number;
+  partage_tous?: number;
 }
 
 interface AppInfo {
@@ -33,6 +38,8 @@ export default function AppsManagementPage() {
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('active');
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
   const [unreadContactCount, setUnreadContactCount] = useState(0);
+  const [vendors, setVendors] = useState<MarketplaceVendorRow[]>([]);
+  const [shareTarget, setShareTarget] = useState<InstalledApp | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const showToast = (message: string, type: 'success' | 'error' = 'success') => {
@@ -57,6 +64,9 @@ export default function AppsManagementPage() {
 
       if (installedErr) throw installedErr;
       setInstalledApps(installed || []);
+
+      // Vendeurs rattachés (pour le partage d'apps).
+      fetchMarketplaceVendors(commerceId).then(setVendors).catch(() => setVendors([]));
 
       if (installed && installed.length > 0) {
         const appIds = installed.map((a: InstalledApp) => a.idapp);
@@ -228,6 +238,8 @@ export default function AppsManagementPage() {
 
   const activeCount = installedApps.filter((a) => a.status === 1).length;
   const inactiveCount = installedApps.filter((a) => a.status === 0).length;
+  // Le partage aux vendeurs n'a de sens que pour une marketplace (ou dès qu'un vendeur existe).
+  const canShareVendors = isMarketplaceAccount(user?.type, user?.typecompte) || vendors.length > 0;
 
   return (
     <div className="p-4 md:p-6">
@@ -429,6 +441,26 @@ export default function AppsManagementPage() {
 
                   {/* Actions */}
                   <div className="sm:col-span-3 flex items-center justify-end gap-2">
+                    {canShareVendors && isActive && (
+                      <button
+                        onClick={() => setShareTarget(app)}
+                        title="Partager cette app avec mes vendeurs"
+                        className={`flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                          app.partage_vendeurs === 1
+                            ? 'bg-secondary-100 text-secondary-900'
+                            : 'bg-background-100 text-foreground-500 hover:bg-background-200/70'
+                        }`}
+                      >
+                        <i className={`${app.partage_vendeurs === 1 ? 'ri-share-forward-fill' : 'ri-share-forward-line'} text-xs`}></i>
+                        <span className="hidden md:inline">
+                          {app.partage_vendeurs === 1
+                            ? app.partage_tous === 0
+                              ? 'Partagée (sélection)'
+                              : 'Partagée aux vendeurs'
+                            : 'Partager'}
+                        </span>
+                      </button>
+                    )}
                     <button
                       onClick={() => handleToggleMenu(app)}
                       disabled={isToggling || !isActive}
@@ -498,6 +530,23 @@ export default function AppsManagementPage() {
             <span className="text-sm font-medium whitespace-nowrap">{toast.message}</span>
           </div>
         </div>
+      )}
+
+      {shareTarget && commerceId > 0 && (
+        <AppShareModal
+          appvendeurId={shareTarget.id}
+          appName={appDetails.get(shareTarget.idapp)?.nom || shareTarget.nomapp || 'App'}
+          appIcon="ri-apps-2-line"
+          commerceId={commerceId}
+          vendors={vendors}
+          onClose={() => setShareTarget(null)}
+          onSaved={() => {
+            const wasShared = shareTarget.partage_vendeurs === 1;
+            setShareTarget(null);
+            showToast(wasShared ? 'Partage mis à jour' : 'App partagée avec vos vendeurs', 'success');
+            fetchData();
+          }}
+        />
       )}
     </div>
   );

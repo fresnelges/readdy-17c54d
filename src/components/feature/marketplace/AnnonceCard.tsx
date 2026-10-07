@@ -1,0 +1,105 @@
+import { Link } from 'react-router-dom';
+import { resolveMediaUrl } from '@/lib/mediaUrl';
+import { isProductType, isServiceType, type MarketplaceAnnonce } from '@/lib/marketplaceCatalog';
+
+// ─────────────────────────────────────────────────────────────
+// Carte d'annonce d'un vendeur (marketplace mixte).
+// Affichée en grille sur l'accueil et sur les pages de listes.
+// Toute la carte renvoie vers la fiche détaillée ; le bouton
+// « Contacter » reste un appel direct (lien téléphone).
+// ─────────────────────────────────────────────────────────────
+
+interface AnnonceCardProps {
+  annonce: MarketplaceAnnonce;
+  monaie: string;
+  className?: string;
+}
+
+function priceLabel(prix: string | null, monaie: string): string {
+  const n = Number(prix);
+  if (!prix || Number.isNaN(n) || n <= 0) return 'Prix à discuter';
+  return `${n.toLocaleString()} ${monaie}`;
+}
+
+function typeBadge(annonce: MarketplaceAnnonce): { label: string; icon: string; className: string } {
+  if (isProductType(annonce.type)) {
+    return { label: 'Produit', icon: 'ri-shopping-bag-3-line', className: 'bg-primary-100 text-primary-700' };
+  }
+  if (isServiceType(annonce.type)) {
+    return { label: 'Service', icon: 'ri-service-line', className: 'bg-secondary-100 text-secondary-900' };
+  }
+  return {
+    label: (annonce.type || 'Annonce').trim(),
+    icon: 'ri-megaphone-line',
+    className: 'bg-accent-100 text-accent-900',
+  };
+}
+
+export default function AnnonceCard({ annonce, monaie, className = '' }: AnnonceCardProps) {
+  const img = resolveMediaUrl(annonce.image);
+  const badge = typeBadge(annonce);
+
+  return (
+    <div
+      className={`relative group bg-background-50 border border-background-200/70 rounded-lg overflow-hidden hover:border-background-300/60 transition-all duration-200 flex flex-col ${className}`}
+    >
+      {/* Lien plein-carte : rend toute la surface cliquable (href réel). */}
+      <Link
+        to={`/annonce/${annonce.id}`}
+        className="absolute inset-0 z-0 rounded-lg"
+        aria-label={annonce.titre}
+      ></Link>
+
+      <div className="relative h-40 md:h-44 bg-background-100 overflow-hidden pointer-events-none">
+        {img ? (
+          <img
+            src={img}
+            alt={annonce.titre}
+            className="w-full h-full object-cover object-top group-hover:scale-105 transition-transform duration-300"
+          />
+        ) : (
+          <div className="w-full h-full flex items-center justify-center">
+            <i className="ri-image-line text-3xl text-foreground-300"></i>
+          </div>
+        )}
+        <span
+          className={`absolute top-2 left-2 px-2 py-0.5 rounded-full text-[10px] font-semibold capitalize flex items-center gap-1 ${badge.className}`}
+        >
+          <i className={badge.icon}></i>
+          {badge.label}
+        </span>
+        {annonce.is_boost && (
+          <span className="absolute top-2 right-2 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-accent-500 text-background-50 flex items-center gap-1">
+            <i className="ri-flashlight-fill"></i>
+            À la une
+          </span>
+        )}
+      </div>
+
+      <div className="p-3.5 md:p-4 flex flex-col flex-1 pointer-events-none">
+        <h3 className="text-sm font-semibold text-foreground-900 mb-1 line-clamp-2">{annonce.titre}</h3>
+        {annonce.description && (
+          <p className="text-xs text-foreground-500 line-clamp-2 mb-2">{annonce.description}</p>
+        )}
+        <div className="mt-auto pt-2">
+          <div className="text-base font-bold text-primary-600">{priceLabel(annonce.prix, monaie)}</div>
+          <div className="flex items-center justify-between gap-2 mt-1.5">
+            <span className="text-[11px] text-foreground-400 flex items-center gap-1 min-w-0 truncate">
+              <i className="ri-map-pin-line"></i>
+              {annonce.ville || 'Ville non précisée'}
+            </span>
+            {annonce.telephone && (
+              <a
+                href={`tel:${annonce.telephone}`}
+                className="pointer-events-auto flex-shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium bg-primary-500 text-background-50 hover:bg-primary-600 transition-colors no-underline whitespace-nowrap"
+              >
+                <i className="ri-phone-line"></i>
+                Contacter
+              </a>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

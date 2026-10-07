@@ -7,12 +7,13 @@ import { md5 } from '@/lib/md5';
 import { parseCharte, generatePalette, type ChartPalette } from '@/lib/palette';
 import { buildSubdomain } from '@/lib/domain';
 import DomainSettings from './components/DomainSettings';
+import MaintenanceSettings from './components/MaintenanceSettings';
 
 // Ancienne UI « Domaine » conservée mais désactivée (remplacée par <DomainSettings />).
 const DOMAIN_LEGACY_DISABLED = false;
 
-type SettingsTab = 'profile' | 'password' | 'domain' | 'apparence' | 'danger';
-const SETTINGS_TABS: SettingsTab[] = ['profile', 'password', 'domain', 'apparence', 'danger'];
+type SettingsTab = 'profile' | 'password' | 'domain' | 'apparence' | 'maintenance' | 'danger';
+const SETTINGS_TABS: SettingsTab[] = ['profile', 'password', 'domain', 'apparence', 'maintenance', 'danger'];
 
 function cleanDisplayUrl(url: string): string {
   return url.replace(/^https?:\/\//, '');
@@ -559,12 +560,13 @@ export default function SettingsPage() {
 
       <div className="max-w-2xl">
         {/* Tabs */}
-        <div className="flex gap-1 p-1 bg-background-100 rounded-full w-fit mb-6">
+        <div className="flex flex-wrap gap-1 p-1 bg-background-100 rounded-2xl w-fit mb-6">
           {[
             { id: 'profile' as const, label: t('settings.tab_profile', { defaultValue: 'Profil' }), icon: 'ri-user-line' },
             { id: 'password' as const, label: t('settings.tab_password', { defaultValue: 'Mot de passe' }), icon: 'ri-lock-line' },
             { id: 'domain' as const, label: t('settings.tab_domain', { defaultValue: 'Domaine' }), icon: 'ri-global-line' },
             { id: 'apparence' as const, label: t('settings.tab_appearance', { defaultValue: 'Apparence' }), icon: 'ri-palette-line' },
+            { id: 'maintenance' as const, label: t('settings.tab_maintenance', { defaultValue: 'Réparer' }), icon: 'ri-refresh-line' },
             { id: 'danger' as const, label: t('settings.tab_danger', { defaultValue: 'Zone danger' }), icon: 'ri-error-warning-line' },
           ].map((tab) => (
             <button
@@ -1228,6 +1230,8 @@ export default function SettingsPage() {
             </div>
           </div>
         )}
+
+        {activeTab === 'maintenance' && user && <MaintenanceSettings user={user} />}
 
         {activeTab === 'danger' && (
           <div className="bg-background-50 border border-red-200 rounded-lg p-5 md:p-6">

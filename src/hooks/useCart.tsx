@@ -23,6 +23,8 @@ export interface CartProduct {
   /** Marchand vendeur (rempli quand l'article vient du chat IA) — sert à créer la commande. */
   owner_id?: number;
   owner_name?: string;
+  /** Devise du produit (la monnaie du marchand/produit reste la référence). */
+  currency?: string;
 }
 
 export interface CartItem {

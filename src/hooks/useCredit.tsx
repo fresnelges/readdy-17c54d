@@ -386,6 +386,23 @@ export function useCredit() {
     [addTransaction]
   );
 
+  // Solder la totalité de la dette d'un client (bouton « Tout est payé »).
+  // Enregistre un paiement égal au solde restant dû : la dette repasse à zéro.
+  const settleDebt = useCallback(
+    async (customerId: number, paymentMethod?: string, description?: string) => {
+      const bal = computeBalance(byCustomer[customerId] || []);
+      if (bal <= 0) return null;
+      return addTransaction({
+        customerId,
+        type: 'payment',
+        amount: bal,
+        description: description || 'Dette soldée',
+        paymentMethod,
+      });
+    },
+    [byCustomer, addTransaction]
+  );
+
   // ── Réglages ───────────────────────────────────────────────
   const ensureSettings = useCallback(async (): Promise<CreditSettings> => {
     if (!merchantId) throw new Error('Non connecté');
@@ -536,6 +553,7 @@ export function useCredit() {
     recordPayment,
     addDeposit,
     addAdjustment,
+    settleDebt,
     ensureSettings,
     saveSettings,
     inviteCustomer,

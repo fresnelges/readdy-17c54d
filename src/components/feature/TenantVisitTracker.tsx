@@ -16,10 +16,23 @@ function sessionId(): string {
   }
 }
 
+/** Segment d'hôte du site public (domaine perso ou sous-domaine du marchand). */
+function hostOf(): string {
+  try {
+    return typeof window !== 'undefined' ? window.location.hostname : '';
+  } catch {
+    return '';
+  }
+}
+
 /**
  * Enregistre une visite du site public d'un marchand.
  * Une seule ligne par session (visitesiteweb) pour éviter le spam,
  * et incrémente le compteur de la page d'atterrissage du site.
+ *
+ * NB : les tables historiques `visitesiteweb` / `visitelandingpage` ont des
+ * colonnes `ip` en NOT NULL ; on y écrit une valeur vide (l'IP réelle est
+ * captée côté serveur par l'Edge Function `theme-visit-track`).
  */
 export default function TenantVisitTracker() {
   const { tenant, isTenant } = useTenant();
@@ -42,14 +55,14 @@ export default function TenantVisitTracker() {
         boutique_id: tenant.id,
         source: 'direct',
         visiteur: sessionId(),
-        ip: null,
+        ip: '',
         date: now,
       })
       .then(() => {});
 
     void supabase
       .from('visitelandingpage')
-      .insert({ ip: null, date: now })
+      .insert({ ip: '', date: now })
       .then(() => {});
   }, [isTenant, tenant]);
 
@@ -85,10 +98,11 @@ export function ProductViewTracker() {
         const name = product?.name || `Produit #${productId}`;
         const now = new Date();
         const dateOnly = now.toISOString().slice(0, 10);
+        const host = hostOf();
 
         await supabase.from('zifekproductstats').insert({
           produit: name,
-          ip: null,
+          ip: '',
           date: dateOnly,
           temps: now.toISOString(),
         });
@@ -96,7 +110,9 @@ export function ProductViewTracker() {
         await supabase.from('visiteproduitsiteweb').insert({
           id_produit: productId,
           date: now.toISOString(),
-          ip: null,
+          temps: now.toISOString(),
+          lien: `/product/${productId}`,
+          ip: '',
           type: 'produit',
           page: `/product/${productId}`,
           user_id: String(tenant.id),
@@ -104,6 +120,9 @@ export function ProductViewTracker() {
           boutique_id: tenant.id,
           source: 'direct',
           sessionid: sessionId(),
+          sessionname: '',
+          sce: '',
+          siteweb: host,
         });
       } catch {
         /* best-effort */

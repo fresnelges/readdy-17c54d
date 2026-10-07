@@ -4,14 +4,13 @@ import { useTranslation } from 'react-i18next';
 import { useCredit } from '@/hooks/useCredit';
 import AppGate from '@/components/feature/AppGate';
 import { useAuth } from '@/hooks/useAuth';
-import {
+import { formatMoney,
   buildCustomerQrData,
   parseCustomerQrData,
   type CreditCustomer,
   type CreditTxType,
 } from '@/lib/credit';
 import { parseAccountQrData } from '@/lib/accountQr';
-import CreditStatCards from './components/CreditStatCards';
 import CarnetView from './components/CarnetView';
 import ClientsView from './components/ClientsView';
 import ReportsView from './components/ReportsView';
@@ -21,13 +20,14 @@ import CustomerFormModal from './components/CustomerFormModal';
 import CredentialsModal from './components/CredentialsModal';
 import ImportDebtsModal from './components/ImportDebtsModal';
 import QrModal from './components/QrModal';
+import PayChoiceModal from './components/PayChoiceModal';
+import SettleDebtModal from './components/SettleDebtModal';
 import QrScannerModal from '@/components/feature/QrScannerModal';
 
-type Tab = 'carnet' | 'clients' | 'rapports' | 'reglages';
+type Tab = 'clients' | 'rapports' | 'reglages';
 type PickerPurpose = 'credit' | 'payment' | 'deposit' | 'statement';
 
 const TABS: { key: Tab; label: string; icon: string }[] = [
-  { key: 'carnet', label: 'Carnet', icon: 'ri-book-2-line' },
   { key: 'clients', label: 'Clients', icon: 'ri-group-line' },
   { key: 'rapports', label: 'Rapports', icon: 'ri-bar-chart-box-line' },
   { key: 'reglages', label: 'Réglages', icon: 'ri-settings-3-line' },
@@ -40,9 +40,12 @@ function CreditPageInner() {
   const credit = useCredit();
   const { currency, customers, transactions, loading, error, stats, reload } = credit;
 
-  const [tab, setTab] = useState<Tab>('carnet');
+  const [tab, setTab] = useState<Tab>('clients');
+  const [showAdvanced, setShowAdvanced] = useState(false);
   const [search, setSearch] = useState('');
   const [txModal, setTxModal] = useState<{ mode: CreditTxType; customer: CreditCustomer } | null>(null);
+  const [payChoice, setPayChoice] = useState<CreditCustomer | null>(null);
+  const [settleTarget, setSettleTarget] = useState<CreditCustomer | null>(null);
   const [customerModal, setCustomerModal] = useState<{ customer?: CreditCustomer | null } | null>(null);
   const [picker, setPicker] = useState<PickerPurpose | null>(null);
   const [deleting, setDeleting] = useState<CreditCustomer | null>(null);
@@ -62,6 +65,8 @@ function CreditPageInner() {
     return map;
   }, [transactions]);
 
+  const debtFor = (c: CreditCustomer) => Math.max(0, credit.balanceFor(c.id));
+
   const handleTransaction = async (amount: number, description: string, paymentMethod?: string) => {
     if (!txModal) return;
     const { mode, customer } = txModal;
@@ -69,6 +74,19 @@ function CreditPageInner() {
     else if (mode === 'payment') await credit.recordPayment(customer.id, amount, description, paymentMethod);
     else if (mode === 'deposit') await credit.addDeposit(customer.id, amount, description, paymentMethod);
     else await credit.addAdjustment(customer.id, amount, description);
+  };
+
+  // « Il paie » → choix Paiement de dette / Dépôt de fonds.
+  const onPickPayMode = (mode: 'payment' | 'deposit') => {
+    if (!payChoice) return;
+    setTxModal({ mode, customer: payChoice });
+    setPayChoice(null);
+  };
+
+  // « Tout est payé » → solde la dette restante avec le moyen de paiement choisi.
+  const handleSettleDebt = async (paymentMethod: string) => {
+    if (!settleTarget) return;
+    await credit.settleDebt(settleTarget.id, paymentMethod);
   };
 
   const handleInvite = async (c: CreditCustomer) => {
@@ -80,7 +98,6 @@ function CreditPageInner() {
   const handleScan = (raw: string) => {
     setScanError('');
     const text = raw.trim();
-    // Format unifié Zifek : zifek://account/customer/{id}
     const account = parseAccountQrData(text);
     const id = account?.type === 'customer' ? account.id : parseCustomerQrData(text);
     if (!id) {
@@ -111,124 +128,149 @@ function CreditPageInner() {
 
   return (
     <div className="p-4 md:p-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-5">
+      {/* ===== Header ===== */}
+      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 mb-5">
         <div>
-          <h2 className="text-xl md:text-2xl font-bold font-heading text-foreground-950 flex items-center gap-2">
-            <i className="ri-book-2-line text-primary-500"></i>{t('credit.title', { defaultValue: 'Zifek Crédit' })}
+          <h2 className="text-2xl md:text-3xl font-bold font-heading text-foreground-950 flex items-center gap-2">
+            <i className="ri-book-2-line text-primary-500"></i>{t('crf.title_simple', { defaultValue: 'Carnet de crédit' })}
           </h2>
-          <p className="text-sm text-foreground-500 mt-1">
-            {t('credit.subtitle', { defaultValue: 'Votre carnet de crédit numérique' })} — {user?.nomcommerce || 'Mon commerce'}
-          </p>
+          <p className="text-sm text-foreground-500 mt-1">{user?.nomcommerce || 'Mon commerce'}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <button onClick={() => setImportOpen(true)}
-            className="flex items-center gap-2 px-3.5 py-2.5 bg-background-100 border border-background-200/70 text-foreground-700 rounded-full text-sm font-medium whitespace-nowrap hover:bg-background-200/70 transition-colors cursor-pointer">
-            <i className="ri-camera-lens-line"></i>{t('credit.photo_debts', { defaultValue: 'Photo dettes' })}
+          <button
+            onClick={() => setPicker('credit')}
+            className="flex items-center gap-2 px-5 h-12 bg-primary-500 text-background-50 rounded-xl text-base font-bold whitespace-nowrap hover:bg-primary-600 transition-colors cursor-pointer"
+          >
+            <i className="ri-add-line text-lg"></i>{t('crf.is_taking_credit', { defaultValue: 'Quelqu\u2019un prend à crédit' })}
           </button>
-          <button onClick={() => setScanner(true)}
-            className="flex items-center gap-2 px-3.5 py-2.5 bg-background-100 border border-background-200/70 text-foreground-700 rounded-full text-sm font-medium whitespace-nowrap hover:bg-background-200/70 transition-colors cursor-pointer">
-            <i className="ri-scan-line"></i>{t('credit.scan', { defaultValue: 'Scanner' })}
+          <button
+            onClick={() => setCustomerModal({})}
+            className="flex items-center gap-2 px-5 h-12 bg-background-100 border border-background-200/70 text-foreground-800 rounded-xl text-base font-bold whitespace-nowrap hover:bg-background-200/70 transition-colors cursor-pointer"
+          >
+            <i className="ri-user-add-line text-lg"></i>{t('crf.new_client', { defaultValue: 'Nouveau client' })}
           </button>
-          <button onClick={() => setCustomerModal({})}
-            className="flex items-center gap-2 px-3.5 py-2.5 bg-background-100 border border-background-200/70 text-foreground-700 rounded-full text-sm font-medium whitespace-nowrap hover:bg-background-200/70 transition-colors cursor-pointer">
-            <i className="ri-user-add-line"></i>{t('credit.new_customer', { defaultValue: 'Client' })}
-          </button>
-          <button onClick={() => setPicker('credit')}
-            className="flex items-center gap-2 px-4 py-2.5 bg-primary-500 text-background-50 rounded-full text-sm font-semibold whitespace-nowrap hover:bg-primary-600 transition-colors cursor-pointer">
-            <i className="ri-add-line"></i>{t('credit.add_credit_btn', { defaultValue: 'Ajouter un crédit' })}
+          <button
+            onClick={() => setShowAdvanced((v) => !v)}
+            className={`flex items-center gap-2 px-4 h-12 rounded-xl text-sm font-semibold whitespace-nowrap transition-colors cursor-pointer border ${
+              showAdvanced ? 'bg-foreground-950 text-background-50 border-foreground-950' : 'bg-background-50 border-background-200/70 text-foreground-600 hover:bg-background-100'
+            }`}
+          >
+            <i className={showAdvanced ? 'ri-arrow-up-line' : 'ri-equalizer-line'}></i>{t('crf.more_options', { defaultValue: 'Plus d\u2019options' })}
           </button>
         </div>
       </div>
 
-      {/* Stats */}
-      <div className="mb-5">
-        <CreditStatCards stats={stats} currency={currency} />
-      </div>
-
-      {/* Quick actions */}
-      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-7 gap-2.5 mb-5">
-        {[
-          { label: 'Enregistrer un paiement', tkey: 'cr.qa_payment', icon: 'ri-hand-coin-line', action: () => setPicker('payment') },
-          { label: 'Déposer des fonds', tkey: 'cr.qa_deposit', icon: 'ri-wallet-3-line', action: () => setPicker('deposit') },
-          { label: 'Ajouter un client', tkey: 'cr.qa_add_client', icon: 'ri-user-add-line', action: () => setCustomerModal({}) },
-          { label: 'Importer par photo', tkey: 'cr.qa_import_photo', icon: 'ri-camera-lens-line', action: () => setImportOpen(true) },
-          { label: 'Inviter un client', tkey: 'cr.qa_invite', icon: 'ri-user-follow-line', action: () => setPicker('statement') },
-          { label: 'Générer un relevé', tkey: 'cr.qa_statement', icon: 'ri-file-text-line', action: () => setPicker('statement') },
-          { label: 'Carnet complet', tkey: 'cr.qa_carnet', icon: 'ri-book-2-line', action: () => setTab('carnet') },
-        ].map((a) => (
-          <button key={a.label} onClick={a.action}
-            className="flex items-center gap-2.5 px-3.5 py-3 bg-background-50 border border-background-200/70 rounded-lg text-left hover:border-primary-300 transition-colors cursor-pointer">
-            <span className="w-9 h-9 rounded-lg bg-secondary-100 text-secondary-700 flex items-center justify-center flex-shrink-0">
-              <i className={`${a.icon} text-base`}></i>
-            </span>
-            <span className="text-xs font-medium text-foreground-700 leading-tight">{t(a.tkey, { defaultValue: a.label })}</span>
-          </button>
-        ))}
-      </div>
-
-      {/* Toolbar */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4">
-        <div className="flex items-center gap-1 bg-background-100 rounded-full p-1 w-fit overflow-x-auto max-w-full">
-          {TABS.map((tabItem) => (
-            <button key={tabItem.key} onClick={() => setTab(tabItem.key)}
-              className={`px-3.5 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition-colors cursor-pointer flex items-center gap-1.5 ${
-                tab === tabItem.key ? 'bg-background-50 text-foreground-900 shadow-sm' : 'text-foreground-500 hover:text-foreground-700'
-              }`}>
-              <i className={`${tabItem.icon} text-sm`}></i>{t(`credit.tab.${tabItem.key}`, { defaultValue: tabItem.label })}
-            </button>
-          ))}
+      {/* ===== Grands totaux ===== */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 md:gap-4 mb-5">
+        <div className="bg-primary-500 text-background-50 rounded-2xl p-5">
+          <div className="text-sm font-medium text-background-50/80">{t('crf.total_owed_to_you', { defaultValue: 'On te doit' })}</div>
+          <div className="text-3xl md:text-4xl font-bold font-heading mt-1">{formatMoney(stats.totalOutstanding, currency)}</div>
         </div>
-        {(tab === 'carnet' || tab === 'clients') && (
-          <div className="relative w-full sm:w-64">
-            <i className="ri-search-line absolute left-3 top-1/2 -translate-y-1/2 text-foreground-400 text-sm pointer-events-none"></i>
-            <input type="text" value={search} onChange={(e) => setSearch(e.target.value)}
-              placeholder={t('credit.search_client', { defaultValue: 'Rechercher un client...' })}
-              className="w-full pl-9 pr-3 py-2 rounded-full text-sm bg-background-50 border border-background-200/70 text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:ring-2 focus:ring-primary-300 focus:border-primary-300" />
-          </div>
-        )}
+        <div className="bg-secondary-500 text-background-50 rounded-2xl p-5">
+          <div className="text-sm font-medium text-background-50/80">{t('crf.total_held', { defaultValue: 'Argent que tu gardes' })}</div>
+          <div className="text-3xl md:text-4xl font-bold font-heading mt-1">{formatMoney(stats.totalDeposits, currency)}</div>
+        </div>
+        <div className="bg-background-50 border border-background-200/70 rounded-2xl p-5">
+          <div className="text-sm font-medium text-foreground-500">{t('crf.clients_owe', { defaultValue: 'Clients qui doivent' })}</div>
+          <div className="text-3xl md:text-4xl font-bold font-heading mt-1 text-foreground-950">{stats.customersWithCredit}</div>
+        </div>
       </div>
 
-      {/* Content */}
+      {/* ===== Grande recherche ===== */}
+      <div className="relative mb-5">
+        <i className="ri-search-line absolute left-4 top-1/2 -translate-y-1/2 text-foreground-400 text-xl pointer-events-none"></i>
+        <input
+          type="text"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder={t('crf.search_client_big', { defaultValue: 'Chercher un client…' })}
+          className="w-full h-14 pl-12 pr-4 rounded-2xl text-base bg-background-50 border border-background-200/70 text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:ring-2 focus:ring-primary-300 focus:border-primary-300"
+        />
+      </div>
+
+      {/* ===== Contenu ===== */}
       {loading ? (
         <div className="flex items-center justify-center py-20">
-          <i className="ri-loader-4-line animate-spin text-2xl text-primary-500"></i>
+          <i className="ri-loader-4-line animate-spin text-3xl text-primary-500"></i>
         </div>
       ) : error ? (
         <div className="flex flex-col items-center justify-center py-16 text-center">
           <i className="ri-error-warning-line text-4xl text-red-400 mb-3"></i>
           <p className="text-foreground-600 mb-3 text-sm">{error}</p>
           <button onClick={reload} className="px-4 py-2 bg-primary-500 text-background-50 rounded-full text-sm font-medium cursor-pointer hover:bg-primary-600 transition-colors whitespace-nowrap">
-            Réessayer
+            {t('crf.retry', { defaultValue: 'Réessayer' })}
           </button>
         </div>
-      ) : tab === 'carnet' ? (
+      ) : !showAdvanced ? (
+        /* --- Vue simple : le carnet en grand format --- */
         <CarnetView
-          customers={customers} balances={credit.balances} currency={currency} search={search}
+          customers={customers}
+          balances={credit.balances}
+          transactions={transactions}
+          currency={currency}
+          search={search}
           onNewCredit={(c) => setTxModal({ mode: 'credit', customer: c })}
-          onPayment={(c) => setTxModal({ mode: 'payment', customer: c })}
+          onPay={(c) => setPayChoice(c)}
+          onSettleDebt={(c) => setSettleTarget(c)}
           onQr={(c) => setQr({ title: c.full_name, subtitle: 'QR client', data: buildCustomerQrData(c.id) })}
           onAddCustomer={() => setCustomerModal({})}
         />
-      ) : tab === 'clients' ? (
-        <ClientsView
-          customers={customers.filter((c) => !search.trim() || c.full_name.toLowerCase().includes(search.trim().toLowerCase()))}
-          balances={credit.balances} currency={currency} lastActivity={lastActivity}
-          onNewCredit={(c) => setTxModal({ mode: 'credit', customer: c })}
-          onPayment={(c) => setTxModal({ mode: 'payment', customer: c })}
-          onEdit={(c) => setCustomerModal({ customer: c })}
-          onDelete={(c) => setDeleting(c)}
-          onInvite={handleInvite}
-          onCredentials={(c) => setCreds({ customer: c, username: c.username, password: c.temp_password })}
-          onQr={(c) => setQr({ title: c.full_name, subtitle: 'QR client', data: buildCustomerQrData(c.id) })}
-        />
-      ) : tab === 'rapports' ? (
-        <ReportsView customers={customers} transactions={transactions} currency={currency} />
       ) : (
-        <SettingsView
-          settings={credit.settings} currency={currency} reminders={credit.reminders}
-          merchantId={user?.id || 0} onSave={credit.saveSettings}
-        />
+        /* --- Vue avancée : clients détaillés, rapports, réglages + actions --- */
+        <div className="space-y-4">
+          {/* Actions avancées */}
+          <div className="flex flex-wrap gap-2">
+            <button onClick={() => setImportOpen(true)}
+              className="flex items-center gap-2 px-4 h-11 bg-background-100 border border-background-200/70 text-foreground-700 rounded-xl text-sm font-medium whitespace-nowrap hover:bg-background-200/70 transition-colors cursor-pointer">
+              <i className="ri-camera-lens-line"></i>{t('crf.photo_debts', { defaultValue: 'Photo dettes' })}
+            </button>
+            <button onClick={() => setScanner(true)}
+              className="flex items-center gap-2 px-4 h-11 bg-background-100 border border-background-200/70 text-foreground-700 rounded-xl text-sm font-medium whitespace-nowrap hover:bg-background-200/70 transition-colors cursor-pointer">
+              <i className="ri-scan-line"></i>{t('crf.scan_qr', { defaultValue: 'Scanner un QR' })}
+            </button>
+            <button onClick={() => setPicker('statement')}
+              className="flex items-center gap-2 px-4 h-11 bg-background-100 border border-background-200/70 text-foreground-700 rounded-xl text-sm font-medium whitespace-nowrap hover:bg-background-200/70 transition-colors cursor-pointer">
+              <i className="ri-file-text-line"></i>{t('crf.statement', { defaultValue: 'Relevé' })}
+            </button>
+            <button onClick={() => setPicker('payment')}
+              className="flex items-center gap-2 px-4 h-11 bg-background-100 border border-background-200/70 text-foreground-700 rounded-xl text-sm font-medium whitespace-nowrap hover:bg-background-200/70 transition-colors cursor-pointer">
+              <i className="ri-hand-coin-line"></i>{t('crf.record_payment', { defaultValue: 'Enregistrer un paiement' })}
+            </button>
+          </div>
+
+          {/* Onglets avancés */}
+          <div className="flex items-center gap-1 bg-background-100 rounded-full p-1 w-fit overflow-x-auto max-w-full">
+            {TABS.map((tabItem) => (
+              <button key={tabItem.key} onClick={() => setTab(tabItem.key)}
+                className={`px-4 py-2 rounded-full text-sm font-medium whitespace-nowrap transition-colors cursor-pointer flex items-center gap-1.5 ${
+                  tab === tabItem.key ? 'bg-background-50 text-foreground-900 shadow-sm' : 'text-foreground-500 hover:text-foreground-700'
+                }`}>
+                <i className={`${tabItem.icon} text-sm`}></i>{t(`credit.tab.${tabItem.key}`, { defaultValue: tabItem.label })}
+              </button>
+            ))}
+          </div>
+
+          {tab === 'clients' ? (
+            <ClientsView
+              customers={customers.filter((c) => !search.trim() || c.full_name.toLowerCase().includes(search.trim().toLowerCase()))}
+              balances={credit.balances} currency={currency} lastActivity={lastActivity}
+              onNewCredit={(c) => setTxModal({ mode: 'credit', customer: c })}
+              onPayment={(c) => setTxModal({ mode: 'payment', customer: c })}
+              onEdit={(c) => setCustomerModal({ customer: c })}
+              onDelete={(c) => setDeleting(c)}
+              onInvite={handleInvite}
+              onCredentials={(c) => setCreds({ customer: c, username: c.username, password: c.temp_password })}
+              onQr={(c) => setQr({ title: c.full_name, subtitle: 'QR client', data: buildCustomerQrData(c.id) })}
+            />
+          ) : tab === 'rapports' ? (
+            <ReportsView customers={customers} transactions={transactions} currency={currency} />
+          ) : (
+            <SettingsView
+              settings={credit.settings} currency={currency} reminders={credit.reminders}
+              merchantId={user?.id || 0} onSave={credit.saveSettings}
+            />
+          )}
+        </div>
       )}
 
       {/* ==== Modals ==== */}
@@ -238,6 +280,26 @@ function CreditPageInner() {
           balance={credit.balanceFor(txModal.customer.id)}
           onClose={() => setTxModal(null)}
           onSubmit={handleTransaction}
+        />
+      )}
+
+      {payChoice && (
+        <PayChoiceModal
+          customer={payChoice}
+          currency={currency}
+          balance={credit.balanceFor(payChoice.id)}
+          onChoose={onPickPayMode}
+          onClose={() => setPayChoice(null)}
+        />
+      )}
+
+      {settleTarget && (
+        <SettleDebtModal
+          customer={settleTarget}
+          debt={debtFor(settleTarget)}
+          currency={currency}
+          onConfirm={handleSettleDebt}
+          onClose={() => setSettleTarget(null)}
         />
       )}
 

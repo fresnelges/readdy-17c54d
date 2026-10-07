@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 import { getCommerceId } from '@/lib/ownership';
+import { buildExcelDocument } from '@/lib/excelExport';
 import StatsCharts from './components/StatsCharts';
 
 interface Client {
@@ -41,6 +42,7 @@ export default function GestionProPage() {
   });
   const [filterStatus, setFilterStatus] = useState<number>(0);
   const [filterClient, setFilterClient] = useState<number>(0);
+  const [creatingExcel, setCreatingExcel] = useState(false);
 
   const fetchProjects = useCallback(async () => {
     if (!user) return;
@@ -157,6 +159,28 @@ export default function GestionProPage() {
     return true;
   });
 
+  // Export des projets affichés vers une feuille Excel modifiable.
+  const handleOpenInExcel = async () => {
+    if (!user || filteredProjects.length === 0) return;
+    setCreatingExcel(true);
+    try {
+      const headers = ['N°', 'Projet', 'Statut', 'Client', 'Date début', 'Date fin', 'Description'];
+      const rows = filteredProjects.map((p) => [
+        String(p.id),
+        p.titre || '',
+        getStatusLabel(p.status),
+        getClientName(p.clientid) || '',
+        p.datedebut ? new Date(p.datedebut).toLocaleDateString('fr-FR') : '',
+        p.datedefin ? new Date(p.datedefin).toLocaleDateString('fr-FR') : '',
+        p.description || '',
+      ]);
+      await buildExcelDocument(user.id, `Projets ${new Date().toISOString().slice(0, 10)}`, headers, rows, { sheetName: 'Projets' });
+      navigate('/dashboard/file-manager');
+    } catch { /* best-effort */ } finally {
+      setCreatingExcel(false);
+    }
+  };
+
   return (
     <div className="p-4 md:p-6">
       {/* Header */}
@@ -168,6 +192,14 @@ export default function GestionProPage() {
           <p className="text-sm text-foreground-500 mt-1">Gestion de projets complète</p>
         </div>
         <div className="flex items-center gap-2">
+          {projects.length > 0 && (
+            <button onClick={handleOpenInExcel} disabled={creatingExcel || filteredProjects.length === 0}
+              title="Créer une feuille Excel modifiable dans l'application Documents"
+              className="flex items-center gap-1.5 px-3 py-2.5 rounded-full text-sm font-medium whitespace-nowrap cursor-pointer transition-colors bg-accent-50 text-accent-700 hover:bg-accent-100 disabled:opacity-50">
+              {creatingExcel ? <i className="ri-loader-4-line animate-spin"></i> : <i className="ri-file-excel-2-line"></i>}
+              <span className="hidden sm:inline">Ouvrir dans Excel</span>
+            </button>
+          )}
           {projects.length > 0 && (
             <button onClick={() => setShowDashboard(!showDashboard)}
               className={`flex items-center gap-1.5 px-3 py-2.5 rounded-full text-sm font-medium cursor-pointer whitespace-nowrap transition-colors ${

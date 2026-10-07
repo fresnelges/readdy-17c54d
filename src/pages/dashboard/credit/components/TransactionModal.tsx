@@ -63,6 +63,14 @@ export default function TransactionModal({ mode, customer, currency, balance, on
       : mode === 'payment' || mode === 'deposit' ? balance - (numericAmount || 0)
         : balance + (numericAmount || 0);
 
+  // Calcul automatique : la dette est déduite en premier, le surplus va au solde.
+  const amt = Number.isNaN(numericAmount) ? 0 : numericAmount;
+  const debt = Math.max(0, balance);
+  const appliedToDebt = Math.min(amt, debt);
+  const remainderToStore = Math.max(0, amt - debt);
+  const remainingDebt = Math.max(0, debt - amt);
+  const isMoneyIn = mode === 'payment' || mode === 'deposit';
+
   return (
     <>
       <div className="fixed inset-0 bg-black/40 z-50" onClick={saving ? undefined : onClose} />
@@ -159,9 +167,41 @@ export default function TransactionModal({ mode, customer, currency, balance, on
             )}
 
             {valid && (
-              <div className="flex items-center justify-between text-sm bg-primary-50 border border-primary-200/60 rounded-lg px-3 py-2.5">
-                <span className="text-primary-700 font-medium">{t('crf.new_balance', { defaultValue: 'Nouveau solde' })}</span>
-                <span className="font-bold text-primary-800">{formatMoney(newBalance, available)}</span>
+              <div className="rounded-lg border border-primary-200/60 bg-primary-50 px-3 py-2.5 space-y-1.5 text-sm">
+                {mode === 'credit' ? (
+                  <div className="flex items-center justify-between">
+                    <span className="text-primary-700 font-medium">{t('crf.new_debt', { defaultValue: 'Nouvelle dette' })}</span>
+                    <span className="font-bold text-primary-800">{formatMoney(newBalance, available)}</span>
+                  </div>
+                ) : isMoneyIn ? (
+                  <>
+                    {debt > 0 ? (
+                      <div className="flex items-center justify-between">
+                        <span className="text-foreground-600">{t('crf.debt_paid', { defaultValue: 'Dette payée' })}</span>
+                        <span className="font-bold text-emerald-600">{formatMoney(appliedToDebt, available)}</span>
+                      </div>
+                    ) : (
+                      <p className="text-xs text-foreground-500">{t('crf.no_debt_all_store', { defaultValue: 'Aucune dette : tout va dans son solde.' })}</p>
+                    )}
+                    {remainderToStore > 0 && (
+                      <div className="flex items-center justify-between">
+                        <span className="text-foreground-600">{t('crf.goes_to_store', { defaultValue: 'Va dans son solde' })}</span>
+                        <span className="font-bold text-emerald-600">{formatMoney(remainderToStore, available)}</span>
+                      </div>
+                    )}
+                    {remainingDebt > 0 && (
+                      <div className="flex items-center justify-between">
+                        <span className="text-foreground-600">{t('crf.still_owes', { defaultValue: 'Reste à devoir' })}</span>
+                        <span className="font-bold text-red-600">{formatMoney(remainingDebt, available)}</span>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <div className="flex items-center justify-between">
+                    <span className="text-primary-700 font-medium">{t('crf.new_balance', { defaultValue: 'Nouveau solde' })}</span>
+                    <span className="font-bold text-primary-800">{formatMoney(newBalance, available)}</span>
+                  </div>
+                )}
               </div>
             )}
 

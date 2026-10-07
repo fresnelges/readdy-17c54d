@@ -12,6 +12,13 @@ import { extractChatMedia, firstChatImage } from '@/lib/aiChatMedia';
 import { isOutOfStock, effectivePrice, type ChatSearchResult, type ChatBoutique } from '@/lib/chatResult';
 import ChatMediaGallery from './ChatMediaGallery';
 import MerchantCardModal from './MerchantCardModal';
+import {
+  CURRENCIES,
+  currencyInfo,
+  normalizeCurrency,
+  convertAmount,
+  loadExchangeRates,
+} from '@/lib/currency';
 
 interface ChatMessage {
   role: 'user' | 'assistant';
@@ -138,6 +145,37 @@ function formatOrderBlock(row: ClientOrderRow): string {
   return `${head}\n   Articles :\n${lines}`;
 }
 
+/** Formate un montant en gardant le code devise visible (ex. « 2 223 USD »). */
+function moneyIn(amount: number, code: string): string {
+  const c = normalizeCurrency(code);
+  const decimals = ['JPY', 'XOF', 'XAF', 'GNF', 'KES', 'NGN', 'CDF'].includes(c) ? 0 : 2;
+  const value = Number.isFinite(amount) ? amount : 0;
+  return `${value.toLocaleString('fr-FR', { minimumFractionDigits: 0, maximumFractionDigits: decimals })} ${c}`;
+}
+
+/**
+ * Prix d'un résultat : par défaut on affiche la MONNAIE DU PRODUIT (référence).
+ * Si le visiteur a choisi une devise d'affichage, on convertit (montant d'origine
+ * en second). `main` est toujours renseigné.
+ */
+function convertParts(amount: number, native: string, display: string): { main: string; sub: string | null } {
+  const from = normalizeCurrency(native || 'MAD');
+  const to = display ? normalizeCurrency(display) : from;
+  if (!display || to === from) return { main: moneyIn(amount, from), sub: null };
+  const conv = convertAmount(amount, from, to);
+  if (conv == null) return { main: moneyIn(amount, from), sub: null };
+  return { main: moneyIn(conv, to), sub: moneyIn(amount, from) };
+}
+
+/** Extrait une adresse de livraison d'un message de commande. */
+function extractDeliveryAddress(text: string): string {
+  const m = text.match(/adresse\s*:?\s*(.+)$/i);
+  if (m && m[1]) return m[1].trim().replace(/[.。]+$/, '');
+  const m2 = text.match(/(?:livrer|livers|livraison|livrez)\s+(?:a|\u00e0|au|chez)?\s*:?\s*(.+)$/i);
+  if (m2 && m2[1]) return m2[1].trim().replace(/[.。]+$/, '');
+  return '';
+}
+
 export default function ClientChatTab() {
   const { user } = useAuth();
   const { brand } = useBrand();
@@ -155,12 +193,28 @@ export default function ClientChatTab() {
   const [merchant, setMerchant] = useState<ChatBoutique | null>(null);
   const [booking, setBooking] = useState<{ id: number; name: string } | null>(null);
   const [cartOpen, setCartOpen] = useState(false);
+  // Devise d'affichage choisie dans le chat ('' = monnaie du produit, défaut).
+  const [chatCurrency, setChatCurrency] = useState('');
+  const [currencyOpen, setCurrencyOpen] = useState(false);
   const chatEndRef = useRef<HTMLDivElement>(null);
   // Dernière requête du client (contexte pour les stats du marchand).
   const lastQueryRef = useRef('');
+  const currencyRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => { chatEndRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages]);
   useEffect(() => { setSelected(null); }, []);
+
+  // Taux de change en direct (une seule fois) pour la conversion de devise du chat.
+  useEffect(() => { loadExchangeRates(); }, []);
+
+  // Ferme le sélecteur de devise au clic extérieur.
+  useEffect(() => {
+    const onClick = (e: MouseEvent) => {
+      if (currencyRef.current && !currencyRef.current.contains(e.target as Node)) setCurrencyOpen(false);
+    };
+    if (currencyOpen) document.addEventListener('mousedown', onClick);
+    return () => document.removeEventListener('mousedown', onClick);
+  }, [currencyOpen]);
 
   // Recharge le fil persistant depuis le Core (le chat survit au rafraîchissement).
   useEffect(() => {
@@ -229,17 +283,27 @@ export default function ClientChatTab() {
       }
       const total = items.reduce((s, i) => s + i.product.price * i.quantity, 0);
       const itemCount = items.reduce((s, i) => s + i.quantity, 0);
+      const deliveryAddress = extractDeliveryAddress(text);
       const result = await placeOrderFromCart({
         items,
         currency,
-        buyer: { id: user.id, name: user.name, email: user.email, telephone: user.telephone },
+        buyer: {
+          id: user.id,
+          name: user.name,
+          email: user.email,
+          telephone: user.telephone,
+          address: deliveryAddress,
+        },
       });
       if (result.ok) {
         const ids = result.orderIds.map((id) => `#${id}`).join(', ');
-        pushAssistant(`✅ Commande confirmée${ids ? ` (${ids})` : ''} — ${itemCount} article${itemCount > 1 ? 's' : ''} pour ${total.toLocaleString()} ${currency}. Les marchands concernés ont été notifiés et vous recontacteront pour la livraison.`);
+        const addrLine = deliveryAddress
+          ? `\n📍 Adresse de livraison transmise : ${deliveryAddress}.`
+          : "\n💬 Indiquez-moi votre adresse de livraison (ex. « adresse : 12 rue… ») et je la transmets aux marchands.";
+        pushAssistant(`✅ Commande confirmée${ids ? ` (${ids})` : ''} — ${itemCount} article${itemCount > 1 ? 's' : ''} pour ${total.toLocaleString()} ${currency}.${addrLine} Les marchands concernés ont été notifiés et vous recontacteront pour la livraison.`);
         clearCart();
       } else {
-        pushAssistant('❌ Je n\'ai pas pu finaliser la commande. Réessayez dans un instant.');
+        pushAssistant("❌ Je n'ai pas pu finaliser la commande. Vérifiez que les articles ne sont pas en rupture de stock, puis réessayez dans un instant.");
       }
       setLoading(false);
       return;
@@ -295,6 +359,7 @@ export default function ClientChatTab() {
       product_type: r.product_type || 'physical',
       owner_id: r.boutique?.id,
       owner_name: r.boutique?.name,
+      currency: r.currency || undefined,
     }, 1);
     // 📊 Statistiques marchand : ajout au panier depuis le chat IA.
     trackAiChatEvent({
@@ -349,6 +414,57 @@ export default function ClientChatTab() {
             Ajoutez des articles au panier puis dites-moi « passe ma commande ».
           </p>
         </div>
+
+        {/* Sélecteur de devise : monnaie du produit par défaut, convertible. */}
+        <div className="relative flex-shrink-0" ref={currencyRef}>
+          <button
+            type="button"
+            onClick={() => setCurrencyOpen((v) => !v)}
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-full border border-background-200/70 text-xs font-medium text-foreground-600 hover:bg-background-100 transition-colors cursor-pointer whitespace-nowrap"
+            title="Convertir l'affichage des prix"
+          >
+            <i className="ri-money-dollar-circle-line text-base leading-none"></i>
+            {chatCurrency ? currencyInfo(chatCurrency).code : 'Monnaie du produit'}
+            <i className={`ri-arrow-down-s-line text-xs transition-transform ${currencyOpen ? 'rotate-180' : ''}`}></i>
+          </button>
+          {currencyOpen && (
+            <div className="absolute right-0 top-full mt-1.5 w-60 max-h-72 overflow-y-auto bg-background-50 border border-background-200/70 rounded-lg py-1 z-50">
+              <button
+                type="button"
+                onClick={() => { setChatCurrency(''); setCurrencyOpen(false); }}
+                className={`w-full flex items-center gap-2.5 px-3 py-2 text-sm text-left transition-colors cursor-pointer ${
+                  !chatCurrency ? 'bg-primary-50 text-primary-700 font-semibold' : 'text-foreground-700 hover:bg-background-100'
+                }`}
+              >
+                <i className="ri-price-tag-3-line text-base text-accent-500"></i>
+                Monnaie du produit
+                {!chatCurrency && <i className="ri-check-line ml-auto text-primary-500 text-sm"></i>}
+              </button>
+              <div className="px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-foreground-400 border-t border-background-200/70 mt-1">
+                Convertir dans ma devise
+              </div>
+              {CURRENCIES.map((c) => (
+                <button
+                  key={c.code}
+                  type="button"
+                  onClick={() => { setChatCurrency(c.code); setCurrencyOpen(false); }}
+                  className={`w-full flex items-center gap-2.5 px-3 py-2 text-sm text-left transition-colors cursor-pointer ${
+                    chatCurrency === c.code ? 'bg-primary-50 text-primary-700 font-semibold' : 'text-foreground-700 hover:bg-background-100'
+                  }`}
+                >
+                  <span className="text-base">{c.flag}</span>
+                  <span className="truncate">{c.code}</span>
+                  <span className="text-xs text-foreground-400 truncate">{c.label}</span>
+                  {chatCurrency === c.code && <i className="ri-check-line ml-auto text-primary-500 text-sm"></i>}
+                </button>
+              ))}
+              <div className="px-3 py-2 mt-1 border-t border-background-200/70 flex items-center gap-1.5 text-[10px] text-foreground-400">
+                <i className="ri-refresh-line"></i>
+                Conversion basée sur les taux de change en direct
+              </div>
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Mini-récap panier interactif (géré sans quitter la conversation) */}
@@ -395,8 +511,13 @@ export default function ClientChatTab() {
                     <div className="flex-1 min-w-0">
                       <p className="text-sm font-medium text-foreground-800 truncate">{item.product.name}</p>
                       <p className="text-xs text-foreground-500">
-                        {(item.product.price * item.quantity).toLocaleString()} {currency}
-                        {item.quantity > 1 && <span className="text-foreground-400"> · {item.product.price.toLocaleString()} l&apos;unité</span>}
+                        {convertParts(item.product.price * item.quantity, item.product.currency || currency, chatCurrency).main}
+                        {item.quantity > 1 && (
+                          <span className="text-foreground-400">
+                            {' · '}
+                            {convertParts(item.product.price, item.product.currency || currency, chatCurrency).main} l&apos;unité
+                          </span>
+                        )}
                       </p>
                     </div>
                     <div className="flex items-center gap-0.5 flex-shrink-0">
@@ -514,9 +635,15 @@ export default function ClientChatTab() {
                               )}
                             </div>
                             {result.price ? (
-                              <span className="text-sm font-bold text-accent-600 whitespace-nowrap">
-                                {effectivePrice(result).toLocaleString('fr-FR')} {result.currency || 'MAD'}
-                              </span>
+                              (() => {
+                                const pp = convertParts(effectivePrice(result), result.currency || 'MAD', chatCurrency);
+                                return (
+                                  <span className="text-sm font-bold text-accent-600 whitespace-nowrap text-right">
+                                    {pp.main}
+                                    {pp.sub && <span className="block text-[10px] font-normal text-foreground-400">≈ {pp.sub}</span>}
+                                  </span>
+                                );
+                              })()
                             ) : null}
                           </div>
 
@@ -647,24 +774,22 @@ export default function ClientChatTab() {
             <div className="p-5 overflow-y-auto">
               <div className="flex items-start justify-between gap-3 mb-2">
                 <h3 className="text-lg font-bold font-heading text-foreground-950">{selected.name}</h3>
-                {selected.price ? (
-                  <div className="text-right flex-shrink-0">
-                    {selected.discount_enabled && selected.discount_price ? (
-                      <>
-                        <span className="block text-lg font-bold text-accent-600 whitespace-nowrap">
-                          {effectivePrice(selected).toLocaleString('fr-FR')} {selected.currency || 'MAD'}
-                        </span>
-                        <span className="block text-xs text-foreground-400 line-through whitespace-nowrap">
-                          {(Number(selected.price) || 0).toLocaleString('fr-FR')} {selected.currency || 'MAD'}
-                        </span>
-                      </>
-                    ) : (
-                      <span className="text-lg font-bold text-accent-600 whitespace-nowrap">
-                        {effectivePrice(selected).toLocaleString('fr-FR')} {selected.currency || 'MAD'}
-                      </span>
-                    )}
-                  </div>
-                ) : null}
+                {selected.price ? (() => {
+                  const effective = convertParts(effectivePrice(selected), selected.currency || 'MAD', chatCurrency);
+                  const original = selected.discount_enabled && selected.discount_price
+                    ? convertParts(Number(selected.price) || 0, selected.currency || 'MAD', chatCurrency)
+                    : null;
+                  return (
+                    <div className="text-right flex-shrink-0">
+                      <span className="block text-lg font-bold text-accent-600 whitespace-nowrap">{effective.main}</span>
+                      {original ? (
+                        <span className="block text-xs text-foreground-400 line-through whitespace-nowrap">{original.main}</span>
+                      ) : effective.sub ? (
+                        <span className="block text-xs text-foreground-400 whitespace-nowrap">≈ {effective.sub}</span>
+                      ) : null}
+                    </div>
+                  );
+                })() : null}
               </div>
 
               <div className="flex flex-wrap items-center gap-2 mb-3">

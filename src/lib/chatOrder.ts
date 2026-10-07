@@ -16,6 +16,10 @@ export interface ChatOrderBuyer {
   name?: string | null;
   email?: string | null;
   telephone?: string | null;
+  /** Adresse de livraison indiquée par le client dans le chat. */
+  address?: string | null;
+  /** Ville de livraison (optionnelle). */
+  city?: string | null;
 }
 
 export interface ChatOrderResult {
@@ -78,6 +82,9 @@ export async function placeOrderFromCart(params: {
   const { items, currency, buyer } = params;
   if (items.length === 0) return { ok: false, orderIds: [], error: 'panier_vide' };
 
+  const buyerAddress = (buyer.address || '').trim();
+  const buyerCity = (buyer.city || '').trim();
+
   // Regroupement par marchand (owner_id du produit).
   const groups = new Map<number, CartItem[]>();
   for (const item of items) {
@@ -91,9 +98,14 @@ export async function placeOrderFromCart(params: {
   const buyerName = buyer.name || 'Client';
   const buyerEmail = buyer.email || '';
   const buyerPhone = buyer.telephone || '';
+  const cleanNotes = "Commande passée via l'assistant IA";
 
   try {
     for (const [ownerId, group] of groups.entries()) {
+      // La devise de référence reste celle DU PRODUIT (monnaie du marchand) ;
+      // on ne retombe sur la devise passée en paramètre que si le produit n'en
+      // a pas.
+      const orderCurrency = group[0].product.currency || currency;
       const subtotal = group.reduce((sum, i) => sum + i.product.price * i.quantity, 0);
       const totalCount = group.reduce((sum, i) => sum + i.quantity, 0);
       const details = group.map((i) => `${i.product.name} ×${i.quantity}`).join(', ');
@@ -108,19 +120,19 @@ export async function placeOrderFromCart(params: {
         nomclient: buyerName,
         email: buyerEmail,
         tel: buyerPhone,
-        adresse: '',
+        adresse: buyerAddress,
         whatsapp: buyerPhone,
         details,
         user_id: String(buyer.id),
-        monaie: currency,
+        monaie: orderCurrency,
         methodepayment: 'A convenir',
         totalht: String(subtotal),
         totalttc: String(subtotal),
         quantite: totalCount,
         statut_com_vendeur: 'En attente',
         statut_com_client: 'En attente',
-        ville: '',
-        noteclient: "Commande passée via l'assistant IA",
+        ville: buyerCity,
+        noteclient: cleanNotes,
         items_json: group.map((i) => ({
           id: i.product.id,
           name: i.product.name,
@@ -128,14 +140,16 @@ export async function placeOrderFromCart(params: {
           product_type: i.product.product_type || 'physical',
           price: i.product.price,
         })),
-        currency,
+        currency: orderCurrency,
         subtotal_items: subtotal,
         tax_total: null,
-        customer_notes: "Commande passée via l'assistant IA",
+        customer_notes: cleanNotes,
         recipient: {
           name: buyerName,
           email: buyerEmail,
           phone: buyerPhone,
+          address: buyerAddress,
+          city: buyerCity,
         },
         customer_id: String(buyer.id),
         items: group.map((i) => ({
@@ -148,7 +162,7 @@ export async function placeOrderFromCart(params: {
         })),
         notify_user_id: ownerId,
         notify_sender_id: buyer.id,
-        notify_message: `Nouvelle commande via l'assistant IA — ${totalCount} article${totalCount > 1 ? 's' : ''} — ${subtotal.toLocaleString()} ${currency}`,
+        notify_message: `Nouvelle commande via l'assistant IA — ${totalCount} article${totalCount > 1 ? 's' : ''} — ${subtotal.toLocaleString()} ${orderCurrency}`,
       };
 
       const { data: rpcData, error: rpcError } = await supabase.rpc('core_create_order_atomic', {
@@ -162,21 +176,26 @@ export async function placeOrderFromCart(params: {
       const orderId = created.commande_id ?? null;
       if (orderId) orderIds.push(orderId);
 
-      // Journalisation Core (Event Bus + Timeline) — best-effort.
-      await emitCoreActivity({
-        commerceId: ownerId || null,
-        eventKey: 'order.created',
-        entityType: 'order',
-        entityId: orderId ?? 0,
-        title: `Commande #${orderId ?? ''} passée via l'assistant IA`,
-        description: details,
-        amount: subtotal,
-        currency,
-        payload: { customer: buyerName, items: totalCount, channel: 'ai_chat' },
-        actorName: buyerName,
-        actorUserId: buyer.id,
-        source: 'ai_chat',
-      });
+      // Journalisation Core (Event Bus + Timeline) — best-effort : un échec ne
+      // doit jamais faire échouer la commande, déjà créée en base.
+      try {
+        await emitCoreActivity({
+          commerceId: ownerId || null,
+          eventKey: 'order.created',
+          entityType: 'order',
+          entityId: orderId ?? 0,
+          title: `Commande #${orderId ?? ''} passée via l'assistant IA`,
+          description: details,
+          amount: subtotal,
+          currency: orderCurrency,
+          payload: { customer: buyerName, items: totalCount, channel: 'ai_chat' },
+          actorName: buyerName,
+          actorUserId: buyer.id,
+          source: 'ai_chat',
+        });
+      } catch {
+        /* le socle est best-effort : la commande reste valide */
+      }
     }
 
     return { ok: true, orderIds };

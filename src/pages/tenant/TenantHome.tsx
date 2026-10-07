@@ -12,10 +12,12 @@ import { htmlToText, resolveStoreName } from '@/lib/display';
 import { useDisplayCurrency } from '@/hooks/useDisplayCurrency';
 import { isUsableThemePage } from '@/lib/themeUsability';
 import { getStoreCapabilities } from '@/lib/accountType';
+import { isMarketplaceMixedAccount } from '@/lib/marketplace';
 import BoutiqueHome from './components/BoutiqueHome';
 import ServicesHome from './components/ServicesHome';
 import MixteHome from './components/MixteHome';
 import RestaurantHome from './components/RestaurantHome';
+import MarketplaceHome from './components/MarketplaceHome';
 
 interface StatsData {
   productCount: number;
@@ -88,6 +90,19 @@ export default function TenantHome() {
   // Cas 4 — Restauration : bannière → promo du moment → menu (grille).
   if (!themePagesLoading && tenant && caps.restaurant) {
     return <RestaurantHome />;
+  }
+
+  // Cas 5 — Marketplace mixte (produits ET services) : accueil qui agrège
+  // les contenus publiés par les vendeurs de la marketplace.
+  if (
+    !themePagesLoading &&
+    tenant &&
+    caps.marketplace &&
+    caps.products &&
+    caps.services &&
+    isMarketplaceMixedAccount(tenant.type, tenant.typecompte)
+  ) {
+    return <MarketplaceHome />;
   }
 
   // Cas 1 — Boutique (produits uniquement) : bannière → produits en vedette → grille produits.

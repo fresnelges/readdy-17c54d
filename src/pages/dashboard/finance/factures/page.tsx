@@ -1,5 +1,5 @@
 import { useMemo, useState, useRef } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { jsPDF } from 'jspdf';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
@@ -16,6 +16,7 @@ import {
   type InvoiceStatus,
 } from '@/lib/finance';
 import { buildInvoiceNumber } from '@/lib/companyProfile';
+import { buildExcelDocument } from '@/lib/excelExport';
 import { getOrganizationByCommerce } from '@/lib/zifekCore';
 import { ensureNumberingConfig, reserveEntityNumber } from '@/lib/coreSystem';
 import { emitCoreActivity } from '@/lib/coreEventHooks';
@@ -31,6 +32,7 @@ export default function FinanceFacturesPage() {
   const finance = useFinance();
   const company = useCompanyProfile();
   const { has } = usePermissions();
+  const navigate = useNavigate();
   const { currency, invoices, loading, settings } = finance;
   // Devise unique du marchand (définie dans Paramètres → Profil).
   const merchantCurrency = useMerchantCurrency();
@@ -40,6 +42,7 @@ export default function FinanceFacturesPage() {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<'all' | InvoiceStatus>('all');
+  const [creatingExcel, setCreatingExcel] = useState(false);
 
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
@@ -167,6 +170,40 @@ export default function FinanceFacturesPage() {
     } catch (err) {
       setMsg(err instanceof Error ? err.message : 'Erreur');
     } finally { setBusy(false); }
+  };
+
+  const handleOpenInExcel = async () => {
+    if (!user || filtered.length === 0) return;
+    setCreatingExcel(true);
+    try {
+      const headers = ['N°', 'Client', 'Téléphone', 'Email', 'Émission', 'Échéance', 'Sous-total', 'Remise', 'TVA %', 'Total', 'Payé', 'Statut'];
+      const rows = filtered.map((inv) => [
+        inv.number || '',
+        inv.customer_name || '',
+        inv.customer_phone || '',
+        inv.customer_email || '',
+        formatDate(inv.issue_date),
+        inv.due_date ? formatDate(inv.due_date) : '',
+        String(Number(inv.subtotal)),
+        String(Number(inv.discount)),
+        String(Number(inv.tax_rate)),
+        String(Number(inv.total)),
+        String(Number(inv.amount_paid)),
+        INVOICE_STATUS_META[inv.status]?.label || inv.status,
+      ]);
+      await buildExcelDocument(
+        user.id,
+        `Factures ${new Date().toISOString().slice(0, 10)}`,
+        headers,
+        rows,
+        { sheetName: 'Factures' },
+      );
+      navigate('/dashboard/file-manager');
+    } catch {
+      /* erreur déjà gérée côté documents */
+    } finally {
+      setCreatingExcel(false);
+    }
   };
 
   const saveSettings = async () => {
@@ -307,6 +344,9 @@ export default function FinanceFacturesPage() {
       <div className="flex flex-wrap items-center gap-2">
         <button onClick={openCreate} className="flex items-center gap-1.5 px-4 py-2 bg-primary-500 text-background-50 rounded-full text-sm font-semibold whitespace-nowrap hover:bg-primary-600 transition-colors cursor-pointer">
           <i className="ri-add-line"></i>Nouvelle facture
+        </button>
+        <button onClick={handleOpenInExcel} disabled={creatingExcel || filtered.length === 0} className="flex items-center gap-1.5 px-3.5 py-2 bg-accent-500 text-background-50 rounded-full text-sm font-medium whitespace-nowrap hover:bg-accent-600 disabled:opacity-50 transition-colors cursor-pointer">
+          {creatingExcel ? <i className="ri-loader-4-line animate-spin"></i> : <i className="ri-file-excel-2-line"></i>}Ouvrir dans Excel
         </button>
         <Link to="/dashboard/finance/parametres" className="flex items-center gap-1.5 px-3.5 py-2 bg-background-50 border border-background-200/70 text-foreground-700 rounded-full text-sm font-medium whitespace-nowrap hover:bg-background-100 transition-colors cursor-pointer no-underline">
           <i className="ri-settings-3-line"></i>Paramètres facturation

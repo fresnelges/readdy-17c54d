@@ -44,6 +44,51 @@ interface ExportOption {
   run: () => void | Promise<void>;
 }
 
+// Nettoie une valeur avant sérialisation : retire les nœuds DOM, les fonctions
+// (gestionnaires d'événements…) et coupe les références circulaires, qui feraient
+// planter JSON.stringify lors de la sauvegarde.
+function sanitizeForStorage(value: unknown, seen: WeakSet<object> = new WeakSet()): unknown {
+  if (value === null) return null;
+  const t = typeof value;
+  if (t !== 'object') return t === 'function' || t === 'symbol' ? undefined : value;
+  if (typeof Node !== 'undefined' && value instanceof Node) return undefined;
+  if (typeof Window !== 'undefined' && value instanceof Window) return undefined;
+  if (seen.has(value as object)) return undefined;
+  seen.add(value as object);
+  if (Array.isArray(value)) {
+    return value.map((v) => sanitizeForStorage(v, seen)).filter((v) => v !== undefined);
+  }
+  const out: Record<string, unknown> = {};
+  Object.keys(value as Record<string, unknown>).forEach((k) => {
+    const v = sanitizeForStorage((value as Record<string, unknown>)[k], seen);
+    if (v !== undefined) out[k] = v;
+  });
+  return out;
+}
+
+function buildSnapshot(content: Record<string, unknown>, name: string): string {
+  try {
+    return JSON.stringify({ content: sanitizeForStorage(content), name });
+  } catch {
+    return '';
+  }
+}
+
+/** Libellé humain « il y a X » à partir d'une date ISO. */
+function relativeTime(iso: string, now: number): string {
+  const t = new Date(iso).getTime();
+  if (!Number.isFinite(t)) return '';
+  const diff = Math.max(0, Math.floor((now - t) / 1000));
+  if (diff < 10) return "à l'instant";
+  if (diff < 60) return `il y a ${diff} s`;
+  const min = Math.floor(diff / 60);
+  if (min < 60) return `il y a ${min} min`;
+  const h = Math.floor(min / 60);
+  if (h < 24) return `il y a ${h} h`;
+  const d = Math.floor(h / 24);
+  return `il y a ${d} j`;
+}
+
 export default function DocumentEditorModal({
   document,
   saving,
@@ -64,11 +109,13 @@ export default function DocumentEditorModal({
   const [showHistory, setShowHistory] = useState(false);
   const [role, setRole] = useState<CollabRole | 'owner' | null>(null);
   const [dirty, setDirty] = useState(false);
+  const [lastSavedAt, setLastSavedAt] = useState<string | null>(document.updated_at || null);
+  const [nowTick, setNowTick] = useState(() => Date.now());
   const onSaveRef = useRef(onSave);
   const firstRenderRef = useRef(true);
   const savingRef = useRef(false);
   const pendingRef = useRef(false);
-  const lastSavedRef = useRef(JSON.stringify({ content: document.content || {}, name: document.name }));
+  const lastSavedRef = useRef(buildSnapshot(document.content || {}, document.name));
 
   const isOwner = document.user_id === String(currentUser.id);
   const canEdit = role === 'owner' || role === 'editor';
@@ -89,6 +136,12 @@ export default function DocumentEditorModal({
 
   const meta = docTypeMeta[document.doc_type] || docTypeMeta.word;
 
+  // Rafraîchit périodiquement le libellé « Enregistré il y a X ».
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowTick(Date.now()), 30000);
+    return () => window.clearInterval(timer);
+  }, []);
+
   // Garde toujours la dernière version de onSave à jour (évite les sauvegardes fantômes)
   useEffect(() => {
     onSaveRef.current = onSave;
@@ -98,7 +151,8 @@ export default function DocumentEditorModal({
   // écriture inutile quand le contenu est identique au dernier enregistré.
   const runSave = useCallback(
     async (nextContent: Record<string, unknown>, nextName: string) => {
-      const snapshot = JSON.stringify({ content: nextContent, name: nextName });
+      const safeContent = sanitizeForStorage(nextContent) as Record<string, unknown>;
+      const snapshot = JSON.stringify({ content: safeContent, name: nextName });
       if (snapshot === lastSavedRef.current) {
         setDirty(false);
         return;
@@ -110,8 +164,9 @@ export default function DocumentEditorModal({
       savingRef.current = true;
       setDirty(true);
       try {
-        await onSaveRef.current(nextContent, nextName);
+        await onSaveRef.current(safeContent, nextName);
         lastSavedRef.current = snapshot;
+        setLastSavedAt(new Date().toISOString());
         setSaved(true);
         setTimeout(() => setSaved(false), 2000);
       } catch {
@@ -243,9 +298,27 @@ export default function DocumentEditorModal({
               readOnly={!canEdit}
               className="text-base font-semibold text-foreground-950 bg-transparent border-b border-transparent focus:border-primary-300 focus:outline-none w-full"
             />
-            <span className="text-xs text-foreground-400">
-              {meta.label}
-              {!canEdit && ' · Lecture seule'}
+            <span className="text-xs text-foreground-400 flex items-center gap-1.5 flex-wrap">
+              <span>{meta.label}{!canEdit && ' · Lecture seule'}</span>
+              {canEdit && document.doc_type !== 'pdf' && (
+                <>
+                  <span className="text-foreground-300">·</span>
+                  {saving || dirty ? (
+                    <span className="flex items-center gap-1 text-primary-600 whitespace-nowrap">
+                      <i className="ri-loader-4-line animate-spin"></i>
+                      Enregistrement…
+                    </span>
+                  ) : lastSavedAt ? (
+                    <span
+                      className="flex items-center gap-1 whitespace-nowrap"
+                      title={`Dernière sauvegarde : ${new Date(lastSavedAt).toLocaleString('fr-FR')}`}
+                    >
+                      <i className="ri-cloud-line text-foreground-400"></i>
+                      Enregistré {relativeTime(lastSavedAt, nowTick)}
+                    </span>
+                  ) : null}
+                </>
+              )}
             </span>
           </div>
         </div>

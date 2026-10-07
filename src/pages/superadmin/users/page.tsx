@@ -1,5 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '@/lib/supabase';
+import UserDetailModal from './components/UserDetailModal';
+import { fetchAccountTypeOptions, type AccountTypeOption } from '@/lib/userDetails';
 
 interface User {
   id: number;
@@ -25,7 +27,11 @@ export default function SuperAdminUsersPage() {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [page, setPage] = useState(1);
   const [toggling, setToggling] = useState<number | null>(null);
+  const [accountTypes, setAccountTypes] = useState<AccountTypeOption[]>([]);
+  const [selectedUser, setSelectedUser] = useState<User | null>(null);
   const perPage = 15;
+
+  useEffect(() => { fetchAccountTypeOptions().then(setAccountTypes); }, []);
 
   const fetchUsers = useCallback(async () => {
     setLoading(true);
@@ -62,6 +68,9 @@ export default function SuperAdminUsersPage() {
 
   const totalPages = Math.ceil(users.length / perPage);
   const paginatedUsers = users.slice((page - 1) * perPage, page * perPage);
+
+  const typeName = (id: number) => accountTypes.find((t) => t.id === id)?.nom || (id ? `Type #${id}` : '\u2014');
+  const isClientType = (id: number) => accountTypes.find((t) => t.id === id)?.statustypecompte === 1;
 
   if (loading) {
     return (
@@ -131,14 +140,14 @@ export default function SuperAdminUsersPage() {
                     <th className="text-left px-4 py-3 text-xs font-semibold text-foreground-500 hidden md:table-cell">Email</th>
                     <th className="text-left px-4 py-3 text-xs font-semibold text-foreground-500 hidden lg:table-cell">Boutique</th>
                     <th className="text-left px-4 py-3 text-xs font-semibold text-foreground-500 hidden lg:table-cell">Plan</th>
-                    <th className="text-left px-4 py-3 text-xs font-semibold text-foreground-500 hidden md:table-cell">Rôle</th>
+                    <th className="text-left px-4 py-3 text-xs font-semibold text-foreground-500 hidden md:table-cell">Type de compte</th>
                     <th className="text-center px-4 py-3 text-xs font-semibold text-foreground-500">Statut</th>
                     <th className="text-right px-4 py-3 text-xs font-semibold text-foreground-500">Action</th>
                   </tr>
                 </thead>
                 <tbody>
                   {paginatedUsers.map((u) => (
-                    <tr key={u.id} className="border-b border-background-200/70 last:border-0 hover:bg-background-100/50 transition-colors">
+                    <tr key={u.id} onClick={() => setSelectedUser(u)} title="Voir les détails de l'activité" className="border-b border-background-200/70 last:border-0 hover:bg-background-100/50 transition-colors cursor-pointer">
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-3">
                           <div className="w-8 h-8 rounded-full bg-foreground-100 flex items-center justify-center flex-shrink-0">
@@ -164,9 +173,9 @@ export default function SuperAdminUsersPage() {
                       </td>
                       <td className="px-4 py-3 hidden md:table-cell">
                         <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${
-                          u.typecompte === 1 ? 'bg-foreground-100 text-foreground-700' : 'bg-background-100 text-foreground-500'
+                          isClientType(u.typecompte) ? 'bg-secondary-100 text-secondary-900' : 'bg-primary-100 text-primary-900'
                         }`}>
-                          {u.typecompte === 1 ? 'Admin' : 'Utilisateur'}
+                          {typeName(u.typecompte)}
                         </span>
                       </td>
                       <td className="px-4 py-3 text-center">
@@ -179,7 +188,7 @@ export default function SuperAdminUsersPage() {
                       </td>
                       <td className="px-4 py-3 text-right">
                         <button
-                          onClick={() => toggleActive(u.id, u.active)}
+                          onClick={(e) => { e.stopPropagation(); toggleActive(u.id, u.active); }}
                           disabled={toggling === u.id}
                           className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition-colors cursor-pointer disabled:opacity-50 ${
                             u.active === 1
@@ -259,6 +268,16 @@ export default function SuperAdminUsersPage() {
             </div>
           )}
         </>
+      )}
+
+      {selectedUser && (
+        <UserDetailModal
+          userId={selectedUser.id}
+          onClose={() => setSelectedUser(null)}
+          onAccountTypeSaved={(typeId, label) => {
+            setUsers((prev) => prev.map((u) => (u.id === selectedUser.id ? { ...u, typecompte: typeId, type: label } : u)));
+          }}
+        />
       )}
     </div>
   );

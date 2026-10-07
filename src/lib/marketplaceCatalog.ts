@@ -1,0 +1,649 @@
+import { supabase } from '@/lib/supabase';
+
+// ─────────────────────────────────────────────────────────────
+// ZIFEK — Données du site public « Marketplace mixte »
+// Le marchand propriétaire de la marketplace (type de compte
+// « Marketplace mixte produits et services ») agrège les contenus
+// publiés par ses vendeurs :
+//   • annonces  : le reste (immobilier, véhicules, emploi…)
+//   • produits  : annonces de type « produits »
+//   • services  : annonces de type « services »
+// Les vendeurs sont rattachés à la marketplace via `userwebsite`.
+// ─────────────────────────────────────────────────────────────
+
+export const ANNONCE_TYPE_PRODUITS = 'produits';
+export const ANNONCE_TYPE_SERVICES = 'services';
+
+export type AnnonceKind = 'produits' | 'services' | 'autres' | 'all';
+
+export interface MarketplaceAnnonce {
+  id: number;
+  titre: string;
+  type: string | null;
+  description: string | null;
+  prix: string | null;
+  ville: string | null;
+  telephone: string | null;
+  image: string | null;
+  idcategorie: number | null;
+  idvendeur: number | null;
+  owner: string | null;
+  is_boost: boolean;
+  publique: number;
+  created: string | null;
+}
+
+export interface MarketplaceSeller {
+  userId: number;
+  nomcommerce: string;
+  name: string;
+  description: string;
+  telephone: string;
+  ville: string;
+  pays: string;
+  image: string;
+  /** Vendeur mis en avant par la marketplace. */
+  isFeatured?: boolean;
+  /** Nombre d'annonces publiées (renseigné à la demande). */
+  annonceCount?: number;
+}
+
+export interface MarketplaceCategory {
+  id: number;
+  nom: string;
+  icon: string | null;
+  image_couverture: string | null;
+  parent_id: number | null;
+  sort_order: number;
+  type: string | null;
+}
+
+export interface MarketplaceAdBanner {
+  id: number;
+  titre: string;
+  description: string;
+  image: string;
+  click: number;
+}
+
+/** État de validation d'un vendeur par le propriétaire de la marketplace. */
+export type VendorValidation = 'en_attente' | 'approuve' | 'refuse';
+
+/** Relation vendeur ↔ marketplace (table userwebsite). */
+export interface VendorRelation {
+  relationId: number;
+  validation: VendorValidation;
+  statut: number | null;
+}
+
+export const VENDOR_VALIDATIONS: VendorValidation[] = ['en_attente', 'approuve', 'refuse'];
+
+/** Normalise la valeur stockée en colonne `validation`. */
+export function normalizeValidation(value: unknown): VendorValidation {
+  const v = String(value || '').trim();
+  return (VENDOR_VALIDATIONS as string[]).includes(v) ? (v as VendorValidation) : 'en_attente';
+}
+
+export function isProductType(type?: string | null): boolean {
+  return (type || '').trim().toLowerCase() === ANNONCE_TYPE_PRODUITS;
+}
+
+export function isServiceType(type?: string | null): boolean {
+  return (type || '').trim().toLowerCase() === ANNONCE_TYPE_SERVICES;
+}
+
+/** Une annonce « classique » = ni produit, ni service. */
+export function isClassifiedType(type?: string | null): boolean {
+  return !isProductType(type) && !isServiceType(type);
+}
+
+// ── Vendeurs rattachés à la marketplace ────────────────────────
+
+export async function fetchMarketplaceSellerIds(marketplaceId: number): Promise<number[]> {
+  if (!marketplaceId) return [];
+  try {
+    const { data, error } = await supabase
+      .from('userwebsite')
+      .select('iduser, statut, validation')
+      .eq('idcommerce', marketplaceId)
+      .eq('validation', 'approuve');
+    if (error || !data) return [];
+    return (data as { iduser: number; statut: number | null }[])
+      .filter((r) => r.statut == null || Number(r.statut) === 1)
+      .map((r) => Number(r.iduser))
+      .filter((n) => Number.isFinite(n) && n > 0);
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchSellersByIds(ids: number[]): Promise<MarketplaceSeller[]> {
+  const unique = [...new Set(ids.filter((n) => Number.isFinite(n) && n > 0))];
+  if (unique.length === 0) return [];
+  try {
+    const { data, error } = await supabase
+      .from('users')
+      .select('id, nomcommerce, name, description, telephone, Ville, Pays, image')
+      .in('id', unique);
+    if (error || !data) return [];
+    return (data as Record<string, unknown>[]).map((u) => ({
+      userId: Number(u.id),
+      nomcommerce: (u.nomcommerce as string) || (u.name as string) || 'Vendeur',
+      name: (u.name as string) || '',
+      description: (u.description as string) || '',
+      telephone: (u.telephone as string) || '',
+      ville: (u.Ville as string) || '',
+      pays: (u.Pays as string) || '',
+      image: (u.image as string) || '',
+    }));
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchMarketplaceSellers(marketplaceId: number): Promise<MarketplaceSeller[]> {
+  const ids = await fetchMarketplaceSellerIds(marketplaceId);
+  return fetchSellersByIds(ids);
+}
+
+// ── Catégories de la marketplace ───────────────────────────────
+
+export async function fetchMarketplaceCategories(
+  marketplaceId: number,
+  opts?: { type?: string },
+): Promise<MarketplaceCategory[]> {
+  if (!marketplaceId) return [];
+  try {
+    const { data, error } = await supabase
+      .from('categorie')
+      .select('id, nom, icon, image_couverture, parent_id, sort_order, type, afficher, idcommerce')
+      .or(`idcommerce.eq.${marketplaceId},idcommerce.eq.0,idcommerce.is.null`)
+      .order('sort_order', { ascending: true })
+      .order('nom', { ascending: true });
+    if (error || !data) return [];
+    let list = (data as Record<string, unknown>[]).filter(
+      (c) => c.afficher == null || Number(c.afficher) === 1,
+    );
+    if (opts?.type) {
+      list = list.filter((c) => ((c.type as string) || '').toLowerCase() === opts.type!.toLowerCase());
+    }
+    return list.map((c) => ({
+      id: Number(c.id),
+      nom: (c.nom as string) || '',
+      icon: (c.icon as string) || null,
+      image_couverture: (c.image_couverture as string) || null,
+      parent_id: c.parent_id == null ? null : Number(c.parent_id),
+      sort_order: Number(c.sort_order || 0),
+      type: (c.type as string) || null,
+    }));
+  } catch {
+    return [];
+  }
+}
+
+// ── Annonces publiées par les vendeurs ─────────────────────────
+
+export async function fetchMarketplaceAnnonces(
+  marketplaceId: number,
+  opts?: { kind?: AnnonceKind; limit?: number; sellerIds?: number[] },
+): Promise<MarketplaceAnnonce[]> {
+  const sellerIds = opts?.sellerIds ?? (await fetchMarketplaceSellerIds(marketplaceId));
+  if (sellerIds.length === 0) return [];
+  try {
+    const { data, error } = await supabase
+      .from('annonce')
+      .select('id, titre, type, description, prix, ville, telephone, image, idcategorie, idvendeur, owner, is_boost, created')
+      .eq('publique', 1)
+      .in('idvendeur', sellerIds)
+      .order('created', { ascending: false });
+    if (error || !data) return [];
+    let list = (data as unknown as MarketplaceAnnonce[]) || [];
+    const kind = opts?.kind ?? 'all';
+    if (kind === 'produits') list = list.filter((a) => isProductType(a.type));
+    else if (kind === 'services') list = list.filter((a) => isServiceType(a.type));
+    else if (kind === 'autres') list = list.filter((a) => isClassifiedType(a.type));
+    // Mise en avant : les annonces boostées remontent en tête (tri stable).
+    list.sort((a, b) => Number(b.is_boost) - Number(a.is_boost));
+    if (opts?.limit) list = list.slice(0, opts.limit);
+    return list;
+  } catch {
+    return [];
+  }
+}
+
+/** Villes distinctes présentes dans une liste d'annonces (filtre par ville). */
+export function distinctCities(annonces: MarketplaceAnnonce[]): string[] {
+  const set = new Set<string>();
+  annonces.forEach((a) => {
+    const v = (a.ville || '').trim();
+    if (v) set.add(v);
+  });
+  return [...set].sort((a, b) => a.localeCompare(b, 'fr'));
+}
+
+// ── Bannières publicitaires (blocs « Recommandation ») ──────────
+
+export async function fetchMarketplaceAdBanners(
+  marketplaceId: number,
+  limit = 2,
+): Promise<MarketplaceAdBanner[]> {
+  if (!marketplaceId) return [];
+  try {
+    const { data, error } = await supabase
+      .from('bannierepublicitaire')
+      .select('id, titre, descriptioncourte, imagecouverture, click')
+      .eq('idcommerce', marketplaceId)
+      .eq('idvendeur', 0)
+      .order('numerobanniere', { ascending: true })
+      .limit(limit);
+    if (error || !data) return [];
+    return (data as Record<string, unknown>[]).map((b) => ({
+      id: Number(b.id),
+      titre: (b.titre as string) || '',
+      description: (b.descriptioncourte as string) || '',
+      image: (b.imagecouverture as string) || '',
+      click: Number(b.click || 0),
+    }));
+  } catch {
+    return [];
+  }
+}
+
+// ── Fiche détaillée d'une annonce ──────────────────────────────
+
+const ANNONCE_COLUMNS =
+  'id, titre, type, description, prix, ville, telephone, image, idcategorie, idvendeur, owner, is_boost, publique, created';
+
+/** Récupère une annonce publiée par son identifiant (fiche détaillée). */
+export async function fetchMarketplaceAnnonceById(id: number): Promise<MarketplaceAnnonce | null> {
+  if (!Number.isFinite(id) || id <= 0) return null;
+  try {
+    const { data, error } = await supabase
+      .from('annonce')
+      .select(ANNONCE_COLUMNS)
+      .eq('id', id)
+      .maybeSingle();
+    if (error || !data) return null;
+    return data as unknown as MarketplaceAnnonce;
+  } catch {
+    return null;
+  }
+}
+
+/** Galerie photos additionnelle d'une annonce (table annonces_images). */
+export async function fetchAnnonceGallery(annonceId: number): Promise<string[]> {
+  if (!Number.isFinite(annonceId) || annonceId <= 0) return [];
+  try {
+    const { data, error } = await supabase
+      .from('annonces_images')
+      .select('id, image')
+      .eq('idannonce', annonceId)
+      .order('id', { ascending: true });
+    if (error || !data) return [];
+    return (data as { id: number; image: string | null }[])
+      .map((r) => (r.image || '').trim())
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+/** Vendeur (fiche users) propriétaire d'une annonce. */
+export async function fetchAnnonceSeller(sellerId: number | null): Promise<MarketplaceSeller | null> {
+  if (!sellerId) return null;
+  const list = await fetchSellersByIds([sellerId]);
+  return list[0] ?? null;
+}
+
+/** Autres annonces publiées par le même vendeur (hors annonce courante). */
+export async function fetchSellerOtherAnnonces(
+  sellerId: number | null,
+  excludeId: number,
+  limit = 4,
+): Promise<MarketplaceAnnonce[]> {
+  if (!sellerId) return [];
+  try {
+    const { data, error } = await supabase
+      .from('annonce')
+      .select(ANNONCE_COLUMNS)
+      .eq('publique', 1)
+      .eq('idvendeur', sellerId)
+      .order('created', { ascending: false })
+      .limit(limit + 1);
+    if (error || !data) return [];
+    return (data as unknown as MarketplaceAnnonce[])
+      .filter((a) => Number(a.id) !== Number(excludeId))
+      .slice(0, limit);
+  } catch {
+    return [];
+  }
+}
+
+// ── Vendeurs mis en avant ──────────────────────────────────────
+
+/** Identifiants de relation `userwebsite` mis en avant par la marketplace. */
+export async function fetchFeaturedSellerIds(marketplaceId: number): Promise<number[]> {
+  if (!marketplaceId) return [];
+  try {
+    const { data, error } = await supabase
+      .from('userwebsite')
+      .select('iduser, mis_en_avant')
+      .eq('idcommerce', marketplaceId)
+      .eq('mis_en_avant', true);
+    if (error || !data) return [];
+    return (data as { iduser: number }[])
+      .map((r) => Number(r.iduser))
+      .filter((n) => Number.isFinite(n) && n > 0);
+  } catch {
+    return [];
+  }
+}
+
+/** Vendeurs mis en avant (si aucun, renvoie une liste vide). */
+export async function fetchFeaturedSellers(marketplaceId: number): Promise<MarketplaceSeller[]> {
+  const ids = await fetchFeaturedSellerIds(marketplaceId);
+  if (ids.length === 0) return [];
+  const sellers = await fetchSellersByIds(ids);
+  return sellers.map((s) => ({ ...s, isFeatured: true }));
+}
+
+// ── Gestion marketplace (dashboard) ────────────────────────────
+
+/** Ligne de vendeur pour l'écran de gestion (relations + profil). */
+export interface MarketplaceVendorRow {
+  relationId: number;
+  userId: number;
+  nomcommerce: string;
+  ville: string;
+  pays: string;
+  telephone: string;
+  image: string;
+  statut: number | null;
+  validation: VendorValidation;
+  misEnAvant: boolean;
+  annonceCount: number;
+  /** Date de la demande / du rattachement. */
+  createdAt: string | null;
+}
+
+/**
+ * Annonces de tous les vendeurs de la marketplace (écran de gestion),
+ * triées par mise en avant puis par date.
+ */
+export async function fetchMarketplaceAdminAnnonces(
+  marketplaceId: number,
+): Promise<MarketplaceAnnonce[]> {
+  const sellerIds = await fetchMarketplaceSellerIds(marketplaceId);
+  if (sellerIds.length === 0) return [];
+  try {
+    const { data, error } = await supabase
+      .from('annonce')
+      .select(ANNONCE_COLUMNS)
+      .in('idvendeur', sellerIds)
+      .order('created', { ascending: false });
+    if (error || !data) return [];
+    const list = (data as unknown as MarketplaceAnnonce[]) || [];
+    list.sort((a, b) => Number(b.is_boost) - Number(a.is_boost));
+    return list;
+  } catch {
+    return [];
+  }
+}
+
+/** Active / désactive la mise en avant d'une annonce. */
+export async function setAnnonceBoost(annonceId: number, boost: boolean): Promise<void> {
+  const { error } = await supabase.from('annonce').update({ is_boost: boost }).eq('id', annonceId);
+  if (error) throw error;
+}
+
+/** Vendeurs rattachés à la marketplace, avec leur état de mise en avant. */
+export async function fetchMarketplaceVendors(
+  marketplaceId: number,
+): Promise<MarketplaceVendorRow[]> {
+  if (!marketplaceId) return [];
+  try {
+    const { data: relations, error } = await supabase
+      .from('userwebsite')
+      .select('id, iduser, statut, mis_en_avant, validation, date')
+      .eq('idcommerce', marketplaceId);
+    if (error || !relations) return [];
+    const rows = relations as { id: number; iduser: number; statut: number | null; mis_en_avant: boolean | null; validation: string | null; date: string | null }[];
+    const userIds = rows.map((r) => Number(r.iduser)).filter((n) => Number.isFinite(n) && n > 0);
+    const sellers = await fetchSellersByIds(userIds);
+    const byId = new Map(sellers.map((s) => [s.userId, s]));
+
+    // Comptage des annonces par vendeur.
+    const counts = new Map<number, number>();
+    if (userIds.length > 0) {
+      const { data: annonces } = await supabase
+        .from('annonce')
+        .select('idvendeur')
+        .in('idvendeur', userIds);
+      (annonces as { idvendeur: number | null }[] | null)?.forEach((a) => {
+        const key = Number(a.idvendeur);
+        if (Number.isFinite(key)) counts.set(key, (counts.get(key) || 0) + 1);
+      });
+    }
+
+    return rows
+      .map((r) => {
+        const s = byId.get(Number(r.iduser));
+        return {
+          relationId: Number(r.id),
+          userId: Number(r.iduser),
+          nomcommerce: s?.nomcommerce || 'Vendeur',
+          ville: s?.ville || '',
+          pays: s?.pays || '',
+          telephone: s?.telephone || '',
+          image: s?.image || '',
+          statut: r.statut == null ? null : Number(r.statut),
+          validation: normalizeValidation(r.validation),
+          misEnAvant: Boolean(r.mis_en_avant),
+          annonceCount: counts.get(Number(r.iduser)) || 0,
+          createdAt: r.date || null,
+        };
+      })
+      .sort((a, b) => Number(b.misEnAvant) - Number(a.misEnAvant) || b.annonceCount - a.annonceCount);
+  } catch {
+    return [];
+  }
+}
+
+/** Active / désactive la mise en avant d'un vendeur (relation userwebsite). */
+export async function setVendorFeatured(relationId: number, featured: boolean): Promise<void> {
+  const { error } = await supabase
+    .from('userwebsite')
+    .update({ mis_en_avant: featured })
+    .eq('id', relationId);
+  if (error) throw error;
+}
+
+// ── Modération (propriétaire de la marketplace) ────────────────
+
+/** Publie / dépublie une annonce d'un vendeur. */
+export async function setAnnoncePubliee(annonceId: number, publique: boolean): Promise<void> {
+  const { error } = await supabase.from('annonce').update({ publique: publique ? 1 : 0 }).eq('id', annonceId);
+  if (error) throw error;
+}
+
+/** Masque (0) ou réactive (1) un vendeur de la marketplace. */
+export async function setVendorStatus(relationId: number, statut: number): Promise<void> {
+  const { error } = await supabase.from('userwebsite').update({ statut }).eq('id', relationId);
+  if (error) throw error;
+}
+
+/** Notifie un vendeur (cloche du dashboard / espace vendeur). */
+export async function notifyVendor(
+  userId: number,
+  message: string,
+  opts?: { senderId?: number; publicationId?: number; type?: string },
+): Promise<void> {
+  try {
+    await supabase.from('notifications').insert({
+      user_id: userId,
+      sender_id: opts?.senderId ?? userId,
+      publication_id: opts?.publicationId ?? 0,
+      type: opts?.type ?? 'system',
+      message,
+      is_read: 0,
+    });
+  } catch {
+    /* la notification est best-effort */
+  }
+}
+
+// ── Validation des demandes de vente (propriétaire) ────────────
+
+/**
+ * Approuve ou refuse une demande de vente.
+ * Quand la demande est approuvée, le vendeur est également réactivé (statut = 1).
+ */
+export async function setVendorValidation(
+  relationId: number,
+  validation: VendorValidation,
+): Promise<void> {
+  const patch: Record<string, unknown> = { validation };
+  if (validation === 'approuve') patch.statut = 1;
+  const { error } = await supabase.from('userwebsite').update(patch).eq('id', relationId);
+  if (error) throw error;
+}
+
+/** Relation vendeur ↔ marketplace d'un utilisateur (pour l'espace vendeur). */
+export async function fetchVendorRelation(
+  marketplaceId: number,
+  userId: number,
+): Promise<VendorRelation | null> {
+  if (!marketplaceId || !userId) return null;
+  try {
+    const { data, error } = await supabase
+      .from('userwebsite')
+      .select('id, validation, statut')
+      .eq('idcommerce', marketplaceId)
+      .eq('iduser', userId)
+      .maybeSingle();
+    if (error || !data) return null;
+    const row = data as { id: number; validation: string | null; statut: number | null };
+    return {
+      relationId: Number(row.id),
+      validation: normalizeValidation(row.validation),
+      statut: row.statut == null ? null : Number(row.statut),
+    };
+  } catch {
+    return null;
+  }
+}
+
+// ── Annonces publiées d'un vendeur (page boutique du vendeur) ──
+
+export async function fetchVendorPublishedAnnonces(vendorId: number): Promise<MarketplaceAnnonce[]> {
+  if (!vendorId) return [];
+  try {
+    const { data, error } = await supabase
+      .from('annonce')
+      .select(ANNONCE_COLUMNS)
+      .eq('publique', 1)
+      .eq('idvendeur', vendorId)
+      .order('created', { ascending: false });
+    if (error || !data) return [];
+    const list = (data as unknown as MarketplaceAnnonce[]) || [];
+    list.sort((a, b) => Number(b.is_boost) - Number(a.is_boost));
+    return list;
+  } catch {
+    return [];
+  }
+}
+
+// ── Bannières publicitaires d'un vendeur (page boutique) ───────
+
+export interface VendorBanner {
+  id: number;
+  titre: string;
+  description: string;
+  image: string;
+  /** Annonce à laquelle la bannière est rattachée (0 = aucune). */
+  idannonce: number;
+  click: number;
+}
+
+const VENDOR_BANNER_COLUMNS = 'id, titre, descriptioncourte, imagecouverture, idannonce, click';
+
+function mapVendorBanner(row: Record<string, unknown>): VendorBanner {
+  return {
+    id: Number(row.id),
+    titre: (row.titre as string) || '',
+    description: (row.descriptioncourte as string) || '',
+    image: (row.imagecouverture as string) || '',
+    idannonce: Number(row.idannonce || 0),
+    click: Number(row.click || 0),
+  };
+}
+
+/** Bannières créées par un vendeur (visibles sur sa boutique). */
+export async function fetchVendorBanners(
+  marketplaceId: number,
+  vendorId: number,
+): Promise<VendorBanner[]> {
+  if (!marketplaceId || !vendorId) return [];
+  try {
+    const { data, error } = await supabase
+      .from('bannierepublicitaire')
+      .select(VENDOR_BANNER_COLUMNS)
+      .eq('idcommerce', marketplaceId)
+      .eq('idvendeur', vendorId)
+      .order('id', { ascending: false });
+    if (error || !data) return [];
+    return (data as Record<string, unknown>[]).map(mapVendorBanner);
+  } catch {
+    return [];
+  }
+}
+
+export interface VendorBannerInput {
+  marketplaceId: number;
+  vendorId: number;
+  titre: string;
+  description: string;
+  image: string;
+  idannonce: number;
+}
+
+export async function createVendorBanner(input: VendorBannerInput): Promise<void> {
+  const { error } = await supabase.from('bannierepublicitaire').insert({
+    numerobanniere: 0,
+    titre: input.titre,
+    descriptioncourte: input.description,
+    imagecouverture: input.image,
+    idcommerce: input.marketplaceId,
+    idvendeur: input.vendorId,
+    idannonce: input.idannonce,
+    click: 0,
+  });
+  if (error) throw error;
+}
+
+export async function updateVendorBanner(
+  id: number,
+  patch: { titre?: string; description?: string; image?: string; idannonce?: number },
+): Promise<void> {
+  const row: Record<string, unknown> = {};
+  if (patch.titre !== undefined) row.titre = patch.titre;
+  if (patch.description !== undefined) row.descriptioncourte = patch.description;
+  if (patch.image !== undefined) row.imagecouverture = patch.image;
+  if (patch.idannonce !== undefined) row.idannonce = patch.idannonce;
+  const { error } = await supabase.from('bannierepublicitaire').update(row).eq('id', id);
+  if (error) throw error;
+}
+
+export async function deleteVendorBanner(id: number): Promise<void> {
+  const { error } = await supabase.from('bannierepublicitaire').delete().eq('id', id);
+  if (error) throw error;
+}
+
+/** Incrémente le compteur de clics d'une bannière (best-effort). */
+export async function incrementBannerClick(id: number, current: number): Promise<void> {
+  try {
+    await supabase.from('bannierepublicitaire').update({ click: current + 1 }).eq('id', id);
+  } catch {
+    /* best-effort */
+  }
+}

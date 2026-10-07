@@ -179,15 +179,89 @@ async function gatherShopContext(supabase: any, idcommerce: number): Promise<str
     }
   } catch { parts.push("Transactions : données indisponibles."); }
 
+  // Trafic réel du site public (table theme_page_visits, alimentée par l'edge
+  // function theme-visit-track qui capte l'IP réelle du visiteur).
   try {
-    const { data } = await supabase.from("visiteboutique").select("id, date").eq("boutique_id", idcommerce);
-    parts.push(`Visites boutique : ${(data || []).length} au total.`);
-  } catch { /* ignore */ }
+    const since7 = new Date(Date.now() - 7 * 86400000).toISOString();
+    const { data } = await supabase
+      .from("theme_page_visits")
+      .select("page_key, path, ip, event, duration_seconds, created_at")
+      .eq("boutique_id", idcommerce)
+      .order("created_at", { ascending: false })
+      .limit(5000);
+    const rows = (data || []) as Row[];
+    const views = rows.filter((r) => str(r.event) === "view");
+    const visits7 = views.filter((r) => str(r.created_at) >= since7).length;
+    const ips = new Set<string>();
+    rows.forEach((r) => { if (r.ip) ips.add(str(r.ip)); });
 
+    const pageCount = new Map<string, number>();
+    views.forEach((r) => {
+      const key = str(r.page_key || r.path || "inconnue");
+      pageCount.set(key, (pageCount.get(key) || 0) + 1);
+    });
+    const topPages = [...pageCount.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 6)
+      .map(([k, v]) => `${k} (${v})`)
+      .join(", ");
+
+    const totalTime = rows
+      .filter((r) => str(r.event) === "leave" || str(r.event) === "ping")
+      .reduce((s, r) => s + (Number(r.duration_seconds) || 0), 0);
+    const timeCount = rows.filter(
+      (r) => (str(r.event) === "leave" || str(r.event) === "ping") && (Number(r.duration_seconds) || 0) > 0,
+    ).length;
+    const avgTime = timeCount > 0 ? Math.round(totalTime / timeCount) : 0;
+
+    if (views.length > 0) {
+      parts.push(
+        `Trafic du site public (source : tracker de thème) : ${views.length} vue(s) de page au total, ` +
+        `${ips.size} visiteur(s) unique(s), ${visits7} vue(s) sur les 7 derniers jours. ` +
+        `Temps moyen passé par page ≈ ${avgTime}s. ` +
+        `Pages les plus vues : ${topPages || "aucune"}.`,
+      );
+    } else {
+      parts.push("Trafic du site public : aucune visite enregistrée pour le moment.");
+    }
+  } catch { parts.push("Trafic du site public : données indisponibles."); }
+
+  // Statistiques de l'Assistant IA ZIFEK (interactions des clients avec le chat).
   try {
-    const { data } = await supabase.from("visitesiteweb").select("id, date").eq("boutique_id", idcommerce);
-    parts.push(`Visites site web : ${(data || []).length} au total.`);
-  } catch { /* ignore */ }
+    const { data } = await supabase
+      .from("ai_chat_product_events")
+      .select("client_user_id, client_name, event_type, product_name, query, created_at")
+      .eq("merchant_id", idcommerce)
+      .order("created_at", { ascending: false })
+      .limit(3000);
+    const rows = (data || []) as Row[];
+    if (rows.length > 0) {
+      const display = rows.filter((r) => str(r.event_type) === "display").length;
+      const click = rows.filter((r) => str(r.event_type) === "click").length;
+      const cart = rows.filter((r) => str(r.event_type) === "cart").length;
+      const clients = new Set(
+        rows.filter((r) => r.client_user_id).map((r) => str(r.client_user_id)),
+      ).size;
+      const prodCount = new Map<string, number>();
+      rows.forEach((r) => {
+        const name = str(r.product_name).trim();
+        if (!name) return;
+        prodCount.set(name, (prodCount.get(name) || 0) + 1);
+      });
+      const top = [...prodCount.entries()]
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 6)
+        .map(([k, v]) => `${k} (${v})`)
+        .join(", ");
+      parts.push(
+        `Assistant IA ZIFEK (activité du chat client) : ${display} produit(s) affiché(s), ` +
+        `${click} fiche(s) ouverte(s), ${cart} ajout(s) au panier, ${clients} client(s) unique(s). ` +
+        `Produits les plus consultés via l'IA : ${top || "aucun"}.`,
+      );
+    } else {
+      parts.push("Assistant IA ZIFEK : aucune interaction client avec le chat enregistrée pour le moment.");
+    }
+  } catch { parts.push("Assistant IA ZIFEK : données indisponibles."); }
 
   return parts.join("\n");
 }
@@ -994,6 +1068,7 @@ Règles :
 - Ne renvoie JAMAIS de bloc de code markdown (pas de \`\`\`).
 - Utilise des listes à puces (• ou -) et des sauts de ligne pour la lisibilité.
 - Appuie tes réponses sur les données fournies (produits, commandes, clients, transactions, visites, projets, tâches, tickets, formulaires, documents, fidélité, rendez-vous, réunions, formations). Ne cite pas de chiffres si tu n'as pas la donnée.
+- Tu disposes du trafic réel de ton site public (source : tracker de thème Zifek : vues de pages, visiteurs uniques, pages les plus vues, temps passé) et des statistiques de l'Assistant IA ZIFEK (interactions des clients avec le chat IA : produits affichés, fiches ouvertes, ajouts au panier, clients uniques). Utilise-les pour TOUTE question sur la fréquentation, les visites, les visiteurs, les pages ou produits les plus consultés et l'activité du chat IA. Ne dis jamais que ces statistiques sont absentes ou à zéro si des chiffres te sont fournis.
 - Les applications installées et leurs données te sont fournies : réponds aux questions sur les projets et tâches (GESTIONPRO), les tickets support, les formulaires, les documents, la fidélité, les rendez-vous (ZCalendar), les réunions et appels vidéo (ZCall) et les formations.
 - Pour les applications Bouton WhatsApp, AI Shopper et IA Reporting, explique leur rôle, comment s'en servir et leur état (installée/active) — elles n'ont pas de chiffres à remonter.
 - Tu as accès au carnet de crédit Zifek (crédit clients) : réponds aux questions comme « combien me doivent mes clients ? », « combien ai-je encaissé ce mois ? », « montre mes plus gros soldes », « résume l'activité de crédit de ce mois ». Ne crée JAMAIS une transaction sans confirmation explicite du commerçant.

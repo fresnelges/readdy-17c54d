@@ -1,0 +1,376 @@
+import { useEffect, useState, type ReactNode } from 'react';
+import { Link } from 'react-router-dom';
+import { useTenant } from '@/hooks/useTenant';
+import { useHeroBanners } from '@/hooks/useHeroBanners';
+import { heroBannerToItem, isBannerVisible, buildDefaultHeroBanner } from '@/lib/heroBanners';
+import HeroBannerSlider from '@/components/feature/HeroBannerSlider';
+import { normalizeCurrency } from '@/lib/currency';
+import { htmlToText, resolveStoreName } from '@/lib/display';
+import { resolveMediaUrl } from '@/lib/mediaUrl';
+import AnnonceCard from '@/components/feature/marketplace/AnnonceCard';
+import {
+  fetchMarketplaceSellerIds,
+  fetchMarketplaceCategories,
+  fetchMarketplaceAnnonces,
+  fetchMarketplaceAdBanners,
+  fetchSellersByIds,
+  fetchFeaturedSellers,
+  type MarketplaceAnnonce,
+  type MarketplaceCategory,
+  type MarketplaceSeller,
+  type MarketplaceAdBanner,
+} from '@/lib/marketplaceCatalog';
+
+// ─────────────────────────────────────────────────────────────
+// Page d'accueil publique — type de compte « Marketplace mixte
+// produits et services » (cas 5). Agrège le contenu publié par les
+// vendeurs de la marketplace.
+// Blocs : Bannière → Catégories populaires → Annonces récentes →
+//         Produits des vendeurs → Pub → Vendeurs en avant → Pub →
+//         Services des vendeurs
+// ─────────────────────────────────────────────────────────────
+
+const ANNOUNCES_LIMIT = 6; // 3×2 sur PC (2×2 sur mobile)
+const CATALOG_LIMIT = 9; // 3×3
+const SELLERS_LIMIT = 6;
+
+function SectionHeading({
+  icon,
+  title,
+  linkTo,
+  linkLabel = 'Voir plus',
+}: {
+  icon: string;
+  title: string;
+  linkTo?: string;
+  linkLabel?: string;
+}) {
+  return (
+    <div className="flex items-end justify-between mb-6 gap-3">
+      <h2 className="text-xl md:text-2xl font-bold font-heading text-foreground-950 flex items-center">
+        <i className={`${icon} mr-2 text-primary-500`}></i>
+        {title}
+      </h2>
+      {linkTo && (
+        <Link
+          to={linkTo}
+          className="text-sm text-primary-600 hover:text-primary-700 font-medium cursor-pointer no-underline whitespace-nowrap"
+        >
+          {linkLabel} <i className="ri-arrow-right-line ml-1"></i>
+        </Link>
+      )}
+    </div>
+  );
+}
+
+function AdBannerBlock({ banners }: { banners: MarketplaceAdBanner[] }) {
+  if (banners.length === 0) return null;
+  return (
+    <section className="py-8 md:py-12 bg-background-100/50">
+      <div className="w-full px-4 md:px-6 max-w-7xl mx-auto">
+        <div className="flex items-center gap-2 mb-5">
+          <i className="ri-advertisement-line text-primary-500"></i>
+          <h2 className="text-sm font-bold uppercase tracking-wider text-foreground-600">Recommandation</h2>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 md:gap-5">
+          {banners.slice(0, 2).map((b) => {
+            const img = resolveMediaUrl(b.image);
+            return (
+              <div
+                key={b.id}
+                className="relative rounded-xl overflow-hidden border border-background-200/70 bg-background-50 h-40 md:h-52"
+              >
+                {img ? (
+                  <img src={img} alt={b.titre} className="w-full h-full object-cover object-top" />
+                ) : (
+                  <div className="w-full h-full flex items-center justify-center bg-background-100">
+                    <i className="ri-image-line text-3xl text-foreground-300"></i>
+                  </div>
+                )}
+                {(b.titre || b.description) && (
+                  <div className="absolute inset-0 bg-gradient-to-t from-black/55 via-black/10 to-transparent flex flex-col justify-end p-4">
+                    {b.titre && <h3 className="text-base md:text-lg font-bold text-white">{b.titre}</h3>}
+                    {b.description && <p className="text-xs text-white/80 line-clamp-1">{b.description}</p>}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+export default function MarketplaceHome() {
+  const { tenant, theme, isTenant } = useTenant();
+  const merchantId = isTenant && tenant ? Number(tenant.id) : null;
+  const { banners } = useHeroBanners(merchantId);
+
+  const [categories, setCategories] = useState<MarketplaceCategory[]>([]);
+  const [annonces, setAnnonces] = useState<MarketplaceAnnonce[]>([]);
+  const [produits, setProduits] = useState<MarketplaceAnnonce[]>([]);
+  const [services, setServices] = useState<MarketplaceAnnonce[]>([]);
+  const [sellers, setSellers] = useState<MarketplaceSeller[]>([]);
+  const [adBanners, setAdBanners] = useState<MarketplaceAdBanner[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  const monaie = normalizeCurrency(tenant?.monaie || 'MAD');
+  const storeName = resolveStoreName(tenant, theme);
+  const storeDescription = htmlToText(tenant?.description || tenant?.aboutus);
+
+  useEffect(() => {
+    if (!merchantId) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const sellerIds = await fetchMarketplaceSellerIds(merchantId);
+        const [
+          catList,
+          annonceList,
+          produitList,
+          serviceList,
+          sellerBase,
+          ads,
+        ] = await Promise.all([
+          fetchMarketplaceCategories(merchantId),
+          fetchMarketplaceAnnonces(merchantId, { kind: 'autres', limit: ANNOUNCES_LIMIT, sellerIds }),
+          fetchMarketplaceAnnonces(merchantId, { kind: 'produits', limit: CATALOG_LIMIT, sellerIds }),
+          fetchMarketplaceAnnonces(merchantId, { kind: 'services', limit: CATALOG_LIMIT, sellerIds }),
+          fetchSellersByIds(sellerIds),
+          fetchMarketplaceAdBanners(merchantId, 2),
+        ]);
+        if (cancelled) return;
+        setCategories(catList.filter((c) => !c.parent_id));
+        setAnnonces(annonceList);
+        setProduits(produitList);
+        setServices(serviceList);
+        setAdBanners(ads);
+
+        // Vendeurs mis en avant par la marketplace ; à défaut, tous les vendeurs.
+        const featured = await fetchFeaturedSellers(merchantId);
+        if (cancelled) return;
+        setSellers((featured.length > 0 ? featured : sellerBase).slice(0, SELLERS_LIMIT));
+      } catch {
+        // silencieux
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [merchantId]);
+
+  const heroItems = banners.filter(isBannerVisible).map(heroBannerToItem);
+  const defaultHero = heroItems.length === 0
+    ? buildDefaultHeroBanner({ image: tenant?.imageaboutus, title: storeName, description: storeDescription })
+    : null;
+  const heroDisplay = defaultHero ? [defaultHero] : heroItems;
+
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-background-50 flex items-center justify-center py-20">
+        <i className="ri-loader-4-line animate-spin text-2xl text-primary-500"></i>
+      </div>
+    );
+  }
+
+  const blocks: ReactNode[] = [];
+
+  // 1. Bannière
+  blocks.push(
+    heroDisplay.length > 0 ? (
+      <HeroBannerSlider key="banner" banners={heroDisplay} />
+    ) : (
+      <section key="banner" className="relative py-14 md:py-20">
+        <div className="absolute inset-0 bg-gradient-to-b from-background-100/60 to-transparent"></div>
+        <div className="relative w-full px-4 md:px-6 max-w-7xl mx-auto text-center">
+          <h1 className="text-3xl md:text-5xl font-bold font-heading text-foreground-950 mb-3">{storeName}</h1>
+          {storeDescription && (
+            <p className="text-sm md:text-base text-foreground-500 max-w-2xl mx-auto leading-relaxed">
+              {storeDescription}
+            </p>
+          )}
+        </div>
+      </section>
+    ),
+  );
+
+  // 2. Catégories populaires
+  if (categories.length > 0) {
+    blocks.push(
+      <section key="categories" className="py-10 md:py-14">
+        <div className="w-full px-4 md:px-6 max-w-7xl mx-auto">
+          <SectionHeading icon="ri-apps-2-line" title="Catégories populaires" linkTo="/categories" />
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 md:gap-4">
+            {categories.slice(0, 12).map((cat) => {
+              const img = resolveMediaUrl(cat.image_couverture);
+              return (
+                <Link
+                  key={cat.id}
+                  to={`/marketplace/categorie/${cat.id}`}
+                  className="group rounded-lg overflow-hidden border border-background-200/70 bg-background-50 no-underline hover:border-background-300/60 transition-colors"
+                >
+                  <div className="h-24 md:h-28 bg-background-100 overflow-hidden">
+                    {img ? (
+                      <img
+                        src={img}
+                        alt={cat.nom}
+                        className="w-full h-full object-cover object-top group-hover:scale-105 transition-transform duration-300"
+                      />
+                    ) : (
+                      <div className="w-full h-full flex items-center justify-center">
+                        <i className={`${cat.icon || 'ri-folder-line'} text-2xl text-foreground-300`}></i>
+                      </div>
+                    )}
+                  </div>
+                  <div className="p-2.5 text-center">
+                    <span className="text-xs font-semibold text-foreground-800 capitalize line-clamp-1">{cat.nom}</span>
+                  </div>
+                </Link>
+              );
+            })}
+          </div>
+        </div>
+      </section>,
+    );
+  }
+
+  // 3. Annonces récentes (3×2 PC / 2×2 mobile)
+  if (annonces.length > 0) {
+    blocks.push(
+      <section key="annonces" className="py-10 md:py-14 bg-background-100/50">
+        <div className="w-full px-4 md:px-6 max-w-7xl mx-auto">
+          <SectionHeading icon="ri-megaphone-line" title="Annonces récentes" linkTo="/annonces" />
+          <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 md:gap-5">
+            {annonces.map((a, i) => (
+              <AnnonceCard
+                key={a.id}
+                annonce={a}
+                monaie={monaie}
+                className={i >= 4 ? 'hidden lg:flex' : ''}
+              />
+            ))}
+          </div>
+          <div className="mt-8 flex justify-center">
+            <Link
+              to="/annonces"
+              className="inline-flex items-center gap-2 px-6 py-3 bg-primary-500 text-background-50 rounded-full text-sm font-semibold no-underline whitespace-nowrap hover:bg-primary-600 transition-colors cursor-pointer"
+            >
+              Voir plus d&apos;annonces
+              <i className="ri-arrow-right-line"></i>
+            </Link>
+          </div>
+        </div>
+      </section>,
+    );
+  }
+
+  // 4. Produits des vendeurs (3×3)
+  if (produits.length > 0) {
+    blocks.push(
+      <section key="produits" className="py-10 md:py-14">
+        <div className="w-full px-4 md:px-6 max-w-7xl mx-auto">
+          <SectionHeading icon="ri-shopping-bag-3-line" title="Produits des vendeurs" linkTo="/marketplace/produits" />
+          <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 md:gap-5">
+            {produits.map((a) => (
+              <AnnonceCard key={a.id} annonce={a} monaie={monaie} />
+            ))}
+          </div>
+          <div className="mt-8 flex justify-center">
+            <Link
+              to="/marketplace/produits"
+              className="inline-flex items-center gap-2 px-6 py-3 bg-primary-500 text-background-50 rounded-full text-sm font-semibold no-underline whitespace-nowrap hover:bg-primary-600 transition-colors cursor-pointer"
+            >
+              Voir plus de produits
+              <i className="ri-arrow-right-line"></i>
+            </Link>
+          </div>
+        </div>
+      </section>,
+    );
+  }
+
+  // 5. Pub (Recommandation)
+  blocks.push(<AdBannerBlock key="ads-1" banners={adBanners} />);
+
+  // 6. Vendeurs mis en avant (Recommandation)
+  if (sellers.length > 0) {
+    blocks.push(
+      <section key="sellers" className="py-10 md:py-14 bg-background-100/50">
+        <div className="w-full px-4 md:px-6 max-w-7xl mx-auto">
+          <SectionHeading icon="ri-user-star-line" title="Vendeurs mis en avant" linkTo="/vendeurs" />
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 md:gap-5">
+            {sellers.map((s) => {
+              const img = resolveMediaUrl(s.image);
+              return (
+                <Link
+                  key={s.userId}
+                  to={`/boutique/${s.userId}`}
+                  className="bg-background-50 border border-background-200/70 rounded-lg p-4 flex items-center gap-4 hover:border-background-300/60 transition-colors no-underline"
+                >
+                  <div className="w-14 h-14 rounded-full bg-background-100 overflow-hidden flex items-center justify-center flex-shrink-0">
+                    {img ? (
+                      <img src={img} alt={s.nomcommerce} className="w-full h-full object-cover" />
+                    ) : (
+                      <span className="text-lg font-bold text-foreground-400">
+                        {s.nomcommerce.charAt(0).toUpperCase()}
+                      </span>
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-semibold text-foreground-900 truncate">{s.nomcommerce}</h3>
+                    {s.ville && (
+                      <span className="text-[11px] text-foreground-400 flex items-center gap-1">
+                        <i className="ri-map-pin-line"></i>
+                        {s.ville}{s.pays ? `, ${s.pays}` : ''}
+                      </span>
+                    )}
+                    {s.description && (
+                      <p className="text-xs text-foreground-500 line-clamp-1 mt-1">{s.description}</p>
+                    )}
+                  </div>
+                  {s.isFeatured && (
+                    <span className="flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-accent-500 text-background-50 flex-shrink-0 self-start">
+                      <i className="ri-star-fill"></i>
+                      En avant
+                    </span>
+                  )}
+                </Link>
+              );
+            })}
+          </div>
+        </div>
+      </section>,
+    );
+  }
+
+  // 7. Pub (Recommandation)
+  blocks.push(<AdBannerBlock key="ads-2" banners={adBanners} />);
+
+  // 8. Services des vendeurs (3×3)
+  if (services.length > 0) {
+    blocks.push(
+      <section key="services" className="py-10 md:py-14">
+        <div className="w-full px-4 md:px-6 max-w-7xl mx-auto">
+          <SectionHeading icon="ri-service-line" title="Services des vendeurs" linkTo="/marketplace/services" />
+          <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 md:gap-5">
+            {services.map((a) => (
+              <AnnonceCard key={a.id} annonce={a} monaie={monaie} />
+            ))}
+          </div>
+          <div className="mt-8 flex justify-center">
+            <Link
+              to="/marketplace/services"
+              className="inline-flex items-center gap-2 px-6 py-3 bg-primary-500 text-background-50 rounded-full text-sm font-semibold no-underline whitespace-nowrap hover:bg-primary-600 transition-colors cursor-pointer"
+            >
+              Voir plus de services
+              <i className="ri-arrow-right-line"></i>
+            </Link>
+          </div>
+        </div>
+      </section>,
+    );
+  }
+
+  return <div className="min-h-screen bg-background-50">{blocks}</div>;
+}

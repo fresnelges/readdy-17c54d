@@ -4,25 +4,27 @@ import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 import { getCommerceId } from '@/lib/ownership';
 import { downloadCSV } from '@/lib/csv';
+import { buildExcelDocument } from '@/lib/excelExport';
 
-interface ClientRecord {
-  id: number;
-  idshop: number;
-  idclient: string;
-  nomclient: string;
-  adresse: string | null;
-  telephone: string | null;
+interface UnifiedClient {
+  key: string;
+  name: string;
   email: string | null;
+  phone: string | null;
+  address: string | null;
   date: string;
+  source: 'shop' | 'credit';
+  detailPath: string;
 }
 
 export default function CustomersPage() {
   const { user } = useAuth();
   const navigate = useNavigate();
-  const [clients, setClients] = useState<ClientRecord[]>([]);
+  const [clients, setClients] = useState<UnifiedClient[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
+  const [creatingExcel, setCreatingExcel] = useState(false);
 
   // Filters
   const [filterDateStart, setFilterDateStart] = useState('');
@@ -34,31 +36,87 @@ export default function CustomersPage() {
     setLoading(true);
     setError(null);
     try {
-      let query = supabase
+      const commerceId = getCommerceId(user);
+
+      // 1. Clients boutique enregistrés (clientshop)
+      const shopQuery = supabase
         .from('clientshop')
         .select('*')
-        .eq('idshop', getCommerceId(user))
+        .eq('idshop', commerceId)
         .order('date', { ascending: false });
 
-      if (search) {
-        query = query.or(`nomclient.ilike.%${search}%,email.ilike.%${search}%,telephone.ilike.%${search}%`);
-      }
-      if (filterDateStart) query = query.gte('date', filterDateStart);
-      if (filterDateEnd) query = query.lte('date', filterDateEnd + 'T23:59:59');
+      // 2. Clients du carnet de crédit (credit_customers) — ils n'étaient pas
+      //    remontés ici, c'est pourquoi un commerce avec un carnet rempli ne
+      //    voyait aucun client sur cette page.
+      const creditQuery = supabase
+        .from('credit_customers')
+        .select('id, full_name, phone, email, created_at, merchant_id')
+        .eq('merchant_id', commerceId)
+        .order('created_at', { ascending: false });
 
-      const { data, error: fetchError } = await query;
-      if (fetchError) throw fetchError;
-      setClients(data || []);
+      const [shopRes, creditRes] = await Promise.all([shopQuery, creditQuery]);
+      if (shopRes.error) throw shopRes.error;
+
+      const merged: UnifiedClient[] = [];
+
+      // Clients boutique
+      (shopRes.data || []).forEach((c: Record<string, unknown>) => {
+        const id = c.idclient != null ? String(c.idclient) : '';
+        if (!id) return;
+        merged.push({
+          key: `shop-${c.id ?? id}`,
+          name: (c.nomclient as string) || 'Client',
+          email: (c.email as string) || null,
+          phone: (c.telephone as string) || null,
+          address: (c.adresse as string) || null,
+          date: (c.date as string) || new Date().toISOString(),
+          source: 'shop',
+          detailPath: `/dashboard/customers/${id}`,
+        });
+      });
+
+      // Clients du carnet de crédit
+      (creditRes.data || []).forEach((c: Record<string, unknown>) => {
+        const id = c.id != null ? String(c.id) : '';
+        if (!id) return;
+        merged.push({
+          key: `credit-${id}`,
+          name: (c.full_name as string) || 'Client',
+          email: (c.email as string) || null,
+          phone: (c.phone as string) || null,
+          address: null,
+          date: (c.created_at as string) || new Date().toISOString(),
+          source: 'credit',
+          detailPath: `/dashboard/credit/customer/${id}`,
+        });
+      });
+
+      merged.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+      setClients(merged);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Erreur lors du chargement des clients');
     } finally {
       setLoading(false);
     }
-  }, [search, user, filterDateStart, filterDateEnd]);
+  }, [user]);
 
   useEffect(() => {
     if (user) fetchClients();
   }, [fetchClients, user]);
+
+  const filteredClients = clients.filter((c) => {
+    if (search.trim()) {
+      const q = search.trim().toLowerCase();
+      const hay = `${c.name} ${c.email || ''} ${c.phone || ''}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    if (filterDateStart || filterDateEnd) {
+      const d = c.date.slice(0, 10);
+      if (filterDateStart && d < filterDateStart) return false;
+      if (filterDateEnd && d > filterDateEnd) return false;
+    }
+    return true;
+  });
 
   const clearFilters = () => {
     setFilterDateStart('');
@@ -66,6 +124,39 @@ export default function CustomersPage() {
   };
 
   const hasActiveFilters = filterDateStart || filterDateEnd;
+
+  const handleExportCSV = () => {
+    const headers = ['Nom', 'Email', 'Téléphone', 'Adresse', 'Date d\u2019ajout', 'Source'];
+    const rows = filteredClients.map((c) => [
+      c.name, c.email || '', c.phone || '', c.address || '',
+      new Date(c.date).toLocaleDateString('fr-FR'),
+      c.source === 'credit' ? 'Carnet crédit' : 'Boutique',
+    ]);
+    downloadCSV('clients-shop.csv', headers, rows);
+  };
+
+  const handleOpenInExcel = async () => {
+    if (!user || filteredClients.length === 0) return;
+    setCreatingExcel(true);
+    try {
+      const headers = ['N°', 'Nom', 'Email', 'Téléphone', 'Adresse', 'Date d\u2019ajout', 'Source'];
+      const rows = filteredClients.map((c, i) => [
+        String(i + 1),
+        c.name,
+        c.email || '',
+        c.phone || '',
+        c.address || '',
+        new Date(c.date).toLocaleDateString('fr-FR'),
+        c.source === 'credit' ? 'Carnet crédit' : 'Boutique',
+      ]);
+      await buildExcelDocument(user.id, `Clients ${new Date().toISOString().slice(0, 10)}`, headers, rows, { sheetName: 'Clients' });
+      navigate('/dashboard/file-manager');
+    } catch {
+      setError("Impossible de créer le fichier Excel. Réessayez.");
+    } finally {
+      setCreatingExcel(false);
+    }
+  };
 
   const getWaLink = (phone: string | null) => {
     if (!phone) return '';
@@ -79,20 +170,28 @@ export default function CustomersPage() {
           <h2 className="text-xl md:text-2xl font-bold font-heading text-foreground-950">Clients</h2>
           <p className="text-sm text-foreground-500 mt-1">Liste de vos clients et leurs informations</p>
         </div>
-        <button
-          onClick={() => {
-            const headers = ['Nom', 'Email', 'Téléphone', 'Adresse', "Date d'ajout"];
-            const rows = clients.map(c => [
-              c.nomclient, c.email || '', c.telephone || '', c.adresse || '',
-              new Date(c.date).toLocaleDateString('fr-FR'),
-            ]);
-            downloadCSV('clients-shop.csv', headers, rows);
-          }}
-          className="flex items-center gap-2 px-4 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm font-medium text-foreground-700 hover:bg-background-100 transition-colors cursor-pointer"
-        >
-          <i className="ri-download-line"></i>
-          <span>Exporter CSV</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={handleOpenInExcel}
+            disabled={creatingExcel || filteredClients.length === 0}
+            className="flex items-center gap-2 px-4 py-2.5 bg-accent-500 text-background-50 rounded-lg text-sm font-medium hover:bg-accent-600 disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap"
+            title="Créer une feuille Excel modifiable dans l'application Documents"
+          >
+            {creatingExcel ? (
+              <><i className="ri-loader-4-line animate-spin"></i><span>Création...</span></>
+            ) : (
+              <><i className="ri-file-excel-2-line"></i><span>Ouvrir dans Excel</span></>
+            )}
+          </button>
+          <button
+            onClick={handleExportCSV}
+            disabled={filteredClients.length === 0}
+            className="flex items-center gap-2 px-4 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm font-medium text-foreground-700 hover:bg-background-100 disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <i className="ri-download-line"></i>
+            <span>Exporter CSV</span>
+          </button>
+        </div>
       </div>
 
       {/* Search + Filters */}
@@ -161,26 +260,26 @@ export default function CustomersPage() {
       {/* Stats */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4 mb-6">
         <div className="bg-background-50 border border-background-200/70 rounded-lg p-4">
-          <div className="text-2xl font-bold font-heading text-foreground-950">{clients.length}</div>
+          <div className="text-2xl font-bold font-heading text-foreground-950">{filteredClients.length}</div>
           <div className="text-xs text-foreground-500 mt-1">Total clients</div>
         </div>
         <div className="bg-background-50 border border-background-200/70 rounded-lg p-4">
           <div className="text-2xl font-bold font-heading text-primary-600">
-            {clients.filter(c => c.email).length}
+            {filteredClients.filter(c => c.email).length}
           </div>
           <div className="text-xs text-foreground-500 mt-1">Avec email</div>
         </div>
         <div className="bg-background-50 border border-background-200/70 rounded-lg p-4">
           <div className="text-2xl font-bold font-heading text-accent-600">
-            {clients.filter(c => c.telephone).length}
+            {filteredClients.filter(c => c.phone).length}
           </div>
           <div className="text-xs text-foreground-500 mt-1">Avec téléphone</div>
         </div>
         <div className="bg-background-50 border border-background-200/70 rounded-lg p-4">
           <div className="text-2xl font-bold font-heading text-secondary-700">
-            {clients.filter(c => c.adresse).length}
+            {filteredClients.filter(c => c.source === 'credit').length}
           </div>
-          <div className="text-xs text-foreground-500 mt-1">Avec adresse</div>
+          <div className="text-xs text-foreground-500 mt-1">Du carnet crédit</div>
         </div>
       </div>
 
@@ -197,7 +296,7 @@ export default function CustomersPage() {
             Réessayer
           </button>
         </div>
-      ) : clients.length === 0 ? (
+      ) : filteredClients.length === 0 ? (
         <div className="flex flex-col items-center justify-center py-20 bg-background-50 border border-background-200/70 rounded-lg">
           <div className="w-16 h-16 rounded-full bg-background-100 flex items-center justify-center mb-4">
             <i className="ri-user-line text-2xl text-foreground-400"></i>
@@ -216,34 +315,41 @@ export default function CustomersPage() {
             <div className="col-span-1 text-center">Actions</div>
           </div>
           <div className="divide-y divide-background-200/70">
-            {clients.map((client) => (
-              <div key={client.id} className="grid grid-cols-1 md:grid-cols-12 gap-2 md:gap-4 px-5 py-4 items-center hover:bg-background-50/50 transition-colors">
-                <div className="md:col-span-3 cursor-pointer" onClick={() => navigate(`/dashboard/customers/${client.idclient}`)}>
+            {filteredClients.map((client) => (
+              <div key={client.key} className="grid grid-cols-1 md:grid-cols-12 gap-2 md:gap-4 px-5 py-4 items-center hover:bg-background-50/50 transition-colors">
+                <div className="md:col-span-3 cursor-pointer" onClick={() => navigate(client.detailPath)}>
                   <div className="flex items-center gap-3">
                     <div className="w-9 h-9 rounded-full bg-accent-100 flex items-center justify-center flex-shrink-0">
-                      <span className="text-accent-700 font-bold text-xs">{client.nomclient.charAt(0)}</span>
+                      <span className="text-accent-700 font-bold text-xs">{client.name.charAt(0).toUpperCase()}</span>
                     </div>
-                    <span className="text-sm font-semibold text-foreground-900 truncate">{client.nomclient}</span>
+                    <div className="min-w-0">
+                      <span className="text-sm font-semibold text-foreground-900 truncate block">{client.name}</span>
+                      {client.source === 'credit' && (
+                        <span className="inline-flex items-center gap-1 text-[10px] text-primary-600">
+                          <i className="ri-book-2-line"></i>Carnet crédit
+                        </span>
+                      )}
+                    </div>
                   </div>
                 </div>
-                <div className="md:col-span-2 cursor-pointer" onClick={() => navigate(`/dashboard/customers/${client.idclient}`)}>
+                <div className="md:col-span-2 cursor-pointer" onClick={() => navigate(client.detailPath)}>
                   <span className="text-sm text-foreground-600">{client.email || '—'}</span>
                 </div>
-                <div className="md:col-span-2 cursor-pointer" onClick={() => navigate(`/dashboard/customers/${client.idclient}`)}>
-                  <span className="text-sm text-foreground-600">{client.telephone || '—'}</span>
+                <div className="md:col-span-2 cursor-pointer" onClick={() => navigate(client.detailPath)}>
+                  <span className="text-sm text-foreground-600">{client.phone || '—'}</span>
                 </div>
-                <div className="md:col-span-2 cursor-pointer" onClick={() => navigate(`/dashboard/customers/${client.idclient}`)}>
-                  <span className="text-sm text-foreground-600 truncate">{client.adresse || '—'}</span>
+                <div className="md:col-span-2 cursor-pointer" onClick={() => navigate(client.detailPath)}>
+                  <span className="text-sm text-foreground-600 truncate">{client.address || '—'}</span>
                 </div>
-                <div className="md:col-span-2 cursor-pointer" onClick={() => navigate(`/dashboard/customers/${client.idclient}`)}>
+                <div className="md:col-span-2 cursor-pointer" onClick={() => navigate(client.detailPath)}>
                   <span className="text-xs text-foreground-400">
                     {new Date(client.date).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' })}
                   </span>
                 </div>
                 <div className="md:col-span-1 flex items-center justify-center gap-2">
-                  {client.telephone ? (
+                  {client.phone ? (
                     <a
-                      href={getWaLink(client.telephone)}
+                      href={getWaLink(client.phone)}
                       target="_blank"
                       rel="noopener noreferrer"
                       onClick={(e) => e.stopPropagation()}
@@ -267,7 +373,7 @@ export default function CustomersPage() {
                     </span>
                   )}
                   <button
-                    onClick={(e) => { e.stopPropagation(); navigate(`/dashboard/customers/${client.idclient}`); }}
+                    onClick={(e) => { e.stopPropagation(); navigate(client.detailPath); }}
                     className="w-8 h-8 rounded-full bg-primary-50 flex items-center justify-center hover:bg-primary-100 transition-colors cursor-pointer"
                     title="Voir les détails"
                   >
@@ -280,9 +386,9 @@ export default function CustomersPage() {
         </div>
       )}
 
-      {clients.length > 0 && (
+      {filteredClients.length > 0 && (
         <div className="flex items-center justify-between mt-4 text-sm text-foreground-500">
-          <span>{clients.length} client{clients.length > 1 ? 's' : ''}</span>
+          <span>{filteredClients.length} client{filteredClients.length > 1 ? 's' : ''}</span>
         </div>
       )}
     </div>

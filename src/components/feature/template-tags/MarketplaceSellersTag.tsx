@@ -1,68 +1,39 @@
 import { useState, useEffect } from 'react';
-import { supabase } from '@/lib/supabase';
+import { Link } from 'react-router-dom';
 import { useTenant } from '@/hooks/useTenant';
+import { resolveMediaUrl } from '@/lib/mediaUrl';
+import { fetchMarketplaceSellers, type MarketplaceSeller } from '@/lib/marketplaceCatalog';
 
-interface SellerInfo {
-  id: number;
-  nomcommerce: string;
-  description: string;
-  email: string;
-  telephone: string;
-  adresse: string;
-  image: string;
-  ville: string;
-  pays: string;
-}
+// ─────────────────────────────────────────────────────────────
+// Liste des vendeurs rattachés à la marketplace (table userwebsite).
+// Utilisable sur le site public d'un marchand de type marketplace,
+// y compris dans un gabarit de thème.
+// ─────────────────────────────────────────────────────────────
 
 export default function MarketplaceSellersTag({ limit }: { limit?: number }) {
   const { tenant } = useTenant();
-  const [sellers, setSellers] = useState<SellerInfo[]>([]);
+  const [sellers, setSellers] = useState<MarketplaceSeller[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!tenant) return;
-
-    // Get sellers who have active products on the marketplace
-    supabase
-      .from('annonce')
-      .select('owner, idvendeur')
-      .eq('publique', 1)
-      .then(async ({ data: annoncesData }) => {
-        if (!annoncesData || annoncesData.length === 0) {
-          setSellers([]);
-          setLoading(false);
-          return;
-        }
-
-        const uniqueVendeurIds = [...new Set(annoncesData.map((a: { idvendeur: number }) => a.idvendeur).filter(Boolean))];
-
-        // Get userwebsite for these sellers
-        const { data: websites } = await supabase
-          .from('userwebsite')
-          .select('*')
-          .in('id', uniqueVendeurIds);
-
-        const sellerList = (websites || []).map((w: Record<string, unknown>) => ({
-          id: w.id as number,
-          nomcommerce: (w.nomcommerce as string) || (w.name as string) || 'Vendeur',
-          description: (w.description as string) || '',
-          email: (w.email as string) || '',
-          telephone: (w.telephone as string) || '',
-          adresse: (w.adresse as string) || '',
-          image: (w.image as string) || '',
-          ville: (w.Ville as string) || '',
-          pays: (w.Pays as string) || '',
-        }));
-
-        if (limit) {
-          setSellers(sellerList.slice(0, limit));
-        } else {
-          setSellers(sellerList);
-        }
-      })
-      .catch((err) => setError(err.message))
-      .finally(() => setLoading(false));
+    if (!tenant?.id) {
+      setLoading(false);
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const list = await fetchMarketplaceSellers(Number(tenant.id));
+        if (cancelled) return;
+        setSellers(limit ? list.slice(0, limit) : list);
+      } catch (err) {
+        if (!cancelled) setError(err instanceof Error ? err.message : 'Erreur de chargement');
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
   }, [tenant?.id, limit]);
 
   if (loading) {
@@ -77,7 +48,7 @@ export default function MarketplaceSellersTag({ limit }: { limit?: number }) {
     return (
       <div className="text-center py-8">
         <i className="ri-error-warning-line text-2xl text-red-400 mb-2 block"></i>
-        <p className="text-sm text-red-600">Erreur de chargement</p>
+        <p className="text-sm text-red-600">{error}</p>
       </div>
     );
   }
@@ -95,48 +66,54 @@ export default function MarketplaceSellersTag({ limit }: { limit?: number }) {
 
   return (
     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-      {sellers.map((seller) => (
-        <div
-          key={seller.id}
-          className="bg-background-50 border border-background-200/70 rounded-lg p-5 hover:border-background-300/60 transition-colors cursor-pointer"
-        >
-          <div className="flex items-center gap-3 mb-4">
-            <div className="w-12 h-12 rounded-full bg-background-100 flex items-center justify-center overflow-hidden flex-shrink-0">
-              {seller.image ? (
-                <img src={seller.image} alt={seller.nomcommerce} className="w-full h-full object-cover" />
-              ) : (
-                <span className="text-lg font-bold text-foreground-400">{seller.nomcommerce.charAt(0).toUpperCase()}</span>
-              )}
+      {sellers.map((seller) => {
+        const img = resolveMediaUrl(seller.image);
+        return (
+          <Link
+            key={seller.userId}
+            to={`/boutique/${seller.userId}`}
+            className="block bg-background-50 border border-background-200/70 rounded-lg p-5 hover:border-background-300/60 transition-colors no-underline"
+          >
+            <div className="flex items-center gap-3 mb-4">
+              <div className="w-12 h-12 rounded-full bg-background-100 flex items-center justify-center overflow-hidden flex-shrink-0">
+                {img ? (
+                  <img src={img} alt={seller.nomcommerce} className="w-full h-full object-cover" />
+                ) : (
+                  <span className="text-lg font-bold text-foreground-400">
+                    {seller.nomcommerce.charAt(0).toUpperCase()}
+                  </span>
+                )}
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-sm font-semibold text-foreground-900 truncate">{seller.nomcommerce}</h3>
+                {seller.ville && (
+                  <span className="text-[11px] text-foreground-400 flex items-center gap-1">
+                    <i className="ri-map-pin-line text-xs"></i>
+                    {seller.ville}{seller.pays ? `, ${seller.pays}` : ''}
+                  </span>
+                )}
+              </div>
             </div>
-            <div className="min-w-0">
-              <h3 className="text-sm font-semibold text-foreground-900 truncate">{seller.nomcommerce}</h3>
-              {seller.ville && (
-                <span className="text-[11px] text-foreground-400 flex items-center gap-1">
-                  <i className="ri-map-pin-line text-xs"></i>
-                  {seller.ville}{seller.pays ? `, ${seller.pays}` : ''}
+            {seller.description && (
+              <p className="text-xs text-foreground-500 line-clamp-2 mb-3">{seller.description}</p>
+            )}
+            <div className="flex items-center gap-3 text-[11px] text-foreground-400">
+              {seller.telephone && (
+                <span className="flex items-center gap-1">
+                  <i className="ri-phone-line text-xs"></i>
+                  {seller.telephone}
+                </span>
+              )}
+              {seller.name && (
+                <span className="flex items-center gap-1 truncate">
+                  <i className="ri-user-line text-xs"></i>
+                  {seller.name}
                 </span>
               )}
             </div>
-          </div>
-          {seller.description && (
-            <p className="text-xs text-foreground-500 line-clamp-2 mb-3">{seller.description}</p>
-          )}
-          <div className="flex items-center gap-3 text-[11px] text-foreground-400">
-            {seller.telephone && (
-              <span className="flex items-center gap-1">
-                <i className="ri-phone-line text-xs"></i>
-                {seller.telephone}
-              </span>
-            )}
-            {seller.email && (
-              <span className="flex items-center gap-1 truncate">
-                <i className="ri-mail-line text-xs"></i>
-                {seller.email}
-              </span>
-            )}
-          </div>
-        </div>
-      ))}
+          </Link>
+        );
+      })}
     </div>
   );
 }

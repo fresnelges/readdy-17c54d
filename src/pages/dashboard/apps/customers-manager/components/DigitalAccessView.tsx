@@ -4,6 +4,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { getCommerceId } from '@/lib/ownership';
 import { formatDate } from '@/lib/finance';
 import { downloadCSV } from '@/lib/csv';
+import { buildExcelDocument } from '@/lib/excelExport';
 import {
   listAllAccessForMerchant,
   listAccessAudit,
@@ -46,6 +47,7 @@ export default function DigitalAccessView() {
   const [auditClient, setAuditClient] = useState('all');
   const [busyId, setBusyId] = useState<number | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
+  const [creatingExcel, setCreatingExcel] = useState(false);
 
   const load = useCallback(async () => {
     if (!merchantId) return;
@@ -169,6 +171,69 @@ export default function DigitalAccessView() {
     downloadCSV('journal-acces-digitaux.csv', headers, rows);
   };
 
+  // ── Export Excel (fichier modifiable dans l'app Documents) ────
+  const openActiveInExcel = async () => {
+    if (!user || filtered.length === 0) return;
+    setCreatingExcel(true);
+    try {
+      const headers = ['Client', 'Email', 'Produit', 'Type', 'Source', 'Accordé le'];
+      const rows = filtered.map((a) => {
+        const c = clients[a.userId];
+        return [
+          c?.name || `Client #${a.userId}`,
+          c?.email || '',
+          a.productName || `Produit #${a.productId}`,
+          productTypeLabel(a.productType),
+          a.source === 'payment' ? 'Paiement' : 'Manuel',
+          a.grantedAt ? new Date(a.grantedAt).toLocaleDateString('fr-FR') : '',
+        ];
+      });
+      await buildExcelDocument(
+        user.id,
+        `Accès digitaux ${new Date().toISOString().slice(0, 10)}`,
+        headers,
+        rows,
+        { sheetName: 'Accès actifs' },
+      );
+      navigate('/dashboard/file-manager');
+    } catch {
+      /* erreur déjà gérée côté documents */
+    } finally {
+      setCreatingExcel(false);
+    }
+  };
+
+  const openAuditInExcel = async () => {
+    if (!user || filteredAudit.length === 0) return;
+    setCreatingExcel(true);
+    try {
+      const headers = ['Date', 'Action', 'Client', 'Email', 'Produit', 'Source'];
+      const rows = filteredAudit.map((h) => {
+        const c = clients[h.userId];
+        return [
+          h.createdAt ? new Date(h.createdAt).toLocaleString('fr-FR') : '',
+          h.action === 'revoke' ? 'Retiré' : 'Accordé',
+          c?.name || `Client #${h.userId}`,
+          c?.email || '',
+          h.productName || `Produit #${h.productId}`,
+          h.source === 'payment' ? 'Paiement' : 'Manuel',
+        ];
+      });
+      await buildExcelDocument(
+        user.id,
+        `Journal accès digitaux ${new Date().toISOString().slice(0, 10)}`,
+        headers,
+        rows,
+        { sheetName: 'Journal' },
+      );
+      navigate('/dashboard/file-manager');
+    } catch {
+      /* erreur déjà gérée côté documents */
+    } finally {
+      setCreatingExcel(false);
+    }
+  };
+
   return (
     <div>
       <div className="px-4 md:px-5 pt-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
@@ -258,6 +323,13 @@ export default function DigitalAccessView() {
             >
               <i className="ri-file-download-line"></i>Exporter CSV
             </button>
+            <button
+              onClick={openActiveInExcel}
+              disabled={creatingExcel || filtered.length === 0}
+              className="flex items-center gap-1.5 px-3.5 py-2 bg-accent-500 text-background-50 rounded-full text-sm font-medium whitespace-nowrap hover:bg-accent-600 disabled:opacity-50 transition-colors cursor-pointer"
+            >
+              {creatingExcel ? <i className="ri-loader-4-line animate-spin"></i> : <i className="ri-file-excel-2-line"></i>}Ouvrir dans Excel
+            </button>
           </div>
         ) : (
           <div className="flex items-center gap-2 flex-wrap">
@@ -287,6 +359,13 @@ export default function DigitalAccessView() {
               className="flex items-center gap-1.5 px-3.5 py-2 bg-secondary-50 text-secondary-700 rounded-full text-sm font-medium whitespace-nowrap hover:bg-secondary-100 disabled:opacity-50 transition-colors cursor-pointer"
             >
               <i className="ri-file-download-line"></i>Exporter CSV
+            </button>
+            <button
+              onClick={openAuditInExcel}
+              disabled={creatingExcel || filteredAudit.length === 0}
+              className="flex items-center gap-1.5 px-3.5 py-2 bg-accent-500 text-background-50 rounded-full text-sm font-medium whitespace-nowrap hover:bg-accent-600 disabled:opacity-50 transition-colors cursor-pointer"
+            >
+              {creatingExcel ? <i className="ri-loader-4-line animate-spin"></i> : <i className="ri-file-excel-2-line"></i>}Ouvrir dans Excel
             </button>
           </div>
         )}

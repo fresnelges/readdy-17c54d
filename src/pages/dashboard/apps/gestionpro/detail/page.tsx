@@ -3,6 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 import { getCommerceId } from '@/lib/ownership';
+import { buildExcelDocument } from '@/lib/excelExport';
 import ProjectFilesTab from '../components/ProjectFilesTab';
 import TaskRow from './components/TaskRow';
 import TaskDetailPanel from './components/TaskDetailPanel';
@@ -44,6 +45,7 @@ export default function ProjectDetailPage({ initialTab = 'liste' }: { initialTab
   const [projectUsers, setProjectUsers] = useState<ProjectUser[]>([]);
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState<Tab>(initialTab);
+  const [creatingExcel, setCreatingExcel] = useState(false);
 
   // Filtres / tris
   const [searchQuery, setSearchQuery] = useState('');
@@ -179,6 +181,30 @@ export default function ProjectDetailPage({ initialTab = 'liste' }: { initialTab
     await supabase.from('projettache').delete().eq('id', taskId);
     setSelectedTask(null);
     fetchTasks();
+  };
+
+  // Export des tâches du projet vers une feuille Excel modifiable.
+  const handleExportTasks = async () => {
+    if (!user || tasks.length === 0) return;
+    setCreatingExcel(true);
+    try {
+      const headers = ['N°', 'Tâche', 'Statut', 'Priorité', 'Assigné à', 'Date début', 'Date fin', 'Description'];
+      const rows = tasks.map((tk) => [
+        String(tk.id),
+        tk.titre || '',
+        TASK_STATUS_LABEL[tk.statut] || tk.statut || '',
+        PRIORITY_LABEL[tk.priorite] || String(tk.priorite ?? ''),
+        tk.assigner || '',
+        tk.datedebut ? new Date(tk.datedebut).toLocaleDateString('fr-FR') : '',
+        tk.datedefin ? new Date(tk.datedefin).toLocaleDateString('fr-FR') : '',
+        tk.description || '',
+      ]);
+      const docName = `Taches ${project?.titre || ''} ${new Date().toISOString().slice(0, 10)}`.trim();
+      await buildExcelDocument(user.id, docName, headers, rows, { sheetName: 'Tâches' });
+      navigate('/dashboard/file-manager');
+    } catch { /* best-effort */ } finally {
+      setCreatingExcel(false);
+    }
   };
 
   // ── Utilisateurs ──
@@ -318,6 +344,15 @@ export default function ProjectDetailPage({ initialTab = 'liste' }: { initialTab
           </div>
 
           <div className="flex items-center gap-2 flex-shrink-0">
+            <button
+              onClick={handleExportTasks}
+              disabled={creatingExcel || tasks.length === 0}
+              title="Créer une feuille Excel modifiable dans l'application Documents"
+              className="flex items-center gap-1.5 px-4 py-2 rounded-full bg-accent-50 text-accent-700 text-sm font-medium cursor-pointer hover:bg-accent-100 whitespace-nowrap transition-colors disabled:opacity-50"
+            >
+              {creatingExcel ? <i className="ri-loader-4-line animate-spin"></i> : <i className="ri-file-excel-2-line"></i>}
+              <span className="hidden sm:inline">Ouvrir dans Excel</span>
+            </button>
             <button
               onClick={() => setShowEdit(true)}
               className="flex items-center gap-1.5 px-4 py-2 rounded-full bg-background-100 text-foreground-700 text-sm font-medium cursor-pointer hover:bg-background-200/70 whitespace-nowrap transition-colors"

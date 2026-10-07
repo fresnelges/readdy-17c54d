@@ -2259,3 +2259,293 @@ Avant, seuls le CSS du thème était injecté ; la structure des pages restait d
 - `src/pages/client/dashboard/components/{ChatMediaGallery,MerchantCardModal,ClientChatTab}.tsx`
 - `src/pages/dashboard/products/page.tsx`, `src/pages/dashboard/products/components/AiProductStatsModal.tsx`
 - `supabase/functions/zifek-client-chat/index.ts` (champs produits enrichis)
+
+### Phase 87 : Chat IA — commande fiabilisée, devise du produit convertible & boîte de réception marchand ✅
+- **Objectif** : régler le bug bloquant de finalisation de commande depuis le chat IA, afficher les prix dans la **monnaie du produit** avec conversion possible (dans le chat), et permettre au marchand de **répondre aux messages privés** depuis son dashboard.
+
+#### A. Bug bloquant — la commande ne se finalisait pas ✅
+- **Cause racine (base)** : le RPC `core_create_order_atomic` insérait une notification avec `type = 'order'` dans la table `notifications`, dont la contrainte `notifications_type_check` n'autorisait que `comment`/`like`. Dès qu'un vrai marchand était renseigné (`notify_user_id > 0`), l'insertion échouait → **toute la commande était annulée** (visible dans le chat ET, de fait, dans la boutique publique).
+- **Correctif** : la notification marchand du RPC est désormais **best-effort** (bloc `begin … exception when others then null; end;`) → un échec de notification n'annule **jamais** la commande. Vérifié en exécutant le RPC avec un vrai marchand.
+- `src/lib/chatOrder.ts` : journalisation Core (`emitCoreActivity`) rendue non bloquante ; message d'erreur du chat ajusté.
+
+#### B. Adresse de livraison & devise du produit ✅
+- `ClientChatTab` extrait l'**adresse de livraison** d'un message de commande (« … je veux être livré à l'adresse : 116 rue … » / « adresse : … ») et la transmet à la commande (`adresse`, `recipient.address`).
+- La **devise de la commande** suit désormais la **monnaie du produit** (`CartProduct.currency`), par groupe de marchand, et non plus la devise globale.
+- `src/hooks/useCart.tsx` : champ `currency` ajouté à `CartProduct`.
+
+#### C. Convertisseur de devise dans le chat ✅
+- Les prix des cartes de résultat, du panier et du modal affichent la **monnaie du produit** par défaut (ex. « 2 223 USD »).
+- Nouveau sélecteur de devise en tête du chat (« Monnaie du produit » par défaut + liste) : à la sélection, les prix sont **convertis** (taux en direct) et le montant d'origine reste affiché en second (`loadExchangeRates` / `convertAmount`).
+
+#### D. Boîte de réception marchand (messages privés clients) ✅
+- Nouvelle page `/dashboard/messages` : liste des conversations (une par client, dernier message + non-lus) et **fil de discussion** avec zone de réponse — le marchand **répond directement** aux messages privés reçus via la fiche commerce du chat IA.
+- Isolation : seuls les fils où le commerce est expéditeur ou destinataire sont chargés (`sender_id = commerceId OR receiver_id = commerceId`).
+- Marquage automatique des messages entrants comme lus à l'ouverture ; notification Core best-effort au client à chaque réponse.
+- Branchements : route (`src/router/config.tsx`), entrée de menu « Messages » (`DashboardLayout`), permission (`customers.read` dans `corePermissions.ts`).
+
+#### E. Fichiers clés
+- Fonction SQL `core_create_order_atomic` (notification best-effort)
+- `src/lib/chatOrder.ts`, `src/hooks/useCart.tsx`, `src/pages/client/dashboard/components/ClientChatTab.tsx`
+- `src/pages/dashboard/messages/**`, `src/router/config.tsx`, `src/components/feature/DashboardLayout.tsx`, `src/lib/corePermissions.ts`
+
+### Phase 88 : Vignettes dans la liste des messages, réponses de formulaire en Excel & assistant branché sur les vraies stats ✅
+- **Objectif** : repérer d'un coup d'œil un message avec image dans la boîte de réception, transformer les réponses d'un formulaire en **fichier Excel modifiable** dans l'app Documents, et corriger l'assistant marchand qui répondait « 0 visite / aucune donnée » alors que les vraies stats existaient.
+
+#### A. Vignette des photos jointes dans la liste des conversations ✅
+- `ConversationList` affiche désormais, pour chaque fil, la **vignette de la dernière pièce jointe** : mini-image (aperçu réel) si c'est une photo, sinon une icône trombone pour un document — juste devant l'aperçu du dernier message.
+- Détection via `isImageAttachment` (`src/lib/messageAttachment.ts`) ; les messages image sont donc repérables instantanément, sans ouvrir le fil.
+
+#### B. Réponses de formulaire → fichier Excel dans l'app Documents ✅
+- Nouveau bouton **« Ouvrir dans Excel »** sur la page des réponses (`/dashboard/forms/:id/responses`).
+- Il construit une **feuille Excel** (en-têtes gras, colonnes N° / Date / ID + tous les champs, une ligne par soumission) puis crée un **document `excel`** dans `documents` via `createDocumentWithContent(user.id, …, 'excel', content)` et ouvre l'application **Documents** (`/dashboard/file-manager`) — où le fichier est directement consultable et modifiable dans l'éditeur intégré.
+- Le CSV existant reste disponible ; l'Excel est la version exploitable dans l'app.
+
+#### C. Assistant « Mon Assistant » branché sur les vraies statistiques ✅
+- **Cause racine** : la fonction `mon-assistant` lisait les **vieilles tables vides** (`visiteboutique`, `visitesiteweb`) et **ignorait** le vrai tracker de fréquentation ainsi que les stats du chat IA. D'où la réponse « 0 visite / aucune donnée » alors que le marchand avait du trafic réel.
+- **Correctif (Edge Function `mon-assistant`)** : `gatherShopContext` lit désormais :
+  - `theme_page_visits` (source réelle du trafic : vues de pages, **visiteurs uniques** via IP, vues sur 7 jours, pages les plus vues, temps moyen passé) ;
+  - `ai_chat_product_events` (activité de l'Assistant IA ZIFEK : produits affichés, fiches ouvertes, ajouts au panier, clients uniques, top produits via l'IA).
+- Le **prompt système** précise explicitement que ces deux sources sont disponibles et que l'assistant ne doit **jamais** dire qu'elles sont absentes si des chiffres lui sont fournis.
+- Fonction redéployée (`mon-assistant`).
+
+#### D. Fichiers clés
+- `src/pages/dashboard/messages/components/ConversationList.tsx`
+- `src/pages/dashboard/apps/forms/responses/page.tsx` (+ `createDocumentWithContent`, types `ExcelContent/ExcelSheet/ExcelFormat`)
+- `supabase/functions/mon-assistant/index.ts` (stats réelles + prompt)
+
+### Phase 89 : Carnet de crédit grand format, paiement auto de la dette, clients du carnet visibles & export Excel commandes/clients ✅
+- **Objectif** : rendre le carnet de crédit compréhensible par un commerçant qui lit peu, faire que l'argent déposé règle **automatiquement** la dette (le surplus allant au solde), permettre de **solder toute la dette** avec un moyen de paiement, réparer les **clients du carnet absents** de la page Clients, et ajouter l'**export Excel** aux commandes et aux clients (comme les réponses de formulaire).
+
+#### A. Helper Excel réutilisable + export Commandes & Clients ✅
+- Nouveau `src/lib/excelExport.ts` (`buildExcelDocument`) : crée un document `excel` dans l'app **Documents** depuis des en-têtes + lignes (en-tête en gras + fond), réutilisé partout.
+- **Commandes** (`/dashboard/orders`) : bouton **« Ouvrir dans Excel »** (N°, date, client, email, tél., ville, articles, quantité, total, devise, statut, paiement, payé, restant).
+- **Clients** (`/dashboard/customers`) : bouton **« Ouvrir dans Excel »** (N°, nom, email, tél., adresse, date d'ajout, source).
+
+#### B. Bug corrigé — clients du carnet absents de `/dashboard/customers` ✅
+- **Cause** : la page Clients ne lisait que la table `clientshop` (0 ligne), alors que les clients étaient dans `credit_customers` (carnet de crédit). D'où une page vide malgré un carnet rempli.
+- **Correctif** : la page Clients **fusionne** désormais `clientshop` **et** `credit_customers` (scopés par `getCommerceId(user)`), sous un modèle unifié, avec badge **« Carnet crédit »**, compteur dédié et navigation adaptée (fiche crédit pour un client du carnet, fiche boutique sinon).
+
+#### C. Carnet de crédit « grand format » (simple pour tous) ✅
+- `CarnetView` réécrit : une **grande carte par client**, gros caractères, montant **très visible** et **codé par couleur** — **rouge « Doit »** (le client doit), **vert « A chez vous »** (fonds déposés), **gris « À jour »**.
+- **Deux grands boutons** par client : **« Il prend à crédit »** (créance) et **« Il paie »** (ouverture d'un choix). Un bouton vert **« Tout est payé »** apparaît quand il y a une dette.
+- `page.tsx` refondu : en-tête + **3 grands totaux** (On te doit / Argent que tu gardes / Clients qui doivent), grandes actions (« Quelqu'un prend à crédit », « Nouveau client ») et une **grande recherche**. Tout l'avancé est masqué par défaut.
+
+#### D. Calcul automatique du paiement + soldage de dette ✅
+- Le choix **« Il paie »** ouvre `PayChoiceModal` avec **deux grands boutons** : **Paiement de dette** et **Dépôt de fonds** (les deux calculent automatiquement : la dette est déduite en premier, le reste va au solde magasin — comportement déjà garanti par `computeBalance`).
+- `TransactionModal` affiche désormais un **aperçu clair** : « Dette payée : X », « Va dans son solde : Y », « Reste à devoir : Z » (ou « Aucune dette : tout va dans son solde »).
+- **« Tout est payé »** (`SettleDebtModal`) : solde la dette restante avec choix du **moyen de paiement** → nouvelle fonction `settleDebt` dans `useCredit` (enregistre un paiement égal au solde dû, dette remise à zéro).
+
+#### E. « Plus d'options » — regroupement de l'avancé ✅
+- Un seul bouton **« Plus d'options »** révèle l'espace avancé : actions **Photo dettes, Scanner un QR, Relevé, Enregistrer un paiement**, et les onglets **Clients (détail) / Rapports / Réglages**. La vue simple reste la vue par défaut.
+
+#### F. Fichiers clés
+- `src/lib/excelExport.ts`, `src/pages/dashboard/orders/page.tsx`, `src/pages/dashboard/customers/page.tsx`
+- `src/hooks/useCredit.tsx` (`settleDebt`), `src/pages/dashboard/credit/page.tsx`
+- `src/pages/dashboard/credit/components/{CarnetView,PayChoiceModal,SettleDebtModal,TransactionModal}.tsx`
+
+### Phase 90 : Export Excel étendu (fiche client, accès digitaux, Finance), carnet enrichi, relevé imprimable & confort de l'éditeur ✅
+- **Objectif** : homogénéiser l'export « Ouvrir dans Excel » sur tous les modules, enrichir le carnet grand format avec un bandeau du jour et les plus gros débiteurs, permettre d'imprimer le relevé directement depuis la fiche client, et rassurer l'utilisateur sur la sauvegarde automatique de l'éditeur de documents.
+
+#### A. Moteur Excel multi-feuilles ✅
+- `src/lib/excelExport.ts` étendu : **`buildExcelWorkbook(userId, docName, sheets)`** crée un classeur Excel **multi-onglets** (nom d'onglet nettoyé, 31 caractères max, en-têtes gras) dans l'app Documents. `buildExcelDocument` s'appuie désormais dessus.
+
+#### B. Export « Ouvrir dans Excel » étendu ✅
+- **Gestion Clients** (`/dashboard/customers-manager`) : bouton d'export du **listing** (Nom, Email, Téléphone, Adresse, Commandes, Transactions, Total dépensé, Dernière activité).
+- **Fiche client** (`/dashboard/customers-manager/:id`) : export d'un **classeur multi-feuilles** complet — Fiche client, Commandes, Transactions, Visites site, Visites produits, Panier, Messages, Fidélité, Téléchargements, Factures, Devis, Créances.
+- **Accès digitaux** (`DigitalAccessView`) : bouton « Ouvrir dans Excel » pour les **accès actifs** (filtrés) et pour le **journal d'audit** (filtré), en plus du CSV.
+- **Finance** : bouton « Ouvrir dans Excel » sur **Revenus** (période), **Dépenses** (période) et **Factures** (filtre de statut) ; à chaque fois, le fichier créé s'ouvre dans Documents.
+
+#### C. Carnet grand format — bandeau du jour & plus gros débiteurs ✅
+- `CarnetView` reçoit désormais les `transactions` et affiche un **bandeau « Encaissé aujourd'hui »** (somme des paiements + dépôts du jour, nombre d'opérations) au-dessus de la liste.
+- Encart **« Les plus gros débiteurs »** : top 3 des clients dont le solde dû est le plus élevé, cliquables vers leur fiche.
+- Mise en avant des cartes concernées : **bordure + badge « Top débiteur #N »** pour les repérer immédiatement.
+
+#### D. « Imprimer / PDF » du relevé depuis la fiche client ✅
+- Sur la fiche crédit (`/dashboard/credit/customer/:id`), le relevé de compte gagne un bouton **« Imprimer / PDF »** qui ouvre une fenêtre d'impression mise en forme (nom du client, date, relevé).
+- L'utilisateur peut **imprimer** directement ou choisir **« Enregistrer au format PDF »** depuis la boîte d'impression du navigateur. Copier et Télécharger (txt) restent disponibles.
+
+#### E. Confort de l'éditeur de documents ✅
+- **Indicateur de sauvegarde** ajouté dans l'en-tête de l'éditeur (`DocumentEditorModal`) : **« Enregistré il y a X »** (rafraîchi toutes les 30 s), **« Enregistrement… »** pendant l'écriture, avec l'horodatage exact au survol. Rassure sur la sauvegarde automatique.
+- **Vérification du « piège du handler »** : audit des éditeurs Excel et PowerPoint (menus, barres d'outils, grille, onglets de feuilles, câblage du modal). Les handlers sont **appelés sans argument** (`entry.run()`, flèches `() => …`) — aucun passage d'événement à la place du contenu. Aucun correctif nécessaire.
+
+#### F. Fichiers clés
+- `src/lib/excelExport.ts`, `src/pages/dashboard/apps/customers-manager/page.tsx` + `detail/page.tsx`
+- `src/pages/dashboard/apps/customers-manager/components/DigitalAccessView.tsx`
+- `src/pages/dashboard/finance/{revenus,depenses,factures}/page.tsx`
+- `src/pages/dashboard/credit/components/CarnetView.tsx`, `src/pages/dashboard/credit/customer/page.tsx`
+- `src/pages/dashboard/apps/file-manager/components/DocumentEditorModal.tsx`
+
+### Phase 91 : Export Excel Hébergements/GestionPro, relevé imprimé aux couleurs du commerce, période du carnet & types de compte (visibilité + upload) ✅
+- **Objectif** : terminer l'homogénéisation de l'export « Ouvrir dans Excel » (hébergement + gestion de projet), donner au relevé imprimé l'identité du commerce, permettre de comparer les encaissements du carnet sur plusieurs périodes, et rendre le contrôle « visible à l'inscription » des types de compte explicite tout en permettant le téléversement direct de l'image.
+
+#### A. Export « Ouvrir dans Excel » étendu ✅
+- **Hébergements — Réservations** (`ReservationsView`) : bouton « Ouvrir dans Excel » exportant les réservations **filtrées** (N°, client, email, tél., bien, unité, arrivée, départ, nuits, personnes, total, devise, statut, paiement, source) → fichier créé dans Documents.
+- **GestionPro — Projets** (`/dashboard/gestionpro`) : export de la liste des projets **filtrés** (N°, projet, statut, client, dates, description).
+- **GestionPro — Tâches** (fiche projet) : export des tâches (N°, tâche, statut, priorité, assigné, dates, description).
+
+#### B. Relevé imprimé — en-tête/filigrane aux couleurs du commerce ✅
+- La fenêtre d'impression du relevé (`/dashboard/credit/customer/:id`) affiche désormais un **en-tête** avec **logo**, **nom du commerce** et **coordonnées** (téléphone, email, adresse/ville) issus du **profil d'entreprise** (`useCompanyProfile`), plus un **filigrane** discret (nom du commerce) en fond.
+- La couleur d'accent de l'en-tête reprend la **couleur primaire du thème** du marchand (`--primary-500`). Le nom du commerce réel remplace « Mon commerce » dans le texte du relevé.
+
+#### C. Carnet de crédit — sélecteur de période du bandeau « Encaissé » ✅
+- Le bandeau **« Encaissé »** du carnet grand format possède désormais un **sélecteur de période** (Aujourd'hui / 7 jours / Mois) : le montant, le nombre d'opérations et le libellé s'adaptent à la période choisie (comparaison rapide des encaissements).
+
+#### D. Types de compte — visibilité à l'inscription & upload d'image ✅
+- La page **Types de compte** (`/superadmin/account-types`) parle désormais clairement de **« Visible à l'inscription » / « Masqué à l'inscription »** (badge + bouton œil Masquer/Afficher) : le champ `actif` pilote directement l'apparition du type dans `/register` (le formulaire d'inscription ne liste que les types actifs). Récapitulatif des types visibles/masqués dans l'en-tête.
+- Le **modal de création/édition** permet de **téléverser une image depuis l'appareil** (bouton + aperçu + bouton Retirer) via `uploadMediaFile`, tout en conservant la possibilité de saisir une URL ou un nom de fichier.
+
+#### E. Fichiers clés
+- `src/pages/dashboard/apps/hebergement/components/ReservationsView.tsx`
+- `src/pages/dashboard/apps/gestionpro/page.tsx`, `src/pages/dashboard/apps/gestionpro/detail/page.tsx`
+- `src/pages/dashboard/credit/customer/page.tsx`, `src/pages/dashboard/credit/components/CarnetView.tsx`
+- `src/pages/superadmin/account-types/page.tsx`
+
+### Phase 92 : Accueil public « Marketplace mixte produits et services » (cas 5) ✅
+- **Objectif** : construire le site public du type de compte **« Marketplace mixte produits et services »** (typecompte id 15), qui agrège les contenus publiés par les **vendeurs** rattachés à la marketplace, dans la continuité des cas 1 (Boutique), 2 (Services), 3 (Mixte) et 4 (Restauration).
+
+#### A. Reconnaissance du type de compte ✅
+- `getStoreCapabilities` expose une nouvelle capacité **`marketplace`** (libellé ou id de type).
+- `src/lib/marketplace.ts` ajoute `MARKETPLACE_MIXTE_TYPE_COMPTE = 15`, `isMarketplaceAccount()` et `isMarketplaceMixedAccount()` (libellé « marketplace » + « mixte », ou id 15).
+- L'accueil public bascule sur le nouvel écran **uniquement** pour la marketplace **mixte** (les types « Marketplace produits/services » existants conservent leur comportement).
+
+#### B. Modèle de données (sources réelles) ✅
+- Les **vendeurs** sont rattachés à la marketplace via **`userwebsite`** (`idcommerce` = id de la marketplace, `iduser` = id du vendeur).
+- Les contenus des vendeurs vivent dans la table **`annonce`** (`idvendeur`, `idcategorie`, `type`, `titre`, `prix`, `ville`, `telephone`, `image`, `publique`, `is_boost`, `created`) :
+  - **Produits** = annonces de type `produits` ;
+  - **Services** = annonces de type `services` ;
+  - **Annonces** = toutes les autres (immobilier, véhicules, emploi…).
+- Les **catégories** de la marketplace viennent de la table **`categorie`** (`idcommerce` = marketplace ou global), avec image de couverture + icône.
+- Les **bannières publicitaires** (blocs « Recommandation ») viennent de **`bannierepublicitaire`** (`idcommerce` = marketplace).
+- Nouvelle bibliothèque `src/lib/marketplaceCatalog.ts` : vendeurs, catégories, annonces (par type), villes distinctes, bannières pub.
+
+#### C. Page d'accueil publique marketplace mixte ✅
+- Nouvel écran `src/pages/tenant/components/MarketplaceHome.tsx`, blocs dans l'ordre :
+  1. **Bannière** (bannières hero du marchand) ;
+  2. **Catégories populaires** (image + titre, clic → vendeurs de la catégorie) ;
+  3. **Annonces récentes** (grille **3×2** sur PC / **2×2** sur mobile) + « Voir plus » → `/annonces` ;
+  4. **Produits des vendeurs** (grille **3×3**) + « Voir plus » → `/marketplace/produits` ;
+  5. **Recommandation** — 2 bannières publicitaires côte à côte ;
+  6. **Recommandation** — vendeurs mis en avant ;
+  7. **Recommandation** — 2 bannières publicitaires côte à côte ;
+  8. **Services des vendeurs** (grille **3×3**) + « Voir plus » → `/marketplace/services`.
+
+#### D. Pages de listes publiques + filtres ✅
+- **Annonces** (`/annonces`) : filtres **nom / ville / catégorie**.
+- **Produits** (`/marketplace/produits`) et **Services** (`/marketplace/services`) : écran commun (`MarketplaceCatalogPage`) discriminé par le type d'annonce, filtres **titre / ville / catégorie**.
+- **Vendeurs de la catégorie** (`/marketplace/categorie/:id`) : tous les vendeurs présents dans la catégorie, avec **filtre par ville**.
+- Composants réutilisables : `AnnonceCard` (carte d'annonce avec type, prix, ville, contact) et `MarketplaceFilters` (recherche + ville + catégorie).
+
+#### E. Navigation & routage ✅
+- Barre de navigation publique marketplace : **logo, Accueil, Services, Produits, Professionnels, Panier, Compte** (les liens Services/Produits pointent vers les pages marketplace ; « Professionnels » → liste des vendeurs).
+- Routes ajoutées dans `TenantStore` : `/annonces`, `/marketplace/produits`, `/marketplace/services`, `/marketplace/categorie/:id`, `/vendeurs`, `/categories`.
+- Composants marketplace existants corrigés : `MarketplaceSellersTag` et `MarketplaceCategoriesTag` lisent désormais la **bonne source** (`userwebsite` + `categorie`) ; la page `/vendeurs` détecte aussi la marketplace par type de compte.
+
+#### F. Fichiers clés
+- `src/lib/marketplaceCatalog.ts`, `src/lib/marketplace.ts`, `src/lib/accountType.ts`
+- `src/pages/tenant/components/MarketplaceHome.tsx`, `src/pages/tenant/TenantHome.tsx`, `src/pages/tenant/TenantNavbar.tsx`, `src/pages/tenant/TenantStore.tsx`
+- `src/pages/public/{AnnoncesPage,MarketplaceCatalogPage,CategorySellersPage,VendeursPage}.tsx`
+- `src/components/feature/marketplace/{AnnonceCard,MarketplaceFilters}.tsx`
+- `src/components/feature/template-tags/{MarketplaceSellersTag,MarketplaceCategoriesTag}.tsx`
+
+- **Migration** : aucune nouvelle table (réutilise `userwebsite`, `annonce`, `categorie`, `bannierepublicitaire`, `accueil_bannieres`).
+
+### Phase 93 : Marketplace mixte — fiche détaillée d'annonce, mise en avant réelle & pagination ✅
+- **Objectif** : compléter la marketplace mixte avec une **fiche détaillée d'annonce**, un **vrai réglage de mise en avant** (annonces + vendeurs) côté dashboard, et un **chargement progressif** sur les listes publiques.
+
+#### A. Fiche détaillée d'annonce ✅
+- Nouvelle page publique `/annonce/:id` (`src/pages/public/DetailAnnoncePage.tsx`) : **galerie photos** (visuel principal + `annonces_images` dédupliqués, vignettes cliquables), **description complète**, badge de type (Produit / Service / Annonce) + badge « À la une », prix, ville, date de publication.
+- **Contact** : bouton **WhatsApp** (numéro de l'annonce, sinon du vendeur, sinon du commerce — message pré-rempli mentionnant le titre et le prix) + **appel direct**.
+- **Carte de localisation** : iframe Google Maps embed sur la ville/vendeur (aucune clé requise).
+- **Vendeur** : encart identité (logo, nom, « Vendeur sur … ») + **autres annonces du même vendeur**.
+- La carte d'annonce (`AnnonceCard`) est désormais entièrement cliquable vers la fiche (lien plein-carte en overlay, le bouton téléphone restant un lien direct).
+
+#### B. Mise en avant (annonces + vendeurs) ✅
+- **Schéma** : `annonce.is_boost` (déjà présent) pour les annonces ; **nouvelle colonne `userwebsite.mis_en_avant`** (`boolean default false`) pour les vendeurs.
+- **Nouveau dashboard `/dashboard/marketplace`** (`src/pages/dashboard/marketplace/page.tsx`), entrée de menu affichée uniquement pour les comptes **marketplace** (`isMarketplaceAccount`) : KPI (annonces, à la une, vendeurs, vendeurs en avant), onglets **Annonces** / **Vendeurs**, recherche, bascule « Mettre en avant / Retirer » (mise à jour optimiste avec rollback), pagination progressive.
+- **Site public** : les annonces boostées remontent en tête des listes (`fetchMarketplaceAnnonces` tri stable) ; le bloc « Vendeurs mis en avant » de l'accueil utilise `fetchFeaturedSellers` (sinon repli sur tous les vendeurs), avec badge « En avant ».
+
+#### C. Chargement progressif / pagination ✅
+- Nouveau hook réutilisable `useProgressiveList` (`src/hooks/useProgressiveList.ts`) : découpe la liste filtrée en pages, bouton « Charger plus » + **sentinelle `IntersectionObserver`** (chargement automatique au défilement), compteur, réinitialisation au changement de filtre.
+- Nouveau composant `ProgressiveFooter` (`src/components/feature/marketplace/ProgressiveFooter.tsx`).
+- Appliqué aux pages publiques **Annonces**, **Produits** et **Services** (12 éléments par page).
+
+#### D. Correctif RLS (indispensable au fonctionnement) ✅
+- Constat : la plateforme utilise une **authentification maison** (session `zifek_user`, pas de session Supabase) → toutes les requêtes arrivent en rôle **`anon`**. Or `annonce` et `annonces_images` n'avaient de policy que pour le rôle `authenticated` → lecture/écriture publiques réellement **bloquées**.
+- Ajout de policies publiques `annonce_public_all` et `annonces_images_public_all` (FOR ALL TO public USING true WITH CHECK true), alignées sur le modèle déjà utilisé par `categorie` (`categorie_all`) et `userwebsite`.
+
+#### E. Fichiers clés
+- `src/pages/public/DetailAnnoncePage.tsx`, `src/pages/public/{AnnoncesPage,MarketplaceCatalogPage}.tsx`
+- `src/lib/marketplaceCatalog.ts` (annonce par id, galerie, vendeur, annonces du vendeur, vendeurs en avant, helpers admin)
+- `src/pages/dashboard/marketplace/page.tsx`, `src/components/feature/DashboardLayout.tsx`, `src/router/config.tsx`
+- `src/hooks/useProgressiveList.ts`, `src/components/feature/marketplace/{AnnonceCard,ProgressiveFooter}.tsx`
+- `src/pages/tenant/components/MarketplaceHome.tsx`
+- **Migration** : `ALTER TABLE userwebsite ADD COLUMN IF NOT EXISTS mis_en_avant boolean DEFAULT false` ; policies publiques sur `annonce` et `annonces_images`.
+
+### Phase 94 : Marketplace — partage d'apps aux vendeurs, statistiques vendeur & modération du propriétaire ✅
+- **Objectif** : compléter la marketplace mixte (cas 5) avec trois capacités structurantes : (1) le propriétaire **partage ses applications installées avec ses vendeurs**, (2) chaque vendeur suit les **statistiques de sa vitrine**, (3) le propriétaire **modère les publications** de ses vendeurs (afficher/désactiver, retirer un vendeur).
+
+#### A. Partage d'applications aux vendeurs ✅
+- **Schéma** : `appvendeur.partage_vendeurs` (0/1) + `appvendeur.partage_tous` (1 = tous les vendeurs, 0 = sélection) ; **nouvelle table `appvendeur_acces`** (`idappvendeur`, `idcommerce`, `idvendeur`) pour le partage nominatif. RLS activée (anon + authenticated).
+- **Dashboard « Mes Apps »** (`/dashboard/apps`) : bouton **« Partager »** sur chaque app active (visible pour les comptes marketplace ou dès qu'un vendeur existe) avec état (« Partagée aux vendeurs » / « Partagée (sélection) »). **Modal `AppShareModal`** : interrupteur de partage, mode **Tous les vendeurs** ou **Vendeurs sélectionnés** (recherche + cases à cocher), enregistrement idempotent (résumé `appvendeur_acces`).
+- **Espace vendeur** : nouvel onglet **Applications** listant les apps partagées au vendeur (`fetchVendorSharedApps` : global ou sélection nominative), avec bouton **Ouvrir** vers la page de l'app (SSO partagé) — ex. ZCalendar pour ses propres réservations.
+- **Lib** : `src/lib/appSharing.ts` (`fetchSharingApps`, `fetchAppSharingState`, `setAppSharing`, `fetchVendorSharedApps`, `appIconFor`), composant `src/pages/dashboard/apps/components/AppShareModal.tsx`.
+
+#### B. Statistiques vendeur ✅
+- **Lib** `src/lib/vendorStats.ts` (`fetchVendorStats`, `fetchVendorAnnonceIds`) : visites de la vitrine (`visiteboutique`), vues des annonces (`visiteproduit` + `visiteservicesiteweb`), commandes & revenus (`commande`), clics/contacts (`annonce.click`), annonces publiées — avec totaux + « aujourd'hui », requêtes défensives (jamais d'erreur bloquante).
+- **Espace vendeur** : nouvel onglet **Statistiques** (`VendorStatsTab`) — 4 cartes (vitrine, vues, commandes, revenus) + 2 cartes (clics/contacts, annonces publiées).
+
+#### C. Modération du propriétaire ✅
+- **Lib marketplace** (`src/lib/marketplaceCatalog.ts`) : `setAnnoncePubliee` (afficher/désactiver une annonce), `setVendorStatus` (masquer/réactiver un vendeur via `userwebsite.statut`), `notifyVendor` (cloche du vendeur) + champ `publique` exposé sur les annonces admin.
+- **Dashboard `/dashboard/marketplace`** : écran unique de contrôle — bouton **œil** par annonce (désactiver/réactiver), badge « Masquée », bouton **œil** par vendeur (masquer/réactiver), badge « Masqué », et **résumé de modération** (« X annonces masquées · Y vendeurs masqués »). La désactivation **notifie le vendeur** (message dans `notifications`).
+- **Effet public automatique** : une annonce dépubliée disparaît des listes (filtre `publique = 1` existant) ; un vendeur masqué (`statut = 0`) est exclu de `fetchMarketplaceSellerIds` → ses contenus et sa fiche disparaissent de la marketplace.
+
+#### D. Fichiers clés
+- `src/lib/appSharing.ts`, `src/lib/vendorStats.ts`
+- `src/pages/dashboard/apps/page.tsx`, `src/pages/dashboard/apps/components/AppShareModal.tsx`
+- `src/pages/tenant/vendeur/page.tsx`, `components/VendorAppsTab.tsx`, `components/VendorStatsTab.tsx`
+- `src/pages/dashboard/marketplace/page.tsx`, `src/lib/marketplaceCatalog.ts`
+- **Migration** : `ALTER TABLE appvendeur ADD COLUMN IF NOT EXISTS partage_vendeurs integer DEFAULT 0` ; `... ADD COLUMN IF NOT EXISTS partage_tous integer DEFAULT 1` ; `CREATE TABLE appvendeur_acces (...)` (+ index + RLS anon/authenticated).
+
+### Phase 95 : Marketplace — validation des demandes de vente, boutiques vendeur & filtres de période ✅
+- **Objectif** : compléter la marketplace mixte avec (1) une **validation des demandes de vente** avant apparition publique, (2) des **bannières publicitaires vendeur rattachées à leurs annonces**, visibles sur la **page boutique** du vendeur, et (3) des **filtres par période** sur les statistiques du vendeur.
+
+#### A. Écran « Demandes » — approuver / refuser une demande de vente ✅
+- **Schéma** : colonne `userwebsite.validation` (`en_attente` | `approuve` | `refuse`) — les rattachements existants ont été passés à `approuve`. `registerVendeur` insère désormais `validation = 'en_attente'` → un nouveau vendeur n'est **pas visible** tant qu'il n'est pas approuvé.
+- **Lib** (`src/lib/marketplaceCatalog.ts`) : `setVendorValidation`, `fetchVendorRelation`, type `VendorValidation` + `normalizeValidation` ; `fetchMarketplaceSellerIds` ne renvoie que les vendeurs `validation = 'approuve'` ET non suspendus. `MarketplaceVendorRow` expose `validation` + `createdAt`.
+- **Dashboard `/dashboard/marketplace`** : nouvel onglet **« Demandes »** (avec **compteur** sur l'onglet et carte KPI dédiée). Chaque demande affiche le vendeur (nom, ville, date) avec deux actions : **Approuver** (validation `approuve`, statut 1, le vendeur est **notifié** de l'acceptation) et **Refuser** (validation `refuse`, le vendeur reçoit un **avertissement** par notification, son compte est conservé et peut être ré-approuvé plus tard). L'onglet « Vendeurs » affiche un **badge de validation** et permet de ré-approuver un vendeur refusé.
+- **Espace vendeur** : un bandeau d'information s'affiche tant que la demande est **en attente** (annonces non encore publiques) ou **refusée** (avertissement reçu).
+
+#### B. Boutique publique du vendeur + bannières rattachées aux annonces ✅
+- **Principe produit** : les vendeurs **ne publient pas** de bannière sur l'accueil (réservé au propriétaire) ; leurs bannières s'affichent **uniquement sur la page de leur boutique**.
+- **Schéma** : colonne `bannierepublicitaire.idannonce` (annonce à laquelle la bannière est rattachée). L'accueil de la marketplace ne lit désormais que les bannières du **propriétaire** (`idvendeur = 0`).
+- **Lib** : `fetchVendorBanners`, `createVendorBanner`, `updateVendorBanner`, `deleteVendorBanner`, `incrementBannerClick`, `fetchVendorPublishedAnnonces`.
+- **Espace vendeur** : nouvel onglet **« Bannières »** (`VendorBannersTab`) — création/édition d'une bannière (annonce rattachée, titre, description courte, image pré-remplie depuis l'annonce), liste avec compteur de clics, suppression.
+- **Nouvelle page publique `/boutique/:id`** (`VendorShopPage`) : profil du vendeur (ville, contact WhatsApp/appel), **section bannières** (clic → ouvre l'annonce rattachée, compteur de clic incrémenté) et **toutes ses annonces publiées**. Route ajoutée dans `TenantStore`. Les cartes vendeur (accueil marketplace, liste des vendeurs, vendeurs par catégorie, bloc vendeur de la fiche annonce) **pointent désormais vers cette boutique**.
+
+#### C. Statistiques vendeur — filtres par période ✅
+- **Lib** (`src/lib/vendorStats.ts`) : `getPeriodRange` + types `StatsPeriod` (`7d` | `30d` | `month`) et `StatBlock` (`value` + `previous`). `fetchVendorStats` calcule chaque métrique **sur la période choisie** et la **période précédente équivalente** (visites vitrine, vues annonces, commandes, revenus). Clics & annonces publiées restent des cumuls.
+- **UI** (`VendorStatsTab`) : **segmented control** *7 jours / 30 jours / Ce mois* avec libellé de plage de dates, et **tendance** (« +12 % vs période préc. ») sur chaque carte.
+
+#### D. Fichiers clés
+- `src/lib/marketplaceCatalog.ts`, `src/lib/vendorStats.ts`, `src/hooks/useAuth.tsx` (validation à l'inscription)
+- `src/pages/dashboard/marketplace/page.tsx` (onglet Demandes + badges de validation)
+- `src/pages/tenant/vendeur/page.tsx` + `components/{VendorBannersTab,VendorStatsTab}.tsx`
+- `src/pages/public/VendorShopPage.tsx`, `src/pages/tenant/TenantStore.tsx` (route `/boutique/:id`)
+- `src/pages/tenant/components/MarketplaceHome.tsx`, `src/components/feature/template-tags/MarketplaceSellersTag.tsx`, `src/pages/public/{VendeursPage,CategorySellersPage,DetailAnnoncePage}.tsx` (liens boutique)
+- **Migration** : `ALTER TABLE userwebsite ADD COLUMN IF NOT EXISTS validation text DEFAULT 'en_attente'` (+ backfill `approuve`) ; `ALTER TABLE bannierepublicitaire ADD COLUMN IF NOT EXISTS idannonce integer DEFAULT 0`.
+
+### Phase 96 : Espace vendeur — lien boutique partageable & SuperAdmin — fiche d'activité utilisateur ✅
+- **Objectif** : permettre au vendeur de **partager le lien de sa boutique publique**, et donner au SuperAdmin une **fiche d'activité complète** par utilisateur (profil, type de compte, commandes, annonces, marketplace, applications, notifications) avec **modification du type de compte**.
+
+#### A. Espace vendeur — « Voir ma boutique publique » ✅
+- Bouton **« Voir ma boutique publique »** dans l'en-tête de `/vendeur/espace` : ouvre `/boutique/:id` (id = `user.id`) dans un nouvel onglet.
+- Bouton **« Copier le lien »** : copie l'URL absolue de la boutique (construite à partir de `window.location.origin` + `__BASE_PATH__` + `/boutique/{id}`), avec retour visuel « Lien copié ! ».
+- **Fichier** : `src/pages/tenant/vendeur/page.tsx`.
+
+#### B. SuperAdmin — fiche d'activité utilisateur ✅
+- **Nouvelle lib** `src/lib/userDetails.ts` : `fetchUserProfile`, `fetchAccountTypeOptions`, `updateUserAccountType` (change `users.typecompte` + `type`), `fetchUserCommandes` (vendeur **et** client via `idvendeur`/`user_id`), `fetchUserAnnonces`, `fetchUserNotifications`, `fetchUserApps` (`appvendeur`), `fetchUserMarketRelations` (`userwebsite` + nom de la marketplace).
+- **Nouveau composant** `src/pages/superadmin/users/components/UserDetailModal.tsx` : grande fiche accessible en **cliquant sur une ligne** de `/superadmin/users`, avec 6 onglets — **Vue d'ensemble** (profil, coordonnées, compte, solde, stats), **Commandes** (rôle vendeur/client, total, statut), **Annonces** (type, publiée/brouillon, à la une, prix), **Marketplace** (rattachements, validation, mise en avant), **Applications** (installées), **Notifications**.
+- **Modification du type de compte** : sélecteur (Commerçants / Clients, depuis la table `typecompte`) → `updateUserAccountType` met à jour `typecompte` **et** `type`, retour visuel « Enregistré », et la liste se met à jour instantanément.
+- **Page `/superadmin/users`** : lignes **cliquables**, nouvelle colonne **« Type de compte »** (libellé réel + badge client/commerçant), bouton d'activation protégé par `stopPropagation`.
+- **Fichiers clés** : `src/lib/userDetails.ts`, `src/pages/superadmin/users/components/UserDetailModal.tsx`, `src/pages/superadmin/users/page.tsx`.
+- **Migration** : aucune (lecture/écriture directe sur `users`, `commande`, `annonce`, `userwebsite`, `appvendeur`, `notifications`, `typecompte`).

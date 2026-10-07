@@ -20,6 +20,7 @@ import { usePwa } from '@/components/feature/PwaProvider';
 import ErrorBoundary from '@/components/feature/ErrorBoundary';
 import SortableNavApp from '@/components/feature/SortableNavApp';
 import { RESTAURANT_TYPE_COMPTE } from '@/lib/accountType';
+import { isMarketplaceAccount } from '@/lib/marketplace';
 import PlatformVersionBadge from '@/components/feature/PlatformVersionBadge';
 import PermissionGuard from '@/components/feature/PermissionGuard';
 import GlobalSearchBar from '@/components/feature/GlobalSearchBar';
@@ -64,6 +65,7 @@ const BASE_NAV_ITEMS: BaseNavItem[] = [
   { icon: 'ri-service-line', label: 'Services', tkey: 'dash.services', path: '/dashboard/services' },
   { icon: 'ri-file-list-3-line', label: 'Commandes', tkey: 'dash.orders', path: '/dashboard/orders' },
   { icon: 'ri-user-line', label: 'Clients', tkey: 'dash.customers', path: '/dashboard/customers' },
+  { icon: 'ri-chat-3-line', label: 'Messages', tkey: 'dash.messages', path: '/dashboard/messages' },
   { icon: 'ri-book-2-line', label: 'Crédit', tkey: 'dash.credit', path: '/dashboard/credit' },
   { icon: 'ri-bank-card-line', label: 'Paiements', tkey: 'dash.payments', path: '/dashboard/payments' },
   { icon: 'ri-wallet-3-line', label: 'Portefeuille', tkey: 'dash.wallet', path: '/dashboard/wallet' },
@@ -85,6 +87,13 @@ const RESTAURANT_NAV_ITEM: BaseNavItem = {
   icon: 'ri-restaurant-2-line',
   label: 'Restaurant',
   path: '/dashboard/restaurant',
+};
+
+// Entrée dédiée aux comptes marketplace (mise en avant annonces + vendeurs).
+const MARKETPLACE_NAV_ITEM: BaseNavItem = {
+  icon: 'ri-store-3-line',
+  label: 'Marketplace',
+  path: '/dashboard/marketplace',
 };
 
 const INSTALLABLE_APPS: AppLink[] = [
@@ -514,9 +523,11 @@ export default function DashboardLayout() {
   // Pour un compte Restauration (typecompte 2), on insère l'espace « Restaurant »
   // juste après le tableau de bord.
   const isRestaurant = Number(user.typecompte) === RESTAURANT_TYPE_COMPTE;
-  const navItemsWithExtras: BaseNavItem[] = isRestaurant
-    ? [BASE_NAV_ITEMS[0], RESTAURANT_NAV_ITEM, ...BASE_NAV_ITEMS.slice(1)]
-    : BASE_NAV_ITEMS;
+  const isMarketplace = isMarketplaceAccount(user.type, user.typecompte);
+  const navExtras: BaseNavItem[] = [];
+  if (isRestaurant) navExtras.push(RESTAURANT_NAV_ITEM);
+  if (isMarketplace) navExtras.push(MARKETPLACE_NAV_ITEM);
+  const navItemsWithExtras: BaseNavItem[] = [BASE_NAV_ITEMS[0], ...navExtras, ...BASE_NAV_ITEMS.slice(1)];
   const baseFiltered = navItemsWithExtras.filter(
     (item) => (!item.appPage || installedAppPages.has(item.appPage)) && has(requiredPermissionsForPath(item.path))
   );

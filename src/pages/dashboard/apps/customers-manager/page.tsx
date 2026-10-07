@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 import { downloadCSV } from '@/lib/csv';
+import { buildExcelDocument } from '@/lib/excelExport';
 import QrScannerModal from '@/components/feature/QrScannerModal';
 import { parseAccountQrData } from '@/lib/accountQr';
 import { parseCustomerQrData } from '@/lib/credit';
@@ -35,6 +36,7 @@ export default function CustomersManagerPage() {
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [activeTab, setActiveTab] = useState<'clients' | 'access'>('clients');
+  const [creatingExcel, setCreatingExcel] = useState(false);
   const [scanner, setScanner] = useState(false);
   const [scanError, setScanError] = useState('');
 
@@ -165,6 +167,36 @@ export default function CustomersManagerPage() {
     setFilterMinAmount('');
   };
 
+  const handleOpenInExcel = async () => {
+    if (!user || filtered.length === 0) return;
+    setCreatingExcel(true);
+    try {
+      const headers = ['Nom', 'Email', 'Téléphone', 'Adresse', 'Commandes', 'Transactions', 'Total dépensé', 'Dernière activité'];
+      const rows = filtered.map((c) => [
+        c.name,
+        c.email,
+        c.phone,
+        c.address,
+        String(c.total_orders),
+        String(c.total_transactions),
+        String(c.total_spent),
+        c.last_activity ? new Date(c.last_activity).toLocaleDateString('fr-FR') : '',
+      ]);
+      await buildExcelDocument(
+        user.id,
+        `Clients ${new Date().toISOString().slice(0, 10)}`,
+        headers,
+        rows,
+        { sheetName: 'Clients' },
+      );
+      navigate('/dashboard/file-manager');
+    } catch {
+      /* l'erreur éventuelle est déjà remontée par le module documents */
+    } finally {
+      setCreatingExcel(false);
+    }
+  };
+
   const hasActiveFilters = filterDateStart || filterDateEnd || filterMinAmount;
 
   // Ouvre la fiche du client scanné (compte Zifek, carnet de crédit ou id brut).
@@ -246,6 +278,18 @@ export default function CustomersManagerPage() {
           >
             <i className="ri-scan-line"></i>
             <span>Scanner un QR</span>
+          </button>
+          <button
+            onClick={handleOpenInExcel}
+            disabled={creatingExcel || filtered.length === 0}
+            className="flex items-center gap-2 px-4 py-2.5 bg-accent-500 text-background-50 rounded-lg text-sm font-medium hover:bg-accent-600 disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap"
+            title="Créer une feuille Excel modifiable dans l'application Documents"
+          >
+            {creatingExcel ? (
+              <><i className="ri-loader-4-line animate-spin"></i><span>Création...</span></>
+            ) : (
+              <><i className="ri-file-excel-2-line"></i><span>Ouvrir dans Excel</span></>
+            )}
           </button>
           <button
             onClick={() => {

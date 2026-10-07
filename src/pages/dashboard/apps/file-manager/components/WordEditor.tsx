@@ -852,8 +852,8 @@ export default function WordEditor({
               contentEditable={!readOnly}
               suppressContentEditableWarning
               spellCheck={spellcheck}
-              onInput={sync}
-              onBlur={sync}
+              onInput={() => sync()}
+              onBlur={() => sync()}
               data-placeholder="Commencez à écrire votre document..."
               className={editorClass}
               style={{ minHeight: pagination ? '900px' : '480px', lineHeight: 1.7, fontSize: `${prefs.fontSize}px`, fontFamily }}

@@ -3,6 +3,44 @@ import type { TenantTheme } from '@/hooks/useTenant';
 /** typecompte réservé aux comptes vendeurs de marketplace. */
 export const TYPE_COMPTE_VENDEUR = 7;
 
+/** typecompte « Marketplace mixte produits et services » (cas 5). */
+export const MARKETPLACE_MIXTE_TYPE_COMPTE = 15;
+/** typecompte « Marketplace produits » (vue produits). */
+export const MARKETPLACE_PRODUITS_TYPE_COMPTE = 13;
+/** typecompte « Marketplace services » (vue services). */
+export const MARKETPLACE_SERVICES_TYPE_COMPTE = 14;
+
+/**
+ * Détecte un compte marchand de type « marketplace » d'après son libellé
+ * de type de compte (users.type) ou l'id du type de compte.
+ */
+export function isMarketplaceAccount(
+  type?: string | null,
+  typecompte?: number | null,
+): boolean {
+  const t = (type || '').toLowerCase();
+  if (t.includes('marketplace') || t.includes('market place')) return true;
+  const id = Number(typecompte);
+  return (
+    id === MARKETPLACE_MIXTE_TYPE_COMPTE ||
+    id === MARKETPLACE_PRODUITS_TYPE_COMPTE ||
+    id === MARKETPLACE_SERVICES_TYPE_COMPTE
+  );
+}
+
+/**
+ * Détecte la marketplace MIXTE (produits ET services) — cas 5 :
+ * libellé « Marketplace mixte produits et services » ou id 15.
+ */
+export function isMarketplaceMixedAccount(
+  type?: string | null,
+  typecompte?: number | null,
+): boolean {
+  if (Number(typecompte) === MARKETPLACE_MIXTE_TYPE_COMPTE) return true;
+  const t = (type || '').toLowerCase();
+  return t.includes('marketplace') && t.includes('mix');
+}
+
 /**
  * Détecte si un thème est de type « marketplace ».
  * Un thème marketplace permet à plusieurs vendeurs de proposer leurs

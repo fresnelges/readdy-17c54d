@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useFinance } from '@/hooks/useFinance';
+import { useAuth } from '@/hooks/useAuth';
 import { useExpenseCategories } from '@/hooks/useExpenseCategories';
 import { uploadMediaFile } from '@/hooks/useUpload';
+import { buildExcelDocument } from '@/lib/excelExport';
 import {
   formatDate,
   formatMoney,
@@ -13,6 +16,8 @@ import { FinanceSection, FinanceEmpty, FinanceModal, Field, inputClass, PeriodFi
 
 export default function FinanceDepensesPage() {
   const finance = useFinance();
+  const { user } = useAuth();
+  const navigate = useNavigate();
   const { currency, expenses, accounts, loading } = finance;
   const { categories, metaFor, addCategory } = useExpenseCategories();
 
@@ -26,6 +31,7 @@ export default function FinanceDepensesPage() {
   const [newCatIcon, setNewCatIcon] = useState('ri-price-tag-3-line');
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
+  const [creatingExcel, setCreatingExcel] = useState(false);
 
   const [amount, setAmount] = useState('');
   const [category, setCategory] = useState('');
@@ -100,6 +106,35 @@ export default function FinanceDepensesPage() {
     }
   };
 
+  const handleOpenInExcel = async () => {
+    if (!user || inPeriod.length === 0) return;
+    setCreatingExcel(true);
+    try {
+      const headers = ['Date', 'Catégorie', 'Description', 'Fournisseur / bénéficiaire', 'Montant', 'Devise', 'Justificatif'];
+      const rows = inPeriod.map((e) => [
+        formatDate(e.occurred_at),
+        metaFor(e.category).label,
+        e.description || '',
+        e.vendor || '',
+        String(Number(e.amount)),
+        currency,
+        e.receipt_url ? 'Oui' : '',
+      ]);
+      await buildExcelDocument(
+        user.id,
+        `Dépenses ${new Date().toISOString().slice(0, 10)}`,
+        headers,
+        rows,
+        { sheetName: 'Dépenses' },
+      );
+      navigate('/dashboard/file-manager');
+    } catch {
+      /* erreur déjà gérée côté documents */
+    } finally {
+      setCreatingExcel(false);
+    }
+  };
+
   const submitRecurring = async () => {
     const value = parseFloat(recAmount);
     if (!value || value <= 0) { setMsg('Montant récurrent invalide'); return; }
@@ -169,9 +204,15 @@ export default function FinanceDepensesPage() {
     <div className="space-y-5">
       <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
         <PeriodFilter value={period} onChange={setPeriod} customStart={customStart} customEnd={customEnd} onCustomChange={(s, e) => { setCustomStart(s); setCustomEnd(e); }} />
-        <button onClick={() => { reset(); setModalOpen(true); }} className="flex items-center gap-1.5 px-4 py-2 bg-primary-500 text-background-50 rounded-full text-sm font-semibold whitespace-nowrap hover:bg-primary-600 transition-colors cursor-pointer">
-          <i className="ri-add-line"></i>Ajouter une dépense
-        </button>
+        <div className="flex items-center gap-2">
+          <button onClick={handleOpenInExcel} disabled={creatingExcel || inPeriod.length === 0} className="flex items-center gap-1.5 px-3.5 py-2 bg-accent-500 text-background-50 rounded-full text-sm font-medium whitespace-nowrap hover:bg-accent-600 disabled:opacity-50 transition-colors cursor-pointer">
+            {creatingExcel ? <i className="ri-loader-4-line animate-spin"></i> : <i className="ri-file-excel-2-line"></i>}
+            Ouvrir dans Excel
+          </button>
+          <button onClick={() => { reset(); setModalOpen(true); }} className="flex items-center gap-1.5 px-4 py-2 bg-primary-500 text-background-50 rounded-full text-sm font-semibold whitespace-nowrap hover:bg-primary-600 transition-colors cursor-pointer">
+            <i className="ri-add-line"></i>Ajouter une dépense
+          </button>
+        </div>
       </div>
 
       {msg && <div className="px-4 py-2.5 rounded-lg bg-secondary-50 text-secondary-800 text-sm">{msg}</div>}

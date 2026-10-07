@@ -1,6 +1,13 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
+import { useAuth } from '@/hooks/useAuth';
+import {
+  createDocumentWithContent,
+  type ExcelContent,
+  type ExcelSheet,
+  type ExcelFormat,
+} from '@/lib/documents';
 
 interface FormInfo {
   id: number;
@@ -41,6 +48,7 @@ const ITEMS_PER_PAGE = 20;
 
 export default function FormResponsesPage() {
   const navigate = useNavigate();
+  const { user } = useAuth();
   const { id: formIdParam } = useParams<{ id: string }>();
   const formId = formIdParam ? parseInt(formIdParam, 10) : null;
 
@@ -51,6 +59,7 @@ export default function FormResponsesPage() {
   const [expandedSubmissions, setExpandedSubmissions] = useState<Set<string>>(new Set());
   const [deleting, setDeleting] = useState<string | null>(null);
   const [exportingCSV, setExportingCSV] = useState(false);
+  const [creatingExcel, setCreatingExcel] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [showStats, setShowStats] = useState(false);
   const [exported, setExported] = useState(false);
@@ -320,6 +329,62 @@ export default function FormResponsesPage() {
     setExportingCSV(false);
   };
 
+  // ---- OUVRIR DANS L'APP DOCUMENTS (fichier Excel modifiable) ----
+  const handleOpenInExcel = async () => {
+    if (!user || submissions.length === 0) return;
+    setCreatingExcel(true);
+    setError(null);
+    try {
+      const allLabels = submissions[0]?.responses.map((r) => r.label) || [];
+      const headers = ['N° soumission', 'Date', 'ID soumission', ...allLabels];
+      const cells: Record<string, string> = {};
+      const formats: Record<string, ExcelFormat> = {};
+
+      // Ligne d'en-tête (gras + fond clair)
+      headers.forEach((h, c) => {
+        cells[`0,${c}`] = h;
+        formats[`0,${c}`] = { bold: true, bg: '#F1F5F9' };
+      });
+
+      // Une ligne par soumission
+      submissions.forEach((s, i) => {
+        const r = i + 1;
+        cells[`${r},0`] = String(i + 1);
+        cells[`${r},1`] = new Date(s.created_at).toLocaleDateString('fr-FR', {
+          day: '2-digit',
+          month: '2-digit',
+          year: 'numeric',
+        });
+        cells[`${r},2`] = s.codeunique;
+        allLabels.forEach((lbl, c) => {
+          const resp = s.responses.find((x) => x.label === lbl);
+          cells[`${r},${3 + c}`] = resp?.value || '';
+        });
+      });
+
+      const sheet: ExcelSheet = {
+        id: crypto.randomUUID(),
+        name: 'Réponses',
+        cells,
+        rows: submissions.length + 1,
+        cols: headers.length,
+        formats,
+        colWidths: {},
+        rowHeights: {},
+        merges: [],
+        conditionalFormats: [],
+      };
+      const content: ExcelContent = { sheets: [sheet], activeSheetId: sheet.id };
+      const safeTitle = (form?.title || 'formulaire').replace(/[^a-z0-9-]/gi, '_').substring(0, 40);
+      const docName = `Réponses ${safeTitle} ${new Date().toISOString().slice(0, 10)}`;
+      await createDocumentWithContent(user.id, docName, 'excel', content, null);
+      navigate('/dashboard/file-manager');
+    } catch {
+      setError("Impossible de créer le fichier Excel. Réessayez.");
+    }
+    setCreatingExcel(false);
+  };
+
   // ---- PAGINATION RENDER ----
   const renderPagination = () => {
     if (totalPages <= 1) return null;
@@ -463,6 +528,24 @@ export default function FormResponsesPage() {
           >
             <i className="ri-bar-chart-line"></i>
             Stats
+          </button>
+          <button
+            onClick={handleOpenInExcel}
+            disabled={creatingExcel || submissions.length === 0}
+            className="flex items-center gap-2 px-4 py-2.5 bg-accent-500 text-background-50 rounded-full text-sm font-medium cursor-pointer hover:bg-accent-600 disabled:opacity-50 transition-colors whitespace-nowrap"
+            title="Créer une feuille Excel modifiable dans l'application Documents"
+          >
+            {creatingExcel ? (
+              <>
+                <i className="ri-loader-4-line animate-spin"></i>
+                Création...
+              </>
+            ) : (
+              <>
+                <i className="ri-file-excel-2-line"></i>
+                Ouvrir dans Excel
+              </>
+            )}
           </button>
           <button
             onClick={handleExportCSV}
