@@ -7,6 +7,7 @@ import { setSSOCookie, clearSSOCookie } from '@/hooks/useSSO';
 import { validateUsername } from '@/lib/username';
 import { TYPE_COMPTE_VENDEUR } from '@/lib/marketplace';
 import { normalizeCurrency } from '@/lib/currency';
+import { logUserAudit } from '@/lib/userAudit';
 
 export interface ZifekUser {
   id: number;
@@ -245,6 +246,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setStoredUser(zifekUser);
       // SSO: set shared cookie so all subdomains know about this session
       setSSOCookie(zifekUser.id, zifekUser.email);
+      // 🔎 Journal d'activité : connexion réussie.
+      void logUserAudit({
+        userId: zifekUser.id,
+        category: 'login',
+        action: 'login',
+        description: `Connexion réussie${zifekUser.type ? ` (${zifekUser.type})` : ''}`,
+        metadata: { typecompte: zifekUser.typecompte, email: zifekUser.email },
+      });
       return { success: true, user: zifekUser };
     } catch (err: unknown) {
       return { success: false, error: 'Erreur de connexion. Veuillez réessayer.' };
@@ -381,6 +390,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setUser(zifekUser);
         setStoredUser(zifekUser);
         setSSOCookie(zifekUser.id, zifekUser.email);
+        void logUserAudit({
+          userId: zifekUser.id,
+          category: 'account',
+          action: 'account_created',
+          description: 'Création du compte marchand',
+          metadata: { typecompte: zifekUser.typecompte, email: zifekUser.email, commerce: data.nomcommerce },
+        });
       }
 
       return { success: true };
@@ -469,6 +485,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setUser(zifekUser);
         setStoredUser(zifekUser);
         setSSOCookie(zifekUser.id, zifekUser.email);
+        void logUserAudit({
+          userId: zifekUser.id,
+          category: 'account',
+          action: 'account_created',
+          description: 'Création du compte client',
+          metadata: { typecompte: zifekUser.typecompte, email: zifekUser.email },
+        });
       }
 
       return { success: true };
@@ -561,6 +584,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setUser(zifekUser);
       setStoredUser(zifekUser);
       setSSOCookie(zifekUser.id, zifekUser.email);
+      void logUserAudit({
+        userId: zifekUser.id,
+        category: 'account',
+        action: 'account_created',
+        description: 'Création du compte vendeur',
+        metadata: { typecompte: zifekUser.typecompte, email: zifekUser.email, marketplaceId: data.marketplaceId },
+      });
 
       return { success: true };
     } catch (err: unknown) {

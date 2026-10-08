@@ -17,6 +17,7 @@ import {
   type UserAppRow,
   type UserMarketRelation,
 } from '@/lib/userDetails';
+import { fetchUserAudit, auditCategoryMeta, type UserAuditEntry } from '@/lib/userAudit';
 
 // ─────────────────────────────────────────────────────────────
 // SuperAdmin — Fiche détaillée d'un utilisateur.
@@ -31,7 +32,7 @@ interface Props {
   onAccountTypeSaved?: (typeId: number, label: string) => void;
 }
 
-type TabKey = 'apercu' | 'commandes' | 'annonces' | 'marketplace' | 'apps' | 'notifications';
+type TabKey = 'apercu' | 'audit' | 'commandes' | 'annonces' | 'marketplace' | 'apps' | 'notifications';
 
 const PACKAGE_LABELS = ['Gratuit', 'Partenaire', 'Business', 'Premium'];
 
@@ -59,6 +60,7 @@ export default function UserDetailModal({ userId, onClose, onAccountTypeSaved }:
   const [relations, setRelations] = useState<UserMarketRelation[]>([]);
   const [apps, setApps] = useState<UserAppRow[]>([]);
   const [notifications, setNotifications] = useState<UserNotificationRow[]>([]);
+  const [audit, setAudit] = useState<UserAuditEntry[]>([]);
   const [savingType, setSavingType] = useState(false);
   const [typeSaved, setTypeSaved] = useState(false);
 
@@ -66,7 +68,7 @@ export default function UserDetailModal({ userId, onClose, onAccountTypeSaved }:
     setLoading(true);
     setError('');
     try {
-      const [prof, opts, cmds, anns, rels, aps, notifs] = await Promise.all([
+      const [prof, opts, cmds, anns, rels, aps, notifs, adt] = await Promise.all([
         fetchUserProfile(userId),
         fetchAccountTypeOptions(),
         fetchUserCommandes(userId),
@@ -74,6 +76,7 @@ export default function UserDetailModal({ userId, onClose, onAccountTypeSaved }:
         fetchUserMarketRelations(userId),
         fetchUserApps(userId),
         fetchUserNotifications(userId),
+        fetchUserAudit(userId),
       ]);
       if (!prof) throw new Error("Impossible de charger cet utilisateur.");
       setProfile(prof);
@@ -83,6 +86,7 @@ export default function UserDetailModal({ userId, onClose, onAccountTypeSaved }:
       setRelations(rels);
       setApps(aps);
       setNotifications(notifs);
+      setAudit(adt);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Erreur de chargement.');
     } finally {
@@ -111,10 +115,12 @@ export default function UserDetailModal({ userId, onClose, onAccountTypeSaved }:
     setSavingType(true);
     setTypeSaved(false);
     try {
-      await updateUserAccountType(profile.id, opt.id, opt.nom);
+      await updateUserAccountType(profile.id, opt.id, opt.nom, profile.type);
       setProfile((p) => (p ? { ...p, typecompte: opt.id, type: opt.nom } : p));
       setTypeSaved(true);
       onAccountTypeSaved?.(opt.id, opt.nom);
+      // Rafraîchit le journal d'activité pour refléter le changement.
+      fetchUserAudit(profile.id).then(setAudit).catch(() => {});
       window.setTimeout(() => setTypeSaved(false), 2500);
     } catch {
       setError("Échec de la modification du type de compte.");
@@ -125,6 +131,16 @@ export default function UserDetailModal({ userId, onClose, onAccountTypeSaved }:
 
   const merchants = useMemo(() => typeOptions.filter((t) => t.statustypecompte !== 1), [typeOptions]);
   const clients = useMemo(() => typeOptions.filter((t) => t.statustypecompte === 1), [typeOptions]);
+  const isMerchant = useMemo(() => {
+    const opt = typeOptions.find((t) => t.id === profile?.typecompte);
+    return opt ? opt.statustypecompte !== 1 : false;
+  }, [typeOptions, profile?.typecompte]);
+  const shopUrl = profile
+    ? `${window.location.origin}${String(__BASE_PATH__ || '/').replace(/\/$/, '')}/boutique/${profile.id}`
+    : '';
+  const openShop = () => {
+    if (shopUrl) window.open(shopUrl, '_blank', 'noopener,noreferrer');
+  };
   const unread = notifications.filter((n) => n.isRead === 0).length;
   const commandesVendeur = commandes.filter((c) => c.role === 'vendeur').length;
   const commandesClient = commandes.filter((c) => c.role === 'client').length;
@@ -132,6 +148,7 @@ export default function UserDetailModal({ userId, onClose, onAccountTypeSaved }:
 
   const tabs: { key: TabKey; label: string; icon: string; count?: number }[] = [
     { key: 'apercu', label: 'Vue d\u2019ensemble', icon: 'ri-user-3-line' },
+    { key: 'audit', label: 'Activité', icon: 'ri-history-line', count: audit.length },
     { key: 'commandes', label: 'Commandes', icon: 'ri-shopping-cart-line', count: commandes.length },
     { key: 'annonces', label: 'Annonces', icon: 'ri-megaphone-line', count: annonces.length },
     { key: 'marketplace', label: 'Marketplace', icon: 'ri-store-2-line', count: relations.length },
@@ -167,6 +184,16 @@ export default function UserDetailModal({ userId, onClose, onAccountTypeSaved }:
               </span>
             </div>
           </div>
+          {isMerchant && (
+            <button
+              onClick={openShop}
+              className="hidden sm:flex items-center gap-1.5 px-3 py-2 rounded-full bg-secondary-100 text-secondary-900 text-xs font-semibold hover:bg-secondary-200/70 transition-colors cursor-pointer whitespace-nowrap flex-shrink-0"
+              title="Ouvrir la boutique publique de ce commerçant"
+            >
+              <i className="ri-store-2-line"></i>
+              Voir la boutique
+            </button>
+          )}
           <button
             onClick={onClose}
             className="w-8 h-8 flex items-center justify-center rounded-full text-foreground-500 hover:bg-background-100 transition-colors cursor-pointer flex-shrink-0"
@@ -286,6 +313,16 @@ export default function UserDetailModal({ userId, onClose, onAccountTypeSaved }:
                     </InfoCard>
                   </div>
 
+                  {isMerchant && (
+                    <button
+                      onClick={openShop}
+                      className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-secondary-500 text-background-50 dark:text-foreground-950 text-sm font-semibold hover:bg-secondary-600 transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      <i className="ri-external-link-line"></i>
+                      Voir la boutique publique de {profile.nomcommerce || profile.name}
+                    </button>
+                  )}
+
                   {(profile.description || profile.aboutus) && (
                     <InfoCard title="À propos" icon="ri-file-text-line">
                       <p className="text-sm text-foreground-600 leading-relaxed whitespace-pre-line">
@@ -295,6 +332,75 @@ export default function UserDetailModal({ userId, onClose, onAccountTypeSaved }:
                   )}
                 </div>
               )}
+
+              {tab === 'audit' && (() => {
+                const derived: { key: string; date: string | null; icon: string; className: string; label: string; description: string }[] = [];
+                commandes.forEach((c) => derived.push({
+                  key: `cmd-${c.id}-${c.role}`,
+                  date: c.dateTime,
+                  icon: 'ri-shopping-cart-line',
+                  className: 'text-primary-600 bg-primary-50',
+                  label: c.role === 'vendeur' ? 'Commande reçue' : 'Commande passée',
+                  description: `#${c.id} · ${c.titre || 'Commande'}${c.totalttc ? ` · ${money(c.totalttc)}` : ''}`,
+                }));
+                annonces.forEach((a) => derived.push({
+                  key: `ann-${a.id}`,
+                  date: a.created,
+                  icon: 'ri-megaphone-line',
+                  className: 'text-secondary-600 bg-secondary-50',
+                  label: 'Annonce créée',
+                  description: a.titre || `Annonce #${a.id}`,
+                }));
+                const timeline = [
+                  ...audit.map((e) => ({
+                    key: `audit-${e.id}`,
+                    date: e.createdAt,
+                    icon: auditCategoryMeta(e.category).icon,
+                    className: auditCategoryMeta(e.category).className,
+                    label: auditCategoryMeta(e.category).label,
+                    description: e.description || e.action,
+                  })),
+                  ...derived,
+                ]
+                  .filter((e) => !!e.date)
+                  .sort((a, b) => new Date(b.date as string).getTime() - new Date(a.date as string).getTime())
+                  .slice(0, 60);
+                const loginCount = audit.filter((e) => e.category === 'login').length;
+                const typeCount = audit.filter((e) => e.category === 'type_change').length;
+                return (
+                  <div className="space-y-5">
+                    <div className="grid grid-cols-3 gap-3">
+                      <StatCard icon="ri-login-box-line" label="Connexions" value={String(loginCount)} sub="tracées" />
+                      <StatCard icon="ri-shield-user-line" label="Type de compte" value={String(typeCount)} sub="changements" accent />
+                      <StatCard icon="ri-list-check-2" label="Événements" value={String(timeline.length)} sub="récents" />
+                    </div>
+
+                    {timeline.length === 0 ? (
+                      <EmptyLine icon="ri-history-line" text="Aucune activité enregistrée pour cet utilisateur." />
+                    ) : (
+                      <div className="relative">
+                        <div className="absolute left-4 top-2 bottom-2 w-px bg-background-200/70" />
+                        <div className="space-y-1">
+                          {timeline.map((e) => (
+                            <div key={e.key} className="relative flex items-start gap-3 pl-0 py-2">
+                              <div className={`relative z-10 w-8 h-8 rounded-full flex items-center justify-center flex-shrink-0 ${e.className}`}>
+                                <i className={`${e.icon} text-sm`}></i>
+                              </div>
+                              <div className="min-w-0 flex-1 pt-0.5">
+                                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                                  <span className="text-sm font-medium text-foreground-900">{e.label}</span>
+                                  <span className="text-[11px] text-foreground-400">{formatDate(e.date)}</span>
+                                </div>
+                                <p className="text-xs text-foreground-500 break-words mt-0.5">{e.description}</p>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               {tab === 'commandes' && (
                 commandes.length === 0 ? (

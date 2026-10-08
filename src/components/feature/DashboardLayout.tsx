@@ -29,6 +29,7 @@ import { requiredPermissionsForPath, roleMeta } from '@/lib/corePermissions';
 import { getCommerceId } from '@/lib/ownership';
 import { getOrganizationByCommerce } from '@/lib/zifekCore';
 import { listCoreNotifications, markNotificationRead, type CoreNotification } from '@/lib/coreNotification';
+import { playOrderSound } from '@/lib/orderSound';
 import AiClientThreadModal from '@/pages/dashboard/socle/components/AiClientThreadModal';
 import { DndContext, closestCenter, PointerSensor, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
 import { SortableContext, verticalListSortingStrategy, arrayMove } from '@dnd-kit/sortable';
@@ -117,6 +118,8 @@ const INSTALLABLE_APPS: AppLink[] = [
   { nompage: 'formation', label: 'Formation', icon: 'ri-graduation-cap-line' },
   { nompage: 'hebergement', label: 'Hébergement', icon: 'ri-hotel-line' },
   { nompage: 'finance', label: 'Zifek Finance', icon: 'ri-funds-line' },
+  { nompage: 'content-studio', label: 'Content Studio', icon: 'ri-quill-pen-ai-line' },
+  { nompage: 'zstudio', label: 'ZStudio', icon: 'ri-magic-line' },
 ];
 
 type PreviewDevice = 'mobile' | 'tablet' | 'desktop';
@@ -142,7 +145,22 @@ const NOTIF_TYPE_META: Record<string, { icon: string; className: string }> = {
   store_transfer: { icon: 'ri-exchange-funds-line', className: 'text-secondary-700 bg-secondary-100' },
   loyalty_points: { icon: 'ri-star-line', className: 'text-accent-700 bg-accent-100' },
   money_request: { icon: 'ri-hand-heart-line', className: 'text-primary-600 bg-primary-50' },
+  booking: { icon: 'ri-calendar-check-line', className: 'text-accent-600 bg-accent-50' },
+  contact: { icon: 'ri-mail-line', className: 'text-secondary-600 bg-secondary-50' },
+  vendor: { icon: 'ri-store-2-line', className: 'text-primary-600 bg-primary-50' },
   system: { icon: 'ri-information-line', className: 'text-foreground-600 bg-background-100' },
+};
+
+// Libellé court par type, affiché en pastille au-dessus du message.
+const NOTIF_TYPE_LABEL: Record<string, string> = {
+  order: 'Commande',
+  payment: 'Paiement',
+  message: 'Message',
+  contact: 'Contact',
+  booking: 'Réservation',
+  vendor: 'Vendeur',
+  store_transfer: 'Transfert',
+  loyalty_points: 'Fidélité',
 };
 
 function notifMeta(type: string) {
@@ -162,6 +180,37 @@ function timeAgo(dateStr: string): string {
   const weeks = Math.floor(days / 7);
   if (weeks < 5) return `il y a ${weeks} sem`;
   return date.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
+/**
+ * Destination d'une notification : où ouvrir la commande, le message ou
+ * l'entité concernée quand on clique dessus dans la cloche.
+ * Retourne null quand la notification n'a pas de page cible (on se contente
+ * alors de la marquer comme lue).
+ */
+function notificationTarget(n: Notification): string | null {
+  switch (n.type) {
+    case 'order':
+    case 'payment':
+      return n.publication_id && n.publication_id > 0
+        ? `/dashboard/orders?order=${n.publication_id}`
+        : '/dashboard/orders';
+    case 'message':
+      return '/dashboard/messages';
+    case 'contact':
+      return '/dashboard/apps/customer-support';
+    case 'booking':
+      return '/dashboard/apps/zcalendar';
+    case 'vendor':
+      return '/dashboard/marketplace';
+    case 'store_transfer':
+    case 'money_request':
+      return '/dashboard/wallet';
+    case 'loyalty_points':
+      return '/dashboard/apps/ma-fidelite';
+    default:
+      return null;
+  }
 }
 
 export default function DashboardLayout() {
@@ -192,7 +241,10 @@ export default function DashboardLayout() {
   const notificationsRef = useRef<HTMLDivElement>(null);
   const [badgeBlink, setBadgeBlink] = useState(false);
   const prevUnreadRef = useRef(0);
+  const [orderToast, setOrderToast] = useState<{ id: number; client: string; total: string; currency: string } | null>(null);
+  const orderToastTimer = useRef<number | null>(null);
   const [unreadContactCount, setUnreadContactCount] = useState(0);
+  const [newOrdersCount, setNewOrdersCount] = useState(0);
   const [aiNotifications, setAiNotifications] = useState<CoreNotification[]>([]);
   const [aiOrg, setAiOrg] = useState<{ id: number; tenantId: number | null } | null>(null);
   const [aiThread, setAiThread] = useState<{ clientId: number; context: string | null } | null>(null);
@@ -322,6 +374,43 @@ export default function DashboardLayout() {
       .catch(() => {});
   }, [user]);
 
+  // Compteur de nouvelles commandes (« En attente ») pour le badge du menu latéral.
+  const refreshOrdersBadge = useCallback(() => {
+    const commerceId = getCommerceId(user);
+    if (!commerceId) {
+      setNewOrdersCount(0);
+      return;
+    }
+    supabase
+      .from('commande')
+      .select('id', { count: 'exact', head: true })
+      .eq('idvendeur', commerceId)
+      .eq('statut_com_vendeur', 'En attente')
+      .then(({ count }) => setNewOrdersCount(count || 0))
+      .catch(() => {});
+  }, [user]);
+
+  // Joue le son d'alerte « nouvelle commande » selon le choix du marchand
+  // (carillon par défaut, fichier personnalisé ou silencieux — voir Paramètres).
+  const playOrderChime = useCallback(() => {
+    playOrderSound();
+  }, []);
+
+  // Affiche un toast + joue le son à chaque nouvelle commande.
+  const showOrderToast = useCallback((row: Record<string, unknown>) => {
+    const id = Number(row.id);
+    const totalNum = Number(row.totalttc);
+    setOrderToast({
+      id: Number.isFinite(id) ? id : 0,
+      client: String(row.nomclient || 'Client'),
+      total: Number.isFinite(totalNum) ? totalNum.toLocaleString('fr-FR') : '',
+      currency: String(row.monaie || user?.monaie || 'MAD'),
+    });
+    playOrderChime();
+    if (orderToastTimer.current) window.clearTimeout(orderToastTimer.current);
+    orderToastTimer.current = window.setTimeout(() => setOrderToast(null), 9000);
+  }, [playOrderChime, user?.monaie]);
+
   useEffect(() => {
     if (!user) {
       navigate('/login', { replace: true });
@@ -424,6 +513,42 @@ export default function DashboardLayout() {
     return () => window.removeEventListener('contact-messages-changed', handler);
   }, [refreshContactBadge]);
 
+  // Charge / rafraîchit le badge « nouvelles commandes ».
+  useEffect(() => {
+    refreshOrdersBadge();
+  }, [refreshOrdersBadge, location.pathname]);
+
+  // Rafraîchit immédiatement quand une commande est créée / mise à jour dans l'app.
+  useEffect(() => {
+    const handler = () => refreshOrdersBadge();
+    window.addEventListener('orders-changed', handler);
+    return () => window.removeEventListener('orders-changed', handler);
+  }, [refreshOrdersBadge]);
+
+  // Temps réel : nouvelles commandes et changements de statut.
+  useEffect(() => {
+    const commerceId = getCommerceId(user);
+    if (!user || !commerceId) return;
+    const channel = supabase
+      .channel('orders-badge')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'commande', filter: `idvendeur=eq.${commerceId}` },
+        (payload) => {
+          refreshOrdersBadge();
+          // Nouvelle commande → alerte visuelle (toast) + son.
+          if (payload.eventType === 'INSERT') {
+            showOrderToast(payload.new as Record<string, unknown>);
+            fetchNotifications();
+          }
+        }
+      )
+      .subscribe();
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [user, refreshOrdersBadge, showOrderToast, fetchNotifications]);
+
   // Les comptes « Développeurs » (typecompte 8) n'accèdent qu'à leur espace dédié.
   useEffect(() => {
     if (user && user.typecompte === 8) {
@@ -483,6 +608,17 @@ export default function DashboardLayout() {
       .update({ is_read: 1 })
       .eq('id', id)
       .then(() => {});
+  };
+
+  // Clic sur une notification : marque comme lue ET ouvre l'entité concernée
+  // (commande, message, contact, réservation...).
+  const handleNotificationClick = (n: Notification) => {
+    markNotificationAsRead(n.id);
+    const target = notificationTarget(n);
+    if (target) {
+      setNotificationsOpen(false);
+      navigate(target);
+    }
   };
 
   const markAllNotificationsAsRead = () => {
@@ -560,24 +696,32 @@ export default function DashboardLayout() {
     ? [...baseSearchItems, ...appSearchItems].filter((i) => i.label.toLowerCase().includes(navQuery))
     : [];
 
-  const renderBaseLink = (item: BaseNavItem) => (
-    <Link
-      key={item.path}
-      to={item.path}
-      onClick={() => setMobileMenuOpen(false)}
-      className={`relative w-full flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium transition-colors cursor-pointer ${
-        isActive(item.path)
-          ? 'bg-primary-50 text-primary-700 font-semibold'
-          : 'text-foreground-700 hover:bg-background-100 hover:text-foreground-950'
-      }`}
-    >
-      {isActive(item.path) && (
-        <span className="absolute left-0 top-1/2 -translate-y-1/2 h-6 w-1 rounded-r-full bg-primary-500"></span>
-      )}
-      <i className={`${item.icon} text-lg w-5 h-5 flex items-center justify-center flex-shrink-0`}></i>
-      <span className="leading-snug">{t(item.tkey || item.label, { defaultValue: item.label })}</span>
-    </Link>
-  );
+  const renderBaseLink = (item: BaseNavItem) => {
+    const badgeCount = item.path === '/dashboard/orders' ? newOrdersCount : 0;
+    return (
+      <Link
+        key={item.path}
+        to={item.path}
+        onClick={() => setMobileMenuOpen(false)}
+        className={`relative w-full flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium transition-colors cursor-pointer ${
+          isActive(item.path)
+            ? 'bg-primary-50 text-primary-700 font-semibold'
+            : 'text-foreground-700 hover:bg-background-100 hover:text-foreground-950'
+        }`}
+      >
+        {isActive(item.path) && (
+          <span className="absolute left-0 top-1/2 -translate-y-1/2 h-6 w-1 rounded-r-full bg-primary-500"></span>
+        )}
+        <i className={`${item.icon} text-lg w-5 h-5 flex items-center justify-center flex-shrink-0`}></i>
+        <span className="leading-snug">{t(item.tkey || item.label, { defaultValue: item.label })}</span>
+        {badgeCount > 0 && (
+          <span className="ml-auto min-w-[18px] h-[18px] px-1.5 flex items-center justify-center rounded-full bg-primary-500 text-white text-[10px] font-semibold leading-none">
+            {badgeCount > 99 ? '99+' : badgeCount}
+          </span>
+        )}
+      </Link>
+    );
+  };
 
   return (
     <div className="min-h-screen bg-background-100 flex overflow-x-hidden">
@@ -934,7 +1078,7 @@ export default function DashboardLayout() {
                             return (
                               <button
                                 key={n.id}
-                                onClick={() => markNotificationAsRead(n.id)}
+                                onClick={() => handleNotificationClick(n)}
                                 className={`w-full flex items-start gap-3 px-4 py-3 text-left transition-colors cursor-pointer ${
                                   n.is_read === 0 ? 'bg-primary-50/50 hover:bg-primary-50' : 'hover:bg-background-100'
                                 }`}
@@ -946,6 +1090,11 @@ export default function DashboardLayout() {
                                   {n.type === 'store_transfer' && n.is_read === 0 && (
                                     <span className="inline-flex items-center gap-1 mb-1 px-1.5 py-0.5 rounded-full bg-secondary-500 text-background-50 text-[10px] font-semibold whitespace-nowrap">
                                       <i className="ri-exchange-funds-line"></i>Nouveau transfert
+                                    </span>
+                                  )}
+                                  {n.type !== 'store_transfer' && NOTIF_TYPE_LABEL[n.type] && (
+                                    <span className={`inline-flex items-center gap-1 mb-1 px-1.5 py-0.5 rounded-full text-[10px] font-semibold whitespace-nowrap ${meta.className}`}>
+                                      <i className={meta.icon}></i>{NOTIF_TYPE_LABEL[n.type]}
                                     </span>
                                   )}
                                   <p className="text-sm text-foreground-800 leading-snug break-words">{appendCurrencyEquivalence(n.message, 'MAD', displayCurrency)}</p>
@@ -1143,7 +1292,7 @@ export default function DashboardLayout() {
         items={[
           { icon: 'ri-dashboard-line', label: 'Tableau de bord', tkey: 'dash.dashboard', to: '/dashboard', active: isActive('/dashboard') },
           { icon: 'ri-shopping-bag-3-line', label: 'Produits', tkey: 'dash.products', to: '/dashboard/products', active: isActive('/dashboard/products') },
-          { icon: 'ri-file-list-3-line', label: 'Commandes', tkey: 'dash.orders', to: '/dashboard/orders', active: isActive('/dashboard/orders') },
+          { icon: 'ri-file-list-3-line', label: 'Commandes', tkey: 'dash.orders', to: '/dashboard/orders', active: isActive('/dashboard/orders'), badge: newOrdersCount },
           { icon: 'ri-user-line', label: 'Clients', tkey: 'dash.customers', to: '/dashboard/customers', active: isActive('/dashboard/customers') },
         ]}
         onQr={() => setQrChooserOpen(true)}
@@ -1189,6 +1338,48 @@ export default function DashboardLayout() {
 
       {scanMsg && !scanOpen && (
         <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-full bg-foreground-900 text-background-50 text-xs font-medium whitespace-nowrap">{scanMsg}</div>
+      )}
+
+      {/* Alerte « nouvelle commande » — toast + son (temps réel) */}
+      {orderToast && (
+        <div className="fixed top-16 right-3 sm:right-5 z-[55] w-[calc(100vw-1.5rem)] max-w-sm">
+          <div className="bg-background-50 border border-primary-200/70 rounded-xl overflow-hidden animate-card-in">
+            <div className="flex items-start gap-3 p-4">
+              <div className="w-10 h-10 rounded-full bg-primary-500 flex items-center justify-center flex-shrink-0">
+                <i className="ri-shopping-cart-2-line text-background-50 text-lg"></i>
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-bold text-foreground-950 flex items-center gap-1.5">
+                  <i className="ri-notification-3-line text-primary-600"></i>
+                  Nouvelle commande !
+                </p>
+                <p className="text-xs text-foreground-600 mt-0.5 truncate">
+                  {orderToast.client}{orderToast.total ? ` · ${orderToast.total} ${orderToast.currency}` : ''}
+                </p>
+                {orderToast.id > 0 && <p className="text-[11px] text-foreground-400 mt-0.5">Commande #{orderToast.id}</p>}
+              </div>
+              <button
+                onClick={() => setOrderToast(null)}
+                className="w-7 h-7 flex items-center justify-center rounded-full text-foreground-400 hover:bg-background-100 transition-colors cursor-pointer flex-shrink-0"
+                title="Fermer"
+              >
+                <i className="ri-close-line"></i>
+              </button>
+            </div>
+            <div className="px-4 pb-4">
+              <button
+                onClick={() => {
+                  navigate(orderToast.id > 0 ? `/dashboard/orders?order=${orderToast.id}` : '/dashboard/orders');
+                  setOrderToast(null);
+                }}
+                className="w-full flex items-center justify-center gap-1.5 px-4 py-2 rounded-full bg-primary-500 text-background-50 text-xs font-semibold hover:bg-primary-600 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <i className="ri-eye-line"></i>
+                Voir la commande
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* QR de compte (unique, lié à l'id en base) */}

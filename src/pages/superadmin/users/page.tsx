@@ -25,6 +25,7 @@ export default function SuperAdminUsersPage() {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+  const [typeFilter, setTypeFilter] = useState<number | 'all'>('all');
   const [page, setPage] = useState(1);
   const [toggling, setToggling] = useState<number | null>(null);
   const [accountTypes, setAccountTypes] = useState<AccountTypeOption[]>([]);
@@ -66,12 +67,16 @@ export default function SuperAdminUsersPage() {
     finally { setToggling(null); }
   };
 
-  const totalPages = Math.ceil(users.length / perPage);
-  const paginatedUsers = users.slice((page - 1) * perPage, page * perPage);
+  const filteredUsers = typeFilter === 'all'
+    ? users
+    : users.filter((u) => u.typecompte === typeFilter);
+  const totalPages = Math.ceil(filteredUsers.length / perPage);
+  const paginatedUsers = filteredUsers.slice((page - 1) * perPage, page * perPage);
 
   const typeName = (id: number) => accountTypes.find((t) => t.id === id)?.nom || (id ? `Type #${id}` : '\u2014');
   const isClientType = (id: number) => accountTypes.find((t) => t.id === id)?.statustypecompte === 1;
-
+  const merchantTypes = accountTypes.filter((t) => t.statustypecompte !== 1);
+  const clientTypes = accountTypes.filter((t) => t.statustypecompte === 1);
   if (loading) {
     return (
       <div className="min-h-[60vh] flex items-center justify-center">
@@ -85,7 +90,9 @@ export default function SuperAdminUsersPage() {
       <div className="mb-6">
         <h2 className="text-xl md:text-2xl font-bold font-heading text-foreground-950">Gestion des utilisateurs</h2>
         <p className="text-sm text-foreground-500 mt-1">
-          {users.length} utilisateur{users.length !== 1 ? 's' : ''} au total
+          {typeFilter === 'all'
+            ? `${users.length} utilisateur${users.length !== 1 ? 's' : ''} au total`
+            : `${filteredUsers.length} sur ${users.length} utilisateur${users.length !== 1 ? 's' : ''} · ${typeName(typeFilter as number)}`}
         </p>
       </div>
 
@@ -100,6 +107,24 @@ export default function SuperAdminUsersPage() {
             placeholder="Rechercher par nom, email, boutique..."
             className="w-full h-10 pl-9 pr-4 rounded-md border border-background-200/70 bg-background-50 text-sm text-foreground-950 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300 focus:ring-1 focus:ring-primary-300"
           />
+        </div>
+
+        <div className="relative">
+          <i className="ri-filter-3-line absolute left-3 top-1/2 -translate-y-1/2 text-foreground-400 text-sm pointer-events-none"></i>
+          <select
+            value={typeFilter === 'all' ? 'all' : String(typeFilter)}
+            onChange={(e) => { setTypeFilter(e.target.value === 'all' ? 'all' : Number(e.target.value)); setPage(1); }}
+            className="h-10 pl-9 pr-9 rounded-md border border-background-200/70 bg-background-50 text-sm text-foreground-950 focus:outline-none focus:border-primary-300 cursor-pointer appearance-none"
+          >
+            <option value="all">Tous les types de compte</option>
+            <optgroup label="Commerçants">
+              {merchantTypes.map((t) => <option key={t.id} value={t.id}>{t.nom}</option>)}
+            </optgroup>
+            <optgroup label="Clients">
+              {clientTypes.map((t) => <option key={t.id} value={t.id}>{t.nom}</option>)}
+            </optgroup>
+          </select>
+          <i className="ri-arrow-down-s-line absolute right-2 top-1/2 -translate-y-1/2 text-foreground-400 pointer-events-none"></i>
         </div>
 
         <div className="flex items-center gap-0.5 bg-background-100 rounded-full p-0.5">

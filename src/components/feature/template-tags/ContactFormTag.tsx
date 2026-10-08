@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { useTenant } from '@/hooks/useTenant';
 import { supabase } from '@/lib/supabase';
+import { pushNotification } from '@/lib/notifications';
 
 const FORM_URL = 'https://readdy.ai/api/form/d8tsr0cuatl81q3tfot0';
 
@@ -44,6 +45,13 @@ export default function ContactFormTag() {
           statusdemande: 0,
         });
         if (insertError) throw insertError;
+
+        // 🔔 Cloche du marchand : nouvelle demande de contact.
+        void pushNotification({
+          userId: Number(tenant.id),
+          type: 'contact',
+          message: `Nouveau message de contact${subject ? ` : ${subject}` : ''}${name ? ` (${name})` : ''}`,
+        });
       }
 
       // 2. Envoi best-effort vers le formulaire Readdy (notification e-mail).

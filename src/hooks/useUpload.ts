@@ -1,6 +1,6 @@
 import { uploadToSeaweedFS, formatFileSize } from '@/lib/seaweedfs';
 
-const MAX_IMAGE_BYTES = 1 * 1024 * 1024;
+const MAX_IMAGE_BYTES = 6 * 1024 * 1024;
 const MAX_VIDEO_BYTES = 15 * 1024 * 1024;
 const MAX_DIGITAL_BYTES = 200 * 1024 * 1024;
 const MAX_COURSE_VIDEO_BYTES = 300 * 1024 * 1024;
@@ -28,7 +28,7 @@ function scopedFolder(folder: string): string {
 export async function uploadMediaFile(file: File, folder: string): Promise<string> {
   const isVideo = file.type.startsWith("video/");
   const maxSize = isVideo ? MAX_VIDEO_BYTES : MAX_IMAGE_BYTES;
-  const limitLabel = isVideo ? "15 Mo" : "1 Mo";
+  const limitLabel = isVideo ? "15 Mo" : "6 Mo";
   const actualSizeMB = (file.size / (1024 * 1024)).toFixed(1);
 
   if (file.size > maxSize) {
@@ -79,7 +79,7 @@ export async function uploadDigitalFile(file: File): Promise<string> {
 }
 
 export const MEDIA_LIMITS = {
-  image: { maxBytes: MAX_IMAGE_BYTES, label: "1 Mo", accept: "image/jpeg,image/png,image/webp,image/gif" },
+  image: { maxBytes: MAX_IMAGE_BYTES, label: "6 Mo", accept: "image/jpeg,image/png,image/webp,image/gif" },
   video: { maxBytes: MAX_VIDEO_BYTES, label: "15 Mo", accept: "video/mp4,video/webm" },
 };
 

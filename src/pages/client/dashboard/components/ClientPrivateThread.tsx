@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { supabase } from '@/lib/supabase';
+import { pushNotification } from '@/lib/notifications';
 import {
   uploadMessageAttachment,
   isImageAttachment,
@@ -117,6 +118,16 @@ export default function ClientPrivateThread({
       if (data) setMessages((prev) => [...prev, data as ClientMsgRow]);
       setInput('');
       setAttachment(null);
+
+      // 🔔 Cloche du marchand : nouveau message privé reçu.
+      void pushNotification({
+        userId: merchantId,
+        senderId: userId,
+        type: 'message',
+        message: text
+          ? `Nouveau message : ${text.slice(0, 120)}`
+          : `Nouveau message (pièce jointe : ${attachment?.name || 'fichier'})`,
+      });
 
       try {
         await supabase.from('core_notifications').insert({

@@ -78,6 +78,22 @@ import ZCallPage from "../pages/dashboard/apps/zcall/page";
 import FormationAppPage from "../pages/dashboard/apps/formation/page";
 import FormationDetailPage from "../pages/dashboard/apps/formation/detail/page";
 import HebergementPage from "../pages/dashboard/apps/hebergement/page";
+import ContentStudioHomePage from "../pages/dashboard/apps/content-studio/page";
+import ContentStudioProjectPage from "../pages/dashboard/apps/content-studio/project/page";
+import ContentStudioMediaPage from "../pages/dashboard/apps/content-studio/media/page";
+import ContentStudioCalendarPage from "../pages/dashboard/apps/content-studio/calendar/page";
+import ContentStudioSeriesPage from "../pages/dashboard/apps/content-studio/series/page";
+import ZStudioHomePage from "../pages/dashboard/apps/zstudio/page";
+import ZStudioWizardPage from "../pages/dashboard/apps/zstudio/wizard/page";
+import ZStudioCreationsPage from "../pages/dashboard/apps/zstudio/creations/page";
+import ZStudioHistoryPage from "../pages/dashboard/apps/zstudio/history/page";
+import ZStudioTryOnPage from "../pages/dashboard/apps/zstudio/tryon/page";
+import ZStudioEditPage from "../pages/dashboard/apps/zstudio/edit/page";
+import ZStudioLookbookPage from "../pages/dashboard/apps/zstudio/lookbook/page";
+import ZStudioAssistantPage from "../pages/dashboard/apps/zstudio/assistant/page";
+import ZStudioQrPage from "../pages/dashboard/apps/zstudio/qr/page";
+import ZStudioProjectsPage from "../pages/dashboard/apps/zstudio/projects/page";
+import ZStudioCampaignsPage from "../pages/dashboard/apps/zstudio/campaigns/page";
 import MarketplaceAdminPage from "../pages/dashboard/marketplace/page";
 import DashboardStoragePage from "../pages/dashboard/storage/page";
 import DynamicAppPage from "../pages/dashboard/app/dynamic/page";
@@ -382,6 +398,22 @@ const routes: RouteObject[] = [
       { path: "formation", element: <FormationAppPage /> },
       { path: "formation/:id", element: <FormationDetailPage /> },
       { path: "hebergement", element: <HebergementPage /> },
+      { path: "content-studio", element: <ContentStudioHomePage /> },
+      { path: "content-studio/media", element: <ContentStudioMediaPage /> },
+      { path: "content-studio/calendar", element: <ContentStudioCalendarPage /> },
+      { path: "content-studio/series", element: <ContentStudioSeriesPage /> },
+      { path: "content-studio/project/:id", element: <ContentStudioProjectPage /> },
+      { path: "zstudio", element: <ZStudioHomePage /> },
+      { path: "zstudio/wizard", element: <ZStudioWizardPage /> },
+      { path: "zstudio/creations", element: <ZStudioCreationsPage /> },
+      { path: "zstudio/history", element: <ZStudioHistoryPage /> },
+      { path: "zstudio/tryon", element: <ZStudioTryOnPage /> },
+      { path: "zstudio/edit", element: <ZStudioEditPage /> },
+      { path: "zstudio/lookbook", element: <ZStudioLookbookPage /> },
+      { path: "zstudio/assistant", element: <ZStudioAssistantPage /> },
+      { path: "zstudio/qr", element: <ZStudioQrPage /> },
+      { path: "zstudio/projects", element: <ZStudioProjectsPage /> },
+      { path: "zstudio/campaigns", element: <ZStudioCampaignsPage /> },
       { path: "marketplace", element: <MarketplaceAdminPage /> },
       { path: "*", element: <DynamicAppPage /> },
     ],

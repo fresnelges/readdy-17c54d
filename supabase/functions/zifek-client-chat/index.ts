@@ -483,15 +483,110 @@ async function resolveOrgsByMerchant(supabase: any, merchantIds: number[]): Prom
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-function collectMerchants(results: Record<string, unknown>[]): { id: number; name: string | null }[] {
-  const map: Record<number, string | null> = {};
+function collectMerchants(
+  results: Record<string, unknown>[],
+  includeBoutiques: boolean,
+): { id: number; name: string | null; item: string | null }[] {
+  // Un marchand n'est concerné QUE si une offre qui lui appartient apparaît
+  // réellement pour le client : un produit ou un service (son annonce).
+  // Les listes de boutiques génériques (par ville) ne sont prises en compte
+  // que lorsque le client a explicitement demandé à voir des boutiques —
+  // sinon une simple recherche de ville notifierait des dizaines de marchands.
+  const map: Record<number, { name: string | null; item: string | null }> = {};
   for (const r of results) {
+    const type = String(r.type || "");
+    const isBoutiqueResult = type === "boutique";
+    if (isBoutiqueResult && !includeBoutiques) continue;
     const b = r.boutique as Record<string, unknown> | null | undefined;
     if (b && typeof b.id === "number") {
-      map[b.id as number] = (b.name as string) || null;
+      const id = b.id as number;
+      if (!(id in map)) {
+        map[id] = {
+          name: (b.name as string) || null,
+          item: typeof r.name === "string" ? r.name : null,
+        };
+      }
     }
   }
-  return Object.keys(map).map((k) => ({ id: Number(k), name: map[Number(k)] }));
+  return Object.keys(map).map((k) => ({
+    id: Number(k),
+    name: map[Number(k)].name,
+    item: map[Number(k)].item,
+  }));
+}
+
+// ── Notification marchand au CLIC réel (plus à l'affichage) ──
+// Appelée séparément par le frontend quand le client ouvre réellement la
+// fiche d'un produit qui appartient à un marchand, ou la fiche boutique.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function notifyMerchantOnClick(supabase: any, params: {
+  userId: number;
+  userName: string | null;
+  merchantId: number;
+  itemName: string | null;
+  itemType: "produit" | "service" | "boutique";
+  query: string | null;
+}): Promise<{ ok: boolean }> {
+  const orgMap = await resolveOrgsByMerchant(supabase, [params.merchantId]);
+  const org = orgMap[params.merchantId];
+  if (!org) return { ok: false };
+  const merchantOrgId = org.id as number;
+  const merchantTenantId = (org.tenant_id as number) ?? null;
+  const nowIso = new Date().toISOString();
+  const summary = params.query ? params.query.slice(0, 180) : (params.itemName || "");
+  const offreKey = params.itemType === "produit" ? "produit" : params.itemType === "service" ? "service" : "boutique";
+
+  try {
+    await supabase.from("core_activity_timeline").insert({
+      tenant_id: merchantTenantId,
+      organization_id: merchantOrgId,
+      entity_type: "ai_chat",
+      entity_id: String(params.userId),
+      event_type: "ai_chat",
+      title: params.itemType === "boutique"
+        ? "Un client a ouvert votre fiche boutique via l'IA"
+        : `Un client a ouvert votre ${offreKey} via l'IA`,
+      description: summary,
+      actor_user_id: params.userId,
+      actor_name: params.userName || "Client",
+      icon: "ri-cursor-line",
+      color: "accent",
+      ref_table: null,
+      ref_id: null,
+      occurred_at: nowIso,
+      metadata: {
+        itemName: params.itemName ?? null,
+        itemType: params.itemType,
+        query: params.query ?? null,
+        clientUserId: params.userId,
+      },
+    });
+  } catch { /* best-effort */ }
+
+  try {
+    await supabase.from("core_notifications").insert({
+      tenant_id: merchantTenantId,
+      organization_id: merchantOrgId,
+      channel: "in_app",
+      type: "ai_customer_search",
+      title: params.itemName
+        ? `Un client consulte « ${params.itemName.slice(0, 70)} »`
+        : "Un client consulte votre boutique via l'IA",
+      body: summary ? `« ${summary} »` : "Un client a ouvert votre fiche depuis l'assistant IA.",
+      entity_type: "ai_chat",
+      entity_id: String(params.userId),
+      recipient_user_id: params.merchantId,
+      status: "pending",
+      metadata: {
+        itemName: params.itemName ?? null,
+        itemType: params.itemType,
+        query: params.query ?? null,
+        clientUserId: params.userId,
+      },
+    });
+  } catch { /* best-effort */ }
+
+  return { ok: true };
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -506,7 +601,11 @@ async function persistAiExchange(supabase: any, params: {
   provider: string;
   results: Record<string, unknown>[];
 }): Promise<number | null> {
-  const merchantList = collectMerchants(params.results);
+  // 🔔 Les notifications/timeline marchand ne partent PLUS ici (à l'affichage
+  // des résultats). Elles sont déclenchées uniquement au CLIC réel du client
+  // via notifyMerchantOnClick (action "notify_click"). On garde ici seulement
+  // la persistance du fil de conversation + l'Event Bus (vue globale SuperAdmin).
+  const merchantList = collectMerchants(params.results, params.intent === "search_boutiques");
   const merchantIds = merchantList.map((m) => m.id);
   const orgMap = await resolveOrgsByMerchant(supabase, merchantIds);
   const topOrg = merchantList.length > 0 ? orgMap[merchantList[0].id] : null;
@@ -586,69 +685,10 @@ async function persistAiExchange(supabase: any, params: {
     } catch { /* best-effort */ }
   }
 
-  // 2) Timeline + notification pour chaque marchand concerné.
-  const offreKey = params.intent.includes("product")
-    ? "produit"
-    : params.intent.includes("booking") || params.intent.includes("service")
-      ? "service"
-      : "offre";
+  // 2) Les notifications/timeline par marchand ne sont plus émises ici :
+  // elles partent uniquement au clic réel (voir notifyMerchantOnClick).
   const summary = `${params.message.slice(0, 180)}${params.location ? ` · ${params.location}` : ""}`;
-
-  for (const m of merchantList) {
-    const org = orgMap[m.id];
-    if (!org) continue;
-    const merchantOrgId = org.id as number;
-    const merchantTenantId = (org.tenant_id as number) ?? null;
-
-    try {
-      await supabase.from("core_activity_timeline").insert({
-        tenant_id: merchantTenantId,
-        organization_id: merchantOrgId,
-        entity_type: "ai_chat",
-        entity_id: String(params.userId),
-        event_type: "ai_chat",
-        title: `Client à la recherche d'un ${offreKey} via l'IA`,
-        description: summary,
-        actor_user_id: params.userId,
-        actor_name: params.userName || "Client",
-        icon: "ri-robot-2-line",
-        color: "accent",
-        ref_table: "core_conversations",
-        ref_id: convId ? String(convId) : null,
-        occurred_at: nowIso,
-        metadata: {
-          message: params.message.slice(0, 500),
-          intent: params.intent,
-          category: params.category ?? null,
-          location: params.location ?? null,
-          resultCount: params.results.length,
-          clientUserId: params.userId,
-        },
-      });
-    } catch { /* best-effort */ }
-
-    try {
-      await supabase.from("core_notifications").insert({
-        tenant_id: merchantTenantId,
-        organization_id: merchantOrgId,
-        channel: "in_app",
-        type: "ai_customer_search",
-        title: "Un client cherche votre offre via l'IA",
-        body: `« ${summary} »`,
-        entity_type: "ai_chat",
-        entity_id: String(params.userId),
-        recipient_user_id: m.id,
-        status: "pending",
-        metadata: {
-          message: params.message.slice(0, 500),
-          intent: params.intent,
-          category: params.category ?? null,
-          location: params.location ?? null,
-          clientUserId: params.userId,
-        },
-      });
-    } catch { /* best-effort */ }
-  }
+  void summary;
 
   // 3) Event Bus (organisation principale du résultat).
   try {
@@ -677,6 +717,14 @@ async function persistAiExchange(supabase: any, params: {
   return convId;
 }
 
+// ── Helper : crée un client Supabase (service role) ──
+async function createClientForRequest() {
+  const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
+  const supabaseKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+  const { createClient } = await import("jsr:@supabase/supabase-js@2");
+  return createClient(supabaseUrl, supabaseKey);
+}
+
 // ── Main serve handler ──
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
@@ -684,7 +732,33 @@ Deno.serve(async (req: Request) => {
   }
 
   try {
-    const { message, userId, history } = await req.json();
+    const body = await req.json();
+
+    // ── Action dédiée : notifier le marchand SEULEMENT quand le client ouvre
+    // réellement sa fiche produit ou sa fiche boutique (pas à l'affichage). ──
+    if (body?.action === "notify_click") {
+      const { userId: clickUserId, userName, merchantId, itemName, itemType, query } = body;
+      if (!clickUserId || !merchantId) {
+        return new Response(JSON.stringify({ error: "userId and merchantId are required" }), {
+          status: 400,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+      const supabaseClick = await createClientForRequest();
+      const result = await notifyMerchantOnClick(supabaseClick, {
+        userId: Number(clickUserId),
+        userName: userName || null,
+        merchantId: Number(merchantId),
+        itemName: itemName || null,
+        itemType: (itemType === "produit" || itemType === "service" || itemType === "boutique") ? itemType : "produit",
+        query: query || null,
+      });
+      return new Response(JSON.stringify(result), {
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    const { message, userId, history } = body;
 
     if (!message || !userId) {
       return new Response(

@@ -2481,7 +2481,7 @@ Avant, seuls le CSS du thème était injecté ; la structure des pages restait d
 - `src/pages/tenant/components/MarketplaceHome.tsx`
 - **Migration** : `ALTER TABLE userwebsite ADD COLUMN IF NOT EXISTS mis_en_avant boolean DEFAULT false` ; policies publiques sur `annonce` et `annonces_images`.
 
-### Phase 94 : Marketplace — partage d'apps aux vendeurs, statistiques vendeur & modération du propriétaire ✅
+### Phase 94 : Marketplace — partage d'applications aux vendeurs, statistiques vendeur & modération du propriétaire ✅
 - **Objectif** : compléter la marketplace mixte (cas 5) avec trois capacités structurantes : (1) le propriétaire **partage ses applications installées avec ses vendeurs**, (2) chaque vendeur suit les **statistiques de sa vitrine**, (3) le propriétaire **modère les publications** de ses vendeurs (afficher/désactiver, retirer un vendeur).
 
 #### A. Partage d'applications aux vendeurs ✅
@@ -2549,3 +2549,302 @@ Avant, seuls le CSS du thème était injecté ; la structure des pages restait d
 - **Page `/superadmin/users`** : lignes **cliquables**, nouvelle colonne **« Type de compte »** (libellé réel + badge client/commerçant), bouton d'activation protégé par `stopPropagation`.
 - **Fichiers clés** : `src/lib/userDetails.ts`, `src/pages/superadmin/users/components/UserDetailModal.tsx`, `src/pages/superadmin/users/page.tsx`.
 - **Migration** : aucune (lecture/écriture directe sur `users`, `commande`, `annonce`, `userwebsite`, `appvendeur`, `notifications`, `typecompte`).
+
+### Phase 97 : Badge commandes, cloche enrichie, récap chat IA & refonte « Mon Dressing » ✅
+- **Objectif** : Rendre les nouvelles commandes/messages visibles (menu latéral + cloche), sécuriser le parcours de commande dans le chat IA par un récapitulatif, et refondre l'écran « Mon Dressing » (vignettes compactes, un écran, grande fiche produit).
+
+#### A. Badge « Commandes » dans le menu latéral ✅
+- Le lien **Commandes** du menu (`DashboardLayout`) affiche une **pastille** avec le nombre de commandes **en attente** (`commande.statut_com_vendeur = 'En attente'`), également reporté sur la **barre de navigation mobile** (`MobileBottomNav`).
+- Rafraîchissement **temps réel** (souscription `commande` filtrée par `idvendeur`) + événement applicatif `orders-changed` émis par la page Commandes à chaque changement de statut/validation de paiement.
+
+#### B. Cloche de notifications enrichie ✅
+- Nouvelle lib **`src/lib/notifications.ts`** (`pushNotification`, best-effort) pour émettre des notifications marchand sans jamais faire échouer l'action métier.
+- **Nouveau message privé** (client → marchand, `ClientPrivateThread`) → notification `type='message'`.
+- **Nouveau message de contact** (`ContactFormTag`) → notification `type='contact'`.
+- **Nouvelle commande** : déjà couverte par `core_create_order_atomic` (notification `type='order'` best-effort côté base).
+- La cloche affiche désormais une **pastille de type** (Commande, Message, Contact, Réservation, Vendeur, Transfert, Fidélité) et de nouveaux pictogrammes pour `booking`, `contact`, `vendor`.
+
+#### C. Chat IA — récapitulatif + bouton « Confirmer la commande » avant envoi ✅
+- Dire « passe ma commande » n'envoie **plus** la commande immédiatement : le chat affiche un **récapitulatif du panier** (articles, quantités, total, champ **adresse de livraison**) avec un bouton **« Confirmer la commande »**.
+- La commande n'est créée qu'après confirmation (`confirmCheckout` → `placeOrderFromCart`), puis le message de succès est affiché et le panier vidé. Bouton « Modifier le panier » pour revenir en arrière.
+- **Fichier clé** : `src/pages/client/dashboard/components/ClientChatTab.tsx`.
+
+#### D. Mon Dressing — vignettes compactes, un écran, grande fiche produit ✅
+- Les 3 rangées (Haut / Bas / Chaussures) sont désormais des **rangées de vignettes** de la taille de l'image (défilement horizontal fluide, `snap`, sélection centrée automatiquement) — plus de grande carte pleine largeur.
+- Les **3 sections + la zone de sauvegarde tiennent sur un écran** (mobile comme PC), sans scroll pour voir la partie « Bas ».
+- **Clic sur une image** → **grande fiche produit** (image agrandie, galerie, catégorie, occasion, date) avec bouton **« Choisir pour l'outfit »**.
+- **Fichiers clés** : `src/pages/client/dashboard/components/OutfitBuilderTab.tsx` (composant `ClosetCarousel` réécrit + modale de détail).
+- **Migration** : aucune (le badge lit `commande` ; les notifications écrivent dans `notifications`).
+
+### Phase 98 : Son d'alerte personnalisable, couleurs des vêtements & notifications IA filtrées par marchand ✅
+- **Objectif** : laisser le marchand choisir le son joué à l'arrivée d'une commande, permettre de préciser la/les couleur(s) d'un vêtement dans l'armoire (images uniquement), et **arrêter de notifier tous les marchands** à chaque recherche IA — seuls les marchands réellement concernés sont notifiés.
+
+#### A. Son d'alerte « nouvelle commande » personnalisable ✅
+- Nouvelle lib **`src/lib/orderSound.ts`** : préférence `default` (carillon synthétisé) / `custom` (fichier importé) / `none` (silencieux), stockée en réglage d'interface (`localStorage : zifek_order_sound`), avec `playOrderSound()`, `playDefaultChime()`, `playSoundUrl()`.
+- **Paramètres → nouvel onglet « Notifications »** (composant `NotificationSoundSettings`) : choix du mode, import d'un son (MP3/WAV/OGG/M4A, ≤ 2 Mo) téléversé via `uploadLibraryFile` (dossier `sounds`), bouton **Écouter** pour prévisualiser. Aucun secret nécessaire.
+- `DashboardLayout` : le carillon codé en dur est remplacé par `playOrderSound()` → l'alerte respecte le choix du marchand (toast inchangé).
+- **Fichiers clés** : `src/lib/orderSound.ts`, `src/pages/dashboard/settings/components/NotificationSoundSettings.tsx`, `src/pages/dashboard/settings/page.tsx`, `src/components/feature/DashboardLayout.tsx`.
+
+#### B. Modal « Ajouter un vêtement » — images uniquement + champ couleurs ✅
+- **Upload strictement image** : la sélection n'accepte que `image/*` (JPG/PNG/WEBP) ; tout fichier non-image est refusé avec un message clair (« Seules les images sont acceptées »). Limite 1 Mo par image conservée.
+- **Champ « Couleurs »** (sélection multiple) : palette de 12 couleurs courantes (pastilles cliquables) + saisie d'une **couleur personnalisée** ; persistance dans `user_closet.couleur` (liste jointe par virgule). Les couleurs s'affichent en **pastilles** sur chaque carte de l'armoire.
+- **Fichier clé** : `src/pages/client/dashboard/components/ClosetTab.tsx` (colonne `couleur` déjà présente en base).
+- **Migration** : aucune (la colonne `couleur` existe déjà).
+
+#### C. Notifications IA filtrées — seuls les marchands concernés ✅
+- **Cause du bruit** : dans la fonction edge `zifek-client-chat`, `searchBoutiques` renvoyait jusqu'à 10 boutiques **sans filtrer par mots-clés** (ville uniquement) ; la fonction notifiait alors **tous** les propriétaires de ces boutiques, même pour une recherche sans rapport.
+- **Correctif** : `collectMerchants(results, includeBoutiques)` ne retient un marchand que si une **offre qui lui appartient** apparaît réellement pour le client — **produit** ou **service** (son annonce). Les **listes de boutiques génériques** (par ville) ne comptent que si le client a **explicitement** demandé des boutiques (`intent = search_boutiques`). Résultat : plus de notifications massives pour des recherches sans lien.
+- La notification est **enrichie de l'article concerné** (« Un client s'intéresse à « … » ») et le `metadata.matchedItem` est stocké. La **timeline** et l'**Event Bus** du Core restent globaux → le **SuperAdmin conserve la vue complète** de toute l'activité du chat IA.
+- **Fichier clé** : `supabase/functions/zifek-client-chat/index.ts` (`collectMerchants`, `persistAiExchange`) — **redéployée**.
+- **Migration** : aucune.
+
+### Phase 99 : Notif marchand au clic réel & fondations « Zifek AI Content Studio » 🚧 (vague 1 livrée)
+- **Objectif** : ne notifier le marchand **que lorsque le client ouvre réellement** sa fiche produit / sa fiche boutique (et non à l'affichage des résultats dans le chat IA), puis poser les **fondations** du studio de création de contenu IA (script → storyboard → scènes).
+
+#### A. Notification marchand au CLIC réel (plus à l'affichage) ✅
+- **Cause** : dans `persistAiExchange` (fonction edge `zifek-client-chat`), chaque **affichage de résultat** notifiait tous les marchands concernés → trop de bruit.
+- **Correctif** : la notification + timeline marchand ne sont **plus émises** à l'affichage. Nouvelle action **`notify_click`** appelée **par le frontend uniquement quand le client clique** :
+  - ouverture d'un **produit** (modal détail) → notification « Un client consulte « … » »,
+  - ouverture d'une **fiche boutique** (résultat boutique, bouton « Voir la fiche du commerce », fiche depuis le modal détail) → notification « Un client consulte votre boutique »,
+  - ouverture d'un **service**.
+- **Fichiers clés** : `supabase/functions/zifek-client-chat/index.ts` (`notifyMerchantOnClick`, action `notify_click`, `persistAiExchange` allégé) — **redéployée** ; `src/lib/aiChatTracking.ts` (`notifyMerchantOnAiClick`) ; `src/pages/client/dashboard/components/ClientChatTab.tsx` (`openResult`, boutons fiche commerce). L'**Event Bus** global reste alimenté → **SuperAdmin garde la vue complète**.
+- **Migration** : aucune.
+
+#### B. Zifek AI Content Studio — fondations 🚧
+- **Concept** : studio de production vidéo/multimédia assisté par IA. On part d'une idée / d'un prompt / d'un script existant → l'IA produit un **script** structuré (hook, intro, développement, transitions, conclusion) puis un **découpage en scènes** (durée, prompt visuel détaillé, voix off).
+- **Base de données** (nouvelles tables, RLS permissive cohérente avec le reste) : `content_projects`, `content_project_versions`, `content_characters`, `content_scenes`, `content_scene_versions`, `content_media`, `content_timeline_clips`, `content_audio_tracks`, `content_subtitles`, `content_exports` + index.
+- **Moteur IA** : nouvelle fonction edge **`content-studio`** (déployée) — réutilise la configuration IA de la plateforme (table `zifek` : xAI / OpenRouter / OpenAI / Ollama), actions `generate` (script + scènes) et `generate_script`. Estimation de durée basée sur le nombre de mots (~2,3 mots/s).
+- **Accès données** : `src/lib/contentStudio.ts` (types + CRUD projets/scènes/versions + `generateStudio`, `generateScenePlan`).
+- **Interface livrée** :
+  - **Accueil studio** (`/dashboard/content-studio`) — « Que voulez-vous créer ? » (idées rapides, durée, langue, style, format 16:9 / 9:16 / 1:1) + **GÉNÉRER** ; grille **Mes projets récents** (aperçu, type, durée, statut, mis à jour) avec **Ouvrir / Dupliquer / Supprimer**.
+  - **Espace projet** (`/dashboard/content-studio/project/:id`) — suivi de génération (Compréhension → Script → Découpage → Storyboard), **script éditable versionné**, panneau **Estimation** (mots, durée, scènes, plans prêts), grille de **scènes** (statut, durée, prompt visuel éditable, **Générer/Régénérer le plan**, **verrouillage**, **historique des versions** + sélection de la version active) et **file de génération** séquentielle (« Générer toutes les scènes »).
+- **Fichiers clés** : `supabase/functions/content-studio/index.ts` ; `src/lib/contentStudio.ts` ; `src/pages/dashboard/apps/content-studio/page.tsx` ; `src/pages/dashboard/apps/content-studio/project/page.tsx` ; `src/pages/dashboard/apps/content-studio/components/SceneCard.tsx` ; entrée menu « Content Studio » (`src/components/feature/DashboardLayout.tsx`) ; routes (`src/router/config.tsx`).
+- **Hors périmètre (vagues suivantes)** : personnages persistants & bible de projet, timeline/montage, voix off IA + audio, sous-titres, B-roll, miniatures, déclinaisons réseaux sociaux & formats courts, bibliothèque média, séries, export. Le **rendu vidéo final** nécessitera la configuration d'un **moteur vidéo** côté backend (architecture prévue pour changer de fournisseur).
+- **Migration** : création des 10 tables `content_*` + policies + index (déjà appliquée).
+
+### Phase 100 : Zifek AI Content Studio — Personnages & Bible du projet, Timeline de montage, Audio (voix off + musique) & Bibliothèque média ✅
+- **Objectif** : donner au studio de vrais outils de **cohérence** et de **montage** — personnages persistants + Bible du projet (lieux, style, couleurs), timeline de montage (réordonner / couper / dupliquer / supprimer), pistes audio (voix off, musique, effets, ambiance) et une **bibliothèque média** (import, recherche, filtres) rattachable aux scènes. Aucune nouvelle table : tout réutilise les tables `content_*` déjà posées en Phase 99.
+
+#### A. Personnages persistants & Bible du projet ✅
+- **Personnages** (`content_characters`) : onglet **Personnages** dans l'espace projet — création/édition (nom, description, **apparence physique**, **image de référence** uploadée, **voix**), cartes visuelles avec badge de voix, modification et suppression.
+- **Bible du projet** (`content_projects.bible` jsonb) : onglet **Bible du projet** — Lieux, Époque, Style visuel, Ambiance/direction artistique, Règles visuelles, Vocabulaire/ton ; **palette de couleurs** (16 suggestions + couleur libre `#hex`, puces supprimables). À l'enregistrement, un **résumé condensé** est écrit dans `visual_context` (référentiel transmis au moteur IA).
+- **Fichiers clés** : `src/pages/dashboard/apps/content-studio/components/{CharactersPanel,BiblePanel}.tsx`, `src/lib/contentStudio.ts` (`ContentCharacter`, `ProjectBible`, CRUD personnages, `saveProjectBible`, `BIBLE_COLOR_SUGGESTIONS`).
+
+#### B. Timeline de montage ✅
+- Onglet **Timeline** : chaque scène devient un **clip** (`content_timeline_clips`). Bande de montage proportionnelle (durée totale affichée), **réordonnancement** (flèches monter/descendre + persistance via la colonne `position`), **coupe** (rentrer la tête / la queue de clip par pas de 0,5 s, `start_ms`/`end_ms`/`duration_ms`), **duplication**, **suppression**, **ajout d'un clip vierge** (écran-titre/générique) et **reconstruction** automatique depuis les scènes (`rebuildTimeline`) ou **ajout des scènes manquantes** (`syncTimelineFromScenes`).
+- **Fichiers clés** : `src/pages/dashboard/apps/content-studio/components/TimelineEditor.tsx`, `src/lib/contentStudio.ts` (`ContentClip`, `listTimelineClips`, `syncTimelineFromScenes`, `rebuildTimeline`, `updateClip`, `deleteClip`, `addBlankClip`, `persistClipOrder`).
+
+#### C. Audio — voix off + musique ✅
+- Onglet **Audio** (`content_audio_tracks`) : pistes par **type** (Voix off / Musique / Effets sonores / Ambiance), regroupées par section. Ajout par **import d'un fichier audio** (MP3/WAV/OGG/M4A via `uploadLibraryFile`) ou **lien direct**, **nom**, **rattachement à une scène** (ou projet entier), **volume réglable** (curseur, persisté) et **lecture d'aperçu** intégrée. Suppression par piste.
+- **Fichiers clés** : `src/pages/dashboard/apps/content-studio/components/AudioPanel.tsx`, `src/lib/contentStudio.ts` (`ContentAudioTrack`, `AudioKind`, `AUDIO_KIND_META`, CRUD pistes audio).
+
+#### D. Bibliothèque média du studio ✅
+- Onglet **Médias** dans le projet **et** page dédiée **`/dashboard/content-studio/media`** (lien depuis l'accueil studio) : `content_media` scopée par `owner_id`.
+- **Import multiple** d'images / vidéos / audio (`uploadLibraryFile`), **recherche par nom**, **filtre par type** (Tout / Images / Vidéos / Audio / Fichiers), filtre **« Ce projet uniquement »**, aperçus (vignettes image, lecteur vidéo, lecture audio), taille du fichier, **rattachement à une scène** (stocké dans `content_media.meta.scene_id` + `project_id`, badge de la scène liée) et suppression.
+- **Fichiers clés** : `src/components/feature/MediaLibraryPicker` (déjà utilisé ailleurs) ; nouveau `src/pages/dashboard/apps/content-studio/components/MediaLibrary.tsx`, `src/pages/dashboard/apps/content-studio/media/page.tsx`, `src/lib/contentStudio.ts` (`ContentMedia`, `MediaKind`, `MEDIA_KIND_META`, `mediaKindFromMime`, CRUD médias).
+
+#### E. Navigation projet (onglets) & routes ✅
+- L'espace projet est découpé en **6 onglets** : Storyboard (script + scènes, existant) · Personnages · Bible du projet · Timeline · Audio · Médias.
+- Nouvelle route `/dashboard/content-studio/media` (page bibliothèque autonome).
+- **Fichiers clés** : `src/pages/dashboard/apps/content-studio/project/page.tsx` (barre d'onglets + panneaux), `src/pages/dashboard/apps/content-studio/page.tsx` (bouton « Bibliothèque média »), `src/router/config.tsx`.
+
+- **Migration** : aucune (réutilise les tables `content_*` de la Phase 99). Le **blueprint** complet du module (sections 69 → 108 : repurposing réseaux sociaux, audio→vidéo, document→vidéo, assistant créatif, variations, coûts/crédits, templates, styles, calendrier de contenu, séries, bible de marque, modes Auto/Pro/Rapide, export) reste consigné comme **spec de référence** pour les vagues suivantes.
+
+### Phase 101 : Zifek AI Content Studio — Sous-titres automatiques, Assistant créatif branché Bible/personnages, Calendrier de contenu & Séries ✅
+- **Objectif** : compléter le studio avec les sous-titres synchronisés, l'assistant créatif conscient du projet, le calendrier éditorial et les séries d'épisodes liés (specs 55, 64-68, 89-104, 25-27, 45-46).
+
+#### A. Sous-titres automatiques (édition, styles, synchro audio) ✅
+- **DB** : colonnes ajoutées à `content_subtitles` — `scene_id`, `audio_track_id`, `status`, `cues jsonb`, `updated_at`.
+- **Moteur** : action edge `generate_subtitles` (sous-titreur IA) qui découpe la narration des scènes en **cues timecodés** (scene, start, end, text) ; **repli déterministe** `buildCuesFallback` (mots / vitesse de narration, borné à la durée de la scène).
+- **UI** (`SubtitlesPanel`) : génération depuis toutes les scènes ou une scène précise + **format** ; barre de **pistes** ; éditeur de cues (start/end/texte, ajout/suppression) ; **styles** (format, taille, position haut/milieu/bas, couleur, fond, animation) avec **aperçu live** ; **synchro** affichée sur la voix off du projet ; **export SRT** ; enregistrement/suppression de piste.
+- **Lib** : `ContentSubtitle`, `SubtitleCue`, `SubtitleStyle`, `SUBTITLE_FORMATS`, `SUBTITLE_ANIMATIONS`, `DEFAULT_SUBTITLE_STYLE`, CRUD, `cuesToSrt`, `generateSubtitles`.
+
+#### B. Assistant créatif IA (branché Bible + personnages) ✅
+- **Moteur** : action edge `assist` — reçoit l'instruction + le contexte (Bible + personnages + style/langue) et renvoie `script`, `visual_prompt`, `narrative_prompt`, `voiceover`, `note`. Prompt verrouillé sur la **modification locale** (ne change que ce qui est ciblé, préserve personnages/lieux/couleurs).
+- **DB** : colonne `narrative_prompt` ajoutée à `content_scenes`.
+- **UI** (`CreativeAssistantPanel`) : sélection de la scène cible, chips de contexte (style, visuel, nb de personnages), instructions suggérées (« rends cette scène plus cinématographique »…), historique des demandes, **note** de l'IA, **application** qui crée une **nouvelle version de scène** (ancienne conservée) et met à jour la scène.
+- **Lib** : `AssistResult`, `assistScene`.
+
+#### C. Calendrier de contenu ✅
+- **DB** : nouvelle table `content_calendar_events` (owner_id, project_id, series_id, title, platform, scheduled_date, status, notes) + RLS.
+- **UI** (`/dashboard/content-studio/calendar`) : **grille mensuelle** (navigation mois, jour courant, chips d'événements), clic sur un jour → pré-remplit la date ; formulaire **planifier/modifier** (titre, plateforme, date, statut, projet, notes) ; filtre par statut (Prévu / En cours / Publié) ; planning trié ; badge de statut. États chargement/vide.
+- **Lib** : `ContentCalendarEvent`, `CALENDAR_STATUS_META`, `PLATFORMS`, CRUD.
+
+#### D. Séries (épisodes liés partageant personnages & style) ✅
+- **DB** : nouvelle table `content_series` (owner_id, name, description, style, language, aspect_ratio, bible, character_ids) + RLS ; colonnes `series_id` et `episode_number` ajoutées à `content_projects`.
+- **UI** (`/dashboard/content-studio/series`) : création/édition de série (nom, description, style, langue, format) ; liste des **épisodes** (E01, E02…) avec ouverture ; **Ajouter un épisode** (idée) → crée un projet rattaché, **hérite du style de la série** et **copie les personnages de l'épisode précédent**, puis ouvre le projet.
+- **Lib** : `ContentSeries`, CRUD, `listSeriesEpisodes`, `createSeriesEpisode`.
+
+#### E. Navigation & routes ✅
+- Onglets projet étendus : Storyboard · **Assistant IA** · Personnages · Bible · Timeline · Audio · **Sous-titres** · Médias.
+- Nouvelles routes `/dashboard/content-studio/calendar` et `/dashboard/content-studio/series` + liens « Séries » et « Calendrier » depuis l'accueil du studio.
+- **Fichiers clés** : `supabase/functions/content-studio/index.ts` (actions `assist` + `generate_subtitles`), `src/lib/contentStudio.ts`, `src/pages/dashboard/apps/content-studio/components/{SubtitlesPanel,CreativeAssistantPanel}.tsx`, `src/pages/dashboard/apps/content-studio/{calendar,series}/page.tsx`, `src/pages/dashboard/apps/content-studio/project/page.tsx`, `src/router/config.tsx`.
+
+- **Migration** : `ALTER TABLE content_subtitles ADD COLUMN scene_id/audio_track_id/status/cues/updated_at` ; `ALTER TABLE content_projects ADD COLUMN series_id/episode_number` ; `ALTER TABLE content_scenes ADD COLUMN narrative_prompt` ; `CREATE TABLE content_series / content_calendar_events` (+ RLS).
+- **Note infrastructure** : le **rendu vidéo final** (MP4 réels) nécessite un **moteur vidéo** côté backend (voir recommandations Hostinger/VPS dans la réponse) ; l'architecture retenue reste fournisseur-agnostique.
+
+### Phase 102 : Zifek AI Content Studio — Moteur vidéo xAI (Grok Imagine) par scène + téléchargement, B-roll IA & miniatures, repurposing réseaux sociaux ✅
+- **Objectif** : brancher un **vrai moteur vidéo** (xAI Grok Imagine, clé `xai_api_key` déjà présente dans `zifek`), faire que **chaque scène génère réellement sa vidéo MP4 téléchargeable**, et ajouter le B-roll IA, les miniatures et le repurposing réseaux sociaux (specs 35, 39, 40, 69).
+
+#### A. Moteur vidéo xAI par scène + bouton Télécharger ✅
+- **DB** (`content_scene_versions`) : colonnes ajoutées — `request_id`, `provider`, `error`, `media_kind` (défaut `video`), `updated_at`.
+- **Moteur (edge `content-studio`)** :
+  - `generate_scene_video` → `POST https://api.x.ai/v1/videos/generations` (model `grok-imagine-video-1.5`, `prompt`, `duration` 1-15s, `aspect_ratio`, `resolution` 720p, `image` optionnel = image-to-video, `generate_audio:false`) → renvoie `request_id`.
+  - `poll_video` → `GET https://api.x.ai/v1/videos/{request_id}` → `status` (`pending`/`done`/`failed`/`expired`), `videoUrl`, `duration`, `error`.
+  - Vidéo **asynchrone** : la scène crée une **nouvelle version** en `processing` (l'ancienne reste intacte), la génération démarre, puis le front **poll toutes les 8 s** jusqu'à `done` (store `video_url`, statut `ready`) ou échec (statut `error` + message réel).
+- **UI (`SceneCard`)** : aperçu `video` réel, suivi « Génération vidéo en cours… », **bouton « Télécharger la vidéo (.mp4) »** (téléchargement direct du fichier), reprise automatique du polling si une génération était en cours, historique des versions avec téléchargement par version.
+- **File de génération** (« Générer les vidéos » sur la page projet) : séquentielle — une scène lancée, attendue jusqu'à `done`, puis la suivante (respecte la file et n'écrase pas les scènes déjà prêtes/verrouillées).
+- **Lib** : `insertSceneVersion`, `updateSceneVersion`, `startSceneVideo`, `pollSceneVideo`, `downloadMedia`.
+
+#### B. B-roll IA (spec 35) ✅
+- **DB** : nouvelle table `content_broll` (project_id, scene_id, label, prompt, url, status, provider) + RLS.
+- **Moteur** : actions `broll_ideas` (l'IA propose 4-6 plans d'illustration à partir de la narration) + `generate_image`.
+- **UI (`BrollPanel`)** : portée « Tout le projet » ou une scène, génération des plans + images IA, grille avec aperçu, **téléchargement** et suppression.
+
+#### C. Miniatures (spec 39) ✅
+- **DB** : nouvelle table `content_thumbnails` (project_id, prompt, url, selected, provider) + RLS.
+- **Moteur** : `generate_image` → `POST https://api.x.ai/v1/images/generations` (model `grok-imagine-image-2.0`, `n`, `aspect_ratio`, `resolution`).
+- **UI (`ThumbnailsPanel`)** : 3 propositions générées à partir du titre/hook/style, **choix** de la vignette du projet (`content_projects.thumbnail_url`), téléchargement, suppression.
+
+#### D. Repurposing réseaux sociaux (specs 40 & 69) ✅
+- **DB** : nouvelle table `content_repurpose` (project_id, platform, title, description, hashtags jsonb, hook, short_seconds, scenes jsonb) + RLS.
+- **Moteur** : action `repurpose` (l'IA produit, par plateforme — YouTube, YouTube Shorts, TikTok, Instagram, Facebook, LinkedIn — un **titre**, une **description/caption** et des **hashtags**, plus la **sélection de scènes** pour les versions courtes 60/30/15 s).
+- **UI (`RepurposePanel`)** : onglets par plateforme, **copie** en un clic (titre/description/hashtags), hook principal, et **versions courtes** liées au projet (chips des scènes retenues + durée estimée).
+
+#### E. Navigation & routes ✅
+- Onglets projet étendus : Storyboard · Assistant IA · Personnages · Bible · Timeline · Audio · Sous-titres · **B-roll** · **Miniatures** · **Réseaux** · Médias.
+- **Fichiers clés** : `supabase/functions/content-studio/index.ts` (actions `generate_scene_video`, `poll_video`, `generate_image`, `broll_ideas`, `repurpose`), `src/lib/contentStudio.ts`, `src/pages/dashboard/apps/content-studio/components/{SceneCard,BrollPanel,ThumbnailsPanel,RepurposePanel}.tsx`, `src/pages/dashboard/apps/content-studio/project/page.tsx`.
+
+- **Migration** : `ALTER TABLE content_scene_versions ADD COLUMN request_id/provider/error/media_kind/updated_at` ; `CREATE TABLE content_broll / content_thumbnails / content_repurpose` (+ RLS).
+- **Note infrastructure** : la génération vidéo/image s'appuie désormais sur l'**API xAI Imagine** (clé `xai_api_key` de la table `zifek`, aucun nouveau secret requis). Le **montage final MP4** (assemblage de toutes les scènes en un fichier) reste hors périmètre pour l'instant — l'utilisateur assemble dans son éditeur externe à partir des `.mp4` téléchargés.
+
+### Phase 103 : Zifek AI Content Studio — Assemblage final MP4, stockage durable des médias & voix off réelle (xAI TTS) ✅
+- **Objectif** : assembler toutes les scènes en **une seule vidéo MP4 téléchargeable** (concaténation + sous-titres incrustés), rendre **durables** les fichiers générés par xAI (liens permanents au lieu d'URL temporaires), et brancher une **voix off réelle** (synthèse vocale) mémorisée comme piste audio du projet.
+
+#### A. Stockage durable (fin des URL temporaires xAI) ✅
+- **Moteur (edge `content-studio`)** : helper de **signature AWS V4 (SeaweedFS)** porté côté Deno + actions :
+  - `persist_media` → télécharge l'URL temporaire (côté serveur, pas de CORS) puis **ré-héberge** sur le stockage Zifek → renvoie l'**URL permanente**.
+  - `proxy_media` → renvoie les **octets bruts** d'un média (avec en-têtes CORS) pour l'assemblage navigateur.
+- **UI** : après chaque génération, `SceneCard` **persiste automatiquement** la vidéo (lien permanent) ; bouton « Lien permanent » pour fixer un ancien lien. `BrollPanel` et `ThumbnailsPanel` persistent également leurs **images**.
+- **Lib** : `persistMedia`, `fetchMediaBytes` (fetch direct + repli proxy), `uploadBlobToStorage`.
+
+#### B. Voix off réelle — synthèse vocale xAI ✅
+- **Moteur** : action `generate_voice` → `POST https://api.x.ai/v1/tts` (`text`, `voice_id` eve/ara/leo/rex/sal, `language`) → audio MP3 **stocké en permanence**.
+- **UI (`AudioPanel`)** : bloc **« Voix off IA (xAI) »** — choix de la voix, génération **par scène** ou **en lot** ; chaque voix off devient une **piste audio `voiceover`** liée à sa scène (l'ancienne est remplacée).
+
+#### C. Assemblage final MP4 (dans la timeline) ✅
+- **Moteur d'assemblage** : `src/lib/videoAssembly.ts` via **FFmpeg.wasm** (`@ffmpeg/ffmpeg` 0.12.15 + `@ffmpeg/core` 0.12.10, chargés à la demande depuis CDN). Concatène les clips dans l'**ordre de la timeline** (repli : ordre des scènes), normalise résolution/fps, et **incruste les sous-titres** (repli sans sous-titres si le filtre n'est pas dispo). Aucun serveur vidéo requis.
+- **UI (`FinalAssemblyPanel`)** : sélection de la piste de sous-titres, barre de progression, **aperçu**, **téléchargement du MP4**, **sauvegarde dans le projet** (upload stockage + `content_exports`) et **liste des exports**.
+- **DB** : réutilise `content_exports` (project_id, format, resolution, url, status, options jsonb).
+- **Intégration** : panneau placé en tête de l'onglet **Timeline** de la page projet.
+- **Fichiers clés** : `src/lib/videoAssembly.ts`, `src/pages/dashboard/apps/content-studio/components/FinalAssemblyPanel.tsx`, `src/lib/contentStudio.ts`, `supabase/functions/content-studio/index.ts`, `package.json` (`@ffmpeg/ffmpeg`, `@ffmpeg/util`).
+
+### Phase 104 : Content Studio — publication de l'export final dans le calendrier de contenu ✅
+- **Objectif** : rattacher le **MP4 assemblé** (export final) à un **événement planifié par plateforme** dans le calendrier de contenu.
+
+#### A. Base ✅
+- **Colonnes ajoutées** à `content_calendar_events` : `export_id bigint`, `media_url text`, `media_kind text`, `thumbnail_url text` (non destructif).
+
+#### B. Lib ✅
+- `ContentCalendarEvent` enrichi ; `createCalendarEvent` accepte `export_id`, `media_url`, `media_kind`, `thumbnail_url`.
+
+#### C. UI ✅
+- **`FinalAssemblyPanel`** : après la sauvegarde de l'export, bouton **« Publier au calendrier »** (plateforme, date, statut, titre) ; icône de publication sur chaque export sauvegardé.
+- **Calendrier de contenu** : badge **« Vidéo »** sur les événements rattachés à un média + bouton d'ouverture du média.
+- **Fichiers clés** : `src/pages/dashboard/apps/content-studio/components/FinalAssemblyPanel.tsx`, `src/pages/dashboard/apps/content-studio/calendar/page.tsx`, `src/lib/contentStudio.ts`.
+
+### Phase 105 : ZStudio — Studio créatif IA de Zifek (fondations) 🚧
+- **Objectif** : poser **ZStudio**, le studio créatif IA du marchand (images, photos de mode, vidéos, publicités, publications, campagnes) à partir de ses produits/services. Les médias réels sont produits par **xAI Grok Imagine** (fonction `content-studio` réutilisée) ; le contenu éditorial (copies, hashtags, slogans, campagnes, storyboards, prompts) par une **nouvelle fonction `zstudio`**.
+
+#### A. Base de données ✅
+- `zstudio_projects` (owner_id, name, kind, status, style, aspect_ratio, language, source_type, source_ref, brief, branding jsonb, meta jsonb).
+- `zstudio_creations` (owner_id, project_id, kind, media_kind, url, thumbnail_url, title, description, content jsonb, status, provider, favorite).
+- `zstudio_generations` (historique : type, prompt, model, provider, output jsonb, status, credits).
+- RLS activée + politiques permissives (alignées sur le reste du studio).
+
+#### B. Moteur edge `zstudio` ✅
+- Actions : `ad_copy` (légende courte/longue + CTA + par plateforme), `hashtags`, `slogan`, `campaign` (concept, slogan, caption, hashtags, CTA, storyboard, prompts image/vidéo, variantes), `sketch_prompt` (croquis → prompt photo mode en conservant le design), `garment_prompt` (photo de vêtement → mannequin), `lookbook_copy`.
+- Fournisseurs IA : xAI → OpenRouter → OpenAI → Ollama (clé de la table `zifek`). Règle stricte : **ne jamais inventer** prix/promo/caractéristiques.
+
+#### C. Couche app (`src/lib/zstudio.ts`) ✅
+- CRUD projets / créations / historique + générations média (`generateZImage`, `startZVideo`/`pollZVideo`, `persistZMedia` via `content-studio`) + appels éditoriaux (via `zstudio`) + lecture produits (`product_items`) et services (`services`).
+
+#### D. Interface ✅
+- **Accueil** `/dashboard/zstudio` (`zstudio_home`) : 8 actions principales (image, croquis, vidéo, publicité, publication, produit, service, campagne), stats et créations récentes.
+- **Wizard guidé** `/dashboard/zstudio/wizard` (mode guidé en 5 étapes : type → source → détails → style → format, puis génération + résultat) : génère images/vidéos réelles et textes, enregistre chaque création.
+- **Mes créations** `/dashboard/zstudio/creations` (`zstudio_creations`) : filtres (images / vidéos / textes / publicités / campagnes / favoris), aperçu, copie, téléchargement, favori, suppression.
+- **Entrée de menu** « ZStudio » dans `DashboardLayout` + routes.
+
+#### E. Reste à faire (vagues suivantes ZStudio)
+- Pages spécialisées mode : `zstudio_fashion`, `fashion_sketch_to_image`, `fashion_garment_to_model`, `zstudio_image_to_video`, `zstudio_ad_creator`, `zstudio_storyboard`, `zstudio_product`, `zstudio_creations` avancée.
+- Try-on virtuel (spec 41), lookbook IA (spec 40), collections mode (spec 39), édition IA d'image (spec 44), variations (spec 45), assistant ZStudio AI (spec 51), QR code produit (spec 35), intégration calendrier de publication (spec 54), réutilisation des générations (spec 56), coût/crédits IA (spec 57).
+- **Fichiers clés** : `supabase/functions/zstudio/index.ts`, `src/lib/zstudio.ts`, `src/pages/dashboard/apps/zstudio/{page.tsx,wizard/page.tsx,creations/page.tsx}`, `src/router/config.tsx`, `src/components/feature/DashboardLayout.tsx`.
+
+### Phase 106 : ZStudio — tuiles Outils avancés, presets rapides & historique des générations ✅
+- **Objectif** : exposer les studios spécialisés en accès direct depuis l'accueil, offrir des **presets de démarrage rapide** (spec 67) dans le wizard, et afficher l'**historique des générations** avec réutilisation (spec 56).
+
+#### A. Accueil ZStudio — tuiles « Outils avancés » ✅
+- Nouvelle section sur `/dashboard/zstudio` : 4 tuiles d'accès direct → **Essayage virtuel** (try-on), **Lookbook IA**, **Édition IA**, **QR produit**.
+- Libellés et descriptions courtes par outil ; bouton **Historique** ajouté à l'en-tête.
+
+#### B. Wizard — presets rapides (spec 67) ✅
+- Bandeau **« Démarrage rapide »** en tête du wizard avec 3 presets qui configurent l'état en un clic : **Photo produit pro** (image 1:1, source produit, éclairage studio), **Before / After** (image 1:1, note de transformation avant/après injectée dans le prompt), **Reel vertical** (vidéo 9:16).
+- Le wizard lit aussi les paramètres d'URL `preset`, `subject` et `brief` (réutilisation / pré-remplissage).
+
+#### C. Historique des générations & réutilisation (spec 56) ✅
+- Nouvelle page `/dashboard/zstudio/history` + entrée de nav **Historique** : liste des générations (`zstudio_generations`) avec type, fournisseur, statut, date, aperçu média et prompt.
+- Bouton **« Réutiliser »** → renvoie vers le wizard pré-rempli (type + sujet + brief issus de la génération) pour relancer une création.
+- **Fichiers clés** : `src/pages/dashboard/apps/zstudio/page.tsx`, `src/pages/dashboard/apps/zstudio/wizard/page.tsx`, `src/pages/dashboard/apps/zstudio/history/page.tsx`, `src/pages/dashboard/apps/zstudio/components/ZStudioNav.tsx`, `src/router/config.tsx`.
+
+### Phase 107 : Correctifs — page projet stable, Content Studio & ZStudio installables, limite image 6 Mo, historique branché ✅
+- **Objectif** : corriger l'instabilité de la page projet Content Studio, soumettre Content Studio et ZStudio au système AppStore, relever la limite d'image à 6 Mo, brancher l'historique sur Try-on / Lookbook / Édition IA et enrichir l'accueil ZStudio.
+
+#### A. Page projet Content Studio — fin du clignotement ✅
+- **Cause** : la fonction de génération capturait l'état `project` dans ses dépendances → chaque mise à jour du projet recréait la fonction de chargement, qui relançait un `useEffect` en boucle (la page affichait puis masquait tout).
+- **Correctif** : le projet est désormais lu via une **référence stable** (`projectRef`) ; les dépendances de chargement deviennent stables → le chargement ne s'exécute qu'au montage / changement d'id.
+- **Fichier clé** : `src/pages/dashboard/apps/content-studio/project/page.tsx`.
+
+#### B. Content Studio & ZStudio — applications installables ✅
+- **Retirés** de la navigation de base toujours-visible (`BASE_NAV_ITEMS`) et **enregistrés** dans `INSTALLABLE_APPS` (`nompage` : `content-studio`, `zstudio`) → ils n'apparaissent plus que via le système AppStore (installation + épinglage), comme les autres apps.
+- **Ajoutés au catalogue `appstore`** (gratuits, actifs) → installables/activables/désactivables depuis `/dashboard/appstore`.
+- **Fichiers clés** : `src/components/feature/DashboardLayout.tsx`, table `appstore` (lignes id 134 & 135).
+
+#### C. Limite d'image portée à 6 Mo ✅
+- `MAX_IMAGE_BYTES` passe de 1 Mo à **6 Mo** (`useUpload`) ; libellés alignés (« 6 Mo ») dans l'erreur, `MEDIA_LIMITS.image.label` et l'indice du sélecteur d'image (`ZImagePicker`). Les vidéos restent à 15 Mo.
+- **Fichiers clés** : `src/hooks/useUpload.ts`, `src/pages/dashboard/apps/zstudio/components/ZImagePicker.tsx`.
+
+#### D. Historique branché sur Try-on / Lookbook / Édition IA ✅
+- Les types `tryon`, `edit_image`, `lookbook` sont reconnus dans l'historique (métadonnées de type ajoutées) ; le bouton **« Réutiliser »** rouvre désormais le **studio spécialisé** correspondant (Try-on / Édition IA / Lookbook) au lieu du wizard générique.
+- **Fichier clé** : `src/pages/dashboard/apps/zstudio/history/page.tsx`.
+
+#### E. Accueil ZStudio — presets en accès direct & dernières générations ✅
+- Section **« Démarrage rapide »** ajoutée sur `/dashboard/zstudio` : **Photo produit pro**, **Before / After**, **Reel vertical** → lancement en un clic vers le wizard pré-configuré (`?preset=…`).
+- Bloc compact **« Dernières générations »** (4 dernières, `zstudio_generations`) avec bouton **« Relancer »** qui rouvre le studio adapté (try-on / édition / lookbook) ou le wizard pré-rempli.
+- **Fichier clé** : `src/pages/dashboard/apps/zstudio/page.tsx`.
+
+### Phase 108 : Content Studio (fix 504 + progression), aperçu modale, Dupliquer, mini-panneaux & drag & drop ✅
+- **Objectif** : corriger l'erreur « Edge Function returned a non-2xx status code » à la génération/regénération, offrir une vraie barre de progression, afficher les aperçus en modale, ajouter « Dupliquer », des mini-panneaux de générations et le glisser-déposer d'image.
+
+#### A. Content Studio — fin du délai dépassé (504) ✅
+- **Cause confirmée par les logs réseau** : la fonction edge enchaînait **deux appels IA** (script puis découpage en scènes) dans une seule requête → dépassement du délai passerelle (~60 s) → réponse **504 « upstream server is timing out »** → message générique « non-2xx ».
+- **Correctif** : nouvelle action edge **`generate_scenes`** (découpage seul, à partir d'un script déjà généré) + **budgets de tokens réduits**. Le client orchestre désormais **deux appels courts** via `generateScript` puis `generateScenes` (`src/lib/contentStudio.ts`). Le script est **enregistré immédiatement** après l'étape 1 (rien n'est perdu si l'étape 2 échoue).
+- **Fichiers clés** : `supabase/functions/content-studio/index.ts`, `src/lib/contentStudio.ts`, `src/pages/dashboard/apps/content-studio/project/page.tsx`.
+
+#### B. Barre de progression « veuillez patienter » ✅
+- La page projet affiche une **barre de progression animée** (pourcentage + étapes Compréhension → Script → Découpage → Prêt) avec le texte **« veuillez patienter »** jusqu'à la fin de la génération.
+
+#### C. « Mes créations » — aperçu en modale ✅
+- Le bouton **« Ouvrir »** (qui lançait le lien SeaweedFS dans un nouvel onglet) est remplacé par un bouton **« Aperçu »** ouvrant une **grande modale sur la même page** (image/vidéo en grand + bouton de téléchargement).
+- **Fichier clé** : `src/pages/dashboard/apps/zstudio/creations/page.tsx`.
+
+#### D. Bouton « Dupliquer » sur l'historique ✅
+- Chaque génération de l'historique dispose d'un bouton **« Dupliquer »** : il **clone le projet** associé (copie indépendante) puis ouvre le **wizard pré-rempli** avec la même consigne — relancer à l'identique sans repasser par le formulaire.
+- **Fichiers clés** : `src/pages/dashboard/apps/zstudio/history/page.tsx`, `src/lib/zstudio.ts` (`duplicateZProject`, `zGenerationReusePath`, `zGenerationWizardPath`).
+
+#### E. Mini-panneau « dernières générations » dans les studios ✅
+- Nouveau composant réutilisable **`ZRecentGenerations`** intégré à **Try-on**, **Lookbook** et **Édition IA** : les 4 dernières générations s'affichent, un clic relance le studio adapté.
+- **Fichiers clés** : `src/pages/dashboard/apps/zstudio/components/ZRecentGenerations.tsx`, pages `tryon`, `lookbook`, `edit`.
+
+#### F. Glisser-déposer d'image dans le sélecteur ZStudio ✅
+- `ZImagePicker` accepte désormais le **drag & drop** directement sur la vignette et dans la modale de téléversement (retour visuel pendant le survol), en plus du bouton « Choisir un fichier ».
+- **Fichier clé** : `src/pages/dashboard/apps/zstudio/components/ZImagePicker.tsx`.

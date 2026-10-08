@@ -7,7 +7,7 @@ import { loadClientAiConversation } from '@/lib/coreClientChat';
 import { useCart } from '@/hooks/useCart';
 import { placeOrderFromCart, fetchClientOrders, type ClientOrderRow } from '@/lib/chatOrder';
 import QuickBookingModal from './QuickBookingModal';
-import { trackAiChatEvents, trackAiChatEvent } from '@/lib/aiChatTracking';
+import { trackAiChatEvents, trackAiChatEvent, notifyMerchantOnAiClick } from '@/lib/aiChatTracking';
 import { extractChatMedia, firstChatImage } from '@/lib/aiChatMedia';
 import { isOutOfStock, effectivePrice, type ChatSearchResult, type ChatBoutique } from '@/lib/chatResult';
 import ChatMediaGallery from './ChatMediaGallery';
@@ -193,6 +193,9 @@ export default function ClientChatTab() {
   const [merchant, setMerchant] = useState<ChatBoutique | null>(null);
   const [booking, setBooking] = useState<{ id: number; name: string } | null>(null);
   const [cartOpen, setCartOpen] = useState(false);
+  const [checkoutOpen, setCheckoutOpen] = useState(false);
+  const [checkoutAddress, setCheckoutAddress] = useState('');
+  const [placing, setPlacing] = useState(false);
   // Devise d'affichage choisie dans le chat ('' = monnaie du produit, défaut).
   const [chatCurrency, setChatCurrency] = useState('');
   const [currencyOpen, setCurrencyOpen] = useState(false);
@@ -281,30 +284,13 @@ export default function ClientChatTab() {
         setLoading(false);
         return;
       }
-      const total = items.reduce((s, i) => s + i.product.price * i.quantity, 0);
-      const itemCount = items.reduce((s, i) => s + i.quantity, 0);
+      // On n'envoie PLUS la commande immédiatement : on affiche d'abord un
+      // récapitulatif du panier avec un bouton « Confirmer la commande ».
       const deliveryAddress = extractDeliveryAddress(text);
-      const result = await placeOrderFromCart({
-        items,
-        currency,
-        buyer: {
-          id: user.id,
-          name: user.name,
-          email: user.email,
-          telephone: user.telephone,
-          address: deliveryAddress,
-        },
-      });
-      if (result.ok) {
-        const ids = result.orderIds.map((id) => `#${id}`).join(', ');
-        const addrLine = deliveryAddress
-          ? `\n📍 Adresse de livraison transmise : ${deliveryAddress}.`
-          : "\n💬 Indiquez-moi votre adresse de livraison (ex. « adresse : 12 rue… ») et je la transmets aux marchands.";
-        pushAssistant(`✅ Commande confirmée${ids ? ` (${ids})` : ''} — ${itemCount} article${itemCount > 1 ? 's' : ''} pour ${total.toLocaleString()} ${currency}.${addrLine} Les marchands concernés ont été notifiés et vous recontacteront pour la livraison.`);
-        clearCart();
-      } else {
-        pushAssistant("❌ Je n'ai pas pu finaliser la commande. Vérifiez que les articles ne sont pas en rupture de stock, puis réessayez dans un instant.");
-      }
+      if (deliveryAddress) setCheckoutAddress(deliveryAddress);
+      setCartOpen(false);
+      setCheckoutOpen(true);
+      pushAssistant("🧾 Voici le récapitulatif de votre panier. Vérifiez les articles, ajoutez votre adresse de livraison si besoin, puis cliquez sur « Confirmer la commande » ci-dessous.");
       setLoading(false);
       return;
     }
@@ -344,6 +330,40 @@ export default function ClientChatTab() {
     setLoading(false);
   }, [input, loading, user, messages, items, currency, clearCart, pushAssistant]);
 
+  // Confirmation finale : c'est ici (et seulement ici) que la commande du chat
+  // IA est réellement créée, après validation du récapitulatif par le client.
+  const confirmCheckout = useCallback(async () => {
+    if (!user || items.length === 0 || placing) return;
+    setPlacing(true);
+    const total = items.reduce((s, i) => s + i.product.price * i.quantity, 0);
+    const itemCount = items.reduce((s, i) => s + i.quantity, 0);
+    const deliveryAddress = checkoutAddress.trim();
+    const result = await placeOrderFromCart({
+      items,
+      currency,
+      buyer: {
+        id: user.id,
+        name: user.name,
+        email: user.email,
+        telephone: user.telephone,
+        address: deliveryAddress,
+      },
+    });
+    if (result.ok) {
+      const ids = result.orderIds.map((id) => `#${id}`).join(', ');
+      const addrLine = deliveryAddress
+        ? `\n📍 Adresse de livraison transmise : ${deliveryAddress}.`
+        : "\n💬 Indiquez-moi votre adresse de livraison (ex. « adresse : 12 rue… ») et je la transmets aux marchands.";
+      pushAssistant(`✅ Commande confirmée${ids ? ` (${ids})` : ''} — ${itemCount} article${itemCount > 1 ? 's' : ''} pour ${total.toLocaleString()} ${currency}.${addrLine} Les marchands concernés ont été notifiés et vous recontacteront pour la livraison.`);
+      clearCart();
+      setCheckoutOpen(false);
+      setCheckoutAddress('');
+    } else {
+      pushAssistant("❌ Je n'ai pas pu finaliser la commande. Vérifiez que les articles ne sont pas en rupture de stock, puis réessayez dans un instant.");
+    }
+    setPlacing(false);
+  }, [user, items, currency, checkoutAddress, placing, clearCart, pushAssistant]);
+
   // Ajoute un produit du chat au panier — SANS quitter le chat.
   const addProductToCart = useCallback((r: SearchResult) => {
     const price = effectivePrice(r);
@@ -374,6 +394,7 @@ export default function ClientChatTab() {
   }, [addToCart, user]);
 
   // Ouverture d'un résultat depuis le chat → stat « consultation » ou fiche commerce.
+  // Le marchand n'est notifié QUE maintenant (clic réel), plus à l'affichage.
   const openResult = useCallback((r: SearchResult) => {
     if (r.type === 'produit') {
       trackAiChatEvent({
@@ -385,11 +406,39 @@ export default function ClientChatTab() {
         merchantId: r.boutique?.id ?? null,
         query: lastQueryRef.current,
       });
+      if (r.boutique?.id) {
+        notifyMerchantOnAiClick({
+          userId: user?.id ?? 0,
+          userName: user?.name ?? null,
+          merchantId: r.boutique.id,
+          itemName: r.name,
+          itemType: 'produit',
+          query: lastQueryRef.current,
+        });
+      }
     }
     // Un résultat « boutique » ouvre directement la fiche du commerce.
     if (r.type === 'boutique' && r.boutique) {
+      notifyMerchantOnAiClick({
+        userId: user?.id ?? 0,
+        userName: user?.name ?? null,
+        merchantId: r.boutique.id,
+        itemName: r.boutique.name,
+        itemType: 'boutique',
+        query: lastQueryRef.current,
+      });
       setMerchant(r.boutique);
       return;
+    }
+    if (r.type === 'service' && r.boutique?.id) {
+      notifyMerchantOnAiClick({
+        userId: user?.id ?? 0,
+        userName: user?.name ?? null,
+        merchantId: r.boutique.id,
+        itemName: r.name,
+        itemType: 'service',
+        query: lastQueryRef.current,
+      });
     }
     setSelected(r);
   }, [user]);
@@ -673,7 +722,18 @@ export default function ClientChatTab() {
                             <div className="flex items-center gap-2 mt-2 pt-2 border-t border-background-200/50">
                               <button
                                 type="button"
-                                onClick={(e) => { e.stopPropagation(); setMerchant(result.boutique!); }}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  notifyMerchantOnAiClick({
+                                    userId: user?.id ?? 0,
+                                    userName: user?.name ?? null,
+                                    merchantId: result.boutique!.id,
+                                    itemName: result.boutique!.name,
+                                    itemType: 'boutique',
+                                    query: lastQueryRef.current,
+                                  });
+                                  setMerchant(result.boutique!);
+                                }}
                                 className="flex items-center gap-2 min-w-0 mr-auto cursor-pointer group"
                                 title="Voir la fiche du commerce"
                               >
@@ -712,6 +772,92 @@ export default function ClientChatTab() {
           )}
           <div ref={chatEndRef} />
         </div>
+
+        {/* Récapitulatif de commande + confirmation (avant création réelle) */}
+        {checkoutOpen && count > 0 && (
+          <div className="border-t border-primary-200/60 bg-primary-50/40 px-4 py-3 flex-shrink-0">
+            <div className="flex items-center justify-between mb-2">
+              <p className="text-sm font-bold text-foreground-900 flex items-center gap-2">
+                <i className="ri-receipt-line text-primary-600"></i>
+                Récapitulatif de votre commande
+              </p>
+              <button
+                type="button"
+                onClick={() => setCheckoutOpen(false)}
+                className="w-7 h-7 flex items-center justify-center rounded-full text-foreground-400 hover:text-foreground-700 hover:bg-background-100 transition-colors cursor-pointer"
+                title="Fermer"
+              >
+                <i className="ri-close-line"></i>
+              </button>
+            </div>
+
+            <div className="max-h-40 overflow-y-auto rounded-lg border border-background-200/60 bg-background-50 divide-y divide-background-200/50 mb-3">
+              {items.map((item) => (
+                <div key={item.product.id} className="flex items-center gap-3 px-3 py-2">
+                  <div className="w-9 h-9 rounded-md bg-background-100 overflow-hidden flex-shrink-0">
+                    {item.product.media ? (
+                      <img
+                        src={item.product.media}
+                        alt={item.product.name}
+                        className="w-full h-full object-cover"
+                        onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }}
+                      />
+                    ) : (
+                      <div className="w-full h-full flex items-center justify-center">
+                        <i className="ri-shopping-bag-3-line text-foreground-300 text-sm"></i>
+                      </div>
+                    )}
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <p className="text-xs font-medium text-foreground-800 truncate">{item.product.name}</p>
+                    <p className="text-[11px] text-foreground-500">×{item.quantity}</p>
+                  </div>
+                  <span className="text-xs font-semibold text-foreground-800 whitespace-nowrap">
+                    {convertParts(item.product.price * item.quantity, item.product.currency || currency, chatCurrency).main}
+                  </span>
+                </div>
+              ))}
+            </div>
+
+            <div className="flex items-center justify-between px-1 mb-3 text-sm">
+              <span className="text-foreground-600">{count} article{count > 1 ? 's' : ''}</span>
+              <span className="font-bold text-foreground-950">Total : {convertParts(subtotal, currency, chatCurrency).main}</span>
+            </div>
+
+            <div className="relative mb-3">
+              <i className="ri-map-pin-line absolute left-3 top-1/2 -translate-y-1/2 text-foreground-400 text-sm"></i>
+              <input
+                type="text"
+                value={checkoutAddress}
+                onChange={(e) => setCheckoutAddress(e.target.value)}
+                placeholder="Adresse de livraison (optionnel)"
+                className="w-full pl-9 pr-3 py-2 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300"
+              />
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setCheckoutOpen(false)}
+                className="flex-1 py-2.5 rounded-full border border-background-200/70 text-foreground-600 text-sm font-medium whitespace-nowrap hover:bg-background-100 transition-colors cursor-pointer"
+              >
+                Modifier le panier
+              </button>
+              <button
+                type="button"
+                onClick={confirmCheckout}
+                disabled={placing}
+                className="flex-1 py-2.5 rounded-full bg-primary-500 text-background-50 text-sm font-bold whitespace-nowrap hover:bg-primary-600 disabled:opacity-60 transition-colors cursor-pointer flex items-center justify-center gap-1.5"
+              >
+                {placing ? (
+                  <><i className="ri-loader-4-line animate-spin"></i>Envoi...</>
+                ) : (
+                  <><i className="ri-check-double-line"></i>Confirmer la commande</>
+                )}
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Suggestions */}
         {messages.length <= 1 && (
@@ -826,7 +972,17 @@ export default function ClientChatTab() {
               {selected.boutique && (
                 <button
                   type="button"
-                  onClick={() => setMerchant(selected.boutique!)}
+                  onClick={() => {
+                    notifyMerchantOnAiClick({
+                      userId: user?.id ?? 0,
+                      userName: user?.name ?? null,
+                      merchantId: selected.boutique!.id,
+                      itemName: selected.boutique!.name,
+                      itemType: 'boutique',
+                      query: lastQueryRef.current,
+                    });
+                    setMerchant(selected.boutique!);
+                  }}
                   className="w-full text-left flex items-center gap-3 p-3 bg-background-100 rounded-lg mb-4 hover:bg-background-200/70 transition-colors cursor-pointer"
                   title="Voir la fiche du commerce"
                 >

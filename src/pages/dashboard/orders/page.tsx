@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { buildExcelDocument } from '@/lib/excelExport';
 import { useAuth } from '@/hooks/useAuth';
@@ -59,6 +59,7 @@ export default function OrdersPage() {
   const { user } = useAuth();
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [orders, setOrders] = useState<CommandeRow[]>([]);
   const [creatingExcel, setCreatingExcel] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -108,6 +109,22 @@ export default function OrdersPage() {
   useEffect(() => {
     if (user) fetchOrders();
   }, [fetchOrders, user]);
+
+  // Ouverture ciblée d'une commande depuis une notification (/dashboard/orders?order=ID).
+  useEffect(() => {
+    const orderParam = searchParams.get('order');
+    if (!orderParam || orders.length === 0) return;
+    const id = Number(orderParam);
+    if (!Number.isFinite(id) || !orders.some((o) => o.id === id)) return;
+    setStatusFilter('all');
+    setExpandedOrder(id);
+    const next = new URLSearchParams(searchParams);
+    next.delete('order');
+    setSearchParams(next, { replace: true });
+    window.setTimeout(() => {
+      document.getElementById(`order-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 250);
+  }, [searchParams, orders, setSearchParams]);
 
   // Employés de l'organisation (pour attribuer une vente / une commission).
   useEffect(() => {
@@ -190,7 +207,11 @@ export default function OrdersPage() {
       .from('commande')
       .update({ statut_com_vendeur: newStatus })
       .eq('id', orderId);
-    if (!updateError) fetchOrders();
+    if (!updateError) {
+      fetchOrders();
+      // Met à jour tout de suite le badge « Commandes » du menu latéral.
+      window.dispatchEvent(new Event('orders-changed'));
+    }
   };
 
   /** Produits digitaux présents dans une commande. */
@@ -302,6 +323,7 @@ export default function OrdersPage() {
         setActionMsg('Paiement validé.');
       }
       fetchOrders();
+      window.dispatchEvent(new Event('orders-changed'));
     } catch (err: unknown) {
       setActionMsg(err instanceof Error ? err.message : 'Erreur lors de la validation du paiement.');
     } finally {
@@ -387,7 +409,7 @@ export default function OrdersPage() {
             const cur = order.monaie || user?.monaie || 'MAD';
 
             return (
-              <div key={order.id} className="bg-background-50 border border-background-200/70 rounded-lg overflow-hidden">
+              <div key={order.id} id={`order-${order.id}`} className={`bg-background-50 border rounded-lg overflow-hidden transition-colors ${expandedOrder === order.id ? 'border-primary-300' : 'border-background-200/70'}`}>
                 <div
                   className="flex flex-wrap items-center gap-3 px-5 py-4 cursor-pointer hover:bg-background-50/80 transition-colors"
                   onClick={() => setExpandedOrder(isExpanded ? null : order.id)}

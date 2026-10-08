@@ -1,4 +1,5 @@
 import { supabase } from '@/lib/supabase';
+import { logUserAudit } from '@/lib/userAudit';
 
 // ─────────────────────────────────────────────────────────────
 // ZIFEK — Activité d'un utilisateur (console SuperAdmin)
@@ -170,12 +171,23 @@ export async function updateUserAccountType(
   userId: number,
   typeId: number,
   typeLabel: string,
+  previousLabel?: string,
 ): Promise<void> {
   const { error } = await supabase
     .from('users')
     .update({ typecompte: typeId, type: typeLabel })
     .eq('id', userId);
   if (error) throw error;
+  // 🔎 Journal d'activité : changement de type de compte.
+  void logUserAudit({
+    userId,
+    category: 'type_change',
+    action: 'account_type_changed',
+    description: previousLabel && previousLabel !== typeLabel
+      ? `Type de compte : ${previousLabel} → ${typeLabel}`
+      : `Type de compte défini sur ${typeLabel}`,
+    metadata: { from: previousLabel ?? null, to: typeLabel, typecompte: typeId },
+  });
 }
 
 /** Commandes où l'utilisateur est vendeur OU client. */

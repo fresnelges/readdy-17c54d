@@ -57,3 +57,30 @@ export async function trackAiChatEvents(events: AiChatProductEventInput[]): Prom
 export function trackAiChatEvent(event: AiChatProductEventInput): void {
   void trackAiChatEvents([event]);
 }
+
+/**
+ * Notifie le marchand UNIQUEMENT quand le client ouvre réellement sa fiche
+ * produit ou sa fiche boutique depuis le chat IA (plus à l'affichage dans les
+ * résultats). Best-effort : ne bloque jamais l'expérience du chat.
+ */
+export function notifyMerchantOnAiClick(params: {
+  userId: number;
+  userName?: string | null;
+  merchantId: number;
+  itemName?: string | null;
+  itemType: 'produit' | 'service' | 'boutique';
+  query?: string | null;
+}): void {
+  if (!params.userId || !params.merchantId) return;
+  void supabase.functions.invoke('zifek-client-chat', {
+    body: {
+      action: 'notify_click',
+      userId: params.userId,
+      userName: params.userName ?? null,
+      merchantId: params.merchantId,
+      itemName: params.itemName ?? null,
+      itemType: params.itemType,
+      query: params.query ?? null,
+    },
+  }).catch(() => {});
+}

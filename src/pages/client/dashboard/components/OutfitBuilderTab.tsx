@@ -130,10 +130,13 @@ export default function OutfitBuilderTab() {
   const [outfitOccasion, setOutfitOccasion] = useState('casual');
   const [saving, setSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
+  const [builderWearSuccess, setBuilderWearSuccess] = useState(false);
 
   const [outfitFilter, setOutfitFilter] = useState('all');
   const [shuffling, setShuffling] = useState(false);
   const [shareToast, setShareToast] = useState(false);
+  const [detailItem, setDetailItem] = useState<ClosetItem | null>(null);
+  const [detailSlot, setDetailSlot] = useState<SlotType | null>(null);
 
   const [scheduleModalOpen, setScheduleModalOpen] = useState(false);
   const [schedulingOutfit, setSchedulingOutfit] = useState<Outfit | null>(null);
@@ -303,8 +306,67 @@ export default function OutfitBuilderTab() {
     setSaving(false);
   };
 
-  const handleDeleteOutfit = async (id: number) => {
-    if (!user) return;
+  // Assemble la tenue en cours, la sauvegarde puis la programme pour aujourd'hui.
+  const handleWearTodayFromBuilder = async () => {
+    if (!user) {
+      setError('Vous devez être connecté pour porter une tenue.');
+      return;
+    }
+    if (!hasSelection) {
+      setError('Sélectionnez au moins un vêtement pour composer votre tenue.');
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    setBuilderWearSuccess(false);
+    try {
+      const name = outfitName.trim() || `Tenue du ${new Date().toLocaleDateString('fr-FR')}`;
+      const { data, error: dbError } = await supabase
+        .from('user_outfits')
+        .insert({
+          user_id: user.id,
+          name,
+          top_id: selectedTop?.id ?? null,
+          bottom_id: selectedBottom?.id ?? null,
+          shoes_id: selectedShoes?.id ?? null,
+          occasion: outfitOccasion,
+        })
+        .select('id')
+        .single();
+
+      if (dbError || !data) throw dbError || new Error('Aucune donnée retournée.');
+
+      const todayStr = toISODateStr(new Date());
+      const todayDayOfWeek = new Date().getDay();
+      await supabase
+        .from('outfit_schedule')
+        .delete()
+        .eq('user_id', user.id)
+        .eq('scheduled_date', todayStr);
+
+      const { error: schError } = await supabase.from('outfit_schedule').insert({
+        user_id: user.id,
+        outfit_id: (data as { id: number }).id,
+        day_of_week: todayDayOfWeek,
+        scheduled_date: todayStr,
+      });
+      if (schError) throw schError;
+
+      await fetchOutfits();
+      await fetchSchedules();
+      setOutfitName('');
+      setOutfitOccasion('casual');
+      setBuilderWearSuccess(true);
+      window.setTimeout(() => setBuilderWearSuccess(false), 3500);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setError(`Erreur : ${msg}`);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDeleteOutfit = async (id: number) => {    if (!user) return;
     setError(null);
     try {
       const { error: dbError } = await supabase
@@ -595,6 +657,26 @@ export default function OutfitBuilderTab() {
     setScheduleModalOpen(true);
   };
 
+  // Ouvre la grande fiche détail d'un vêtement (depuis une vignette).
+  const openDetail = (slot: SlotType, item: ClosetItem) => {
+    setDetailSlot(slot);
+    setDetailItem(item);
+  };
+
+  const closeDetail = () => {
+    setDetailItem(null);
+    setDetailSlot(null);
+  };
+
+  // Choisit le vêtement affiché en grand pour le slot courant de l'outfit.
+  const chooseFromDetail = () => {
+    if (!detailItem || !detailSlot) return;
+    if (detailSlot === 'top') setSelectedTop(detailItem);
+    else if (detailSlot === 'bottom') setSelectedBottom(detailItem);
+    else if (detailSlot === 'shoes') setSelectedShoes(detailItem);
+    closeDetail();
+  };
+
   const openExportBuilder = () => {
     setExportTop(selectedTop);
     setExportBottom(selectedBottom);
@@ -716,14 +798,14 @@ export default function OutfitBuilderTab() {
           </div>
         )}
 
-        {/* Builder — 3 horizontal carousels */}
-        <div className="bg-background-50 border border-background-200/30 rounded-xl p-3 md:p-4 mb-8">
-          <div className="space-y-1.5">
+        {/* Builder — 3 rangées de vignettes (tiennent sur un écran) */}
+        <div className="bg-background-50 border border-background-200/30 rounded-xl p-3 mb-6">
+          <div className="space-y-2">
             <ClosetCarousel
               slot="top"
               items={getCategoryItems(SLOT_CONFIG.top.category)}
               selected={selectedTop}
-              onSelect={setSelectedTop}
+              onOpen={(item) => openDetail('top', item)}
               shuffling={shuffling}
             />
 
@@ -731,7 +813,7 @@ export default function OutfitBuilderTab() {
               slot="bottom"
               items={getCategoryItems(SLOT_CONFIG.bottom.category)}
               selected={selectedBottom}
-              onSelect={setSelectedBottom}
+              onOpen={(item) => openDetail('bottom', item)}
               shuffling={shuffling}
             />
 
@@ -739,15 +821,58 @@ export default function OutfitBuilderTab() {
               slot="shoes"
               items={getCategoryItems(SLOT_CONFIG.shoes.category)}
               selected={selectedShoes}
-              onSelect={setSelectedShoes}
+              onOpen={(item) => openDetail('shoes', item)}
               shuffling={shuffling}
             />
           </div>
 
-          {/* Save section — always visible when closet has items */}
+          {/* Aperçu de la tenue + actions — juste sous les 3 rangées */}
           {closetItems.length > 0 && (
             <div className="mt-3 pt-3 border-t border-background-200/30">
-              <div className="flex flex-col sm:flex-row gap-2 items-stretch sm:items-center">
+              <div className="flex items-center justify-between px-0.5 mb-1.5">
+                <span className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-foreground-500">
+                  <i className="ri-eye-line text-xs"></i>
+                  Aperçu de la tenue
+                </span>
+                {hasSelection && (
+                  <button
+                    onClick={() => { setSelectedTop(null); setSelectedBottom(null); setSelectedShoes(null); }}
+                    className="text-[10px] text-foreground-400 hover:text-foreground-700 cursor-pointer"
+                  >
+                    Vider
+                  </button>
+                )}
+              </div>
+
+              <div className="flex items-stretch gap-2">
+                {([
+                  { slot: 'top' as SlotType, item: selectedTop, label: 'Haut', icon: 'ri-t-shirt-line' },
+                  { slot: 'bottom' as SlotType, item: selectedBottom, label: 'Bas', icon: 'ri-pantone-line' },
+                  { slot: 'shoes' as SlotType, item: selectedShoes, label: 'Chaussures', icon: 'ri-footprint-line' },
+                ]).map(({ slot, item, label, icon }) => (
+                  <div key={slot} className="flex-1 min-w-0">
+                    <div className="relative aspect-square rounded-xl overflow-hidden border border-background-200/40 bg-background-100 flex items-center justify-center">
+                      {item?.photos?.[0] ? (
+                        <img src={item.photos[0]} alt={item.name} className="w-full h-full object-contain p-1" />
+                      ) : (
+                        <i className={`${icon} text-2xl text-foreground-300`}></i>
+                      )}
+                      {item && (
+                        <button
+                          onClick={() => openDetail(slot, item)}
+                          className="absolute top-1 right-1 w-6 h-6 rounded-full bg-background-50/90 flex items-center justify-center cursor-pointer"
+                          title="Voir en grand"
+                        >
+                          <i className="ri-zoom-in-line text-xs text-foreground-600"></i>
+                        </button>
+                      )}
+                    </div>
+                    <p className="mt-1 text-[10px] text-center text-foreground-500 truncate">{item ? item.name : label}</p>
+                  </div>
+                ))}
+              </div>
+
+              <div className="mt-3 flex flex-col sm:flex-row gap-2 items-stretch sm:items-center">
                 <input
                   type="text"
                   value={outfitName}
@@ -774,9 +899,27 @@ export default function OutfitBuilderTab() {
                   )}
                 </button>
               </div>
+
+              {/* Bouton à portée de pouce */}
+              <button
+                onClick={handleWearTodayFromBuilder}
+                disabled={saving || !hasSelection}
+                className="mt-2 w-full flex items-center justify-center gap-2 px-4 py-3 rounded-full bg-foreground-900 text-background-50 dark:text-foreground-950 text-sm font-bold whitespace-nowrap cursor-pointer hover:bg-foreground-800 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+              >
+                <i className="ri-calendar-check-line"></i>
+                Porter aujourd&apos;hui
+              </button>
+
+              {builderWearSuccess && (
+                <div className="mt-2 flex items-center justify-center gap-2 px-4 py-2.5 bg-foreground-100/70 text-foreground-700 text-xs font-medium rounded-lg">
+                  <i className="ri-check-double-line"></i>
+                  Tenue programmée pour aujourd&apos;hui !
+                </div>
+              )}
+
               {!hasSelection && (
                 <p className="text-[11px] text-foreground-400 mt-2 text-center">
-                  Utilisez les flèches ou cliquez sur un vêtement pour le sélectionner
+                  Touchez une vignette puis « Choisir pour l&apos;outfit » pour composer votre tenue.
                 </p>
               )}
             </div>
@@ -1096,6 +1239,86 @@ export default function OutfitBuilderTab() {
         )}
       </div>
 
+      {/* Fiche détail d'un vêtement — grande image + choix pour l'outfit */}
+      {detailItem && detailSlot && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4" onClick={closeDetail}>
+          <div
+            className="bg-background-50 rounded-2xl w-full max-w-lg overflow-hidden max-h-[92vh] flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="relative flex-shrink-0">
+              <div className="w-full h-56 sm:h-80 bg-background-100 flex items-center justify-center">
+                {detailItem.photos?.[0] ? (
+                  <img src={detailItem.photos[0]} alt={detailItem.name} className="w-full h-full object-contain p-4" />
+                ) : (
+                  <i className={`${SLOT_CONFIG[detailSlot].icon} text-4xl text-foreground-300`}></i>
+                )}
+              </div>
+              <span className="absolute top-3 left-3 px-2.5 py-1 bg-foreground-900 text-background-50 text-[11px] font-semibold rounded-full">
+                {SLOT_CONFIG[detailSlot].label}
+              </span>
+              <button
+                onClick={closeDetail}
+                className="absolute top-3 right-3 w-9 h-9 rounded-full bg-background-50/90 flex items-center justify-center cursor-pointer hover:bg-background-50 transition-colors"
+                aria-label="Fermer"
+              >
+                <i className="ri-close-line text-foreground-700"></i>
+              </button>
+            </div>
+
+            {detailItem.photos && detailItem.photos.length > 1 && (
+              <div className="flex gap-2 px-5 pt-3 overflow-x-auto flex-shrink-0">
+                {detailItem.photos.map((p, i) => (
+                  <img key={i} src={p} alt="" className="w-14 h-14 rounded-lg object-cover object-top border border-background-200/40 flex-shrink-0" />
+                ))}
+              </div>
+            )}
+
+            <div className="p-5 overflow-y-auto">
+              <h3 className="text-lg font-bold font-heading text-foreground-950">{detailItem.name}</h3>
+              <div className="flex flex-wrap items-center gap-2 mt-2.5">
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-background-100 text-foreground-600">
+                  <i className={`${getOccasionIcon(detailItem.occasion)} text-xs`}></i>
+                  {getOccasionLabel(detailItem.occasion || 'casual')}
+                </span>
+                {detailItem.created_at && (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-background-100 text-foreground-600">
+                    <i className="ri-calendar-line text-xs"></i>
+                    {new Date(detailItem.created_at).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' })}
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <div className="px-5 py-4 border-t border-background-200/30 flex gap-2 flex-shrink-0">
+              <button
+                onClick={closeDetail}
+                className="flex-1 px-5 py-2.5 bg-background-100 text-foreground-700 rounded-full text-sm font-medium whitespace-nowrap cursor-pointer hover:bg-background-200/70 transition-colors"
+              >
+                Fermer
+              </button>
+              {(() => {
+                const cur = detailSlot === 'top' ? selectedTop : detailSlot === 'bottom' ? selectedBottom : selectedShoes;
+                const already = cur?.id === detailItem.id;
+                return (
+                  <button
+                    onClick={already ? closeDetail : chooseFromDetail}
+                    className={`flex-1 px-5 py-2.5 rounded-full text-sm font-bold whitespace-nowrap cursor-pointer transition-colors flex items-center justify-center gap-1.5 ${
+                      already
+                        ? 'bg-background-100 text-foreground-500 border border-background-200/60'
+                        : 'bg-primary-500 text-background-50 hover:bg-primary-600'
+                    }`}
+                  >
+                    <i className={already ? 'ri-check-double-line' : 'ri-add-circle-line'}></i>
+                    {already ? "Déjà dans l'outfit" : "Choisir pour l'outfit"}
+                  </button>
+                );
+              })()}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Preview Modal */}
       {previewOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={() => setPreviewOpen(false)}>
@@ -1287,157 +1510,88 @@ export default function OutfitBuilderTab() {
   );
 }
 
-/* ─── ClosetCarousel sub-component ─── */
+/* ─── ClosetCarousel — rangée de vignettes compactes (taille image) ─── */
 function ClosetCarousel({
   slot,
   items,
   selected,
-  onSelect,
+  onOpen,
   shuffling,
 }: {
   slot: SlotType;
   items: ClosetItem[];
   selected: ClosetItem | null;
-  onSelect: (item: ClosetItem) => void;
+  onOpen: (item: ClosetItem) => void;
   shuffling: boolean;
 }) {
-  const icon = SLOT_CONFIG[slot].icon;
+  const config = SLOT_CONFIG[slot];
+  const selectedRef = useRef<HTMLButtonElement | null>(null);
 
-  const [currentIndex, setCurrentIndex] = useState(0);
-  const touchStartX = useRef(0);
-  const touchStartY = useRef(0);
-
+  // Centre automatiquement le vêtement sélectionné (après un choix ou un shuffle).
   useEffect(() => {
-    if (!selected) return;
-    const idx = items.findIndex((i) => i.id === selected.id);
-    if (idx !== -1) setCurrentIndex(idx);
-  }, [selected, items]);
-
-  useEffect(() => {
-    if (currentIndex >= items.length) {
-      setCurrentIndex(Math.max(0, items.length - 1));
+    if (selected && selectedRef.current) {
+      selectedRef.current.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
     }
-  }, [items.length, currentIndex]);
-
-  const goPrev = () => {
-    const newIdx = currentIndex <= 0 ? items.length - 1 : currentIndex - 1;
-    setCurrentIndex(newIdx);
-    if (items[newIdx]) onSelect(items[newIdx]);
-  };
-  const goNext = () => {
-    const newIdx = currentIndex >= items.length - 1 ? 0 : currentIndex + 1;
-    setCurrentIndex(newIdx);
-    if (items[newIdx]) onSelect(items[newIdx]);
-  };
-
-  const handleTouchStart = (e: React.TouchEvent) => {
-    touchStartX.current = e.touches[0].clientX;
-    touchStartY.current = e.touches[0].clientY;
-  };
-
-  const handleTouchEnd = (e: React.TouchEvent) => {
-    const deltaX = e.changedTouches[0].clientX - touchStartX.current;
-    const deltaY = e.changedTouches[0].clientY - touchStartY.current;
-
-    if (Math.abs(deltaX) > Math.abs(deltaY) && Math.abs(deltaX) > 50) {
-      if (deltaX > 0) {
-        goPrev();
-      } else {
-        goNext();
-      }
-    }
-  };
-
-  const currentItem = items.length > 0 ? items[currentIndex] : null;
-  const isSelected = currentItem && selected?.id === currentItem.id;
-
-  if (items.length === 0) {
-    return (
-      <div className="flex items-center gap-2 py-3 px-3 bg-background-100/60 rounded-xl border border-dashed border-background-300/60">
-        <div className="w-8 h-8 rounded-full bg-foreground-100 flex items-center justify-center shrink-0">
-          <i className={`${icon} text-xs text-foreground-500`}></i>
-        </div>
-        <div>
-          <p className="text-xs font-medium text-foreground-600">{SLOT_CONFIG[slot].label}</p>
-          <p className="text-[10px] text-foreground-400">{SLOT_CONFIG[slot].addLabel} dans Mon Armoire</p>
-        </div>
-      </div>
-    );
-  }
+  }, [selected?.id]);
 
   return (
-    <div>
-      <div className="flex items-center gap-1.5 md:gap-2">
-        <button
-          onClick={goPrev}
-          className="w-7 h-7 md:w-8 md:h-8 rounded-full bg-background-100 hover:bg-foreground-100 text-foreground-400 hover:text-foreground-600 flex items-center justify-center shrink-0 cursor-pointer transition-colors border border-background-200/60"
-          aria-label="Article précédent"
-        >
-          <i className="ri-arrow-left-s-line text-base md:text-lg"></i>
-        </button>
-
-        <button
-          onClick={() => currentItem && onSelect(currentItem)}
-          onTouchStart={handleTouchStart}
-          onTouchEnd={handleTouchEnd}
-          className={`relative flex-1 rounded-xl overflow-hidden transition-all cursor-pointer ${
-            isSelected
-              ? 'ring-2 ring-foreground-900 shadow-md'
-              : 'ring-1 ring-background-200/50 hover:ring-background-300'
-          }`}
-        >
-          <div className="relative bg-background-100 h-32 md:h-40">
-            {currentItem?.photos?.[0] ? (
-              <img
-                src={currentItem.photos[0]}
-                alt={currentItem.name}
-                className="w-full h-full object-contain object-center p-2"
-                draggable={false}
-              />
-            ) : (
-              <div className="w-full h-full flex items-center justify-center">
-                <i className={`${icon} text-2xl text-foreground-300`} />
-              </div>
-            )}
-            {currentItem?.occasion && currentItem.occasion !== 'casual' && (
-              <span className={`absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded-full text-[9px] font-medium ${OCCASION_COLORS[currentItem.occasion] || 'bg-background-50/90 text-foreground-600'}`}>
-                {getOccasionLabel(currentItem.occasion)}
-              </span>
-            )}
-            {isSelected && (
-              <div className="absolute inset-0 bg-foreground-900/10 pointer-events-none" />
-            )}
-          </div>
-        </button>
-
-        <button
-          onClick={goNext}
-          className="w-7 h-7 md:w-8 md:h-8 rounded-full bg-background-100 hover:bg-foreground-100 text-foreground-400 hover:text-foreground-600 flex items-center justify-center shrink-0 cursor-pointer transition-colors border border-background-200/60"
-          aria-label="Article suivant"
-        >
-          <i className="ri-arrow-right-s-line text-base md:text-lg"></i>
-        </button>
+    <div className="rounded-xl border border-background-200/40 bg-background-50/60 p-2">
+      <div className="flex items-center justify-between px-0.5 mb-1.5">
+        <span className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-foreground-500">
+          <i className={`${config.icon} text-xs`}></i>
+          {config.label}
+        </span>
+        <span className="text-[10px] text-foreground-400">
+          {items.length > 0 ? `${items.length} article${items.length > 1 ? 's' : ''}` : config.addLabel}
+        </span>
       </div>
 
-      <div className="flex items-center justify-between mt-1 px-1">
-        <p className={`text-[11px] font-medium truncate ${isSelected ? 'text-foreground-800' : 'text-foreground-600'}`}>
-          {currentItem?.name || ''}
-        </p>
-        <div className="flex items-center gap-0.5 shrink-0 ml-2">
-          {items.map((_, idx) => (
-            <button
-              key={idx}
-              onClick={() => setCurrentIndex(idx)}
-              className={`rounded-full cursor-pointer transition-all ${
-                idx === currentIndex
-                  ? 'bg-foreground-900 w-2.5 h-1.5'
-                  : 'bg-background-300 hover:bg-background-400 w-1.5 h-1.5'
-              }`}
-              aria-label={`Aller à l'article ${idx + 1}`}
-            />
-          ))}
+      {items.length === 0 ? (
+        <div className="flex items-center gap-2 px-2 py-3 rounded-lg border border-dashed border-background-300/60 text-foreground-400">
+          <i className={`${config.icon} text-sm`}></i>
+          <span className="text-[11px]">{config.addLabel} dans Mon Armoire</span>
         </div>
-      </div>
+      ) : (
+        <div
+          className="flex gap-2 overflow-x-auto pb-1 px-0.5 snap-x"
+          style={{ scrollbarWidth: 'thin' }}
+        >
+          {items.map((item) => {
+            const isSel = selected?.id === item.id;
+            return (
+              <button
+                key={item.id}
+                ref={isSel ? selectedRef : undefined}
+                onClick={() => onOpen(item)}
+                title={item.name}
+                className={`relative shrink-0 snap-center w-16 h-16 sm:w-20 sm:h-20 rounded-xl overflow-hidden border bg-background-100 transition-all cursor-pointer ${
+                  isSel
+                    ? 'border-foreground-900 ring-2 ring-foreground-900/60'
+                    : 'border-background-200/50 hover:border-foreground-300 hover:scale-[1.04]'
+                } ${shuffling ? 'animate-pulse' : ''}`}
+              >
+                {item.photos?.[0] ? (
+                  <img
+                    src={item.photos[0]}
+                    alt={item.name}
+                    className="w-full h-full object-contain p-1"
+                    draggable={false}
+                  />
+                ) : (
+                  <div className="w-full h-full flex items-center justify-center">
+                    <i className={`${config.icon} text-foreground-300`}></i>
+                  </div>
+                )}
+                {isSel && (
+                  <span className="absolute top-0.5 right-0.5 w-5 h-5 rounded-full bg-foreground-900 text-background-50 flex items-center justify-center">
+                    <i className="ri-check-line text-[11px]"></i>
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

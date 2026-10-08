@@ -8,12 +8,13 @@ import { parseCharte, generatePalette, type ChartPalette } from '@/lib/palette';
 import { buildSubdomain } from '@/lib/domain';
 import DomainSettings from './components/DomainSettings';
 import MaintenanceSettings from './components/MaintenanceSettings';
+import NotificationSoundSettings from './components/NotificationSoundSettings';
 
 // Ancienne UI « Domaine » conservée mais désactivée (remplacée par <DomainSettings />).
 const DOMAIN_LEGACY_DISABLED = false;
 
-type SettingsTab = 'profile' | 'password' | 'domain' | 'apparence' | 'maintenance' | 'danger';
-const SETTINGS_TABS: SettingsTab[] = ['profile', 'password', 'domain', 'apparence', 'maintenance', 'danger'];
+type SettingsTab = 'profile' | 'password' | 'domain' | 'apparence' | 'notifications' | 'maintenance' | 'danger';
+const SETTINGS_TABS: SettingsTab[] = ['profile', 'password', 'domain', 'apparence', 'notifications', 'maintenance', 'danger'];
 
 function cleanDisplayUrl(url: string): string {
   return url.replace(/^https?:\/\//, '');
@@ -566,6 +567,7 @@ export default function SettingsPage() {
             { id: 'password' as const, label: t('settings.tab_password', { defaultValue: 'Mot de passe' }), icon: 'ri-lock-line' },
             { id: 'domain' as const, label: t('settings.tab_domain', { defaultValue: 'Domaine' }), icon: 'ri-global-line' },
             { id: 'apparence' as const, label: t('settings.tab_appearance', { defaultValue: 'Apparence' }), icon: 'ri-palette-line' },
+            { id: 'notifications' as const, label: t('settings.tab_notifications', { defaultValue: 'Notifications' }), icon: 'ri-notification-3-line' },
             { id: 'maintenance' as const, label: t('settings.tab_maintenance', { defaultValue: 'Réparer' }), icon: 'ri-refresh-line' },
             { id: 'danger' as const, label: t('settings.tab_danger', { defaultValue: 'Zone danger' }), icon: 'ri-error-warning-line' },
           ].map((tab) => (
@@ -1228,6 +1230,12 @@ export default function SettingsPage() {
                 </div>
               )}
             </div>
+          </div>
+        )}
+
+        {activeTab === 'notifications' && (
+          <div className="space-y-5">
+            <NotificationSoundSettings />
           </div>
         )}
 

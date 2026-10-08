@@ -51,6 +51,30 @@ const OCCASIONS = [
   { value: 'formel', label: 'Formel', icon: 'ri-vip-crown-line' },
 ];
 
+// Palette de couleurs courantes pour les vêtements (sélection multiple).
+const CLOSET_COLORS = [
+  { name: 'Noir', hex: '#1F2937' },
+  { name: 'Blanc', hex: '#F9FAFB' },
+  { name: 'Gris', hex: '#9CA3AF' },
+  { name: 'Beige', hex: '#D8C3A5' },
+  { name: 'Marron', hex: '#8B5E3C' },
+  { name: 'Rouge', hex: '#DC2626' },
+  { name: 'Rose', hex: '#EC4899' },
+  { name: 'Orange', hex: '#F97316' },
+  { name: 'Jaune', hex: '#FACC15' },
+  { name: 'Vert', hex: '#16A34A' },
+  { name: 'Bleu', hex: '#2563EB' },
+  { name: 'Violet', hex: '#7C3AED' },
+];
+
+/** Convertit un nom de couleur (ou code hex) en couleur affichable. */
+function colorHex(name: string): string {
+  const trimmed = name.trim();
+  if (/^#[0-9A-Fa-f]{3,8}$/.test(trimmed)) return trimmed;
+  const found = CLOSET_COLORS.find((c) => c.name.toLowerCase() === trimmed.toLowerCase());
+  return found ? found.hex : '#9CA3AF';
+}
+
 const CATEGORY_LABELS: Record<string, string> = {};
 CATEGORIES.forEach((c) => { CATEGORY_LABELS[c.value] = c.label; });
 
@@ -74,6 +98,8 @@ export default function ClosetTab() {
   const [formName, setFormName] = useState('');
   const [formCategory, setFormCategory] = useState('');
   const [formOccasion, setFormOccasion] = useState('casual');
+  const [formCouleurs, setFormCouleurs] = useState<string[]>([]);
+  const [customColor, setCustomColor] = useState('');
   // Local images: stored as File objects, uploaded to SeaweedFS only on submit
   const [localImages, setLocalImages] = useState<LocalImage[]>([]);
   // Existing URLs (when editing)
@@ -107,6 +133,8 @@ export default function ClosetTab() {
     setFormName('');
     setFormCategory('');
     setFormOccasion('casual');
+    setFormCouleurs([]);
+    setCustomColor('');
     // Revoke object URLs to free memory
     localImages.forEach((img) => URL.revokeObjectURL(img.objectUrl));
     setLocalImages([]);
@@ -120,6 +148,9 @@ export default function ClosetTab() {
     setFormName(item.name);
     setFormCategory(item.category);
     setFormOccasion(item.occasion || 'casual');
+    setFormCouleurs(
+      item.couleur ? item.couleur.split(',').map((c) => c.trim()).filter(Boolean) : [],
+    );
     localImages.forEach((img) => URL.revokeObjectURL(img.objectUrl));
     setLocalImages([]);
     setExistingUrls(item.photos || []);
@@ -134,10 +165,16 @@ export default function ClosetTab() {
     if (!files || files.length === 0) return;
 
     const newImages: LocalImage[] = [];
+    let rejectedNonImage = false;
+    let rejectedTooBig = false;
     for (let i = 0; i < files.length; i++) {
-      if (!files[i].type.startsWith('image/')) continue;
+      // Un vêtement se photographie : on n'accepte QUE des images.
+      if (!files[i].type.startsWith('image/')) {
+        rejectedNonImage = true;
+        continue;
+      }
       if (files[i].size > 1024 * 1024) {
-        setError('Chaque image doit faire moins de 1 Mo.');
+        rejectedTooBig = true;
         continue;
       }
       newImages.push({
@@ -147,8 +184,23 @@ export default function ClosetTab() {
       });
     }
     setLocalImages((prev) => [...prev, ...newImages]);
-    setError(null);
+    if (rejectedNonImage) setError('Seules les images sont acceptées (JPG, PNG, WEBP).');
+    else if (rejectedTooBig) setError('Chaque image doit faire moins de 1 Mo.');
+    else setError(null);
     if (fileInputRef.current) fileInputRef.current.value = '';
+  };
+
+  const toggleColor = (name: string) => {
+    setFormCouleurs((prev) => (
+      prev.includes(name) ? prev.filter((c) => c !== name) : [...prev, name]
+    ));
+  };
+
+  const addCustomColor = () => {
+    const value = customColor.trim();
+    if (!value) return;
+    setFormCouleurs((prev) => (prev.includes(value) ? prev : [...prev, value]));
+    setCustomColor('');
   };
 
   const handleRemoveBackground = async (index: number, isExisting: boolean) => {
@@ -238,6 +290,7 @@ export default function ClosetTab() {
         name: formName.trim(),
         category: formCategory,
         occasion: formOccasion,
+        couleur: formCouleurs.length > 0 ? formCouleurs.join(', ') : null,
         photos: JSON.stringify(allPhotos),
       };
 
@@ -403,6 +456,18 @@ export default function ClosetTab() {
               </div>
               <div className="p-3">
                 <p className="text-sm font-semibold text-foreground-800 truncate">{item.name}</p>
+                {item.couleur && (
+                  <div className="flex items-center gap-1 mt-1.5">
+                    {item.couleur.split(',').map((c) => c.trim()).filter(Boolean).slice(0, 5).map((c, ci) => (
+                      <span
+                        key={`${c}-${ci}`}
+                        className="w-3 h-3 rounded-full border border-background-300/60"
+                        style={{ backgroundColor: colorHex(c) }}
+                        title={c}
+                      ></span>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
           ))}
@@ -478,6 +543,76 @@ export default function ClosetTab() {
                     </button>
                   ))}
                 </div>
+              </div>
+
+              {/* Couleurs */}
+              <div>
+                <label className="block text-sm font-medium text-foreground-700 mb-1.5">
+                  Couleurs {formCouleurs.length > 0 && <span className="text-foreground-400 font-normal">({formCouleurs.length})</span>}
+                </label>
+                <div className="flex flex-wrap gap-2">
+                  {CLOSET_COLORS.map((c) => {
+                    const active = formCouleurs.includes(c.name);
+                    return (
+                      <button
+                        key={c.name}
+                        type="button"
+                        onClick={() => toggleColor(c.name)}
+                        title={c.name}
+                        className={`relative w-9 h-9 rounded-full border transition-all cursor-pointer ${
+                          active ? 'ring-2 ring-offset-1 ring-foreground-300 border-transparent scale-105' : 'border-background-300/60 hover:scale-105'
+                        }`}
+                        style={{ backgroundColor: c.hex }}
+                      >
+                        {active && (
+                          <i
+                            className={`ri-check-line absolute inset-0 flex items-center justify-center text-sm ${
+                              ['Blanc', 'Jaune', 'Beige'].includes(c.name) ? 'text-foreground-800' : 'text-white'
+                            }`}
+                          ></i>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Couleur personnalisée */}
+                <div className="flex items-center gap-2 mt-3">
+                  <input
+                    type="text"
+                    value={customColor}
+                    onChange={(e) => setCustomColor(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addCustomColor(); } }}
+                    placeholder="Autre couleur…"
+                    className="flex-1 px-3 py-2 bg-background-50 border border-background-200/30 rounded-lg text-sm text-foreground-900 focus:outline-none focus:border-foreground-300"
+                  />
+                  <button
+                    type="button"
+                    onClick={addCustomColor}
+                    disabled={!customColor.trim()}
+                    className="flex items-center gap-1.5 px-4 py-2 rounded-full bg-background-100 text-foreground-700 text-xs font-medium whitespace-nowrap hover:bg-background-200/70 transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    <i className="ri-add-line"></i>Ajouter
+                  </button>
+                </div>
+
+                {formCouleurs.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 mt-3">
+                    {formCouleurs.map((c) => (
+                      <button
+                        key={c}
+                        type="button"
+                        onClick={() => toggleColor(c)}
+                        className="flex items-center gap-1.5 pl-1.5 pr-2 py-1 rounded-full bg-background-100 text-foreground-700 text-[11px] font-medium cursor-pointer hover:bg-background-200/70 transition-colors"
+                        title="Retirer"
+                      >
+                        <span className="w-3 h-3 rounded-full border border-background-300/60" style={{ backgroundColor: colorHex(c) }}></span>
+                        {c}
+                        <i className="ri-close-line text-foreground-400"></i>
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
 
               {/* Photos */}
@@ -567,7 +702,7 @@ export default function ClosetTab() {
                   />
                 </div>
                 <p className="text-[10px] text-foreground-400 mt-1.5">
-                  Jusqu'à 1 Mo par image · Survolez une photo pour <i className="ri-magic-line align-middle"></i> retirer l'arrière-plan
+                  Images uniquement (JPG, PNG, WEBP), jusqu'à 1 Mo · Survolez une photo pour <i className="ri-magic-line align-middle"></i> retirer l'arrière-plan
                 </p>
               </div>
             </div>
