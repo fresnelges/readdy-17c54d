@@ -33,6 +33,7 @@ export interface ContentProject {
   word_count: number | null;
   estimated_duration: number | null;
   thumbnail_url: string | null;
+  ai_provider: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -108,6 +109,28 @@ export const PROJECT_TYPE_LABEL: Record<string, string> = {
   video: 'Vidéo', doc: 'Documentaire', ad: 'Publicité', story: 'Histoire',
   social: 'Réseaux sociaux', series: 'Série', audio: 'Audio',
 };
+
+/**
+ * Métadonnées d'affichage des moteurs IA de génération de texte.
+ * Permet d'afficher, en toute transparence, QUEL moteur a réellement produit
+ * le script / les scènes (utile pour le diagnostic).
+ */
+const AI_PROVIDER_META: Record<string, { label: string; icon: string; className: string }> = {
+  'xAI': { label: 'xAI Grok', icon: 'ri-flashlight-line', className: 'bg-primary-100 text-primary-700' },
+  'OpenRouter': { label: 'OpenRouter', icon: 'ri-route-line', className: 'bg-secondary-100 text-secondary-900' },
+  'OpenAI': { label: 'OpenAI', icon: 'ri-openai-line', className: 'bg-accent-100 text-accent-700' },
+  'Ollama': { label: 'Ollama (local)', icon: 'ri-server-line', className: 'bg-background-100 text-foreground-700' },
+};
+
+/** Renvoie le libellé/icône/couleur d'un moteur IA (repli générique si inconnu). */
+export function aiProviderMeta(name: string | null | undefined): { label: string; icon: string; className: string } {
+  const key = (name || '').trim();
+  if (key && AI_PROVIDER_META[key]) return AI_PROVIDER_META[key];
+  if (!key) {
+    return { label: 'Non renseigné', icon: 'ri-question-line', className: 'bg-background-100 text-foreground-500' };
+  }
+  return { label: key, icon: 'ri-cpu-line', className: 'bg-background-100 text-foreground-700' };
+}
 
 export const ASPECT_RATIOS: { value: string; label: string; hint: string }[] = [
   { value: '16:9', label: '16:9', hint: 'YouTube / paysage' },

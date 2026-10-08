@@ -2848,3 +2848,77 @@ Avant, seuls le CSS du thème était injecté ; la structure des pages restait d
 #### F. Glisser-déposer d'image dans le sélecteur ZStudio ✅
 - `ZImagePicker` accepte désormais le **drag & drop** directement sur la vignette et dans la modale de téléversement (retour visuel pendant le survol), en plus du bouton « Choisir un fichier ».
 - **Fichier clé** : `src/pages/dashboard/apps/zstudio/components/ZImagePicker.tsx`.
+
+### Phase 109 : Espace client (/mon-compte) — transfert de solde par identifiant, images de secours & chat IA discipliné ✅
+- **Objectif** : fiabiliser l'espace client : transfert de solde magasin à un destinataire saisi à la main (plus de liste pré-proposée), commerces toujours illustrés (image par défaut), chat IA qui n'affiche plus tous les commerces sans qu'on le demande (et qui demande la ville), logos de secours dans les fiches produit/boutique, et fiche boutique affichant produits **et** services.
+
+#### A. Transfert de solde magasin — destinataire saisi à la main ✅
+- Le modal **« Transférer mon solde magasin »** ne propose plus une liste déroulante de tous les clients (aucun destinataire pré-sélectionné). L'utilisateur **saisit l'email ou le nom d'utilisateur** du destinataire.
+- Nouvelle fonction **`findMerchantStoreRecipient(merchantId, query, excludeCustomerId)`** (`src/lib/storeBalance.ts`) : résout le client destinataire depuis `credit_customers` (colonnes `username` / `email` / `full_name`), **strictement limité aux clients de ce commerçant**. Résolution différée (debounce 450 ms) avec confirmation visuelle « Destinataire trouvé : … » ou message d'erreur si introuvable.
+- Le bouton **Transférer** reste désactivé tant qu'aucun destinataire valide n'est résolu.
+- **Fichiers clés** : `src/lib/storeBalance.ts` (`findMerchantStoreRecipient`), `src/pages/client/dashboard/components/StoreBalancesTab.tsx`.
+
+#### B. Images de secours (commerces sans logo) ✅
+- Nouveau module **`src/lib/defaultImages.ts`** : `DEFAULT_STORE_LOGO`, `DEFAULT_STORE_COVER` (visuels Zifek génériques) et `storeLogoOr(url)`.
+- **Mes soldes magasin** : chaque commerce affiche l'image du marchand si elle existe, sinon le **logo par défaut** ; `onError` bascule aussi sur le logo par défaut si l'URL ne charge pas (plus d'initiale grise).
+- **Fiches produit & boutique du chat** (`ClientChatTab`, `MerchantCardModal`) : le logo de la boutique utilise le même mécanisme de secours.
+- **Fichiers clés** : `src/lib/defaultImages.ts`, `StoreBalancesTab.tsx`, `ClientChatTab.tsx`, `MerchantCardModal.tsx`.
+
+#### C. Chat IA — ne plus lister les commerces spontanément + demander la ville ✅
+- **Cause** : `runGeneralSearch` (utilisé pour l'intention `general` et en filet de sécurité) incluait `searchBoutiques` → l'assistant terminait souvent sa réponse en déversant la liste de tous les commerces.
+- **Correctif (edge function `zifek-client-chat`)** :
+  - `runGeneralSearch` **n'inclut plus les boutiques** — l'assistant n'affiche plus de commerces de sa propre initiative.
+  - Intention **`search_boutiques` sans ville** → l'assistant **demande la ville** (aucun résultat affiché) ; il ne liste les boutiques qu'après que la ville a été précisée. Le filet de sécurité général est désactivé dans ce cas (`awaitingCity`).
+  - **System prompt renforcé** : interdiction d'afficher spontanément une liste de boutiques, et obligation de demander la ville avant de lister des commerces.
+- **Fichiers clés** : `supabase/functions/zifek-client-chat/index.ts` (redéployée).
+
+#### D. Fiche boutique — produits ET services ✅
+- La requête des services de la fiche commerce (`MerchantCardModal`) filtrait uniquement sur `idvendeur`. Elle accepte désormais **`owner` OU `idvendeur`** (`or(owner.eq.X,idvendeur.eq.X)`), avec une limite augmentée — les **services** du commerce remontent donc correctement aux côtés des **produits** (onglets Produits / Services / Réserver).
+- **Fichier clé** : `src/pages/client/dashboard/components/MerchantCardModal.tsx`.
+
+### Phase 110 : Chat (panier réel), Mon Dressing en carrousels, Content Studio résilient & PWA de mise à jour ✅
+- **Objectif** : rendre l'ajout au panier demandé à l'IA **réellement effectif**, afficher le dressing en **carrousels centrés par partie**, fiabiliser la génération Content Studio (fin de l'erreur « non-2xx »), et moderniser le PWA (Android + iPhone) avec une **invite de mise à jour**.
+
+#### A. Chat IA — l'ajout au panier est réellement exécuté ✅
+- **Cause** : l'IA répondait « produit ajouté à votre panier » alors qu'elle n'affichait qu'une fiche — le panier restait vide, et « passe ma commande » répondait ensuite « panier vide ».
+- **Correctif (`ClientChatTab`)** : nouveau détecteur d'intention `isAddToCartRequest` (« mets/ajoute … dans mon panier »). Quand il est détecté et que des produits sont trouvés, le site **ajoute réellement** le produit le plus pertinent au panier (`addProductToCart`) et confirme, au lieu de laisser l'IA prétendre l'avoir fait.
+- **System prompt (`zifek-client-chat`)** : interdiction explicite de dire « je l'ai ajouté au panier » (le site gère le panier) → plus de fausse confirmation.
+- **Fichiers clés** : `src/pages/client/dashboard/components/ClientChatTab.tsx`, `supabase/functions/zifek-client-chat/index.ts` (redéployée).
+
+#### B. Mon Dressing — carrousels centrés par partie ✅
+- **Cause** : tous les vêtements étaient affichés côte à côte dans une grille dense.
+- Nouveau composant réutilisable **`ClosetCarousel`** : **une image par carte**, la carte **centrée**, avec **flèches gauche/droite** (+ points) pour parcourir les autres vêtements de la partie. Une carte ouverte au clic (édition) + actions modifier/supprimer au survol.
+- `ClosetTab` affiche désormais **un carrousel par partie** (Haut, Milieu, Bas, puis Chapeaux, Accessoires) : au centre, **un vêtement par partie** (un haut, un milieu, un bas). Le filtre par catégorie restreint l'affichage à la partie choisie.
+- **Fichiers clés** : `src/pages/client/dashboard/components/ClosetCarousel.tsx` (nouveau), `src/pages/client/dashboard/components/ClosetTab.tsx`.
+
+#### C. Content Studio — génération résiliente (fin du « non-2xx ») ✅
+- **Cause** : `callAi` n'utilisait qu'un **seul** fournisseur ; s'il échouait (clé/modèle/quota), la fonction renvoyait un **500** → « Edge Function returned a non-2xx status code » (message opaque, vraie cause cachée).
+- **Correctifs (edge function `content-studio`)** :
+  - `resolveProviders` renvoie **tous** les moteurs configurés (xAI → OpenRouter → OpenAI → Ollama) et `callAi` fait un **repli automatique** : la génération aboutit dès qu'un moteur répond.
+  - Le catch final renvoie désormais un **HTTP 200** avec `{ error, message }` → le client affiche la **vraie cause** (« AI xAI error 401 », etc.) au lieu de l'erreur opaque.
+- **Fichiers clés** : `supabase/functions/content-studio/index.ts` (redéployée).
+
+#### D. PWA — nouvelle version + invite « Mettre à jour l'application » ✅
+- **Service worker** (`public/sw.js`) : version **`zifek-pwa-v3`**, et **activation différée** (plus de `skipWaiting` automatique) → une nouvelle version reste « en attente » pour être proposée au lieu d'écraser la page.
+- **`src/lib/pwa.ts`** : `onUpdateAvailable` (abonnement à la disponibilité d'une mise à jour) + `applyPwaUpdate` (envoie `SKIP_WAITING` puis recharge ; repli simple reload sur iPhone).
+- **`PwaProvider`** : **bannière « Mise à jour disponible »** avec bouton **« Mettre à jour »** (et « Plus tard »). Détection via `updatefound`, revérification au retour sur l'onglet et toutes les 30 min.
+- **Manifeste** (`public/manifest.webmanifest`) : `id` stable + `display_override` (`standalone`, `minimal-ui`) pour un meilleur comportement à l'installation Android/iPhone.
+- **Fichiers clés** : `public/sw.js`, `src/lib/pwa.ts`, `src/components/feature/PwaProvider.tsx`, `public/manifest.webmanifest`.
+
+### Phase 111 : Dressing (compteur + ajout rapide par partie), moteur IA visible dans Content Studio & « Forcer la mise à jour » ✅
+- **Objectif** : enrichir chaque carrousel du dressing (compteur de pièces + ajout rapide dans la bonne partie), afficher en toute transparence le **moteur IA réellement utilisé** par Content Studio, et offrir un bouton **« Forcer la mise à jour »** dans les Paramètres.
+
+#### A. Mon Dressing — compteur de pièces + ajout rapide par partie ✅
+- **`ClosetCarousel`** : badge **« N pièce(s) »** mis en avant dans l'en-tête + bouton **« + »** d'ajout rapide qui ouvre le formulaire **pré-rempli sur la partie du carrousel** (Haut / Milieu / Bas / Chapeaux / Accessoires). Le bouton est aussi disponible dans l'état vide.
+- **`ClosetTab`** : nouveau helper `openAddForm(category?)` (réutilisé par le bouton d'en-tête, l'état vide et les ajouts rapides).
+- **Fichiers clés** : `src/pages/client/dashboard/components/ClosetCarousel.tsx`, `src/pages/client/dashboard/components/ClosetTab.tsx`.
+
+#### B. Content Studio — transparence du moteur IA ✅
+- **Colonne ajoutée** à `content_projects` : `ai_provider` (nom du moteur ayant produit le script — diagnostic).
+- **`contentStudio.ts`** : `ai_provider` ajouté au type `ContentProject` + helper `aiProviderMeta()` (libellé / icône / couleur pour xAI Grok, OpenRouter, OpenAI, Ollama, repli générique).
+- **Page projet** : le provider renvoyé par `generateScript` est **mémorisé** (`updateProject({ ai_provider })`), puis affiché en **badge dans l'en-tête** et en ligne **« Moteur IA utilisé »** dans la carte Estimation.
+- **Fichiers clés** : `src/lib/contentStudio.ts`, `src/pages/dashboard/apps/content-studio/project/page.tsx`.
+
+#### C. Paramètres — bouton « Forcer la mise à jour » ✅
+- Nouvelle carte dans **Paramètres → Réparer** (`MaintenanceSettings`) : bouton **« Forcer la mise à jour »** qui **vide le cache** (`repairAppCache`), récupère la dernière version publiée (service worker) et **recharge la page**. Indicateurs « Service worker actif/indisponible » et « Application installée ».
+- **Fichiers clés** : `src/pages/dashboard/settings/components/MaintenanceSettings.tsx` (réutilise `repairAppCache` / `hardReload` de `src/lib/pwa.ts`).

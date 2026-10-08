@@ -107,8 +107,11 @@ Règles :
 - Tiens compte de TOUTE la conversation précédente (si l'utilisateur précise « un homme », garde le contexte).
 - Base-toi UNIQUEMENT sur les données réelles de la plateforme. N'invente jamais un service, un prix ou une boutique. Si rien ne correspond, dis-le honnêtement.
 - Si l'utilisateur cherche un OBJET, un article ou un accessoire (vêtement, chaussure, téléphone, perche à selfie, cosmétique, appareil, meuble...), le type est TOUJOURS products.
+- N'affiche JAMAIS spontanément une liste de boutiques/commerces de la plateforme. Après une réponse, ne termine JAMAIS en listant des établissements non demandés. Ne propose une liste de boutiques QUE si l'utilisateur le demande EXPLICITEMENT (ex. « montre-moi les boutiques », « quels commerces existe-t-il »).
+- Si l'utilisateur demande des boutiques/commerces SANS préciser de ville, ne cherche RIEN : demande-lui d'abord dans quelle ville, et n'utilise l'intention boutiques qu'après sa réponse précisant la ville.
 - Le champ « catégorie » doit reprendre les MOTS-CLÉS UTILES de l'objet recherché (ex: « perche selfie », « robe rouge », « coiffure homme »). N'utilise « none » que si vraiment aucun mot-clé utile ne se dégage.
 - Ne renvoie JAMAIS de bloc de code markdown (pas de \`\`\`).
+- Tu ne gères PAS le panier toi-même : ne dis JAMAIS « je l'ai ajouté à votre panier ». Décris simplement le produit trouvé ; c'est le site qui l'ajoute réellement quand le client clique sur « Commander » ou demande « mets-le dans mon panier ».
 
 À la fin de ta réponse, ajoute TOUJOURS une ligne technique au format exact :
 ---INTENT:type|catégorie|localisation---
@@ -892,17 +895,22 @@ Deno.serve(async (req: Request) => {
     const searchTerms = extractSearchTerms(message, category);
 
     const runGeneralSearch = async () => {
-      const [bookingResults, serviceResults, productResults, boutiqueResults] = await Promise.all([
+      // ⚠️ On n'inclut PAS la liste des boutiques ici : l'assistant ne doit
+      // JAMAIS afficher tous les commerces de sa propre initiative. Les
+      // boutiques ne s'affichent que sur demande explicite (voir plus bas).
+      const [bookingResults, serviceResults, productResults] = await Promise.all([
         searchBookingServices(supabase, searchTerms, location),
         searchServices(supabase, searchTerms, location),
         searchProducts(supabase, searchTerms),
-        searchBoutiques(supabase, category, location),
       ]);
       if (bookingResults.length > 0) { resultType.push("services_réservation"); results.push(...bookingResults); }
       if (serviceResults.length > 0) { resultType.push("services_généraux"); results.push(...serviceResults); }
       if (productResults.length > 0) { resultType.push("produits"); results.push(...productResults); }
-      if (boutiqueResults.length > 0) { resultType.push("boutiques"); results.push(...boutiqueResults); }
     };
+
+    // Le client a demandé explicitement des boutiques mais sans ville : on lui
+    // demande la ville AVANT d'afficher quoi que ce soit.
+    let awaitingCity = false;
 
     // ── Recherches en parallèle (booking + service) pour des réponses rapides. ──
     if (searchIntent === "search_bookings" || searchIntent === "search_services") {
@@ -929,10 +937,16 @@ Deno.serve(async (req: Request) => {
     }
 
     if (searchIntent === "search_boutiques") {
-      const boutiqueResults = await searchBoutiques(supabase, category, location);
-      if (boutiqueResults.length > 0) {
-        resultType.push("boutiques");
-        results.push(...boutiqueResults);
+      if (!location) {
+        // Pas de ville précisée : on demande la précision au lieu de tout lister.
+        awaitingCity = true;
+        replyText = "Avec plaisir ! Dans quelle ville souhaitez-vous découvrir les commerces ? Précisez la ville et je vous affiche les boutiques correspondantes.";
+      } else {
+        const boutiqueResults = await searchBoutiques(supabase, category, location);
+        if (boutiqueResults.length > 0) {
+          resultType.push("boutiques");
+          results.push(...boutiqueResults);
+        }
       }
     }
 
@@ -943,8 +957,9 @@ Deno.serve(async (req: Request) => {
     // Filet de sécurité : si l'intention détectée ne renvoie RIEN, on élargit
     // automatiquement à tout le catalogue. Ainsi l'assistant ne répond jamais
     // « il n'y a pas de résultat » alors qu'un produit/service correspond
-    // (recherche par titre ET description).
-    if (results.length === 0 && searchIntent !== "general") {
+    // (recherche par titre ET description). On ne l'applique PAS quand on
+    // attend la ville du client pour les boutiques.
+    if (results.length === 0 && searchIntent !== "general" && !awaitingCity) {
       await runGeneralSearch();
     }
 
@@ -983,6 +998,20 @@ Deno.serve(async (req: Request) => {
           resultTypes: [],
           intent: searchIntent,
           provider: activeProvider.name,
+          conversationId,
+        }),
+        { headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+
+    if (awaitingCity) {
+      return new Response(
+        JSON.stringify({
+          reply: replyText,
+          results: [],
+          resultTypes: [],
+          intent: searchIntent,
+          provider: activeProvider?.name || "keyword",
           conversationId,
         }),
         { headers: { ...corsHeaders, "Content-Type": "application/json" } }

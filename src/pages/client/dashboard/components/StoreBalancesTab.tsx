@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useAuth } from '@/hooks/useAuth';
 import { formatMoney } from '@/lib/credit';
+import { DEFAULT_STORE_LOGO, storeLogoOr } from '@/lib/defaultImages';
 import {
   listClientStoreAccounts,
-  listMerchantStoreClients,
+  findMerchantStoreRecipient,
   transferStoreBalance,
   type ClientStoreAccount,
   type MerchantClient,
@@ -26,9 +27,11 @@ export default function StoreBalancesTab() {
 
   // Modal de transfert
   const [transferAccount, setTransferAccount] = useState<ClientStoreAccount | null>(null);
-  const [recipients, setRecipients] = useState<MerchantClient[]>([]);
-  const [loadingRecipients, setLoadingRecipients] = useState(false);
-  const [recipientId, setRecipientId] = useState('');
+  // Destinataire : saisi par l'utilisateur (email ou nom d'utilisateur), jamais pré-proposé.
+  const [recipientQuery, setRecipientQuery] = useState('');
+  const [recipient, setRecipient] = useState<MerchantClient | null>(null);
+  const [resolving, setResolving] = useState(false);
+  const [recipientError, setRecipientError] = useState<string | null>(null);
   const [amount, setAmount] = useState('');
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
@@ -56,28 +59,53 @@ export default function StoreBalancesTab() {
     load();
   }, [load]);
 
-  const openTransfer = async (account: ClientStoreAccount) => {
+  const openTransfer = (account: ClientStoreAccount) => {
     setTransferAccount(account);
-    setRecipientId('');
+    setRecipientQuery('');
+    setRecipient(null);
+    setRecipientError(null);
     setAmount('');
-    setLoadingRecipients(true);
-    try {
-      const list = await listMerchantStoreClients(account.merchantId, account.creditCustomerId);
-      setRecipients(list);
-    } catch {
-      setRecipients([]);
-    } finally {
-      setLoadingRecipients(false);
-    }
   };
 
   const closeTransfer = () => {
     if (busy) return;
     setTransferAccount(null);
-    setRecipients([]);
-    setRecipientId('');
+    setRecipientQuery('');
+    setRecipient(null);
+    setRecipientError(null);
     setAmount('');
   };
+
+  // Résolution du destinataire à la saisie (email ou nom d'utilisateur),
+  // uniquement en différé — aucune liste n'est proposée par défaut.
+  useEffect(() => {
+    if (!transferAccount) return;
+    const q = recipientQuery.trim();
+    if (q.length < 3) {
+      setRecipient(null);
+      setRecipientError(null);
+      setResolving(false);
+      return;
+    }
+    let cancelled = false;
+    setResolving(true);
+    const timer = setTimeout(async () => {
+      try {
+        const found = await findMerchantStoreRecipient(transferAccount.merchantId, q, transferAccount.creditCustomerId);
+        if (cancelled) return;
+        setRecipient(found);
+        setRecipientError(found ? null : "Aucun client de ce commerce ne correspond à cet email ou nom d'utilisateur.");
+      } catch {
+        if (!cancelled) {
+          setRecipient(null);
+          setRecipientError('Recherche impossible pour le moment.');
+        }
+      } finally {
+        if (!cancelled) setResolving(false);
+      }
+    }, 450);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [recipientQuery, transferAccount]);
 
   const submitTransfer = async () => {
     if (!user || !transferAccount) return;
@@ -90,9 +118,9 @@ export default function StoreBalancesTab() {
       showFeedback(false, `Solde magasin insuffisant (disponible : ${formatMoney(transferAccount.store, transferAccount.currency)}).`);
       return;
     }
-    const target = recipients.find((r) => String(r.id) === recipientId);
+    const target = recipient;
     if (!target) {
-      showFeedback(false, 'Choisissez le client destinataire.');
+      showFeedback(false, "Indiquez l'email ou le nom d'utilisateur du destinataire.");
       return;
     }
     setBusy(true);
@@ -224,14 +252,16 @@ export default function StoreBalancesTab() {
               >
                 <div className="flex flex-col sm:flex-row sm:items-center gap-4 p-5">
                   <div className="flex items-center gap-3.5 min-w-0 flex-1">
-                    <div className="w-12 h-12 rounded-full bg-secondary-100 text-secondary-700 flex items-center justify-center overflow-hidden flex-shrink-0">
-                      {account.merchantImage ? (
-                        <img src={account.merchantImage} alt="" className="w-full h-full object-cover" />
-                      ) : (
-                        <span className="text-base font-bold">
-                          {account.merchantName.charAt(0).toUpperCase()}
-                        </span>
-                      )}
+                    <div className="w-12 h-12 rounded-full bg-secondary-100 flex items-center justify-center overflow-hidden flex-shrink-0">
+                      <img
+                        src={storeLogoOr(account.merchantImage)}
+                        alt={account.merchantName}
+                        className="w-full h-full object-cover"
+                        onError={(e) => {
+                          const img = e.target as HTMLImageElement;
+                          if (img.src !== DEFAULT_STORE_LOGO) img.src = DEFAULT_STORE_LOGO;
+                        }}
+                      />
                     </div>
                     <div className="min-w-0">
                       <h3 className="text-base font-bold text-foreground-950 truncate">{account.merchantName}</h3>
@@ -342,27 +372,34 @@ export default function StoreBalancesTab() {
 
                 <div>
                   <label className="block text-xs font-semibold text-foreground-600 mb-1.5">Client destinataire</label>
-                  {loadingRecipients ? (
-                    <div className="h-11 flex items-center text-sm text-foreground-400">
-                      <i className="ri-loader-4-line animate-spin mr-2"></i>Chargement...
+                  <div className="relative">
+                    <i className="ri-user-search-line absolute left-3.5 top-1/2 -translate-y-1/2 text-foreground-400 text-sm"></i>
+                    <input
+                      type="text"
+                      value={recipientQuery}
+                      onChange={(e) => setRecipientQuery(e.target.value)}
+                      placeholder="Email ou nom d'utilisateur"
+                      autoComplete="off"
+                      className="w-full h-11 pl-10 pr-3 rounded-lg border border-background-200/70 bg-background-50 text-sm text-foreground-950 placeholder:text-foreground-400 focus:outline-none focus:border-secondary-300 focus:ring-1 focus:ring-secondary-300"
+                    />
+                    {resolving && (
+                      <i className="ri-loader-4-line animate-spin absolute right-3.5 top-1/2 -translate-y-1/2 text-foreground-400"></i>
+                    )}
+                  </div>
+                  {recipient && (
+                    <div className="mt-2 flex items-center gap-2 px-3 py-2 rounded-lg bg-secondary-50 border border-secondary-200/60">
+                      <span className="w-6 h-6 rounded-full bg-secondary-100 text-secondary-700 flex items-center justify-center flex-shrink-0">
+                        <i className="ri-check-line text-xs"></i>
+                      </span>
+                      <span className="text-xs text-secondary-800 min-w-0 truncate">
+                        Destinataire trouvé : <strong>{recipient.full_name || recipient.username || recipient.email}</strong>
+                      </span>
                     </div>
-                  ) : recipients.length === 0 ? (
-                    <p className="text-xs text-foreground-500 bg-background-100 rounded-lg px-3 py-2.5">
-                      Aucun autre client chez ce commerce pour le moment.
+                  )}
+                  {!recipient && recipientError && (
+                    <p className="mt-2 text-xs text-accent-700 flex items-start gap-1.5">
+                      <i className="ri-error-warning-line mt-0.5"></i>{recipientError}
                     </p>
-                  ) : (
-                    <select
-                      value={recipientId}
-                      onChange={(e) => setRecipientId(e.target.value)}
-                      className="w-full h-11 px-3 rounded-lg border border-background-200/70 bg-background-50 text-sm text-foreground-950 focus:outline-none focus:border-secondary-300 focus:ring-1 focus:ring-secondary-300"
-                    >
-                      <option value="">Choisir un client…</option>
-                      {recipients.map((r) => (
-                        <option key={r.id} value={r.id}>
-                          {r.full_name || `Client #${r.id}`}
-                        </option>
-                      ))}
-                    </select>
                   )}
                 </div>
               </div>
@@ -375,7 +412,7 @@ export default function StoreBalancesTab() {
                 </button>
                 <button
                   onClick={submitTransfer}
-                  disabled={busy || loadingRecipients || recipients.length === 0}
+                  disabled={busy || resolving || !recipient}
                   className="flex-1 h-11 rounded-full bg-secondary-500 text-background-50 text-sm font-semibold hover:bg-secondary-600 transition-colors cursor-pointer disabled:opacity-60 flex items-center justify-center gap-2"
                 >
                   {busy ? <i className="ri-loader-4-line animate-spin"></i> : <i className="ri-check-line"></i>}

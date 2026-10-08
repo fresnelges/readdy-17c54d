@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useMemo } from 'react';
 import { supabase } from '@/lib/supabase';
 import { extractChatMedia, firstChatImage } from '@/lib/aiChatMedia';
 import { isOutOfStock, effectivePrice, type ChatBoutique, type ChatSearchResult } from '@/lib/chatResult';
+import { DEFAULT_STORE_LOGO, storeLogoOr } from '@/lib/defaultImages';
 import ChatMediaGallery from './ChatMediaGallery';
 
 interface MerchantInfo extends ChatBoutique {
@@ -76,9 +77,9 @@ export default function MerchantCardModal({
         supabase
           .from('services')
           .select('id, titre, description, prix, product_image, ville, pays')
-          .eq('idvendeur', merchantId)
+          .or(`owner.eq.${merchantId},idvendeur.eq.${merchantId}`)
           .order('id', { ascending: false })
-          .limit(18),
+          .limit(24),
         supabase
           .from('booking_services')
           .select('id, service_name, description, duration, location, image, statut')
@@ -258,11 +259,15 @@ export default function MerchantCardModal({
           </button>
           <div className="flex items-center gap-3 min-w-0 pr-10">
             <div className="w-14 h-14 rounded-full bg-accent-100 flex items-center justify-center overflow-hidden flex-shrink-0 border border-background-200/70">
-              {info.image ? (
-                <img src={info.image} alt={info.name} className="w-full h-full object-cover" />
-              ) : (
-                <span className="text-lg font-bold text-accent-600">{info.name?.charAt(0)?.toUpperCase() || '?'}</span>
-              )}
+              <img
+                src={storeLogoOr(info.image)}
+                alt={info.name}
+                className="w-full h-full object-cover"
+                onError={(e) => {
+                  const img = e.target as HTMLImageElement;
+                  if (img.src !== DEFAULT_STORE_LOGO) img.src = DEFAULT_STORE_LOGO;
+                }}
+              />
             </div>
             <div className="min-w-0">
               <h3 className="text-base font-bold font-heading text-foreground-950 truncate">{info.name}</h3>

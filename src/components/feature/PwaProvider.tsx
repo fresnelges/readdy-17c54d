@@ -8,6 +8,8 @@ import {
   notificationPermission,
   requestNotificationPermission,
   showLocalNotification,
+  onUpdateAvailable,
+  applyPwaUpdate,
   type NotifPermission,
 } from '@/lib/pwa';
 import { countQueued, syncOfflineQueue } from '@/lib/offlineQueue';
@@ -25,9 +27,11 @@ interface PwaContextValue {
   canInstall: boolean;
   installed: boolean;
   notifications: NotifPermission | 'unsupported';
+  updateReady: boolean;
   install: () => Promise<void>;
   enableNotifications: () => Promise<void>;
   syncNow: () => Promise<void>;
+  applyUpdate: () => Promise<void>;
 }
 
 const PwaContext = createContext<PwaContextValue | null>(null);
@@ -43,6 +47,7 @@ export function PwaProvider({ children }: { children: ReactNode }) {
   const [installed, setInstalled] = useState(false);
   const [dismissed, setDismissed] = useState(false);
   const [notifPerm, setNotifPerm] = useState<NotifPermission | 'unsupported'>(() => notificationPermission());
+  const [updateReady, setUpdateReady] = useState(false);
   const lastNotifIdRef = useRef<number | null>(null);
 
   // ── Enregistrement du service worker + détection d'installation ──
@@ -67,6 +72,35 @@ export function PwaProvider({ children }: { children: ReactNode }) {
       window.removeEventListener('beforeinstallprompt', onBeforeInstall);
       window.removeEventListener('appinstalled', onInstalled);
     };
+  }, []);
+
+  // ── Mises à jour de l'application (nouvelles pages / nouvelle version) ──
+  // Dès qu'une nouvelle version est prête, on affiche une bannière « Mettre à
+  // jour » (au lieu d'écraser la page en cours). On revérifie aussi au retour
+  // sur l'onglet et toutes les 30 minutes.
+  useEffect(() => {
+    const off = onUpdateAvailable(() => setUpdateReady(true));
+    const check = async () => {
+      if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+      if (document.visibilityState !== 'visible') return;
+      try {
+        const reg = await navigator.serviceWorker.getRegistration();
+        await reg?.update();
+      } catch { /* ignore */ }
+    };
+    const onVisible = () => { if (document.visibilityState === 'visible') check(); };
+    document.addEventListener('visibilitychange', onVisible);
+    const interval = window.setInterval(check, 30 * 60 * 1000);
+    return () => {
+      off();
+      document.removeEventListener('visibilitychange', onVisible);
+      window.clearInterval(interval);
+    };
+  }, []);
+
+  const applyUpdate = useCallback(async () => {
+    setUpdateReady(false);
+    await applyPwaUpdate();
   }, []);
 
   const refreshPending = useCallback(() => {
@@ -188,16 +222,44 @@ export function PwaProvider({ children }: { children: ReactNode }) {
     canInstall: !!installEvent,
     installed,
     notifications: notifPerm,
+    updateReady,
     install,
     enableNotifications,
     syncNow,
-  }), [online, pending, syncing, installEvent, installed, notifPerm, install, enableNotifications, syncNow]);
+    applyUpdate,
+  }), [online, pending, syncing, installEvent, installed, notifPerm, updateReady, install, enableNotifications, syncNow, applyUpdate]);
 
   const showInstallBanner = !installed && !dismissed && (installEvent != null || isIosSafari());
 
   return (
     <PwaContext.Provider value={value}>
       {children}
+
+      {/* Bannière de mise à jour de l'application (nouvelles pages / version) */}
+      {updateReady && (
+        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[95] w-[360px] max-w-[calc(100vw-2rem)] bg-background-50 border border-primary-200/70 rounded-xl p-4">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-lg bg-primary-500 text-background-50 flex items-center justify-center flex-shrink-0">
+              <i className="ri-download-cloud-2-line text-lg"></i>
+            </div>
+            <div className="min-w-0 flex-1">
+              <h4 className="text-sm font-bold text-foreground-950">Mise à jour disponible</h4>
+              <p className="text-xs text-foreground-500 mt-0.5 leading-snug">
+                Une nouvelle version de l&apos;application est prête, avec les dernières pages et améliorations.
+                Mettez à jour pour en profiter.
+              </p>
+              <div className="flex items-center gap-2 mt-3">
+                <button onClick={applyUpdate} className="h-9 px-4 rounded-full bg-primary-500 text-background-50 text-xs font-semibold whitespace-nowrap hover:bg-primary-600 transition-colors cursor-pointer">
+                  Mettre à jour
+                </button>
+                <button onClick={() => setUpdateReady(false)} className="h-9 px-3 rounded-full text-xs font-medium text-foreground-500 hover:text-foreground-800 hover:bg-background-100 transition-colors cursor-pointer whitespace-nowrap">
+                  Plus tard
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Bandeau hors-ligne */}
       {!online && (

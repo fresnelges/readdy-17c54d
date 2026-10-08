@@ -10,6 +10,7 @@ import QuickBookingModal from './QuickBookingModal';
 import { trackAiChatEvents, trackAiChatEvent, notifyMerchantOnAiClick } from '@/lib/aiChatTracking';
 import { extractChatMedia, firstChatImage } from '@/lib/aiChatMedia';
 import { isOutOfStock, effectivePrice, type ChatSearchResult, type ChatBoutique } from '@/lib/chatResult';
+import { DEFAULT_STORE_LOGO, storeLogoOr } from '@/lib/defaultImages';
 import ChatMediaGallery from './ChatMediaGallery';
 import MerchantCardModal from './MerchantCardModal';
 import {
@@ -72,6 +73,17 @@ function isOrderRequest(text: string): boolean {
 const ORDER_TRACK_RE = /(o[\u00f9u]\s+(est|sont|en\s+est)|suivi|suivre|statut|\u00e9tat|etat|c'est\s+o[\u00f9u]\s+quand|retard).{0,40}(commande|colis|livraison|achat)|(commande|colis|livraison|achat).{0,40}(o[\u00f9u]\s+en\s+suis|en\s+est\s+o[\u00f9u]|suivi|statut|arrive\s+quand)|mes\s+commandes/i;
 function isOrderTrackRequest(text: string): boolean {
   return ORDER_TRACK_RE.test(text);
+}
+
+/**
+ * Détecte une demande d'AJOUT d'un produit au panier
+ * (ex. « mets le produit X dans mon panier », « ajoute ça au panier »).
+ * Dans ce cas, le site ajoute réellement le produit trouvé au panier — il ne
+ * se contente plus d'afficher la fiche en laissant croire que c'est fait.
+ */
+const ADD_TO_CART_RE = /(ajoute|ajouter|rajoute|rajouter|mets|mettre|met|enregistre|garde)[\s\S]{0,60}?(dans|au|aux|à|a)?\s*(mon|le|la|ma|mes)?\s*(panier|cart)/i;
+function isAddToCartRequest(text: string): boolean {
+  return ADD_TO_CART_RE.test(text);
 }
 
 const ORDER_STATUS_LABELS: Record<string, string> = {
@@ -236,6 +248,35 @@ export default function ClientChatTab() {
     setMessages((prev) => [...prev, { role: 'assistant', content }]);
   }, []);
 
+  // Ajoute un produit du chat au panier — SANS quitter le chat.
+  const addProductToCart = useCallback((r: SearchResult) => {
+    const price = effectivePrice(r);
+    // Stock réel (si suivi activé) pour brider la quantité dans le panier.
+    const tracked = r.stock_tracking_enabled && r.product_type !== 'digital';
+    addToCart({
+      id: r.id,
+      name: r.name,
+      price,
+      original_price: r.price ?? null,
+      media: firstChatImage({ media: r.media, image: r.image, videos: r.videos }),
+      stock: tracked ? (Number(r.stock ?? 0) || 0) : 0,
+      product_type: r.product_type || 'physical',
+      owner_id: r.boutique?.id,
+      owner_name: r.boutique?.name,
+      currency: r.currency || undefined,
+    }, 1);
+    // 📊 Statistiques marchand : ajout au panier depuis le chat IA.
+    trackAiChatEvent({
+      clientUserId: user?.id ?? null,
+      clientName: user?.name ?? null,
+      eventType: 'cart',
+      productId: r.id,
+      productName: r.name,
+      merchantId: r.boutique?.id ?? null,
+      query: lastQueryRef.current,
+    });
+  }, [addToCart, user]);
+
   const handleSend = useCallback(async (raw?: string) => {
     const text = (raw ?? input).trim();
     if (!text || loading || !user) return;
@@ -320,7 +361,24 @@ export default function ClientChatTab() {
         })));
       }
 
-      setMessages((prev) => [...prev, { role: 'assistant', content: reply, results }]);
+      // 🛒 Si le client demande explicitement de mettre un produit au panier,
+      // on l'ajoute RÉELLEMENT (au lieu de laisser l'IA prétendre l'avoir fait).
+      const inStockProducts = productResults.filter((r) => !isOutOfStock(r));
+      if (isAddToCartRequest(text) && inStockProducts.length > 0) {
+        const target = inStockProducts[0];
+        addProductToCart(target);
+        const shop = target.boutique?.name ? ` de ${target.boutique.name}` : '';
+        const extra = inStockProducts.length > 1
+          ? ` (${inStockProducts.length} produits correspondaient, j'ai pris le plus pertinent)`
+          : '';
+        setMessages((prev) => [...prev, {
+          role: 'assistant',
+          content: `🛒 « ${target.name} »${shop} a bien été ajouté à votre panier${extra}. Vérifiez le panier ci-dessus, puis dites-moi « passe ma commande » quand vous êtes prêt.`,
+          results,
+        }]);
+      } else {
+        setMessages((prev) => [...prev, { role: 'assistant', content: reply, results }]);
+      }
     } catch {
       setMessages((prev) => [...prev, {
         role: 'assistant',
@@ -328,7 +386,7 @@ export default function ClientChatTab() {
       }]);
     }
     setLoading(false);
-  }, [input, loading, user, messages, items, currency, clearCart, pushAssistant]);
+  }, [input, loading, user, messages, items, currency, clearCart, pushAssistant, addProductToCart]);
 
   // Confirmation finale : c'est ici (et seulement ici) que la commande du chat
   // IA est réellement créée, après validation du récapitulatif par le client.
@@ -363,35 +421,6 @@ export default function ClientChatTab() {
     }
     setPlacing(false);
   }, [user, items, currency, checkoutAddress, placing, clearCart, pushAssistant]);
-
-  // Ajoute un produit du chat au panier — SANS quitter le chat.
-  const addProductToCart = useCallback((r: SearchResult) => {
-    const price = effectivePrice(r);
-    // Stock réel (si suivi activé) pour brider la quantité dans le panier.
-    const tracked = r.stock_tracking_enabled && r.product_type !== 'digital';
-    addToCart({
-      id: r.id,
-      name: r.name,
-      price,
-      original_price: r.price ?? null,
-      media: firstChatImage({ media: r.media, image: r.image, videos: r.videos }),
-      stock: tracked ? (Number(r.stock ?? 0) || 0) : 0,
-      product_type: r.product_type || 'physical',
-      owner_id: r.boutique?.id,
-      owner_name: r.boutique?.name,
-      currency: r.currency || undefined,
-    }, 1);
-    // 📊 Statistiques marchand : ajout au panier depuis le chat IA.
-    trackAiChatEvent({
-      clientUserId: user?.id ?? null,
-      clientName: user?.name ?? null,
-      eventType: 'cart',
-      productId: r.id,
-      productName: r.name,
-      merchantId: r.boutique?.id ?? null,
-      query: lastQueryRef.current,
-    });
-  }, [addToCart, user]);
 
   // Ouverture d'un résultat depuis le chat → stat « consultation » ou fiche commerce.
   // Le marchand n'est notifié QUE maintenant (clic réel), plus à l'affichage.
@@ -738,11 +767,15 @@ export default function ClientChatTab() {
                                 title="Voir la fiche du commerce"
                               >
                                 <div className="w-5 h-5 rounded-full bg-accent-100 flex items-center justify-center overflow-hidden flex-shrink-0">
-                                  {result.boutique.image ? (
-                                    <img src={result.boutique.image} alt="" className="w-full h-full object-cover" />
-                                  ) : (
-                                    <span className="text-[8px] text-accent-600 font-bold">{result.boutique.name?.charAt(0)?.toUpperCase() || '?'}</span>
-                                  )}
+                                  <img
+                                    src={storeLogoOr(result.boutique.image)}
+                                    alt=""
+                                    className="w-full h-full object-cover"
+                                    onError={(e) => {
+                                      const img = e.target as HTMLImageElement;
+                                      if (img.src !== DEFAULT_STORE_LOGO) img.src = DEFAULT_STORE_LOGO;
+                                    }}
+                                  />
                                 </div>
                                 <span className="text-[10px] text-foreground-600 font-medium truncate group-hover:text-accent-700 group-hover:underline underline-offset-2">{result.boutique.name}</span>
                               </button>
@@ -987,11 +1020,15 @@ export default function ClientChatTab() {
                   title="Voir la fiche du commerce"
                 >
                   <div className="w-9 h-9 rounded-full bg-accent-100 flex items-center justify-center overflow-hidden flex-shrink-0">
-                    {selected.boutique.image ? (
-                      <img src={selected.boutique.image} alt="" className="w-full h-full object-cover" />
-                    ) : (
-                      <span className="text-xs text-accent-600 font-bold">{selected.boutique.name?.charAt(0)?.toUpperCase() || '?'}</span>
-                    )}
+                    <img
+                      src={storeLogoOr(selected.boutique.image)}
+                      alt=""
+                      className="w-full h-full object-cover"
+                      onError={(e) => {
+                        const img = e.target as HTMLImageElement;
+                        if (img.src !== DEFAULT_STORE_LOGO) img.src = DEFAULT_STORE_LOGO;
+                      }}
+                    />
                   </div>
                   <div className="min-w-0 flex-1">
                     <p className="text-sm font-semibold text-foreground-800 truncate">{selected.boutique.name}</p>

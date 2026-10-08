@@ -42,6 +42,25 @@ export default function MaintenanceSettings({ user }: Props) {
     }
   }, [repairing]);
 
+  // ── Forcer la mise à jour (vidage cache + activation de la nouvelle version) ──
+  const [forcing, setForcing] = useState(false);
+  const [forceMsg, setForceMsg] = useState<string | null>(null);
+
+  const handleForceUpdate = useCallback(async () => {
+    if (forcing) return;
+    setForcing(true);
+    setForceMsg(null);
+    try {
+      const result = await repairAppCache();
+      setForceMsg(result.message);
+      // Rechargement immédiat : l'utilisateur récupère la dernière version publiée.
+      hardReload(700);
+    } catch {
+      setForceMsg("Impossible de forcer la mise à jour pour l'instant. Réessayez.");
+      setForcing(false);
+    }
+  }, [forcing]);
+
   // ── Diagnostic fréquentation ──
   const commerceId = getCommerceId(user);
   const [diag, setDiag] = useState<VisitsDiag | null>(null);
@@ -144,6 +163,50 @@ export default function MaintenanceSettings({ user }: Props) {
         {repairMsg && (
           <p className="mt-3 text-xs text-accent-700 flex items-center gap-1.5">
             <i className="ri-checkbox-circle-line"></i>{repairMsg}
+          </p>
+        )}
+      </div>
+
+      {/* ── Carte : Forcer la mise à jour ── */}
+      <div className="bg-background-50 border border-background-200/70 rounded-lg p-5 md:p-6">
+        <h3 className="text-sm font-semibold text-foreground-700 mb-1 flex items-center gap-2">
+          <i className="ri-download-cloud-2-line text-accent-500"></i>
+          Forcer la mise à jour
+        </h3>
+        <p className="text-xs text-foreground-500 mb-4 leading-relaxed">
+          Vide le cache de l&apos;application, récupère la dernière version publiée (nouvelles pages,
+          correctifs) et recharge immédiatement la page. À utiliser quand une nouveauté n&apos;apparaît pas,
+          surtout sur l&apos;application installée (Android et iPhone).
+        </p>
+
+        <div className="flex items-center gap-2 flex-wrap mb-4">
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-background-100 text-[11px] font-medium text-foreground-600">
+            <i className={isPwaSupported() ? 'ri-checkbox-circle-line text-accent-600' : 'ri-close-circle-line text-foreground-400'}></i>
+            Service worker {isPwaSupported() ? 'actif' : 'indisponible'}
+          </span>
+          {isStandalone() && (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-secondary-100 text-[11px] font-medium text-secondary-900">
+              <i className="ri-smartphone-line"></i>Application installée
+            </span>
+          )}
+        </div>
+
+        <button
+          type="button"
+          onClick={handleForceUpdate}
+          disabled={forcing}
+          className="flex items-center gap-2 px-6 py-2.5 bg-accent-500 text-background-50 rounded-full text-sm font-medium whitespace-nowrap hover:bg-accent-600 transition-colors cursor-pointer disabled:opacity-60"
+        >
+          {forcing ? (
+            <><i className="ri-loader-4-line animate-spin"></i>Mise à jour...</>
+          ) : (
+            <><i className="ri-download-cloud-2-line"></i>Forcer la mise à jour</>
+          )}
+        </button>
+
+        {forceMsg && (
+          <p className="mt-3 text-xs text-accent-700 flex items-center gap-1.5">
+            <i className="ri-checkbox-circle-line"></i>{forceMsg}
           </p>
         )}
       </div>

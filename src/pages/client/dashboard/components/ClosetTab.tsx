@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { supabase } from '@/lib/supabase';
 import { uploadMediaFile } from '@/hooks/useUpload';
 import { useAuth } from '@/hooks/useAuth';
+import ClosetCarousel from './ClosetCarousel';
 
 // Lazy-load the heavy background removal library only when needed
 let removeBgModule: ((blob: Blob) => Promise<Blob>) | null = null;
@@ -332,11 +333,30 @@ export default function ClosetTab() {
     }
   };
 
+  /** Ouvre le formulaire d'ajout, éventuellement pré-rempli sur une partie. */
+  const openAddForm = (category?: string) => {
+    resetForm();
+    if (category) setFormCategory(category);
+    setShowForm(true);
+  };
+
   const filtered = filter === 'all' ? items : items.filter((i) => i.category === filter);
 
   const countByCategory = (cat: string) => items.filter((i) => i.category === cat).length;
 
   const totalImageCount = allPreviewUrls.length;
+
+  // Parties du dressing : toutes (mode « Tout ») ou la catégorie filtrée.
+  // Chaque partie s'affiche comme un carrousel centré (un vêtement à la fois).
+  const sectionValues = filter === 'all' ? CATEGORIES.map((c) => c.value) : [filter];
+  const sections = sectionValues
+    .map((value) => ({
+      value,
+      label: CATEGORY_LABELS[value] || value,
+      icon: getCategoryIcon(value),
+      items: items.filter((i) => i.category === value),
+    }))
+    .filter((s) => s.items.length > 0);
 
   return (
     <div>
@@ -352,7 +372,7 @@ export default function ClosetTab() {
           </p>
         </div>
         <button
-          onClick={() => { resetForm(); setShowForm(true); }}
+          onClick={() => openAddForm()}
           className="flex items-center gap-2 px-5 py-2.5 bg-foreground-900 text-background-50 rounded-full text-sm font-medium whitespace-nowrap cursor-pointer hover:bg-foreground-800 transition-colors"
         >
           <i className="ri-add-line"></i>
@@ -415,61 +435,25 @@ export default function ClosetTab() {
             Ajoutez vos vêtements avec nom, photo et type pour constituer votre garde-robe numérique.
           </p>
           <button
-            onClick={() => { resetForm(); setShowForm(true); }}
+            onClick={() => openAddForm()}
             className="px-5 py-2.5 border border-foreground-200 text-foreground-700 rounded-full text-sm font-medium whitespace-nowrap hover:bg-foreground-50 transition-colors cursor-pointer"
           >
             Ajouter mon premier vêtement
           </button>
         </div>
       ) : (
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-4">
-          {filtered.map((item) => (
-            <div key={item.id} className="bg-background-50 border border-background-200/30 rounded-lg overflow-hidden group hover:border-foreground-200/50 transition-colors">
-              <div className="aspect-[3/4] bg-background-100 relative cursor-pointer" onClick={() => openEditForm(item)}>
-                {item.photos && item.photos.length > 0 ? (
-                  <img src={item.photos[0]} alt={item.name} className="w-full h-full object-cover object-top" loading="lazy" />
-                ) : (
-                  <div className="w-full h-full flex flex-col items-center justify-center gap-2">
-                    <i className={`${getCategoryIcon(item.category)} text-2xl text-foreground-300`}></i>
-                    <span className="text-[10px] text-foreground-400">Aucune photo</span>
-                  </div>
-                )}
-                <span className="absolute top-2 left-2 px-2 py-0.5 bg-background-50/90 text-foreground-700 rounded-full text-[10px] font-medium">
-                  {CATEGORY_LABELS[item.category] || item.category}
-                </span>
-                <div className="absolute inset-0 bg-black/0 group-hover:bg-black/20 transition-colors flex items-center justify-center">
-                  <div className="flex gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
-                    <button
-                      onClick={(e) => { e.stopPropagation(); openEditForm(item); }}
-                      className="w-9 h-9 rounded-full bg-background-50 text-foreground-700 flex items-center justify-center cursor-pointer hover:bg-background-100 shadow-sm"
-                    >
-                      <i className="ri-edit-line text-sm"></i>
-                    </button>
-                    <button
-                      onClick={(e) => { e.stopPropagation(); handleDelete(item); }}
-                      className="w-9 h-9 rounded-full bg-red-500 text-white flex items-center justify-center cursor-pointer hover:bg-red-600 shadow-sm"
-                    >
-                      <i className="ri-delete-bin-line text-sm"></i>
-                    </button>
-                  </div>
-                </div>
-              </div>
-              <div className="p-3">
-                <p className="text-sm font-semibold text-foreground-800 truncate">{item.name}</p>
-                {item.couleur && (
-                  <div className="flex items-center gap-1 mt-1.5">
-                    {item.couleur.split(',').map((c) => c.trim()).filter(Boolean).slice(0, 5).map((c, ci) => (
-                      <span
-                        key={`${c}-${ci}`}
-                        className="w-3 h-3 rounded-full border border-background-300/60"
-                        style={{ backgroundColor: colorHex(c) }}
-                        title={c}
-                      ></span>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
+        <div className="space-y-6">
+          {sections.map((sec) => (
+            <ClosetCarousel
+              key={sec.value}
+              title={sec.label}
+              icon={sec.icon}
+              items={sec.items}
+              emptyLabel="Aucun vêtement dans cette partie"
+              onOpen={openEditForm}
+              onDelete={handleDelete}
+              onQuickAdd={() => openAddForm(sec.value)}
+            />
           ))}
         </div>
       )}

@@ -74,53 +74,71 @@ function getProviders(): AiProvider[] {
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-async function resolveProvider(supabase: any): Promise<AiProvider | null> {
+async function resolveProviders(supabase: any): Promise<AiProvider[]> {
   const { data: cfg } = await supabase
     .from("zifek")
     .select("xai_api_key, openrouter_api_key, openai_api_key, ollama_api_key, ollama_endpoint")
     .order("id", { ascending: true })
     .limit(1)
     .maybeSingle();
-  if (!cfg) return null;
+  if (!cfg) return [];
   const providers = getProviders();
+  const list: AiProvider[] = [];
   if (cfg.xai_api_key && String(cfg.xai_api_key).trim()) {
     const p = providers.find((x) => x.name === "xAI")!;
     p.apiKey = cfg.xai_api_key;
-    return p;
+    list.push(p);
   }
   if (cfg.openrouter_api_key && String(cfg.openrouter_api_key).trim()) {
     const p = providers.find((x) => x.name === "OpenRouter")!;
     p.apiKey = cfg.openrouter_api_key;
-    return p;
+    list.push(p);
   }
   if (cfg.openai_api_key && String(cfg.openai_api_key).trim()) {
     const p = providers.find((x) => x.name === "OpenAI")!;
     p.apiKey = cfg.openai_api_key;
-    return p;
+    list.push(p);
   }
   if (cfg.ollama_api_key !== null && cfg.ollama_endpoint) {
     const p = providers.find((x) => x.name === "Ollama")!;
     p.apiKey = cfg.ollama_api_key || "";
     p.endpoint = `${cfg.ollama_endpoint}/api/chat`;
-    return p;
+    list.push(p);
   }
-  return null;
+  return list;
 }
 
-async function callAi(provider: AiProvider, systemPrompt: string, userMessage: string, maxTokens = 2200): Promise<string> {
-  const body = provider.bodyBuilder(provider.model, systemPrompt, userMessage, maxTokens);
-  const res = await fetch(provider.endpoint, {
-    method: "POST",
-    headers: provider.headers(provider.apiKey || ""),
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) throw new Error(`AI ${provider.name} error ${res.status}`);
-  const data = await res.json() as Record<string, unknown>;
-  const choices = data.choices as Array<{ message?: { content?: string } }> | undefined;
-  if (choices?.[0]?.message?.content) return choices[0].message.content;
-  const msg = data.message as { content?: string } | undefined;
-  if (msg?.content) return msg.content;
-  return "";
+/**
+ * Appelle le moteur IA avec REPLI automatique : si le premier fournisseur
+ * échoue (clé invalide, modèle indisponible, quota…), on essaie le suivant.
+ * C'est ce qui évite l'erreur opaque « Edge Function returned a non-2xx
+ * status code » : la génération aboutit dès qu'un moteur configuré répond.
+ */
+async function callAi(providers: AiProvider[], systemPrompt: string, userMessage: string, maxTokens = 2200): Promise<string> {
+  let lastError: unknown = null;
+  for (const provider of providers) {
+    try {
+      const body = provider.bodyBuilder(provider.model, systemPrompt, userMessage, maxTokens);
+      const res = await fetch(provider.endpoint, {
+        method: "POST",
+        headers: provider.headers(provider.apiKey || ""),
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) {
+        lastError = new Error(`AI ${provider.name} error ${res.status}`);
+        continue;
+      }
+      const data = await res.json() as Record<string, unknown>;
+      const choices = data.choices as Array<{ message?: { content?: string } }> | undefined;
+      if (choices?.[0]?.message?.content) return choices[0].message.content;
+      const msg = data.message as { content?: string } | undefined;
+      if (msg?.content) return msg.content;
+      lastError = new Error(`AI ${provider.name} : réponse vide`);
+    } catch (e) {
+      lastError = e;
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error("Aucun moteur IA disponible");
 }
 
 /** Extrait le premier objet / tableau JSON d'une réponse IA. */
@@ -651,8 +669,9 @@ Deno.serve(async (req: Request) => {
       return json({ urls, provider: "xAI Grok Imagine", model: XAI_IMAGE_MODEL });
     }
 
-    const provider = await resolveProvider(supabase);
-    if (!provider || provider.apiKey === null || provider.apiKey === "") {
+    const providers = await resolveProviders(supabase);
+    const provider = providers[0] || null;
+    if (providers.length === 0) {
       return new Response(
         JSON.stringify({ error: "no_ai_provider", message: "Aucun moteur IA n'est configuré pour la plateforme." }),
         { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } },
@@ -676,7 +695,7 @@ Deno.serve(async (req: Request) => {
     if (action === "generate_scenes") {
       const scriptIn = existingScript;
       if (!scriptIn) return json({ error: "empty_script", message: "Script manquant pour le découpage." });
-      const rawScenes = await callAi(provider, sceneSystem(language, sceneLength, style), scriptIn, 2200);
+      const rawScenes = await callAi(providers, sceneSystem(language, sceneLength, style), scriptIn, 2200);
       const parsedScenes = parseJsonBlock<{ scenes?: SceneResult[] }>(rawScenes);
       let scenesOut: SceneResult[] = Array.isArray(parsedScenes?.scenes) ? parsedScenes!.scenes! : [];
       if (scenesOut.length === 0) {
@@ -708,7 +727,7 @@ Deno.serve(async (req: Request) => {
       const characters = (Array.isArray(body.characters) ? body.characters : []) as CharacterLike[];
       const payload = JSON.stringify({ instruction, scene });
       let parsed = parseJsonBlock<AssistResult>(
-        await callAi(provider, assistSystem(language, style, bible, characters), payload, 1800),
+        await callAi(providers, assistSystem(language, style, bible, characters), payload, 1800),
       );
       if (!parsed) parsed = {};
       return json({
@@ -725,7 +744,7 @@ Deno.serve(async (req: Request) => {
     if (action === "generate_subtitles") {
       const scenes = (Array.isArray(body.scenes) ? body.scenes : []) as SubCueInput[];
       if (scenes.length === 0) return json({ cues: [] });
-      const raw = await callAi(provider, subtitleSystem(language), JSON.stringify({ scenes }), 3400);
+      const raw = await callAi(providers, subtitleSystem(language), JSON.stringify({ scenes }), 3400);
       const parsed = parseJsonBlock<{ cues?: Array<{ scene?: number; start?: number; end?: number; text?: string }> }>(raw);
       const byNumber = new Map<number, number | null>();
       scenes.forEach((s) => { if (s.number != null) byNumber.set(Number(s.number), s.scene_id ?? null); });
@@ -749,7 +768,7 @@ Deno.serve(async (req: Request) => {
     if (action === "broll_ideas") {
       const narration = String(body.narration || body.topic || "").trim();
       if (!narration) return json({ ideas: [] });
-      const raw = await callAi(provider, brollSystem(language, style), narration, 1400);
+      const raw = await callAi(providers, brollSystem(language, style), narration, 1400);
       const parsed = parseJsonBlock<{ ideas?: BrollIdea[] }>(raw);
       const ideas = Array.isArray(parsed?.ideas)
         ? parsed!.ideas
@@ -766,7 +785,7 @@ Deno.serve(async (req: Request) => {
       const script = String(body.script || "").trim();
       if (!script && scenes.length === 0) return json({ error: "empty_content", message: "Aucun contenu à décliner." });
       const payload = JSON.stringify({ title, script: script.slice(0, 6000), scenes });
-      const raw = await callAi(provider, repurposeSystem(language, style), payload, 2600);
+      const raw = await callAi(providers, repurposeSystem(language, style), payload, 2600);
       const parsed = parseJsonBlock<RepurposeResult>(raw) || {};
       return json({
         hook: parsed.hook || "",
@@ -786,7 +805,7 @@ Deno.serve(async (req: Request) => {
           status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" },
         });
       }
-      const raw = await callAi(provider, scriptSystem(language, duration, style, narration, audience), idea, 1800);
+      const raw = await callAi(providers, scriptSystem(language, duration, style, narration, audience), idea, 1800);
       scriptResult = parseJsonBlock<ScriptResult>(raw) || { script: raw, title: idea.slice(0, 60) };
     }
 
@@ -808,7 +827,7 @@ Deno.serve(async (req: Request) => {
     // ── 2) Découper en scènes ──
     let scenes: SceneResult[] = [];
     if (script) {
-      const rawScenes = await callAi(provider, sceneSystem(language, sceneLength, style), script, 2200);
+      const rawScenes = await callAi(providers, sceneSystem(language, sceneLength, style), script, 2200);
       const parsed = parseJsonBlock<{ scenes?: SceneResult[] }>(rawScenes);
       scenes = Array.isArray(parsed?.scenes) ? parsed!.scenes : [];
     }
@@ -844,8 +863,11 @@ Deno.serve(async (req: Request) => {
   } catch (err) {
     const msg = err instanceof Error ? err.message : "Erreur inconnue";
     console.error("[content-studio]", msg);
+    // On renvoie un 200 avec un message lisible : le client affichera la vraie
+    // cause (moteur IA indisponible, quota, délai…) au lieu de l'erreur opaque
+    // « Edge Function returned a non-2xx status code ».
     return new Response(JSON.stringify({ error: "generation_failed", message: msg }), {
-      status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" },
+      status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   }
 });

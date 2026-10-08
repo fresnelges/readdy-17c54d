@@ -96,6 +96,8 @@ export interface MerchantClient {
   id: number;
   full_name: string;
   linked_user_id: number | null;
+  username?: string | null;
+  email?: string | null;
 }
 
 /** Autres clients d'un commerçant, candidats à recevoir un transfert de solde. */
@@ -105,11 +107,34 @@ export async function listMerchantStoreClients(
 ): Promise<MerchantClient[]> {
   const { data, error } = await supabase
     .from('credit_customers')
-    .select('id, full_name, linked_user_id')
+    .select('id, full_name, linked_user_id, username, email')
     .eq('merchant_id', merchantId)
     .order('full_name', { ascending: true });
   if (error) return [];
   return ((data || []) as MerchantClient[]).filter((c) => c.id !== excludeCustomerId);
+}
+
+/**
+ * Retrouve le client destinataire d'un transfert à partir de l'email ou du
+ * nom d'utilisateur saisi par le client — SANS proposer de liste par défaut.
+ * La recherche est strictement limitée aux clients de ce commerçant.
+ */
+export async function findMerchantStoreRecipient(
+  merchantId: number,
+  query: string,
+  excludeCustomerId?: number | null
+): Promise<MerchantClient | null> {
+  const q = query.trim().replace(/[%,()*\\]/g, ' ').trim();
+  if (!q) return null;
+  const { data, error } = await supabase
+    .from('credit_customers')
+    .select('id, full_name, linked_user_id, username, email')
+    .eq('merchant_id', merchantId)
+    .or(`username.ilike.${q},email.ilike.${q},full_name.ilike.${q}`)
+    .limit(5);
+  if (error || !data) return null;
+  const rows = (data as MerchantClient[]).filter((c) => c.id !== excludeCustomerId);
+  return rows[0] ?? null;
 }
 
 // ─────────────────────────────────────────────────────────────

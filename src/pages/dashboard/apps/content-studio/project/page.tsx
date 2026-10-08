@@ -18,6 +18,7 @@ import {
   generateScenes,
   formatDuration,
   PROJECT_TYPE_LABEL,
+  aiProviderMeta,
   type ContentProject,
   type ContentScene,
 } from '@/lib/contentStudio';
@@ -129,6 +130,9 @@ export default function ContentStudioProjectPage() {
         estimated_duration: result.estimatedDuration,
         script_version: nextVersion || 1,
         visual_context: result.hook || null,
+        // Transparence : on mémorise le moteur IA qui a réellement produit le
+        // script (diagnostic en cas de baisse de qualité ou de panne).
+        ai_provider: result.provider || current?.ai_provider || null,
         name: regenerate ? current?.name : (result.title || current?.name || 'Nouveau projet'),
       });
       await createProjectVersion(projectId, result.script, nextVersion || 1, regenerate ? 'Régénération' : 'Version initiale');
@@ -310,6 +314,7 @@ export default function ContentStudioProjectPage() {
   }
 
   const readyScenes = scenes.filter((s) => s.status === 'ready').length;
+  const providerInfo = aiProviderMeta(project.ai_provider);
 
   return (
     <div className="p-4 md:p-6 max-w-6xl mx-auto">
@@ -339,6 +344,12 @@ export default function ContentStudioProjectPage() {
             <span className="inline-flex items-center gap-1"><i className="ri-aspect-ratio-line"></i>{project.aspect_ratio}</span>
             <span className="inline-flex items-center gap-1"><i className="ri-translate-2"></i>{project.language.toUpperCase()}</span>
             {project.word_count ? <span className="inline-flex items-center gap-1"><i className="ri-text"></i>{project.word_count} mots</span> : null}
+            <span
+              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-medium ${providerInfo.className}`}
+              title="Moteur IA ayant produit ce contenu"
+            >
+              <i className={providerInfo.icon}></i>Moteur IA : {providerInfo.label}
+            </span>
           </div>
         </div>
         <button
@@ -466,6 +477,12 @@ export default function ContentStudioProjectPage() {
             <div className="flex items-center justify-between">
               <span className="text-xs text-foreground-500">Vidéos prêtes</span>
               <span className="text-sm font-bold text-accent-700">{readyScenes}/{scenes.length}</span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="text-xs text-foreground-500">Moteur IA utilisé</span>
+              <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold ${providerInfo.className}`}>
+                <i className={providerInfo.icon}></i>{providerInfo.label}
+              </span>
             </div>
           </div>
           <div className="mt-4 pt-3 border-t border-background-200/70">

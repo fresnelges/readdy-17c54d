@@ -22,6 +22,47 @@ export function isStandalone(): boolean {
 let registrationPromise: Promise<ServiceWorkerRegistration | null> | null = null;
 let reloadedForNewController = false;
 
+// ── Détection de mise à jour (nouvelle version publiée) ──
+type UpdateHandler = (reg: ServiceWorkerRegistration) => void;
+let updateHandlers: UpdateHandler[] = [];
+
+/** S'abonne à la disponibilité d'une mise à jour. Renvoie la fonction de désabonnement. */
+export function onUpdateAvailable(handler: UpdateHandler): () => void {
+  updateHandlers.push(handler);
+  return () => {
+    updateHandlers = updateHandlers.filter((h) => h !== handler);
+  };
+}
+
+function notifyUpdateAvailable(reg: ServiceWorkerRegistration): void {
+  updateHandlers.forEach((handler) => {
+    try { handler(reg); } catch { /* un abonné défaillant ne bloque pas les autres */ }
+  });
+}
+
+/**
+ * Applique la mise à jour en attente : demande au nouveau service worker de
+ * prendre le contrôle immédiatement (SKIP_WAITING) → la page se recharge une
+ * fois sur la nouvelle version. Sur iPhone, où le service worker peut ne pas
+ * être disponible, on recharge simplement la page.
+ */
+export async function applyPwaUpdate(): Promise<void> {
+  try {
+    if (isPwaSupported()) {
+      const reg = await navigator.serviceWorker.getRegistration();
+      if (reg?.waiting) {
+        reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+        // Le rechargement est déclenché par controllerchange (ensureOneTimeReloadOnNewController).
+        return;
+      }
+      if (reg) { try { await reg.update(); } catch { /* ignore */ } }
+    }
+  } catch {
+    /* on retombe sur le rechargement simple ci-dessous */
+  }
+  hardReload(300);
+}
+
 /**
  * Recharge la page une seule fois lorsqu'un nouveau service worker prend le
  * contrôle. Cela permet de remplacer immédiatement une ancienne version
@@ -48,14 +89,19 @@ export function registerServiceWorker(): Promise<ServiceWorkerRegistration | nul
   registrationPromise = navigator.serviceWorker
     .register(swUrl, { scope: base })
     .then((reg) => {
-      // Active immédiatement une nouvelle version en attente
-      if (reg.waiting) reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+      // Une mise à jour peut déjà être « en attente » (détectée auparavant).
+      if (reg.waiting && navigator.serviceWorker.controller) {
+        notifyUpdateAvailable(reg);
+      }
       reg.addEventListener('updatefound', () => {
         const sw = reg.installing;
         if (!sw) return;
         sw.addEventListener('statechange', () => {
+          // Nouvelle version installée alors qu'une version contrôle déjà la
+          // page : il s'agit d'une MISE À JOUR. On prévient l'app (bannière
+          // « Mettre à jour l'application ») au lieu d'activer en force.
           if (sw.state === 'installed' && navigator.serviceWorker.controller) {
-            sw.postMessage({ type: 'SKIP_WAITING' });
+            notifyUpdateAvailable(reg);
           }
         });
       });
