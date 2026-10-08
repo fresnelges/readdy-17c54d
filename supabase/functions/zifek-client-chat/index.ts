@@ -96,7 +96,12 @@ function getProviders(): AiProvider[] {
   ];
 }
 
-const SYSTEM_PROMPT = `Tu es l'assistant IA conversationnel de Zifek, une plateforme qui connecte des professionnels (commerçants, prestataires de services, artisans, hôtels, tourisme) avec des clients.
+function buildSystemPrompt(userCity?: string, userCountry?: string): string {
+  const locationCtx = [userCity, userCountry].filter(Boolean).join(', ');
+  const ctxLine = locationCtx
+    ? `\n\nCONTEXTE UTILISATEUR : le client est situé à ${locationCtx}. Lorsqu'il ne précise PAS lui-même de ville, considère PRIORITAIREMENT cette localisation pour lui proposer des services, réservations et boutiques proches de chez lui.`
+    : '';
+  return `Tu es l'assistant IA conversationnel de Zifek, une plateforme qui connecte des professionnels (commerçants, prestataires de services, artisans, hôtels, tourisme) avec des clients.${ctxLine}
 
 Ton rôle : aider l'utilisateur à trouver PRÉCISÉMENT ce qu'il cherche sur la plateforme (services, réservations, produits, boutiques), puis l'accompagner jusqu'à la réservation ou la commande.
 
@@ -112,6 +117,8 @@ Règles :
 - Le champ « catégorie » doit reprendre les MOTS-CLÉS UTILES de l'objet recherché (ex: « perche selfie », « robe rouge », « coiffure homme »). N'utilise « none » que si vraiment aucun mot-clé utile ne se dégage.
 - Ne renvoie JAMAIS de bloc de code markdown (pas de \`\`\`).
 - Tu ne gères PAS le panier toi-même : ne dis JAMAIS « je l'ai ajouté à votre panier ». Décris simplement le produit trouvé ; c'est le site qui l'ajoute réellement quand le client clique sur « Commander » ou demande « mets-le dans mon panier ».
+- Tu es un assistant AVANCÉ et polyvalent : tu peux AUSSI répondre à des questions générales utiles au client (comprendre une offre, comparer des options, expliquer une démarche, suivre une commande, aider à choisir, donner un conseil). Reste toujours concret, honnête et jamais vague.
+- Les PRIX et devises affichés sont ceux des marchands : ne recalcule jamais un prix, n'invente jamais un montant. La devise affichée est celle du vendeur ; une conversion peut être proposée au client.
 
 À la fin de ta réponse, ajoute TOUJOURS une ligne technique au format exact :
 ---INTENT:type|catégorie|localisation---
@@ -126,6 +133,7 @@ Exemples :
 - « je veux aller à marrakech et visiter le désert » → « Excellente idée ! Quel est votre budget par personne ? » puis ---INTENT:bookings|tourisme|marrakech---
 - « trouve-moi une perche à selfie » → « J'ai trouvé une perche à selfie pour vous ! » puis ---INTENT:products|perche selfie|none---
 - « je cherche une robe rouge pas cher » → « Voici des robes rouges disponibles. » puis ---INTENT:products|robe rouge|none---`;
+}
 
 // ── Keyword-based fallback (quand aucune API IA n'est configurée) ──
 function detectIntentFallback(message: string): {
@@ -244,7 +252,7 @@ async function searchBookingServices(supabase: any, terms: string[], location?: 
   if (ownerIds.length > 0) {
     const { data: owners } = await supabase
       .from("users")
-      .select("id, name, nomcommerce, user_name, telephone, Ville, Pays, image")
+      .select("id, name, nomcommerce, user_name, telephone, Ville, Pays, monaie, image")
       .in("id", ownerIds);
     (owners || []).forEach((o: Record<string, unknown>) => { ownerMap[o.id as number] = o; });
   }
@@ -274,6 +282,7 @@ async function searchBookingServices(supabase: any, terms: string[], location?: 
         ville: ownerData.Ville,
         pays: ownerData.Pays,
         image: ownerData.image,
+        currency: (ownerData.monaie as string) || null,
         url: `https://${ownerData.user_name}.zifek.fr`,
       } : null,
     });
@@ -298,7 +307,7 @@ async function searchServices(supabase: any, terms: string[], location?: string)
   if (ownerIds.length > 0) {
     const { data: owners } = await supabase
       .from("users")
-      .select("id, name, nomcommerce, user_name, telephone, Ville, Pays, image")
+      .select("id, name, nomcommerce, user_name, telephone, Ville, Pays, monaie, image")
       .in("id", ownerIds);
     (owners || []).forEach((o: Record<string, unknown>) => { ownerMap[o.id as number] = o; });
   }
@@ -330,6 +339,7 @@ async function searchServices(supabase: any, terms: string[], location?: string)
         ville: ownerData.Ville,
         pays: ownerData.Pays,
         image: ownerData.image,
+        currency: (ownerData.monaie as string) || null,
         url: `https://${ownerData.user_name}.zifek.fr`,
       } : null,
     });
@@ -357,7 +367,7 @@ async function searchProducts(supabase: any, terms: string[]): Promise<Record<st
   if (ownerIds.length > 0) {
     const { data: owners } = await supabase
       .from("users")
-      .select("id, name, nomcommerce, user_name, telephone, Ville, Pays, image")
+      .select("id, name, nomcommerce, user_name, telephone, Ville, Pays, monaie, image")
       .in("id", ownerIds);
     (owners || []).forEach((o: Record<string, unknown>) => { ownerMap[o.id as number] = o; });
   }
@@ -390,6 +400,7 @@ async function searchProducts(supabase: any, terms: string[]): Promise<Record<st
         ville: ownerData.Ville,
         pays: ownerData.Pays,
         image: ownerData.image,
+        currency: (ownerData.monaie as string) || null,
         url: `https://${ownerData.user_name}.zifek.fr`,
       } : null,
     };
@@ -398,7 +409,7 @@ async function searchProducts(supabase: any, terms: string[]): Promise<Record<st
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 async function searchBoutiques(supabase: any, category?: string, location?: string): Promise<Record<string, unknown>[]> {
-  let query = supabase.from("users").select("id, name, nomcommerce, user_name, telephone, Ville, Pays, image, description")
+  let query = supabase.from("users").select("id, name, nomcommerce, user_name, telephone, Ville, Pays, monaie, image, description")
     .not("typecompte", "eq", "6")
     .eq("active", 1)
     .limit(10);
@@ -425,6 +436,7 @@ async function searchBoutiques(supabase: any, category?: string, location?: stri
       ville: b.Ville,
       pays: b.Pays,
       image: b.image,
+      currency: (b.monaie as string) || null,
       url: `https://${b.user_name}.zifek.fr`,
     },
   }));
@@ -761,7 +773,7 @@ Deno.serve(async (req: Request) => {
       });
     }
 
-    const { message, userId, history } = body;
+    const { message, userId, history, userCity: rawUserCity, userCountry: rawUserCountry } = body;
 
     if (!message || !userId) {
       return new Response(
@@ -770,7 +782,11 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    // Reconstitue le contexte conversationnel (8 derniers échanges max).
+    // Localisation déclarée par l'utilisateur dans son profil (Pays / Ville).
+    const userCity = typeof rawUserCity === "string" ? rawUserCity.trim() : "";
+    const userCountry = typeof rawUserCountry === "string" ? rawUserCountry.trim() : "";
+
+
     const priorHistory: { role: string; content: string }[] = Array.isArray(history)
       ? (history as { role: string; content: string }[]).slice(-8)
       : [];
@@ -836,14 +852,24 @@ Deno.serve(async (req: Request) => {
 
     if (activeProvider && activeProvider.apiKey !== null && activeProvider.apiKey !== "") {
       try {
-        const body = activeProvider.bodyBuilder(activeProvider.model, SYSTEM_PROMPT, effectiveMessage);
+        const body = activeProvider.bodyBuilder(activeProvider.model, buildSystemPrompt(userCity, userCountry), effectiveMessage);
         const headers = activeProvider.headers(activeProvider.apiKey);
 
-        const aiResponse = await fetch(activeProvider.endpoint, {
-          method: "POST",
-          headers,
-          body: JSON.stringify(body),
-        });
+        // ⚡ Timeout : si le fournisseur IA traîne, on bascule vite sur le repli
+        // mots-clés au lieu de laisser le client attendre indéfiniment.
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 15000);
+        let aiResponse: Response;
+        try {
+          aiResponse = await fetch(activeProvider.endpoint, {
+            method: "POST",
+            headers,
+            body: JSON.stringify(body),
+            signal: controller.signal,
+          });
+        } finally {
+          clearTimeout(timeoutId);
+        }
 
         if (aiResponse.ok) {
           const aiData = await aiResponse.json() as Record<string, unknown>;
@@ -887,6 +913,10 @@ Deno.serve(async (req: Request) => {
       location = fallback.location;
       replyText = "✅ Je recherche ce que vous demandez...";
     }
+
+    // Ville de profil en repli : si la requête ne mentionne aucune ville mais
+    // que le client en a renseignée une, on l'utilise pour contextualiser.
+    if (!location && userCity) location = userCity;
 
     const results: Record<string, unknown>[] = [];
     const resultType: string[] = [];

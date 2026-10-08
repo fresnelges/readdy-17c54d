@@ -2,6 +2,9 @@ import { useEffect, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import { useDisplayCurrency } from '@/hooks/useDisplayCurrency';
 import useDigitalDownloads from '@/hooks/useDigitalDownloads';
+import { formatMoney } from '@/lib/credit';
+import { listClientStoreAccounts, type ClientStoreAccount } from '@/lib/storeBalance';
+import { DEFAULT_STORE_LOGO, storeLogoOr } from '@/lib/defaultImages';
 import type { ZifekUser } from '@/hooks/useAuth';
 
 interface CommandeRow {
@@ -24,10 +27,22 @@ interface FormationRow {
   status: string | null;
 }
 
+export type DashboardTab =
+  | 'overview'
+  | 'orders'
+  | 'files'
+  | 'downloads'
+  | 'store'
+  | 'messages'
+  | 'outfits'
+  | 'closet'
+  | 'profile'
+  | 'chat';
+
 interface Props {
   user: ZifekUser;
   onOpenChat: () => void;
-  onOpenTab: (tab: 'orders' | 'files' | 'downloads') => void;
+  onOpenTab: (tab: DashboardTab) => void;
 }
 
 function money(value: number, currency: string): string {
@@ -55,6 +70,7 @@ const STATUS_LABELS: Record<string, string> = {
 export default function OverviewTab({ user, onOpenChat, onOpenTab }: Props) {
   const [orders, setOrders] = useState<CommandeRow[]>([]);
   const [formations, setFormations] = useState<FormationRow[]>([]);
+  const [storeAccounts, setStoreAccounts] = useState<ClientStoreAccount[]>([]);
   const [loading, setLoading] = useState(true);
   const { downloads } = useDigitalDownloads(user?.id);
 
@@ -100,6 +116,10 @@ export default function OverviewTab({ user, onOpenChat, onOpenTab }: Props) {
             .in('id', ids);
           if (!cancelled) setFormations((formData as FormationRow[]) || []);
         }
+
+        // Soldes magasin : les fonds détenus chez chaque commerçant.
+        const storeRows = await listClientStoreAccounts(user.id);
+        if (!cancelled) setStoreAccounts(storeRows);
       } catch {
         /* en cas d'erreur, on affiche les sections vides */
       } finally {
@@ -123,12 +143,22 @@ export default function OverviewTab({ user, onOpenChat, onOpenTab }: Props) {
     value: string | number;
     color: string;
     sub?: string | null;
-    tab?: 'orders' | 'files' | 'downloads';
+    tab?: DashboardTab;
   }[] = [
     { icon: 'ri-shopping-bag-3-line', label: 'Commandes', value: orders.length, color: 'bg-accent-100 text-accent-700', tab: 'orders' },
     { icon: 'ri-money-dollar-circle-line', label: 'Total dépensé', value: money(totalSpent, currency), sub: equivalence(totalSpent), color: 'bg-primary-100 text-primary-700' },
     { icon: 'ri-book-open-line', label: 'Cours & formations', value: formations.length, color: 'bg-secondary-100 text-secondary-700' },
     { icon: 'ri-download-cloud-2-line', label: 'Téléchargements', value: downloads.length, color: 'bg-foreground-100 text-foreground-700', tab: 'downloads' },
+  ];
+
+  // Accès rapides : les raccourcis que le client utilise le plus, en un clic.
+  const quickAccess: { icon: string; label: string; desc: string; color: string; onClick: () => void }[] = [
+    { icon: 'ri-receipt-line', label: 'Mes commandes', desc: 'Suivre mes achats', color: 'bg-accent-100 text-accent-700', onClick: () => onOpenTab('orders') },
+    { icon: 'ri-store-2-line', label: 'Soldes magasin', desc: 'Mes crédits en boutique', color: 'bg-primary-100 text-primary-700', onClick: () => onOpenTab('store') },
+    { icon: 'ri-chat-smile-3-line', label: 'Messages', desc: 'Échanges avec les marchands', color: 'bg-secondary-100 text-secondary-700', onClick: () => onOpenTab('messages') },
+    { icon: 'ri-folder-3-line', label: 'Mes fichiers', desc: 'Documents & médias', color: 'bg-background-200/80 text-foreground-700', onClick: () => onOpenTab('files') },
+    { icon: 'ri-shirt-line', label: 'Mon Dressing', desc: 'Tenues & armoire', color: 'bg-accent-100 text-accent-700', onClick: () => onOpenTab('outfits') },
+    { icon: 'ri-robot-2-line', label: 'Assistant IA', desc: 'Trouver & commander', color: 'bg-primary-100 text-primary-700', onClick: onOpenChat },
   ];
 
   return (
@@ -149,7 +179,7 @@ export default function OverviewTab({ user, onOpenChat, onOpenTab }: Props) {
           <button
             type="button"
             key={i}
-            onClick={s.tab ? () => onOpenTab(s.tab as 'orders' | 'files' | 'downloads') : undefined}
+            onClick={s.tab ? () => onOpenTab(s.tab as DashboardTab) : undefined}
             className={`text-left bg-background-50 border border-background-200/40 rounded-xl p-4 ${
               s.tab ? 'cursor-pointer hover:border-foreground-300/60 hover:bg-background-100/40 transition-colors' : 'cursor-default'
             }`}
@@ -167,6 +197,85 @@ export default function OverviewTab({ user, onOpenChat, onOpenTab }: Props) {
             <div className="text-xs text-foreground-500 mt-0.5">{s.label}</div>
           </button>
         ))}
+      </div>
+
+      {/* Accès rapides */}
+      <div>
+        <h3 className="text-sm font-bold font-heading text-foreground-950 mb-3">Accès rapide</h3>
+        <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">
+          {quickAccess.map((q, i) => (
+            <button
+              type="button"
+              key={i}
+              onClick={q.onClick}
+              className="text-left flex items-center gap-3 bg-background-50 border border-background-200/40 rounded-xl p-3.5 cursor-pointer hover:border-foreground-300/60 hover:bg-background-100/40 transition-colors"
+            >
+              <span className={`w-10 h-10 rounded-lg ${q.color} flex items-center justify-center flex-shrink-0`}>
+                <i className={`${q.icon} text-lg`}></i>
+              </span>
+              <span className="min-w-0">
+                <span className="block text-sm font-semibold text-foreground-900 truncate">{q.label}</span>
+                <span className="block text-[11px] text-foreground-500 truncate">{q.desc}</span>
+              </span>
+              <i className="ri-arrow-right-s-line text-foreground-400 text-lg ml-auto flex-shrink-0"></i>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Mes soldes magasin */}
+      <div className="bg-background-50 border border-background-200/40 rounded-xl overflow-hidden">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-background-200/40">
+          <h3 className="text-sm font-bold font-heading text-foreground-950 flex items-center gap-2">
+            <i className="ri-store-2-line text-secondary-500"></i>
+            Mes soldes magasin
+          </h3>
+          {storeAccounts.length > 0 && (
+            <button onClick={() => onOpenTab('store')} className="text-xs text-foreground-500 hover:text-foreground-800 cursor-pointer whitespace-nowrap">
+              Voir tout
+            </button>
+          )}
+        </div>
+        {loading ? (
+          <div className="flex items-center justify-center py-12">
+            <i className="ri-loader-4-line animate-spin text-xl text-foreground-400"></i>
+          </div>
+        ) : storeAccounts.length === 0 ? (
+          <div className="flex flex-col items-center justify-center py-12 px-4 text-center">
+            <div className="w-12 h-12 rounded-full bg-secondary-100 flex items-center justify-center mb-3">
+              <i className="ri-store-2-line text-xl text-secondary-600"></i>
+            </div>
+            <p className="text-sm text-foreground-500">Aucun solde magasin pour le moment.</p>
+            <p className="text-xs text-foreground-400 mt-1">Les fonds déposés chez vos commerçants apparaîtront ici.</p>
+          </div>
+        ) : (
+          <div className="divide-y divide-background-200/40">
+            {storeAccounts.slice(0, 5).map((a) => (
+              <button
+                key={a.creditCustomerId}
+                onClick={() => onOpenTab('store')}
+                className="w-full flex items-center gap-3 px-5 py-3.5 text-left cursor-pointer hover:bg-background-100/40 transition-colors"
+              >
+                <div className="w-9 h-9 rounded-full bg-secondary-100 flex items-center justify-center overflow-hidden flex-shrink-0">
+                  <img
+                    src={storeLogoOr(a.merchantImage)}
+                    alt={a.merchantName}
+                    className="w-full h-full object-cover"
+                    onError={(e) => {
+                      const img = e.target as HTMLImageElement;
+                      if (img.src !== DEFAULT_STORE_LOGO) img.src = DEFAULT_STORE_LOGO;
+                    }}
+                  />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-medium text-foreground-900 truncate">{a.merchantName}</p>
+                  <p className="text-xs text-foreground-400">Utilisable chez ce commerce uniquement</p>
+                </div>
+                <span className="text-sm font-bold text-secondary-700 whitespace-nowrap">{formatMoney(a.store, a.currency)}</span>
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* AI Assistant CTA */}

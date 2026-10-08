@@ -12,6 +12,8 @@ export interface ChatBoutique {
   ville?: string;
   pays?: string;
   image?: string;
+  /** Devise du marchand (monnaie du commerce). */
+  currency?: string | null;
   url: string;
 }
 

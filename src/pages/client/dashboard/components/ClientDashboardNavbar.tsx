@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
 import { useBrand } from '@/hooks/useBrand';
 import { useOutfitReminders } from '@/hooks/useOutfitReminders';
+import { useCart } from '@/hooks/useCart';
 import AccountQrModal from '@/components/feature/AccountQrModal';
 import QrScannerModal from '@/components/feature/QrScannerModal';
 import { buildAccountQrData, parseAccountQrData } from '@/lib/accountQr';
@@ -10,13 +11,16 @@ import { buildAccountQrData, parseAccountQrData } from '@/lib/accountQr';
 interface ClientDashboardNavbarProps {
   onMenuToggle?: () => void;
   menuOpen?: boolean;
+  /** Ouvre le panier depuis l'intérieur du compte (dans le chat IA). */
+  onOpenCart?: () => void;
 }
 
-export default function ClientDashboardNavbar({ onMenuToggle, menuOpen }: ClientDashboardNavbarProps) {
+export default function ClientDashboardNavbar({ onMenuToggle, menuOpen, onOpenCart }: ClientDashboardNavbarProps) {
   const { user, logout } = useAuth();
   const { brand } = useBrand();
   const navigate = useNavigate();
   const { upcomingCount } = useOutfitReminders();
+  const { count: cartCount } = useCart();
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const [qrOpen, setQrOpen] = useState(false);
@@ -158,6 +162,22 @@ export default function ClientDashboardNavbar({ onMenuToggle, menuOpen }: Client
               </span>
             )}
           </Link>
+
+          {/* Panier — toujours accessible depuis le compte */}
+          {onOpenCart && (
+            <button
+              onClick={onOpenCart}
+              className="relative w-9 h-9 rounded-lg flex items-center justify-center text-foreground-500 hover:text-foreground-700 hover:bg-background-100 transition-colors cursor-pointer"
+              title="Mon panier"
+            >
+              <i className="ri-shopping-cart-2-line text-lg"></i>
+              {cartCount > 0 && (
+                <span className="absolute -top-0.5 -right-0.5 min-w-4 h-4 px-1 rounded-full bg-primary-500 text-background-50 text-[9px] font-bold flex items-center justify-center leading-none">
+                  {cartCount > 9 ? '9+' : cartCount}
+                </span>
+              )}
+            </button>
+          )}
 
           {/* QR code quick link (mobile) */}
           <button

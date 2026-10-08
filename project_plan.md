@@ -2922,3 +2922,60 @@ Avant, seuls le CSS du thème était injecté ; la structure des pages restait d
 #### C. Paramètres — bouton « Forcer la mise à jour » ✅
 - Nouvelle carte dans **Paramètres → Réparer** (`MaintenanceSettings`) : bouton **« Forcer la mise à jour »** qui **vide le cache** (`repairAppCache`), récupère la dernière version publiée (service worker) et **recharge la page**. Indicateurs « Service worker actif/indisponible » et « Application installée ».
 - **Fichiers clés** : `src/pages/dashboard/settings/components/MaintenanceSettings.tsx` (réutilise `repairAppCache` / `hardReload` de `src/lib/pwa.ts`).
+
+### Phase 112 : Espace client — Tableau de bord principal, Chat IA plein écran, devises vendeur & localisation du profil ✅
+- **Objectif** : faire du **Tableau de bord** la page d'atterrissage de `/mon-compte` (résumé d'activité + accès rapides), transformer le Chat IA en un vrai espace conversationnel plein écran (façon ChatGPT/Claude/Grok), afficher les prix dans la **monnaie du vendeur** avec conversion réelle, et laisser le client définir **Pays/Ville** pour que l'IA réponde localement.
+
+#### A. Tableau de bord comme page principale ✅
+- L'onglet **Tableau de bord** (`overview`) est **le premier de la section Compte** (mobile + desktop) et reste l'onglet **par défaut** à l'arrivée sur `/mon-compte`.
+- **`OverviewTab`** enrichi : salutation, 4 statistiques cliquables (commandes, total dépensé, formations, téléchargements) + une grille **« Accès rapide »** (Commandes, Soldes magasin, Messages, Mes fichiers, Mon Dressing, Assistant IA) qui mène directement à l'onglet concerné.
+- **Fichiers clés** : `src/pages/client/dashboard/page.tsx`, `src/pages/client/dashboard/components/OverviewTab.tsx`.
+
+#### B. Chat IA — plein écran, épuré ✅
+- Retrait du bloc d'en-tête (« Assistant IA ZIFEK » + phrase « Connecté à toute la base… ») : le chat **occupe tout l'espace** disponible.
+- Mise en page responsive type plateforme de chat : barre mince (sélecteur de devise uniquement), zone de messages extensible, récap panier, sélecteur de commande et saisie ancrés en bas. Hauteur calée sur l'écran (`h-[calc(100vh-4rem)]`), messages scrollables.
+- **Fichiers clés** : `src/pages/client/dashboard/components/ClientChatTab.tsx`, `src/pages/client/dashboard/page.tsx`.
+
+#### C. Prix en monnaie du vendeur + conversion réelle ✅
+- Helper `productCurrency()` : devise de référence = **produit → commerce (vendeur) → compte client** (jamais inventée). La devise du marchand (`monaie`) est désormais **renvoyée par la fonction edge** dans `boutique.currency`.
+- Par défaut les prix s'affichent dans la **monnaie du vendeur** ; si le client choisit une devise, la conversion utilise les **taux de change en direct** (`open.er-api.com`) avec le montant d'origine en second.
+- **Fichiers clés** : `src/lib/chatResult.ts` (`ChatBoutique.currency`), `supabase/functions/zifek-client-chat/index.ts` (monaie exposée), `src/pages/client/dashboard/components/ClientChatTab.tsx`.
+
+#### D. Localisation du profil & IA contextuelle ✅
+- Nouveau composant **`ProfileLocationCard`** dans l'onglet Profil : sélection **Pays** puis **Ville** (référentiel `pays`/`ville`), enregistrée sur le compte (`users.Pays`/`users.Ville`) via `updateUser`.
+- Le chat **transmet ville + pays** à la fonction edge ; si la requête ne précise aucune ville, l'IA **utilise la ville du profil** pour contextualiser sa réponse (`location = location || userCity`). Si rien n'est renseigné, l'IA répond quand même.
+- **Fichiers clés** : `src/pages/client/dashboard/components/ProfileLocationCard.tsx`, `src/lib/geo.ts`, `src/pages/client/dashboard/page.tsx`, `supabase/functions/zifek-client-chat/index.ts`.
+
+#### E. Chat IA plus rapide & assistant avancé ✅
+- **Prompt enrichi** (assistant avancé polyvalent : conseils, comparaison, suivi de commande, jamais de prix inventé) et **contexte de localisation** injecté dynamiquement.
+- **Timeout de 15 s** sur l'appel IA (`AbortController`) → repli mots-clés rapide au lieu d'attendre indéfiniment.
+- **Fichiers clés** : `supabase/functions/zifek-client-chat/index.ts`.
+
+#### F. PWA — « Forcer la mise à jour » dans la bannière ✅
+- Bouton **« Forcer la mise à jour »** ajouté directement dans la **bannière de mise à jour** (`PwaProvider`) : vide le cache (`repairAppCache`) et recharge l'application, sans passer par les Paramètres.
+- **Fichiers clés** : `src/components/feature/PwaProvider.tsx`.
+
+### Phase 113 : Espace client — soldes magasin au tableau de bord, badge localisation du chat, devise vendeur dans la fiche/panier, panier piloté depuis la nav & menu repliable ✅
+- **Objectif** : enrichir le résumé du compte, lever toute ambiguïté de prix, rendre le panier accessible partout dans le compte (chat IA + barre de navigation), permettre de modifier la ville/pays sans quitter le chat, et libérer de l'espace grâce à un menu latéral repliable.
+
+#### A. Tableau de bord — bloc « Mes soldes magasin » ✅
+- Nouveau bloc sur `OverviewTab` listant les **soldes magasin par commerce** (`listClientStoreAccounts`), avec logo, nom du commerce, mention « utilisable chez ce commerce uniquement », solde, badge/état vide et lien « Voir tout » vers l'onglet Soldes magasin.
+- **Fichiers clés** : `src/pages/client/dashboard/components/OverviewTab.tsx`, `src/lib/storeBalance.ts`.
+
+#### B. Chat IA — badge ville/pays cliquable ✅
+- Nouveau composant **`ChatLocationBadge`** en haut du chat : affiche *ville, pays* du profil et ouvre une modale (pays → ville) pour les modifier **à la volée**, sans quitter la conversation (enregistrement sur `users.Pays`/`users.Ville` + `updateUser`).
+- **Fichiers clés** : `src/pages/client/dashboard/components/ChatLocationBadge.tsx`, `src/pages/client/dashboard/components/ClientChatTab.tsx`.
+
+#### C. Devise du vendeur visible (fiche commerce & panier) ✅
+- La **fiche commerce** (`MerchantCardModal`) charge `users.monaie` et affiche un badge « Prix en {devise} » ; la devise du vendeur sert de repli de prix pour les produits et services (plus de « MAD » codé en dur sur les services).
+- Le **récap panier du chat** affiche le total avec le code devise explicite (`moneyIn`) et la mention « devise du vendeur ».
+- **Fichiers clés** : `src/pages/client/dashboard/components/MerchantCardModal.tsx`, `src/pages/client/dashboard/components/ClientChatTab.tsx`.
+
+#### D. Panier piloté depuis le chat ET la barre de navigation ✅
+- **Demande IA** : nouvelle intention `isShowCartRequest` (« affiche mon panier », « montre-moi mon panier »…) → le chat affiche le contenu du panier (ou signale qu'il est vide), distinct de l'ajout au panier (`isAddToCartRequest`).
+- **Icône panier dans la barre de navigation** (`ClientDashboardNavbar`) avec compteur ; un clic bascule sur le Chat IA et ouvre le panier via un **signal** (`openCartSignal`), toujours **à l'intérieur du compte**.
+- **Fichiers clés** : `src/pages/client/dashboard/components/{ClientChatTab,ClientDashboardNavbar}.tsx`, `src/pages/client/dashboard/page.tsx`.
+
+#### E. Menu latéral repliable ✅
+- La barre latérale desktop est extraite dans **`ClientSidebar`** et devient **repliable/dépliable** (`w-64` ↔ `w-[76px]`) : icônes seules + infobulles quand repliée, libellés/agendas masqués, transition fluide. Libère de l'espace pour le contenu.
+- **Fichiers clés** : `src/pages/client/dashboard/components/ClientSidebar.tsx`, `src/pages/client/dashboard/page.tsx`.

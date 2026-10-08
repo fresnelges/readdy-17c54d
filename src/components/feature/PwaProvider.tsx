@@ -10,6 +10,8 @@ import {
   showLocalNotification,
   onUpdateAvailable,
   applyPwaUpdate,
+  repairAppCache,
+  hardReload,
   type NotifPermission,
 } from '@/lib/pwa';
 import { countQueued, syncOfflineQueue } from '@/lib/offlineQueue';
@@ -32,6 +34,7 @@ interface PwaContextValue {
   enableNotifications: () => Promise<void>;
   syncNow: () => Promise<void>;
   applyUpdate: () => Promise<void>;
+  forceUpdate: () => Promise<void>;
 }
 
 const PwaContext = createContext<PwaContextValue | null>(null);
@@ -101,6 +104,17 @@ export function PwaProvider({ children }: { children: ReactNode }) {
   const applyUpdate = useCallback(async () => {
     setUpdateReady(false);
     await applyPwaUpdate();
+  }, []);
+
+  // « Forcer la mise à jour » directement depuis la bannière : vide le cache,
+  // récupère la dernière version publiée puis recharge l'application.
+  const forceUpdate = useCallback(async () => {
+    setUpdateReady(false);
+    try {
+      await repairAppCache();
+    } finally {
+      hardReload(400);
+    }
   }, []);
 
   const refreshPending = useCallback(() => {
@@ -227,7 +241,8 @@ export function PwaProvider({ children }: { children: ReactNode }) {
     enableNotifications,
     syncNow,
     applyUpdate,
-  }), [online, pending, syncing, installEvent, installed, notifPerm, updateReady, install, enableNotifications, syncNow, applyUpdate]);
+    forceUpdate,
+  }), [online, pending, syncing, installEvent, installed, notifPerm, updateReady, install, enableNotifications, syncNow, applyUpdate, forceUpdate]);
 
   const showInstallBanner = !installed && !dismissed && (installEvent != null || isIosSafari());
 
@@ -248,9 +263,13 @@ export function PwaProvider({ children }: { children: ReactNode }) {
                 Une nouvelle version de l&apos;application est prête, avec les dernières pages et améliorations.
                 Mettez à jour pour en profiter.
               </p>
-              <div className="flex items-center gap-2 mt-3">
+              <div className="flex flex-wrap items-center gap-2 mt-3">
                 <button onClick={applyUpdate} className="h-9 px-4 rounded-full bg-primary-500 text-background-50 text-xs font-semibold whitespace-nowrap hover:bg-primary-600 transition-colors cursor-pointer">
                   Mettre à jour
+                </button>
+                <button onClick={forceUpdate} className="h-9 px-4 rounded-full border border-primary-300 text-primary-700 text-xs font-semibold whitespace-nowrap hover:bg-primary-50 transition-colors cursor-pointer flex items-center gap-1.5">
+                  <i className="ri-refresh-line"></i>
+                  Forcer la mise à jour
                 </button>
                 <button onClick={() => setUpdateReady(false)} className="h-9 px-3 rounded-full text-xs font-medium text-foreground-500 hover:text-foreground-800 hover:bg-background-100 transition-colors cursor-pointer whitespace-nowrap">
                   Plus tard

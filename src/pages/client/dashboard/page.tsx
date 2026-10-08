@@ -5,6 +5,7 @@ import { useOutfitReminders } from '@/hooks/useOutfitReminders';
 import { useBrand } from '@/hooks/useBrand';
 import { listFiles, uploadToSeaweedFS, deleteFile, type SeaweedFile } from '@/lib/seaweedfs';
 import ClientDashboardNavbar from './components/ClientDashboardNavbar';
+import ClientSidebar from './components/ClientSidebar';
 import ClosetTab from './components/ClosetTab';
 import OutfitBuilderTab from './components/OutfitBuilderTab';
 import ClientChatTab from './components/ClientChatTab';
@@ -13,6 +14,7 @@ import LookDuJour from './components/LookDuJour';
 import OverviewTab from './components/OverviewTab';
 import DownloadsTab from './components/DownloadsTab';
 import StoreBalancesTab from './components/StoreBalancesTab';
+import ProfileLocationCard from './components/ProfileLocationCard';
 import CreditRemindersBanner from '@/components/feature/CreditRemindersBanner';
 import PlatformVersionBadge from '@/components/feature/PlatformVersionBadge';
 
@@ -45,6 +47,8 @@ export default function ClientDashboardPage() {
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  // Incrémenté pour demander au chat IA d'afficher le panier depuis la barre de navigation.
+  const [cartSignal, setCartSignal] = useState(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const fetchFiles = useCallback(async () => {
@@ -108,6 +112,14 @@ export default function ClientDashboardPage() {
     navigate('/');
   };
 
+  // Ouvre le panier depuis l'intérieur du compte : on bascule sur le chat IA
+  // (où vit le panier) et on lui demande d'afficher le panier.
+  const handleOpenCart = () => {
+    setActiveTab('chat');
+    setMobileMenuOpen(false);
+    setCartSignal((s) => s + 1);
+  };
+
   const filtered = files.filter((f) =>
     f.filename.toLowerCase().includes(search.toLowerCase())
   );
@@ -124,6 +136,7 @@ export default function ClientDashboardPage() {
       <ClientDashboardNavbar
         onMenuToggle={() => setMobileMenuOpen(!mobileMenuOpen)}
         menuOpen={mobileMenuOpen}
+        onOpenCart={handleOpenCart}
       />
 
       <main className="flex-1 pt-16">
@@ -155,6 +168,7 @@ export default function ClientDashboardPage() {
               </div>
               <div className="px-2 flex flex-col gap-0.5">
                 {[
+                  { id: 'overview' as const, icon: 'ri-dashboard-line', label: 'Tableau de bord' },
                   { id: 'profile' as const, icon: 'ri-user-settings-line', label: 'Mon profil' },
                   { id: 'store' as const, icon: 'ri-store-2-line', label: 'Mes soldes magasin' },
                   { id: 'chat' as const, icon: 'ri-robot-2-line', label: 'Chat IA' },
@@ -182,7 +196,6 @@ export default function ClientDashboardPage() {
               </div>
               <div className="px-2 flex flex-col gap-0.5">
                 {[
-                  { id: 'overview' as const, icon: 'ri-dashboard-line', label: 'Aperçu du compte' },
                   { id: 'outfits' as const, icon: 'ri-shirt-line', label: 'Mon Dressing' },
                   { id: 'closet' as const, icon: 'ri-t-shirt-line', label: 'Mon Armoire' },
                   { id: 'files' as const, icon: 'ri-folder-3-line', label: 'Mes fichiers', count: files.length },
@@ -248,200 +261,21 @@ export default function ClientDashboardPage() {
             </div>
           )}
 
-          {/* Sidebar — desktop fashion edition */}
-          <aside className="hidden lg:flex flex-col w-64 border-r border-background-200/40 bg-background-50/60 backdrop-blur-sm">
-            {/* User card */}
-            <div className="px-4 pt-6 pb-4">
-              <div className="flex items-center gap-3 p-3 bg-background-50 border border-background-200/40 rounded-xl">
-                <div className="w-10 h-10 rounded-full bg-foreground-100 flex items-center justify-center overflow-hidden flex-shrink-0 ring-2 ring-background-50">
-                  {user.image ? (
-                    <img src={user.image} alt="" className="w-full h-full object-cover" />
-                  ) : (
-                    <span className="text-foreground-600 font-bold text-sm">{user.name?.charAt(0)?.toUpperCase() || '?'}</span>
-                  )}
-                </div>
-                <div className="min-w-0">
-                  <p className="text-sm font-semibold text-foreground-900 truncate">{user.name}</p>
-                  <p className="text-[11px] text-foreground-500 truncate">@{user.user_name}</p>
-                </div>
-              </div>
-            </div>
-
-            {/* Section: Compte (remonté en premier) */}
-            <div className="px-5 mb-1">
-              <span className="text-[10px] font-semibold text-foreground-400 tracking-[0.12em] uppercase">Compte</span>
-            </div>
-            <div className="px-3 flex flex-col gap-0.5 mb-3">
-              <button
-                onClick={() => setActiveTab('profile')}
-                className={`group flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all cursor-pointer whitespace-nowrap border-l-[3px] ${
-                  activeTab === 'profile'
-                    ? 'bg-foreground-100/60 text-foreground-900 border-l-foreground-900'
-                    : 'text-foreground-500 border-l-transparent hover:text-foreground-700 hover:bg-background-100 hover:border-l-foreground-200'
-                }`}
-              >
-                <i className={`ri-user-settings-line text-base ${activeTab === 'profile' ? 'text-foreground-800' : ''}`}></i>
-                Mon profil
-              </button>
-              <button
-                onClick={() => setActiveTab('store')}
-                className={`group flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all cursor-pointer whitespace-nowrap border-l-[3px] ${
-                  activeTab === 'store'
-                    ? 'bg-foreground-100/60 text-foreground-900 border-l-foreground-900'
-                    : 'text-foreground-500 border-l-transparent hover:text-foreground-700 hover:bg-background-100 hover:border-l-foreground-200'
-                }`}
-              >
-                <i className={`ri-store-2-line text-base ${activeTab === 'store' ? 'text-foreground-800' : ''}`}></i>
-                Mes soldes magasin
-              </button>
-              <button
-                onClick={() => setActiveTab('chat')}
-                className={`group flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all cursor-pointer whitespace-nowrap border-l-[3px] ${
-                  activeTab === 'chat'
-                    ? 'bg-foreground-100/60 text-foreground-900 border-l-foreground-900'
-                    : 'text-foreground-500 border-l-transparent hover:text-foreground-700 hover:bg-background-100 hover:border-l-foreground-200'
-                }`}
-              >
-                <i className={`ri-robot-2-line text-base ${activeTab === 'chat' ? 'text-foreground-800' : ''}`}></i>
-                Chat IA
-              </button>
-              <button
-                onClick={() => setActiveTab('messages')}
-                className={`group flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all cursor-pointer whitespace-nowrap border-l-[3px] ${
-                  activeTab === 'messages'
-                    ? 'bg-foreground-100/60 text-foreground-900 border-l-foreground-900'
-                    : 'text-foreground-500 border-l-transparent hover:text-foreground-700 hover:bg-background-100 hover:border-l-foreground-200'
-                }`}
-              >
-                <i className={`ri-chat-smile-3-line text-base ${activeTab === 'messages' ? 'text-foreground-800' : ''}`}></i>
-                Messages
-              </button>
-              <button
-                onClick={() => setActiveTab('orders')}
-                className={`group flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all cursor-pointer whitespace-nowrap border-l-[3px] ${
-                  activeTab === 'orders'
-                    ? 'bg-foreground-100/60 text-foreground-900 border-l-foreground-900'
-                    : 'text-foreground-500 border-l-transparent hover:text-foreground-700 hover:bg-background-100 hover:border-l-foreground-200'
-                }`}
-              >
-                <i className={`ri-shopping-bag-3-line text-base ${activeTab === 'orders' ? 'text-foreground-800' : ''}`}></i>
-                Mes achats
-              </button>
-            </div>
-
-            {/* Section: Espace */}
-            <div className="px-5 mb-1">
-              <span className="text-[10px] font-semibold text-foreground-400 tracking-[0.12em] uppercase">Espace</span>
-            </div>
-            <div className="px-3 flex flex-col gap-0.5 mb-3">
-              <button
-                onClick={() => setActiveTab('overview')}
-                className={`group flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all cursor-pointer whitespace-nowrap border-l-[3px] ${
-                  activeTab === 'overview'
-                    ? 'bg-foreground-100/60 text-foreground-900 border-l-foreground-900'
-                    : 'text-foreground-500 border-l-transparent hover:text-foreground-700 hover:bg-background-100 hover:border-l-foreground-200'
-                }`}
-              >
-                <i className={`ri-dashboard-line text-base ${activeTab === 'overview' ? 'text-foreground-800' : ''}`}></i>
-                Aperçu du compte
-              </button>
-              <button
-                onClick={() => setActiveTab('outfits')}
-                className={`group flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all cursor-pointer whitespace-nowrap border-l-[3px] ${
-                  activeTab === 'outfits'
-                    ? 'bg-foreground-100/60 text-foreground-900 border-l-foreground-900'
-                    : 'text-foreground-500 border-l-transparent hover:text-foreground-700 hover:bg-background-100 hover:border-l-foreground-200'
-                }`}
-              >
-                <i className={`ri-shirt-line text-base ${activeTab === 'outfits' ? 'text-foreground-800' : ''}`}></i>
-                Mon Dressing
-              </button>
-              <button
-                onClick={() => setActiveTab('closet')}
-                className={`group flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all cursor-pointer whitespace-nowrap border-l-[3px] ${
-                  activeTab === 'closet'
-                    ? 'bg-foreground-100/60 text-foreground-900 border-l-foreground-900'
-                    : 'text-foreground-500 border-l-transparent hover:text-foreground-700 hover:bg-background-100 hover:border-l-foreground-200'
-                }`}
-              >
-                <i className={`ri-t-shirt-line text-base ${activeTab === 'closet' ? 'text-foreground-800' : ''}`}></i>
-                Mon Armoire
-              </button>
-              <button
-                onClick={() => setActiveTab('files')}
-                className={`group flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all cursor-pointer whitespace-nowrap border-l-[3px] ${
-                  activeTab === 'files'
-                    ? 'bg-foreground-100/60 text-foreground-900 border-l-foreground-900'
-                    : 'text-foreground-500 border-l-transparent hover:text-foreground-700 hover:bg-background-100 hover:border-l-foreground-200'
-                }`}
-              >
-                <i className={`ri-folder-3-line text-base ${activeTab === 'files' ? 'text-foreground-800' : ''}`}></i>
-                Mes fichiers
-                {files.length > 0 && (
-                  <span className="ml-auto text-[11px] text-foreground-400 bg-background-200/70 px-1.5 py-0.5 rounded-full">
-                    {files.length}
-                  </span>
-                )}
-              </button>
-              <button
-                onClick={() => setActiveTab('downloads')}
-                className={`group flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all cursor-pointer whitespace-nowrap border-l-[3px] ${
-                  activeTab === 'downloads'
-                    ? 'bg-foreground-100/60 text-foreground-900 border-l-foreground-900'
-                    : 'text-foreground-500 border-l-transparent hover:text-foreground-700 hover:bg-background-100 hover:border-l-foreground-200'
-                }`}
-              >
-                <i className={`ri-download-cloud-2-line text-base ${activeTab === 'downloads' ? 'text-foreground-800' : ''}`}></i>
-                Mes téléchargements
-              </button>
-            </div>
-
-            {/* Section: Agenda */}
-            <div className="px-5 mb-1">
-              <span className="text-[10px] font-semibold text-foreground-400 tracking-[0.12em] uppercase">Agenda</span>
-            </div>
-            <div className="px-3 flex flex-col gap-0.5 mb-3">
-              <Link
-                to="/mon-planning"
-                className="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium text-foreground-500 hover:text-foreground-700 hover:bg-background-100 transition-all cursor-pointer whitespace-nowrap border-l-[3px] border-l-transparent hover:border-l-foreground-200"
-              >
-                <i className="ri-calendar-2-line text-base"></i>
-                Planning semaine
-                {upcomingCount > 0 && (
-                  <span className="ml-auto px-2 py-0.5 rounded-full bg-accent-100 text-accent-700 text-[10px] font-bold">
-                    {upcomingCount}
-                  </span>
-                )}
-              </Link>
-            </div>
-
-            {/* Spacer */}
-            <div className="flex-1"></div>
-
-            {/* Bottom section */}
-            <div className="px-4 py-4 border-t border-background-200/40">
-              <Link
-                to="/"
-                className="flex items-center gap-3 px-3 py-2.5 rounded-lg text-xs font-medium text-foreground-500 hover:text-foreground-700 hover:bg-background-100 transition-colors cursor-pointer"
-              >
-                <i className="ri-home-4-line text-sm"></i>
-                Accueil {brand.name}
-              </Link>
-              <button
-                onClick={handleLogout}
-                className="flex items-center gap-3 px-3 py-2.5 rounded-lg text-xs font-medium text-foreground-400 hover:text-red-600 hover:bg-red-50/60 transition-colors cursor-pointer w-full mt-0.5"
-              >
-                <i className="ri-logout-box-line text-sm"></i>
-                Déconnexion
-              </button>
-              <div className="pt-3 mt-1 flex justify-center">
-                <PlatformVersionBadge />
-              </div>
-            </div>
-          </aside>
+          {/* Sidebar — desktop fashion edition (repliable) */}
+          <ClientSidebar
+            user={user}
+            brandName={brand.name}
+            activeTab={activeTab}
+            onTab={(t) => setActiveTab(t)}
+            fileCount={files.length}
+            upcomingCount={upcomingCount}
+            onLogout={handleLogout}
+          />
 
           {/* Main content */}
-          <div className="flex-1 p-4 md:p-6 lg:p-8 bg-background-50/40">
+          <div className={activeTab === 'chat'
+            ? 'flex-1 flex flex-col min-h-0 h-[calc(100vh-4rem)] p-3 md:p-4'
+            : 'flex-1 p-4 md:p-6 lg:p-8 bg-background-50/40'}>
             {activeTab === 'overview' && (
               <OverviewTab user={user} onOpenChat={() => setActiveTab('chat')} onOpenTab={(t) => setActiveTab(t)} />
             )}
@@ -562,7 +396,7 @@ export default function ClientDashboardPage() {
 
             {activeTab === 'outfits' && <OutfitBuilderTab />}
 
-            {activeTab === 'chat' && <ClientChatTab />}
+            {activeTab === 'chat' && <ClientChatTab openCartSignal={cartSignal} />}
 
             {activeTab === 'messages' && <ClientMessagesTab />}
 
@@ -618,6 +452,7 @@ export default function ClientDashboardPage() {
                     </div>
                   </div>
                 </div>
+                <ProfileLocationCard user={user} />
               </div>
             )}
 

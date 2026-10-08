@@ -13,12 +13,14 @@ import { isOutOfStock, effectivePrice, type ChatSearchResult, type ChatBoutique 
 import { DEFAULT_STORE_LOGO, storeLogoOr } from '@/lib/defaultImages';
 import ChatMediaGallery from './ChatMediaGallery';
 import MerchantCardModal from './MerchantCardModal';
+import ChatLocationBadge from './ChatLocationBadge';
 import {
   CURRENCIES,
   currencyInfo,
   normalizeCurrency,
   convertAmount,
   loadExchangeRates,
+  getDisplayCurrency,
 } from '@/lib/currency';
 
 interface ChatMessage {
@@ -84,6 +86,17 @@ function isOrderTrackRequest(text: string): boolean {
 const ADD_TO_CART_RE = /(ajoute|ajouter|rajoute|rajouter|mets|mettre|met|enregistre|garde)[\s\S]{0,60}?(dans|au|aux|à|a)?\s*(mon|le|la|ma|mes)?\s*(panier|cart)/i;
 function isAddToCartRequest(text: string): boolean {
   return ADD_TO_CART_RE.test(text);
+}
+
+/**
+ * Détecte une demande d'AFFICHAGE du panier
+ * (ex. « affiche mon panier », « montre-moi mon panier », « voir mon panier »).
+ * Distinct de l'ajout au panier : ici on ne cherche pas de produit, on montre
+ * simplement le contenu du panier déjà constitué, sans quitter le chat.
+ */
+const SHOW_CART_RE = /(affiche|afficher|affiche-moi|montre|montrer|montre-moi|voir|vois|ouvre|ouvrir|consulte|consulter|regarde|regarder)[\s\S]{0,30}?(mon|le|la|ma|mes)?\s*(panier|cart)/i;
+function isShowCartRequest(text: string): boolean {
+  return SHOW_CART_RE.test(text);
 }
 
 const ORDER_STATUS_LABELS: Record<string, string> = {
@@ -188,7 +201,12 @@ function extractDeliveryAddress(text: string): string {
   return '';
 }
 
-export default function ClientChatTab() {
+interface ClientChatTabProps {
+  /** Incrémenté par la barre de navigation pour ouvrir le panier du chat. */
+  openCartSignal?: number;
+}
+
+export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps) {
   const { user } = useAuth();
   const { brand } = useBrand();
   const navigate = useNavigate();
@@ -208,8 +226,9 @@ export default function ClientChatTab() {
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [checkoutAddress, setCheckoutAddress] = useState('');
   const [placing, setPlacing] = useState(false);
-  // Devise d'affichage choisie dans le chat ('' = monnaie du produit, défaut).
-  const [chatCurrency, setChatCurrency] = useState('');
+  // Devise d'affichage choisie dans le chat : on part de la devise d'affichage
+  // globale du visiteur ('', = monnaie du produit/vendeur par défaut).
+  const [chatCurrency, setChatCurrency] = useState<string>(() => getDisplayCurrency());
   const [currencyOpen, setCurrencyOpen] = useState(false);
   const chatEndRef = useRef<HTMLDivElement>(null);
   // Dernière requête du client (contexte pour les stats du marchand).
@@ -247,6 +266,27 @@ export default function ClientChatTab() {
   const pushAssistant = useCallback((content: string) => {
     setMessages((prev) => [...prev, { role: 'assistant', content }]);
   }, []);
+
+  // Ouverture du panier depuis la barre de navigation (sans quitter le compte).
+  const lastCartSignalRef = useRef(0);
+  useEffect(() => {
+    if (!openCartSignal || openCartSignal === lastCartSignalRef.current) return;
+    lastCartSignalRef.current = openCartSignal;
+    setSelected(null);
+    setMerchant(null);
+    if (items.length > 0) {
+      setCartOpen(true);
+    } else {
+      pushAssistant("🛒 Votre panier est vide pour l'instant. Dites-moi ce que vous cherchez (produit, service…) et je l'ajoute à votre panier.");
+    }
+  }, [openCartSignal, items.length, pushAssistant]);
+
+  // Devise de RÉFÉRENCE d'un résultat : monnaie du produit, sinon celle du
+  // commerce (vendeur), sinon celle du compte client. Jamais de devise inventée.
+  const productCurrency = useCallback(
+    (r: SearchResult) => normalizeCurrency(r.currency || r.boutique?.currency || user?.monaie || 'MAD'),
+    [user],
+  );
 
   // Ajoute un produit du chat au panier — SANS quitter le chat.
   const addProductToCart = useCallback((r: SearchResult) => {
@@ -316,6 +356,24 @@ export default function ClientChatTab() {
       return;
     }
 
+    // ── Affichage du panier à la demande (« affiche mon panier »). ──
+    // On montre le contenu du panier déjà constitué, sans quitter le chat.
+    if (!isAddToCartRequest(text) && isShowCartRequest(text)) {
+      setSelected(null);
+      setMerchant(null);
+      if (items.length > 0) {
+        setCartOpen(true);
+        const lines = items
+          .map((it) => `• ${it.quantity} × ${it.product.name} — ${convertParts(it.product.price * it.quantity, it.product.currency || currency, chatCurrency).main}`)
+          .join('\n');
+        pushAssistant(`🛒 Voici votre panier :\n\n${lines}\n\nTotal : ${convertParts(subtotal, currency, chatCurrency).main}\n\nDites-moi « passe ma commande » pour finaliser.`);
+      } else {
+        pushAssistant("🛒 Votre panier est vide pour l'instant. Dites-moi ce que vous cherchez (produit, service…) et je l'ajoute à votre panier.");
+      }
+      setLoading(false);
+      return;
+    }
+
     // ── Demande de passage de commande : tout se passe DANS le chat. ──
     // On prend les articles du panier, on crée la commande (Circuit du Core)
     // et on confirme dans le fil. Aucune redirection hors du chat.
@@ -338,7 +396,13 @@ export default function ClientChatTab() {
 
     try {
       const { data, error } = await supabase.functions.invoke('zifek-client-chat', {
-        body: { message: text, userId: user.id, history: historyPayload },
+        body: {
+          message: text,
+          userId: user.id,
+          history: historyPayload,
+          userCity: user["Ville"] || '',
+          userCountry: user["Pays"] || '',
+        },
       });
 
       if (error) throw error;
@@ -386,7 +450,7 @@ export default function ClientChatTab() {
       }]);
     }
     setLoading(false);
-  }, [input, loading, user, messages, items, currency, clearCart, pushAssistant, addProductToCart]);
+  }, [input, loading, user, messages, items, subtotal, currency, chatCurrency, clearCart, pushAssistant, addProductToCart]);
 
   // Confirmation finale : c'est ici (et seulement ici) que la commande du chat
   // IA est réellement créée, après validation du récapitulatif par le client.
@@ -480,20 +544,10 @@ export default function ClientChatTab() {
   };
 
   return (
-    <div className="max-w-3xl mx-auto">
-      <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h2 className="text-xl md:text-2xl font-bold font-heading text-foreground-950">
-            <i className="ri-robot-2-line mr-2 text-accent-500"></i>
-            Assistant IA {brand.name}
-          </h2>
-          <p className="text-sm text-foreground-500 mt-1">
-            Connecté à toute la base de données {brand.name} — services, réservations, boutiques, produits.
-            Ajoutez des articles au panier puis dites-moi « passe ma commande ».
-          </p>
-        </div>
-
-        {/* Sélecteur de devise : monnaie du produit par défaut, convertible. */}
+    <div className="flex flex-col h-full min-h-0">
+      {/* Barre mince : localisation à gauche, sélecteur de devise à droite. */}
+      <div className="flex items-center justify-between gap-2 px-1 pb-2 flex-shrink-0">
+        <ChatLocationBadge />
         <div className="relative flex-shrink-0" ref={currencyRef}>
           <button
             type="button"
@@ -547,7 +601,7 @@ export default function ClientChatTab() {
 
       {/* Mini-récap panier interactif (géré sans quitter la conversation) */}
       {count > 0 && (
-        <div className="mb-3 bg-background-50 border border-primary-200/60 rounded-xl overflow-hidden">
+        <div className="mb-3 bg-background-50 border border-primary-200/60 rounded-xl overflow-hidden flex-shrink-0">
           <button
             type="button"
             onClick={() => setCartOpen((v) => !v)}
@@ -561,7 +615,7 @@ export default function ClientChatTab() {
                 Mon panier · {count} article{count > 1 ? 's' : ''}
               </span>
               <span className="block text-xs text-foreground-500">
-                Total {subtotal.toLocaleString()} {currency} — modifiez la quantité sans quitter le chat
+                Total {moneyIn(subtotal, currency)} · devise du vendeur — modifiez la quantité sans quitter le chat
               </span>
             </span>
             <i className={`ri-arrow-down-s-line text-lg text-foreground-500 transition-transform ${cartOpen ? 'rotate-180' : ''}`}></i>
@@ -651,7 +705,7 @@ export default function ClientChatTab() {
       )}
 
       {/* Chat container */}
-      <div className="bg-background-50 border border-background-200/70 rounded-xl flex flex-col h-[550px] overflow-hidden">
+      <div className="bg-background-50 border border-background-200/70 rounded-xl flex flex-col flex-1 min-h-0 overflow-hidden">
         {/* Messages area */}
         <div className="flex-1 overflow-y-auto p-4 space-y-4">
           {messages.map((msg, i) => (
@@ -714,7 +768,7 @@ export default function ClientChatTab() {
                             </div>
                             {result.price ? (
                               (() => {
-                                const pp = convertParts(effectivePrice(result), result.currency || 'MAD', chatCurrency);
+                                const pp = convertParts(effectivePrice(result), productCurrency(result), chatCurrency);
                                 return (
                                   <span className="text-sm font-bold text-accent-600 whitespace-nowrap text-right">
                                     {pp.main}
@@ -954,9 +1008,9 @@ export default function ClientChatTab() {
               <div className="flex items-start justify-between gap-3 mb-2">
                 <h3 className="text-lg font-bold font-heading text-foreground-950">{selected.name}</h3>
                 {selected.price ? (() => {
-                  const effective = convertParts(effectivePrice(selected), selected.currency || 'MAD', chatCurrency);
+                  const effective = convertParts(effectivePrice(selected), productCurrency(selected), chatCurrency);
                   const original = selected.discount_enabled && selected.discount_price
-                    ? convertParts(Number(selected.price) || 0, selected.currency || 'MAD', chatCurrency)
+                    ? convertParts(Number(selected.price) || 0, productCurrency(selected), chatCurrency)
                     : null;
                   return (
                     <div className="text-right flex-shrink-0">

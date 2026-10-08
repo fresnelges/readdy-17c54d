@@ -3,6 +3,7 @@ import { supabase } from '@/lib/supabase';
 import { extractChatMedia, firstChatImage } from '@/lib/aiChatMedia';
 import { isOutOfStock, effectivePrice, type ChatBoutique, type ChatSearchResult } from '@/lib/chatResult';
 import { DEFAULT_STORE_LOGO, storeLogoOr } from '@/lib/defaultImages';
+import { normalizeCurrency } from '@/lib/currency';
 import ChatMediaGallery from './ChatMediaGallery';
 
 interface MerchantInfo extends ChatBoutique {
@@ -49,6 +50,8 @@ export default function MerchantCardModal({
   const [error, setError] = useState<string | null>(null);
   const [detail, setDetail] = useState<ChatSearchResult | null>(null);
   const [added, setAdded] = useState<number | null>(null);
+  // Devise du vendeur : sert de référence de prix pour lever toute ambiguïté.
+  const [merchantCurrency, setMerchantCurrency] = useState<string>('MAD');
 
   const [messages, setMessages] = useState<MsgRow[]>([]);
   const [msgInput, setMsgInput] = useState('');
@@ -64,7 +67,7 @@ export default function MerchantCardModal({
       const [infoRes, prodRes, svcRes, bookRes] = await Promise.all([
         supabase
           .from('users')
-          .select('id, name, nomcommerce, user_name, telephone, Ville, Pays, image, description')
+          .select('id, name, nomcommerce, user_name, telephone, Ville, Pays, image, description, monaie')
           .eq('id', merchantId)
           .maybeSingle(),
         supabase
@@ -90,6 +93,7 @@ export default function MerchantCardModal({
 
       const u = infoRes.data as Record<string, unknown> | null;
       if (u) {
+        setMerchantCurrency(normalizeCurrency((u.monaie as string) || 'MAD'));
         setInfo({
           id: merchantId,
           name: (u.nomcommerce as string) || (u.name as string) || merchant.name,
@@ -283,6 +287,9 @@ export default function MerchantCardModal({
                     <i className="ri-phone-line"></i>{info.telephone}
                   </span>
                 )}
+                <span className="text-xs text-secondary-700 bg-secondary-50 border border-secondary-200/60 px-2 py-0.5 rounded-full flex items-center gap-1">
+                  <i className="ri-coins-line"></i>Prix en {merchantCurrency}
+                </span>
               </div>
             </div>
           </div>
@@ -353,11 +360,11 @@ export default function MerchantCardModal({
                   <div className="text-right flex-shrink-0">
                     {detail.discount_enabled && detail.discount_price ? (
                       <>
-                        <div className="text-lg font-bold text-primary-600 whitespace-nowrap">{money(detail.discount_price, detail.currency)}</div>
-                        <div className="text-xs text-foreground-400 line-through whitespace-nowrap">{money(detail.price, detail.currency)}</div>
+                        <div className="text-lg font-bold text-primary-600 whitespace-nowrap">{money(detail.discount_price, detail.currency || merchantCurrency)}</div>
+                        <div className="text-xs text-foreground-400 line-through whitespace-nowrap">{money(detail.price, detail.currency || merchantCurrency)}</div>
                       </>
                     ) : (
-                      <div className="text-lg font-bold text-primary-600 whitespace-nowrap">{money(detail.price, detail.currency)}</div>
+                      <div className="text-lg font-bold text-primary-600 whitespace-nowrap">{money(detail.price, detail.currency || merchantCurrency)}</div>
                     )}
                   </div>
                 </div>
@@ -419,7 +426,7 @@ export default function MerchantCardModal({
                       </div>
                       <div className="p-2.5">
                         <p className="text-xs font-semibold text-foreground-900 line-clamp-2">{p.name}</p>
-                        <p className="text-sm font-bold text-primary-600 mt-1 whitespace-nowrap">{money(effectivePrice(p), p.currency)}</p>
+                        <p className="text-sm font-bold text-primary-600 mt-1 whitespace-nowrap">{money(effectivePrice(p), p.currency || merchantCurrency)}</p>
                       </div>
                     </button>
                   );
@@ -443,7 +450,7 @@ export default function MerchantCardModal({
                     <div className="flex-1 min-w-0">
                       <p className="text-sm font-semibold text-foreground-900 truncate">{s.name}</p>
                       {s.description && <p className="text-xs text-foreground-500 line-clamp-1">{s.description}</p>}
-                      <p className="text-sm font-bold text-primary-600 mt-0.5 whitespace-nowrap">{money(s.price, 'MAD')}</p>
+                      <p className="text-sm font-bold text-primary-600 mt-0.5 whitespace-nowrap">{money(s.price, merchantCurrency)}</p>
                     </div>
                   </div>
                 ))}
