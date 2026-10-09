@@ -232,6 +232,16 @@ function buildOrFilter(terms: string[], columns: string[]): string {
   return parts.join(",");
 }
 
+/** Normalise une localisation (minuscules + suppression des accents) pour
+ * comparer « fes » et « Fès », « marrakech » et « Marrakech ». */
+function normLoc(s: unknown): string {
+  return String(s || "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .trim();
+}
+
 // ── Search functions ──
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 async function searchBookingServices(supabase: any, terms: string[], location?: string): Promise<Record<string, unknown>[]> {
@@ -262,8 +272,7 @@ async function searchBookingServices(supabase: any, terms: string[], location?: 
     const ownerData = ownerMap[bs.owner as number] || null;
 
     if (location && ownerData && ownerData.Ville) {
-      const ownerVille = String(ownerData.Ville).toLowerCase();
-      if (!ownerVille.includes(location)) continue;
+      if (!normLoc(ownerData.Ville).includes(normLoc(location))) continue;
     }
 
     results.push({
@@ -315,9 +324,10 @@ async function searchServices(supabase: any, terms: string[], location?: string)
   const results: Record<string, unknown>[] = [];
   for (const svc of services) {
     if (location) {
-      const svcVille = String(svc.ville || "").toLowerCase();
-      const svcPays = String(svc.pays || "").toLowerCase();
-      if (!svcVille.includes(location) && !svcPays.includes(location)) continue;
+      const svcVille = normLoc(svc.ville);
+      const svcPays = normLoc(svc.pays);
+      const loc = normLoc(location);
+      if (!svcVille.includes(loc) && !svcPays.includes(loc)) continue;
     }
 
     const ownerData = ownerMap[(svc.owner || svc.idvendeur) as number] || null;
@@ -412,11 +422,16 @@ async function searchBoutiques(supabase: any, category?: string, location?: stri
   let query = supabase.from("users").select("id, name, nomcommerce, user_name, telephone, Ville, Pays, monaie, image, description")
     .not("typecompte", "eq", "6")
     .eq("active", 1)
-    .limit(10);
+    .limit(40);
 
-  if (location) query = query.ilike("Ville", `%${location}%`);
   const { data: boutiquesRaw } = await query;
-  const boutiques = (boutiquesRaw || []) as unknown as Array<Record<string, unknown>>;
+  let boutiques = (boutiquesRaw || []) as unknown as Array<Record<string, unknown>>;
+  // Filtrage accent-insensible sur la ville (fes ↔ Fès).
+  if (location) {
+    const loc = normLoc(location);
+    boutiques = boutiques.filter((b) => normLoc(b.Ville).includes(loc));
+  }
+  boutiques = boutiques.slice(0, 10);
   if (boutiques.length === 0) return [];
 
   return boutiques.map((b) => ({

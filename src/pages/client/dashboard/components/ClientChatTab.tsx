@@ -7,6 +7,23 @@ import { loadClientAiConversation } from '@/lib/coreClientChat';
 import { useCart } from '@/hooks/useCart';
 import { placeOrderFromCart, fetchClientOrders, type ClientOrderRow } from '@/lib/chatOrder';
 import QuickBookingModal from './QuickBookingModal';
+import { useFavorites } from '@/hooks/useFavorites';
+import {
+  isAppointmentsRequest,
+  isBookingRequest,
+  isCancelAppointmentRequest,
+  isRescheduleAppointmentRequest,
+  parseRequestedWhen,
+  parseReschedule,
+  matchAppointments,
+  cancelClientAppointment,
+  rescheduleClientAppointment,
+  attemptBookingAcross,
+  fetchClientAppointments,
+  formatAppointmentLine,
+  type BookableService,
+  type ClientAppointment,
+} from '@/lib/chatBooking';
 import { trackAiChatEvents, trackAiChatEvent, notifyMerchantOnAiClick } from '@/lib/aiChatTracking';
 import { extractChatMedia, firstChatImage } from '@/lib/aiChatMedia';
 import { isOutOfStock, effectivePrice, type ChatSearchResult, type ChatBoutique } from '@/lib/chatResult';
@@ -36,7 +53,8 @@ const SUGGESTIONS = [
   { icon: 'ri-hotel-line', text: 'Je veux aller à Marrakech visiter le désert' },
   { icon: 'ri-service-line', text: 'Je cherche un service de beauté' },
   { icon: 'ri-shopping-bag-3-line', text: 'Quels produits sont disponibles ?' },
-  { icon: 'ri-store-2-line', text: 'Montre-moi les boutiques de la plateforme' },
+  { icon: 'ri-calendar-check-line', text: "J'ai quel rendez-vous prévu ?" },
+  { icon: 'ri-calendar-2-line', text: 'Déplace mon rendez-vous' },
   { icon: 'ri-truck-line', text: 'Où est ma commande ?' },
 ];
 
@@ -55,6 +73,22 @@ function resultIcon(type: string): string {
   return 'ri-service-line';
 }
 
+/** Type de favori du Core correspondant à un résultat du chat. */
+function favoriteEntityType(type: string): string {
+  if (type === 'produit') return 'product';
+  if (type === 'boutique') return 'business';
+  return 'service';
+}
+
+/** Date lisible en français (ex. « mardi 14 octobre »). */
+function formatWhen(dateStr: string): string {
+  try {
+    return new Date(dateStr).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
+  } catch {
+    return dateStr;
+  }
+}
+
 /** Médias complets d'un résultat (images + vidéos). */
 function resultMedia(r: SearchResult) {
   return extractChatMedia({ media: r.media, image: r.image, videos: r.videos });
@@ -66,9 +100,11 @@ function countVideos(r: SearchResult): number {
 }
 
 /** Détecte une demande explicite de passage de commande (et non une recherche). */
-const ORDER_REQUEST_RE = /(passe|passer|passez|lance|lancer|lancez|valide|valider|validez|finalise|finaliser|finalisez|confirme|confirmer|confirmez|envoie|envoyer)\s+(la|ma|mon|le|une|des|mes|nos)?\s*(commande|achats?|panier)/i;
+const ORDER_REQUEST_RE = /(passe|passer|passez|lance|lancer|lancez|valide|valider|validez|finalise|finaliser|finalisez|confirme|confirmer|confirmez|envoie|envoyer|envoyez|effectue|effectuer|effectuez|place|placer|placez)(?:\s+(la|ma|mon|le|les|une|un|des|mes|nos))?\s*(commande|commandes|achats?|panier|cart)/i;
 function isOrderRequest(text: string): boolean {
-  return ORDER_REQUEST_RE.test(text) || /(commander|valider)\s+(le|mon|ma)?\s*panier/i.test(text);
+  if (ORDER_REQUEST_RE.test(text)) return true;
+  // Variantes sans article : « lancer la commande », « passer commande », « finaliser ma commande »…
+  return /(commander|valider|finaliser|passer|lancer|envoyer|effectuer)\s+(le|mon|ma|la)?\s*(panier|commande)/i.test(text);
 }
 
 /** Détecte une demande de SUIVI de commande (« où est ma commande ? »). */
@@ -206,6 +242,15 @@ interface ClientChatTabProps {
   openCartSignal?: number;
 }
 
+/**
+ * Action sur un rendez-vous en attente de confirmation de l'utilisateur.
+ * On n'annule ni ne déplace jamais un RDV directement : on demande d'abord
+ * « confirmez-vous ? » pour éviter un clic malheureux.
+ */
+type PendingApptAction =
+  | { kind: 'cancel'; appt: ClientAppointment }
+  | { kind: 'reschedule'; appt: ClientAppointment; date: string; time: string };
+
 export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps) {
   const { user } = useAuth();
   const { brand } = useBrand();
@@ -226,6 +271,8 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [checkoutAddress, setCheckoutAddress] = useState('');
   const [placing, setPlacing] = useState(false);
+  // Action sur un rendez-vous en attente de confirmation (« confirmez-vous ? »).
+  const [pendingAction, setPendingAction] = useState<PendingApptAction | null>(null);
   // Devise d'affichage choisie dans le chat : on part de la devise d'affichage
   // globale du visiteur ('', = monnaie du produit/vendeur par défaut).
   const [chatCurrency, setChatCurrency] = useState<string>(() => getDisplayCurrency());
@@ -317,9 +364,35 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
     });
   }, [addToCart, user]);
 
+  // ── Favoris : enregistrer un résultat du chat d'un seul clic (cœur). ──
+  const { isFav, toggle: toggleFav } = useFavorites();
+
+  const toggleFavoriteResult = useCallback(async (r: SearchResult) => {
+    if (!user) return;
+    try {
+      await toggleFav({
+        userId: user.id,
+        entityType: favoriteEntityType(r.type),
+        entityId: r.id,
+        label: r.name,
+        metadata: {
+          image: firstChatImage({ media: r.media, image: r.image, videos: r.videos }) || null,
+          ville: r.ville || r.boutique?.ville || null,
+          price: effectivePrice(r) || null,
+          currency: productCurrency(r),
+          boutiqueName: r.boutique?.name || null,
+          resultType: r.type,
+        },
+      });
+    } catch { /* best-effort */ }
+  }, [user, toggleFav, productCurrency]);
+
   const handleSend = useCallback(async (raw?: string) => {
     const text = (raw ?? input).trim();
     if (!text || loading || !user) return;
+
+    // Un nouveau message annule toute confirmation de RDV en attente.
+    setPendingAction(null);
 
     // Contexte conversationnel envoyé au backend (mémoire de la discussion).
     const historyPayload = messages.map((m) => ({ role: m.role, content: m.content }));
@@ -351,6 +424,188 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
         }
       } catch {
         pushAssistant("❌ Je n'ai pas pu récupérer vos commandes pour le moment. Réessayez dans un instant.");
+      }
+      setLoading(false);
+      return;
+    }
+
+    // ── Annulation d'un rendez-vous (« annule mon RDV de mardi »). ──
+    if (isCancelAppointmentRequest(text)) {
+      try {
+        const appts = await fetchClientAppointments(user.email, user.telephone);
+        if (appts.length === 0) {
+          pushAssistant("📅 Je ne vois aucun rendez-vous à venir sur votre compte, il n'y a donc rien à annuler.");
+        } else {
+          const when = parseRequestedWhen(text);
+          let matched = matchAppointments(appts, when);
+          if (when.time) {
+            const byTime = matched.filter((a) => a.time.slice(0, 5) === when.time);
+            if (byTime.length > 0) matched = byTime;
+          }
+          if (matched.length === 0) {
+            const lines = appts.slice(0, 8).map(formatAppointmentLine).join('\n');
+            pushAssistant(`🔎 Je ne trouve pas de rendez-vous correspondant à ce jour. Voici vos rendez-vous à venir :\n\n${lines}\n\nPrécisez le jour exact à annuler.`);
+          } else if (matched.length > 1) {
+            const lines = matched.map(formatAppointmentLine).join('\n');
+            pushAssistant(`📅 Vous avez plusieurs rendez-vous ce jour-là :\n\n${lines}\n\nPrécisez l'heure (ex. « annule mon RDV de mardi 17h30 ») pour que j'annule le bon.`);
+          } else {
+            const target = matched[0];
+            const place = [target.merchantName, target.ville].filter(Boolean).join(', ');
+            setPendingAction({ kind: 'cancel', appt: target });
+            pushAssistant(`🗓️ Vous êtes sur le point d'ANNULER ce rendez-vous :\n\n• ${formatWhen(target.date)} à ${target.time} — ${target.serviceName}${place ? ` (${place})` : ''}\n\nConfirmez-vous l'annulation ?`);
+          }
+        }
+      } catch {
+        pushAssistant("❌ Je n'ai pas pu annuler le rendez-vous pour le moment. Réessayez dans un instant.");
+      }
+      setLoading(false);
+      return;
+    }
+
+    // ── Déplacement d'un rendez-vous (« déplace mon RDV de mardi à jeudi 15h »). ──
+    if (isRescheduleAppointmentRequest(text)) {
+      try {
+        const appts = await fetchClientAppointments(user.email, user.telephone);
+        if (appts.length === 0) {
+          pushAssistant("📅 Je ne vois aucun rendez-vous à venir sur votre compte. Demandez-moi par exemple « réserve-moi un dentiste à Fès mardi à 17h30 ».");
+        } else {
+          const parsed = parseReschedule(text);
+          const hasSource = Boolean(parsed.sourceDate || parsed.sourceDayLabel);
+          const source = hasSource
+            ? matchAppointments(appts, { date: parsed.sourceDate, dayLabel: parsed.sourceDayLabel })
+            : appts;
+          if (source.length === 0) {
+            const lines = appts.slice(0, 8).map(formatAppointmentLine).join('\n');
+            pushAssistant(`🔎 Je ne trouve pas le rendez-vous à déplacer. Voici vos rendez-vous à venir :\n\n${lines}\n\nPrécisez lequel (ex. « déplace mon RDV de mardi à jeudi 15h »).`);
+          } else if (source.length > 1) {
+            const lines = source.map(formatAppointmentLine).join('\n');
+            pushAssistant(`📅 Vous avez plusieurs rendez-vous :\n\n${lines}\n\nPrécisez lequel déplacer (ex. « déplace mon RDV de mardi à jeudi 15h »).`);
+          } else {
+            const target = source[0];
+            const targetDate = parsed.targetDate || target.date;
+            const targetTime = parsed.targetTime;
+            if (!targetTime) {
+              pushAssistant(`📅 Vers quelle heure souhaitez-vous déplacer « ${target.serviceName} » (le ${formatWhen(targetDate)}) ? Ex. « à 15h ».`);
+            } else {
+              const place = target.merchantName ? ` (${target.merchantName})` : '';
+              setPendingAction({ kind: 'reschedule', appt: target, date: targetDate, time: targetTime });
+              pushAssistant(`🗓️ Vous êtes sur le point de DÉPLACER ce rendez-vous :\n\n• ${target.serviceName}${place}\n   ${formatWhen(target.date)} à ${target.time} → ${formatWhen(targetDate)} à ${targetTime}\n\nConfirmez-vous le déplacement ?`);
+            }
+          }
+        }
+      } catch {
+        pushAssistant("❌ Je n'ai pas pu déplacer le rendez-vous pour le moment. Réessayez dans un instant.");
+      }
+      setLoading(false);
+      return;
+    }
+
+    // ── Rendez-vous du client : « j'ai quel rendez-vous prévu ? ». ──
+    if (isAppointmentsRequest(text)) {
+      try {
+        const appts = await fetchClientAppointments(user.email, user.telephone);
+        if (appts.length === 0) {
+          pushAssistant("📅 Je ne vois aucun rendez-vous à venir sur votre compte. Demandez-moi par exemple « réserve-moi un dentiste à Fès mardi à 17h30 » et je m'en occupe.");
+        } else {
+          const lines = appts.slice(0, 8).map(formatAppointmentLine).join('\n');
+          pushAssistant(`📅 Voici vos prochains rendez-vous :\n\n${lines}\n\nSouhaitez-vous en ajouter un autre ?`);
+        }
+      } catch {
+        pushAssistant("❌ Je n'ai pas pu récupérer vos rendez-vous pour le moment.");
+      }
+      setLoading(false);
+      return;
+    }
+
+    // ── Prise de rendez-vous par l'IA (« réserve-moi un dentiste mardi 17h30 »). ──
+    // L'IA trouve le meilleur prestataire, vérifie son calendrier ZCalendar et
+    // réserve le créneau demandé — ou propose le plus proche.
+    if (isBookingRequest(text)) {
+      try {
+        const { date, time } = parseRequestedWhen(text);
+        const { data } = await supabase.functions.invoke('zifek-client-chat', {
+          body: {
+            message: text,
+            userId: user.id,
+            history: historyPayload,
+            userCity: user["Ville"] || '',
+            userCountry: user["Pays"] || '',
+          },
+        });
+        const reply = (data?.reply as string) || '';
+        const results = ((data?.results || []) as SearchResult[]);
+        const bookingResults = results.filter((r) => r.type === 'service_réservation');
+
+        if (bookingResults.length === 0) {
+          setMessages((prev) => [...prev, {
+            role: 'assistant',
+            content: reply || "Je n'ai pas trouvé de prestataire réservable pour cette demande. Précisez la ville ou le type de professionnel ?",
+            results,
+          }]);
+          setLoading(false);
+          return;
+        }
+
+        const bookables: BookableService[] = bookingResults.map((r) => ({
+          id: r.id,
+          name: r.name,
+          duration: r.duration || 30,
+          owner: r.boutique?.id ?? null,
+          merchantName: r.boutique?.name ?? null,
+        }));
+
+        if (!date || !time) {
+          setMessages((prev) => [...prev, {
+            role: 'assistant',
+            content: `J'ai trouvé ${bookingResults.length} prestataire${bookingResults.length > 1 ? 's' : ''} réservable${bookingResults.length > 1 ? 's' : ''}. Dites-moi un jour et une heure (ex. « mardi à 17h30 ») et je réserve pour vous.`,
+            results,
+          }]);
+          setLoading(false);
+          return;
+        }
+
+        const outcome = await attemptBookingAcross(bookables, date, time, {
+          id: user.id,
+          name: user.name,
+          email: user.email,
+          telephone: user.telephone,
+        });
+
+        if (outcome.ok) {
+          const place = outcome.merchantName ? ` (${outcome.merchantName})` : '';
+          setMessages((prev) => [...prev, {
+            role: 'assistant',
+            content: `✅ C'est réservé ! ${outcome.time} le ${formatWhen(outcome.date)} — ${outcome.serviceName}${place}. Vous recevrez une confirmation. Dites-moi « mes rendez-vous » pour revoir votre agenda.`,
+            results,
+          }]);
+        } else if (outcome.reason === 'no_slot' && outcome.alternatives && outcome.alternatives.length > 0) {
+          setMessages((prev) => [...prev, {
+            role: 'assistant',
+            content: `Le créneau ${time} du ${formatWhen(date)} n'est pas libre chez ${outcome.serviceName}. Voici les créneaux les plus proches ce jour-là : ${outcome.alternatives.join(', ')}. Dites-moi lequel vous convient et je réserve.`,
+            results,
+          }]);
+        } else if (outcome.reason === 'no_alternative' && outcome.nextDates && outcome.nextDates.length > 0) {
+          const lines = outcome.nextDates.map((n) => `${formatWhen(n.date)} : ${n.slots.join(', ')}`).join(' — ');
+          setMessages((prev) => [...prev, {
+            role: 'assistant',
+            content: `Aucun créneau le ${formatWhen(date)} chez ${outcome.serviceName}. Voici les prochaines disponibilités : ${lines}. Indiquez-moi votre choix et je réserve.`,
+            results,
+          }]);
+        } else if (outcome.reason === 'no_calendar') {
+          setMessages((prev) => [...prev, {
+            role: 'assistant',
+            content: "Ce prestataire n'a pas encore activé son calendrier de réservation en ligne. Je vous affiche les offres trouvées — vous pouvez le contacter directement.",
+            results,
+          }]);
+        } else {
+          setMessages((prev) => [...prev, {
+            role: 'assistant',
+            content: "Je n'ai pas pu finaliser la réservation. Réessayez avec un autre créneau ou un autre prestataire.",
+            results,
+          }]);
+        }
+      } catch {
+        pushAssistant("❌ Je n'ai pas réussi à réserver pour le moment. Réessayez dans un instant.");
       }
       setLoading(false);
       return;
@@ -485,6 +740,37 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
     }
     setPlacing(false);
   }, [user, items, currency, checkoutAddress, placing, clearCart, pushAssistant]);
+
+  // Exécution de l'action RDV UNIQUEMENT après confirmation explicite du client
+  // (« confirmez-vous ? »). Évite un clic malheureux.
+  const confirmPendingAction = useCallback(async () => {
+    const action = pendingAction;
+    if (!action) return;
+    setPendingAction(null);
+    setLoading(true);
+    try {
+      if (action.kind === 'cancel') {
+        await cancelClientAppointment(action.appt);
+        const place = [action.appt.merchantName, action.appt.ville].filter(Boolean).join(', ');
+        pushAssistant(`✅ C'est annulé : ${formatWhen(action.appt.date)} à ${action.appt.time} — ${action.appt.serviceName}${place ? ` (${place})` : ''}. Le commerçant en a été informé.`);
+      } else {
+        const outcome = await rescheduleClientAppointment(action.appt, action.date, action.time);
+        if (outcome.ok) {
+          const place = action.appt.merchantName ? ` (${action.appt.merchantName})` : '';
+          pushAssistant(`✅ C'est déplacé ! Nouveau créneau : ${formatWhen(action.date)} à ${action.time} — ${action.appt.serviceName}${place}. Le commerçant en a été informé.`);
+        } else if (outcome.reason === 'closed') {
+          pushAssistant(`Le ${formatWhen(action.date)}, ${action.appt.serviceName} est fermé. Proposez-moi un autre jour et je déplace votre rendez-vous.`);
+        } else if (outcome.alternatives && outcome.alternatives.length > 0) {
+          pushAssistant(`Le créneau ${action.time} du ${formatWhen(action.date)} n'est pas libre chez ${action.appt.serviceName}. Créneaux les plus proches : ${outcome.alternatives.join(', ')}. Dites-moi lequel vous convient.`);
+        } else {
+          pushAssistant(`Aucun créneau disponible le ${formatWhen(action.date)} chez ${action.appt.serviceName}. Proposez-moi une autre date.`);
+        }
+      }
+    } catch {
+      pushAssistant("❌ Je n'ai pas pu finaliser l'opération pour le moment. Réessayez dans un instant.");
+    }
+    setLoading(false);
+  }, [pendingAction, pushAssistant]);
 
   // Ouverture d'un résultat depuis le chat → stat « consultation » ou fiche commerce.
   // Le marchand n'est notifié QUE maintenant (clic réel), plus à l'affichage.
@@ -756,6 +1042,15 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
                               <i className="ri-play-fill text-white text-[9px]"></i>
                             </span>
                           )}
+                          <button
+                            type="button"
+                            onClick={(e) => { e.stopPropagation(); toggleFavoriteResult(result); }}
+                            className="absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-background-50/90 flex items-center justify-center cursor-pointer hover:bg-background-50 transition-colors"
+                            title={isFav(favoriteEntityType(result.type), result.id) ? 'Retirer des favoris' : 'Ajouter aux favoris'}
+                            aria-label="Ajouter aux favoris"
+                          >
+                            <i className={`text-[11px] ${isFav(favoriteEntityType(result.type), result.id) ? 'ri-heart-3-fill text-red-500' : 'ri-heart-3-line text-foreground-500'}`}></i>
+                          </button>
                         </div>
 
                         <div className="flex-1 min-w-0">
@@ -859,6 +1154,38 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
           )}
           <div ref={chatEndRef} />
         </div>
+
+        {/* Confirmation explicite avant annulation / déplacement d'un RDV */}
+        {pendingAction && (
+          <div className="border-t border-primary-200/60 bg-primary-50/40 px-4 py-3 flex-shrink-0">
+            <p className="text-sm font-bold text-foreground-900 flex items-center gap-2 mb-1">
+              <i className={`${pendingAction.kind === 'cancel' ? 'ri-calendar-close-line' : 'ri-calendar-2-line'} text-primary-600`}></i>
+              {pendingAction.kind === 'cancel' ? "Confirmer l'annulation" : 'Confirmer le déplacement'}
+            </p>
+            <p className="text-xs text-foreground-500 mb-3">
+              {pendingAction.kind === 'cancel'
+                ? `Annuler : ${formatWhen(pendingAction.appt.date)} à ${pendingAction.appt.time} — ${pendingAction.appt.serviceName}`
+                : `Déplacer « ${pendingAction.appt.serviceName} » vers ${formatWhen(pendingAction.date)} à ${pendingAction.time}`}
+            </p>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setPendingAction(null)}
+                className="flex-1 py-2.5 rounded-full border border-background-200/70 text-foreground-600 text-sm font-medium whitespace-nowrap hover:bg-background-100 transition-colors cursor-pointer"
+              >
+                Non, revenir
+              </button>
+              <button
+                type="button"
+                onClick={confirmPendingAction}
+                className="flex-1 py-2.5 rounded-full bg-primary-500 text-background-50 text-sm font-bold whitespace-nowrap hover:bg-primary-600 transition-colors cursor-pointer flex items-center justify-center gap-1.5"
+              >
+                <i className="ri-check-line"></i>
+                Oui, confirmer
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Récapitulatif de commande + confirmation (avant création réelle) */}
         {checkoutOpen && count > 0 && (
@@ -995,6 +1322,15 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
                 alt={selected.name}
                 coverClassName="h-48 rounded-lg"
               />
+              <button
+                type="button"
+                onClick={() => toggleFavoriteResult(selected)}
+                className="absolute top-5 left-5 w-8 h-8 rounded-full bg-background-50/90 flex items-center justify-center cursor-pointer hover:bg-background-50 transition-colors z-20"
+                title={isFav(favoriteEntityType(selected.type), selected.id) ? 'Retirer des favoris' : 'Ajouter aux favoris'}
+                aria-label="Ajouter aux favoris"
+              >
+                <i className={`${isFav(favoriteEntityType(selected.type), selected.id) ? 'ri-heart-3-fill text-red-500' : 'ri-heart-3-line text-foreground-600'}`}></i>
+              </button>
               <button
                 onClick={() => setSelected(null)}
                 className="absolute top-5 right-5 w-8 h-8 rounded-full bg-background-50/90 flex items-center justify-center cursor-pointer hover:bg-background-50 transition-colors z-20"

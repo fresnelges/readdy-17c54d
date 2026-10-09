@@ -7,6 +7,7 @@ import { getCommerceId } from '@/lib/ownership';
 import { uploadMediaFile, formatFileSize, MEDIA_LIMITS, uploadDigitalFile, DIGITAL_FILE_LIMIT_LABEL } from '@/hooks/useUpload';
 import { normalizeCurrency } from '@/lib/currency';
 import { compressImageFile } from '@/lib/imageCompress';
+import { uploadToSeaweedFS } from '@/lib/seaweedfs';
 import { getStoreCapabilities } from '@/lib/accountType';
 import { MENU_ROLES } from '@/lib/menuRole';
 import { PRODUCT_VISIBILITIES } from '@/lib/coreCatalog';
@@ -80,7 +81,10 @@ export default function NewProductPage() {
   const [seoDescription, setSeoDescription] = useState('');
   const [seoKeywords, setSeoKeywords] = useState('');
   const [aiLoading, setAiLoading] = useState(false);
-  const [aiMsg, setAiMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [aiMsg, setAiMsg] = useState<{ type: 'success' | 'error'; text: string; action?: 'pickImage' } | null>(null);
+  // Panneau « Options avancées » (Entité centrale) replié par défaut pour
+  // garder une page simple pour les commerces.
+  const [advancedOpen, setAdvancedOpen] = useState(false);
 
   const [productType, setProductType] = useState<'physical' | 'digital'>('physical');
   const [menuRole, setMenuRole] = useState<string>('');
@@ -297,14 +301,33 @@ export default function NewProductPage() {
     setSkus((prev) => prev.map((s, i) => (i === index ? { ...s, [field]: value } : s)));
   };
 
-  const fileToCompressedDataUrl = async (file: File): Promise<string> => {
-    const compressed = await compressImageFile(file, { maxDimension: 1280, maxBytes: 320 * 1024 });
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result));
-      reader.onerror = () => reject(new Error('Lecture de l’image impossible'));
-      reader.readAsDataURL(compressed);
-    });
+  const fileToDataUrl = (file: File): Promise<string> => new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error('Lecture de l’image impossible'));
+    reader.readAsDataURL(file);
+  });
+
+  // Prépare une image pour l'IA. On envoie EN PRIORITÉ son contenu (base64)
+  // compressé — les octets voyagent directement, donc le modèle voit à coup sûr
+  // l'image (plus de « aucune image transmise »). Le lien hébergé temporaire est
+  // fourni en secours si l'hébergement réussit.
+  const prepareImageForAi = async (file: File): Promise<{ inline: string; url: string }> => {
+    const compressed = await compressImageFile(file, { maxDimension: 640, maxBytes: 90 * 1024 });
+    let inline = '';
+    try { inline = await fileToDataUrl(compressed); } catch { /* le lien prendra le relais */ }
+    let url = '';
+    try {
+      const buffer = await compressed.arrayBuffer();
+      const uid = user?.id ?? 'anon';
+      url = await uploadToSeaweedFS(
+        new Uint8Array(buffer),
+        `produit-ia-${Date.now()}.jpg`,
+        'image/jpeg',
+        `users/${uid}/ia-temp`,
+      );
+    } catch { /* le base64 suffit */ }
+    return { inline, url };
   };
 
   // ── Remplissage par IA : analyse les images et remplit nom, description + SEO ──
@@ -312,42 +335,75 @@ export default function NewProductPage() {
     const files: File[] = [];
     if (coverFile) files.push(coverFile.file);
     additionalFiles.forEach((f) => files.push(f.file));
-    if (files.length === 0 && !name.trim()) {
-      setAiMsg({ type: 'error', text: "Ajoutez d'abord une image du produit (ou un nom) dans la section Médias." });
+    const hasLibraryImage = libraryUrls.length > 0;
+
+    // Une image est OBLIGATOIRE : sans image, aucune analyse n'est possible.
+    if (files.length === 0 && !hasLibraryImage) {
+      setAiMsg({ type: 'error', text: 'Veuillez choisir une image du produit avant de lancer le remplissage par IA (section Médias).', action: 'pickImage' });
       return;
     }
+
     setAiLoading(true);
     setAiMsg(null);
     try {
-      const images = await Promise.all(files.slice(0, 3).map(fileToCompressedDataUrl));
+      // 1) Préparation des images : contenu base64 (garanti) + lien de secours.
+      let images: string[] = [];
+      let inlineImages: string[] = [];
+      if (files.length > 0) {
+        const prepared = await Promise.all(files.slice(0, 2).map(prepareImageForAi));
+        inlineImages = prepared.map((p) => p.inline).filter(Boolean);
+        images = prepared.map((p) => p.url).filter(Boolean);
+      } else {
+        images = libraryUrls.slice(0, 2);
+      }
       const { data, error } = await supabase.functions.invoke('product-ai-fill', {
         body: {
           images,
+          inlineImages,
           name: name.trim(),
           category: categories.find((c) => String(c.id) === categoryId)?.name || '',
           currency,
         },
       });
-      if (error) throw error;
+      if (error) {
+        // Supabase masque le corps de la réponse derrière un message générique
+        // « Edge Function returned a non-2xx status code ». On récupère le vrai
+        // message renvoyé par la fonction pour informer clairement le marchand.
+        let detail = error.message || 'Erreur lors du remplissage IA';
+        try {
+          const ctx = (error as { context?: Response }).context;
+          if (ctx && typeof ctx.json === 'function') {
+            const body = (await ctx.json()) as { error?: string; message?: string };
+            detail = body?.error || body?.message || detail;
+          }
+        } catch { /* on garde le message par défaut */ }
+        throw new Error(detail);
+      }
       const payload = data as { error?: string; result?: Record<string, string> } | null;
       if (payload?.error) throw new Error(payload.error);
       const r = payload?.result || {};
-      if (r.name && !name.trim()) setName(r.name);
-      if (r.description) setDescription(r.description);
-      if (r.price && !price.trim()) setPrice(r.price);
-      if (r.cost_price && !costPrice.trim()) setCostPrice(r.cost_price);
-      if (r.stock && (!stock.trim() || stock === '0')) setStock(r.stock);
+      let applied = 0;
+      if (r.name && !name.trim()) { setName(r.name); applied += 1; }
+      if (r.description) { setDescription(r.description); applied += 1; }
+      if (r.price && !price.trim()) { setPrice(r.price); applied += 1; }
+      if (r.cost_price && !costPrice.trim()) { setCostPrice(r.cost_price); applied += 1; }
+      if (r.stock && (!stock.trim() || stock === '0')) { setStock(r.stock); applied += 1; }
       if (r.category && !categoryId) {
         const wanted = String(r.category).toLowerCase();
         const match = categories.find(
           (c) => c.name.toLowerCase().includes(wanted) || wanted.includes(c.name.toLowerCase()),
         );
-        if (match) setCategoryId(String(match.id));
+        if (match) { setCategoryId(String(match.id)); applied += 1; }
       }
-      if (r.seo_title) setSeoTitle(r.seo_title);
-      if (r.seo_description) setSeoDescription(r.seo_description);
+      if (r.seo_title) { setSeoTitle(r.seo_title); applied += 1; }
+      if (r.seo_description) { setSeoDescription(r.seo_description); applied += 1; }
       const keywords = r.seo_keywords || r.tags || '';
-      if (keywords) setSeoKeywords(keywords);
+      if (keywords) { setSeoKeywords(keywords); applied += 1; }
+      // Aucun champ rempli = l'IA n'a rien produit d'exploitable → on le dit clairement
+      // au lieu d'afficher un faux message de réussite.
+      if (applied === 0) {
+        throw new Error("L'IA n'a renvoyé aucun contenu exploitable. Réessayez avec une image plus nette.");
+      }
       setAiMsg({ type: 'success', text: 'Fiche produit complétée par IA ✨ (nom, description, catégorie, prix, stock et SEO). Vérifiez et ajustez si besoin avant d’enregistrer.' });
     } catch (err: unknown) {
       setAiMsg({ type: 'error', text: err instanceof Error ? err.message : 'Erreur lors du remplissage IA' });
@@ -566,6 +622,45 @@ export default function NewProductPage() {
         </div>
       )}
 
+      {/* Remplissage par IA — accès direct en haut de page */}
+      <div className="mb-6 bg-primary-50 border border-primary-200/70 rounded-xl p-5">
+        <div className="flex flex-col md:flex-row md:items-center gap-4">
+          <div className="w-12 h-12 rounded-full bg-primary-500 text-background-50 flex items-center justify-center flex-shrink-0">
+            <i className="ri-sparkling-2-line text-2xl"></i>
+          </div>
+          <div className="flex-1 min-w-0">
+            <h3 className="text-base font-bold font-heading text-foreground-900">Remplissage par IA</h3>
+            <p className="text-xs text-foreground-600 mt-0.5">
+              Téléversez d’abord les images du produit (section Médias ci-dessous), puis cliquez : l’IA analyse les images et remplit automatiquement le nom, la description, la catégorie, le prix conseillé, le stock, le coût d’achat et tous les champs SEO pour un meilleur référencement sur Google.
+            </p>
+            {aiMsg && (
+              <div className={`mt-2.5 px-3 py-2 rounded-lg text-xs ${aiMsg.type === 'success' ? 'bg-accent-100 text-accent-900' : 'bg-red-50 text-red-600'}`}>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span>{aiMsg.text}</span>
+                  {aiMsg.action === 'pickImage' && (
+                    <button
+                      type="button"
+                      onClick={() => coverInputRef.current?.click()}
+                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-primary-500 text-background-50 font-semibold whitespace-nowrap hover:bg-primary-600 transition-colors cursor-pointer"
+                    >
+                      <i className="ri-image-add-line"></i> Choisir une image
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={handleAiFill}
+            disabled={aiLoading}
+            className="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-primary-500 text-background-50 rounded-full text-sm font-semibold whitespace-nowrap hover:bg-primary-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer flex-shrink-0"
+          >
+            {aiLoading ? (<><i className="ri-loader-4-line animate-spin"></i>Analyse en cours...</>) : (<><i className="ri-magic-line"></i>Remplir par IA</>)}
+          </button>
+        </div>
+      </div>
+
       <form onSubmit={handleSubmit} className="space-y-6">
         {/* Infos générales */}
         <div className="bg-background-50 border border-background-200/70 rounded-xl p-6 space-y-5">
@@ -708,83 +803,6 @@ export default function NewProductPage() {
           </div>
         </div>
 
-        {/* Entité centrale — champs partagés par tous les modules */}
-        <div className="bg-background-50 border border-background-200/70 rounded-xl p-6 space-y-5">
-          <div className="flex items-start gap-3 pb-3 border-b border-background-200/70">
-            <div className="w-9 h-9 rounded-lg bg-secondary-100 text-secondary-700 flex items-center justify-center flex-shrink-0">
-              <i className="ri-database-2-line"></i>
-            </div>
-            <div>
-              <h3 className="text-base font-bold font-heading text-foreground-900">Entité centrale</h3>
-              <p className="text-xs text-foreground-500 mt-0.5">Champs partagés par tous les modules Zifek (Commerce, Caisse, Stock, Commandes, Marketing, Finance).</p>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div>
-              <label className="block text-sm font-semibold text-foreground-800 mb-1.5">Référence (SKU)</label>
-              <input type="text" value={sku} onChange={(e) => setSku(e.target.value)} placeholder="Ex : TSH-001"
-                className="w-full px-3 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300 transition-colors" />
-            </div>
-            <div>
-              <label className="block text-sm font-semibold text-foreground-800 mb-1.5">Code-barres</label>
-              <input type="text" value={barcode} onChange={(e) => setBarcode(e.target.value)} placeholder="EAN / UPC"
-                className="w-full px-3 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300 transition-colors" />
-            </div>
-            <div>
-              <label className="block text-sm font-semibold text-foreground-800 mb-1.5">Sous-catégorie</label>
-              <input type="text" value={subcategory} onChange={(e) => setSubcategory(e.target.value)} placeholder="Ex : T-shirts"
-                className="w-full px-3 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300 transition-colors" />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div>
-              <label className="block text-sm font-semibold text-foreground-800 mb-1.5">Visibilité</label>
-              <select value={visibility} onChange={(e) => setVisibility(e.target.value)}
-                className="w-full px-3 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 focus:outline-none focus:border-primary-300 cursor-pointer">
-                {PRODUCT_VISIBILITIES.map((v) => (<option key={v.key} value={v.key}>{v.label}</option>))}
-              </select>
-            </div>
-            <div>
-              <label className="block text-sm font-semibold text-foreground-800 mb-1.5">Taux de TVA (%)</label>
-              <input type="number" step="0.1" min="0" value={taxRate} onChange={(e) => setTaxRate(e.target.value)} placeholder="0"
-                className="w-full px-3 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300 transition-colors" />
-            </div>
-            <div className="flex items-end">
-              <label className="flex items-center gap-3 cursor-pointer pb-2.5">
-                <input type="checkbox" checked={taxIncluded} onChange={(e) => setTaxIncluded(e.target.checked)}
-                  className="w-4 h-4 rounded border-background-300/60 text-primary-500 focus:ring-primary-400 cursor-pointer" />
-                <span className="text-sm text-foreground-700 whitespace-nowrap">Prix TTC (taxe incluse)</span>
-              </label>
-            </div>
-          </div>
-
-          {productType === 'physical' && (
-            <label className="flex items-center gap-3 cursor-pointer">
-              <input type="checkbox" checked={stockTracking} onChange={(e) => setStockTracking(e.target.checked)}
-                className="w-4 h-4 rounded border-background-300/60 text-primary-500 focus:ring-primary-400 cursor-pointer" />
-              <span className="text-sm text-foreground-700">Suivi du stock activé (les fonctions avancées restent dans Zifek Inventory)</span>
-            </label>
-          )}
-
-          <TagSelector
-            organizationId={orgId}
-            value={tagIds}
-            onChange={setTagIds}
-            scope="product"
-            label="Tags"
-          />
-
-          <TranslationEditor
-            languages={translationLangs}
-            value={translations}
-            onChange={setTranslations}
-            label="Traductions du produit"
-            hint="Renseignez l'intitulé et la description du produit dans chaque langue (une seule fiche, plusieurs versions)."
-          />
-        </div>
-
         {/* Médias */}
         <div className="bg-background-50 border border-background-200/70 rounded-xl p-6 space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-background-200/70">
@@ -923,7 +941,18 @@ export default function NewProductPage() {
               </button>
               {aiMsg && (
                 <div className={`mt-3 px-3 py-2 rounded-lg text-xs ${aiMsg.type === 'success' ? 'bg-accent-50 text-accent-700' : 'bg-red-50 text-red-600'}`}>
-                  {aiMsg.text}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span>{aiMsg.text}</span>
+                    {aiMsg.action === 'pickImage' && (
+                      <button
+                        type="button"
+                        onClick={() => coverInputRef.current?.click()}
+                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-primary-500 text-background-50 font-semibold whitespace-nowrap hover:bg-primary-600 transition-colors cursor-pointer"
+                      >
+                        <i className="ri-image-add-line"></i> Choisir une image
+                      </button>
+                    )}
+                  </div>
                 </div>
               )}
             </div>
@@ -1099,6 +1128,102 @@ export default function NewProductPage() {
                 </div>
               )}
             </>
+          )}
+        </div>
+
+        {/* Options avancées — repliées par défaut pour garder la page simple */}
+        <div className="bg-background-50 border border-background-200/70 rounded-xl overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setAdvancedOpen((v) => !v)}
+            className="w-full flex items-center gap-3 p-5 text-left hover:bg-background-100/50 transition-colors cursor-pointer"
+          >
+            <div className="w-9 h-9 rounded-lg bg-secondary-100 text-secondary-700 flex items-center justify-center flex-shrink-0">
+              <i className="ri-equalizer-line"></i>
+            </div>
+            <div className="flex-1 min-w-0">
+              <h3 className="text-base font-bold font-heading text-foreground-900">Options avancées</h3>
+              <p className="text-xs text-foreground-500 mt-0.5">Entité centrale : référence (SKU), code-barres, sous-catégorie, visibilité, TVA, tags et traductions. Tout est facultatif.</p>
+            </div>
+            <i className={`ri-arrow-down-s-line text-xl text-foreground-400 transition-transform ${advancedOpen ? 'rotate-180' : ''}`}></i>
+          </button>
+
+          {advancedOpen && (
+            <div className="px-5 pb-5 pt-5 space-y-5 border-t border-background-200/70">
+              <div className="flex items-start gap-3">
+                <div className="w-9 h-9 rounded-lg bg-secondary-100 text-secondary-700 flex items-center justify-center flex-shrink-0">
+                  <i className="ri-database-2-line"></i>
+                </div>
+                <div>
+                  <h3 className="text-base font-bold font-heading text-foreground-900">Entité centrale</h3>
+                  <p className="text-xs text-foreground-500 mt-0.5">Champs partagés par tous les modules Zifek (Commerce, Caisse, Stock, Commandes, Marketing, Finance). Tous ces champs sont facultatifs.</p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div>
+                  <label className="block text-sm font-semibold text-foreground-800 mb-1.5">Référence (SKU) <span className="text-foreground-400 font-normal">(optionnel)</span></label>
+                  <input type="text" value={sku} onChange={(e) => setSku(e.target.value)} placeholder="Ex : TSH-001"
+                    className="w-full px-3 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300 transition-colors" />
+                </div>
+                <div>
+                  <label className="block text-sm font-semibold text-foreground-800 mb-1.5">Code-barres <span className="text-foreground-400 font-normal">(optionnel)</span></label>
+                  <input type="text" value={barcode} onChange={(e) => setBarcode(e.target.value)} placeholder="EAN / UPC"
+                    className="w-full px-3 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300 transition-colors" />
+                </div>
+                <div>
+                  <label className="block text-sm font-semibold text-foreground-800 mb-1.5">Sous-catégorie <span className="text-foreground-400 font-normal">(optionnel)</span></label>
+                  <input type="text" value={subcategory} onChange={(e) => setSubcategory(e.target.value)} placeholder="Ex : T-shirts"
+                    className="w-full px-3 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300 transition-colors" />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div>
+                  <label className="block text-sm font-semibold text-foreground-800 mb-1.5">Visibilité</label>
+                  <select value={visibility} onChange={(e) => setVisibility(e.target.value)}
+                    className="w-full px-3 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 focus:outline-none focus:border-primary-300 cursor-pointer">
+                    {PRODUCT_VISIBILITIES.map((v) => (<option key={v.key} value={v.key}>{v.label}</option>))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-sm font-semibold text-foreground-800 mb-1.5">Taux de TVA (%)</label>
+                  <input type="number" step="0.1" min="0" value={taxRate} onChange={(e) => setTaxRate(e.target.value)} placeholder="0"
+                    className="w-full px-3 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300 transition-colors" />
+                </div>
+                <div className="flex items-end">
+                  <label className="flex items-center gap-3 cursor-pointer pb-2.5">
+                    <input type="checkbox" checked={taxIncluded} onChange={(e) => setTaxIncluded(e.target.checked)}
+                      className="w-4 h-4 rounded border-background-300/60 text-primary-500 focus:ring-primary-400 cursor-pointer" />
+                    <span className="text-sm text-foreground-700 whitespace-nowrap">Prix TTC (taxe incluse)</span>
+                  </label>
+                </div>
+              </div>
+
+              {productType === 'physical' && (
+                <label className="flex items-center gap-3 cursor-pointer">
+                  <input type="checkbox" checked={stockTracking} onChange={(e) => setStockTracking(e.target.checked)}
+                    className="w-4 h-4 rounded border-background-300/60 text-primary-500 focus:ring-primary-400 cursor-pointer" />
+                  <span className="text-sm text-foreground-700">Suivi du stock activé (les fonctions avancées restent dans Zifek Inventory)</span>
+                </label>
+              )}
+
+              <TagSelector
+                organizationId={orgId}
+                value={tagIds}
+                onChange={setTagIds}
+                scope="product"
+                label="Tags"
+              />
+
+              <TranslationEditor
+                languages={translationLangs}
+                value={translations}
+                onChange={setTranslations}
+                label="Traductions du produit"
+                hint="Renseignez l'intitulé et la description du produit dans chaque langue (une seule fiche, plusieurs versions)."
+              />
+            </div>
           )}
         </div>
 

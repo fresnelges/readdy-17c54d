@@ -4,6 +4,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { getCommerceId } from '@/lib/ownership';
 import { useMerchantCurrency } from '@/hooks/useMerchantCurrency';
 import { getOrganizationByCommerce } from '@/lib/zifekCore';
+import { logAudit } from '@/lib/coreAudit';
 import { findResourceConflict, reserveResource } from '@/lib/coreConcurrency';
 import { dispatchCoreAction } from '@/lib/coreActionBridge';
 import { emitCoreActivity } from '@/lib/coreEventHooks';
@@ -483,10 +484,30 @@ export function useHebergement() {
   }, []);
 
   const deleteReservation = useCallback(async (id: number) => {
+    const target = reservations.find((r) => r.id === id);
     const { error: delErr } = await supabase.from('hebergement_reservations').delete().eq('id', id);
     if (delErr) throw delErr;
     setReservations((prev) => prev.filter((r) => r.id !== id));
-  }, []);
+    // Journalise la suppression (auteur + horodatage) — best-effort.
+    try {
+      if (merchantId) {
+        const org = await getOrganizationByCommerce(merchantId);
+        if (org) {
+          await logAudit({
+            tenantId: org.tenant_id, organizationId: org.id,
+            userId: user?.id ?? null, userName: user?.name ?? null,
+            action: 'delete', resourceType: 'booking', resourceId: String(id),
+            before: {
+              guest: target?.guest_name ?? null,
+              check_in: target?.check_in ?? null,
+              check_out: target?.check_out ?? null,
+              total: target ? Number(target.total) || 0 : null,
+            },
+          });
+        }
+      }
+    } catch { /* best-effort */ }
+  }, [reservations, merchantId, user]);
 
   // ── Statistiques ───────────────────────────────────────────
   const stats = useMemo<OverviewStats>(() => {

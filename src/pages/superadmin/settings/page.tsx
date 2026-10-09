@@ -5,6 +5,7 @@ import { uploadMediaFile } from '@/hooks/useUpload';
 import PaymentProvidersSettings from './components/PaymentProvidersSettings';
 import BrandingColorsSettings from './components/BrandingColorsSettings';
 import CloudflareSettings from './components/CloudflareSettings';
+import OneSignalSettings from './components/OneSignalSettings';
 
 interface ApiKeys {
   xai: string;
@@ -547,6 +548,18 @@ export default function SuperAdminSettingsPage() {
             </div>
           </div>
         ))}
+      </div>
+
+      {/* Notifications push (OneSignal) */}
+      <div className="mt-8 max-w-3xl">
+        <h3 className="text-base font-semibold text-foreground-950 mb-3 flex items-center gap-2">
+          <i className="ri-notification-3-line text-foreground-500"></i>
+          Notifications push (OneSignal)
+        </h3>
+        <p className="text-xs text-foreground-500 mb-4">
+          Diffusez les notifications push des utilisateurs via OneSignal pour toute la plateforme.
+        </p>
+        <OneSignalSettings />
       </div>
 
       {/* Google Analytics */}

@@ -39,6 +39,8 @@ import HomeBlocksPage from "../pages/dashboard/home-blocks/page";
 import MonSitewebPage from "../pages/dashboard/mon-siteweb/page";
 import RestaurantDashboardPage from "../pages/dashboard/restaurant/page";
 import DashboardCorePage from "../pages/dashboard/core/page";
+import DashboardUsersPage from "../pages/dashboard/users/page";
+import DashboardJournalPage from "../pages/dashboard/journal/page";
 import DashboardSoclePage from "../pages/dashboard/socle/page";
 import MediaPage from "../pages/dashboard/media/page";
 import AnalyticsPage from "../pages/dashboard/analytics/page";
@@ -312,6 +314,8 @@ const routes: RouteObject[] = [
       { index: true, element: <DashboardPage /> },
       { path: "restaurant", element: <RestaurantDashboardPage /> },
       { path: "core", element: <DashboardCorePage /> },
+      { path: "users", element: <DashboardUsersPage /> },
+      { path: "journal", element: <DashboardJournalPage /> },
       { path: "socle", element: <DashboardSoclePage /> },
       { path: "caisse", element: <CaissePage /> },
       { path: "products", element: <ProductsPage /> },

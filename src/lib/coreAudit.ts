@@ -98,6 +98,51 @@ export interface AuditStats {
   byResource: Record<string, number>;
 }
 
+export interface RecentActionRow {
+  id: number;
+  at: string;
+  kind: 'create' | 'update' | 'delete' | 'payment' | 'other';
+  icon: string;
+  actorUserId: number | null;
+  actorName: string | null;
+  title: string;
+  detail: string | null;
+}
+
+/**
+ * Nombre d'actions récentes par utilisateur (audit + timeline) sur les
+ * `sinceDays` derniers jours. Sert à afficher un compteur sur la carte de
+ * chaque travailleur. Best-effort : renvoie {} en cas d'erreur.
+ */
+export async function fetchRecentActionCounts(
+  organizationId: number,
+  sinceDays = 30,
+): Promise<Record<number, number>> {
+  const since = new Date(Date.now() - sinceDays * 86_400_000).toISOString();
+  const counts: Record<number, number> = {};
+  const bump = (raw: unknown) => {
+    const uid = Number(raw);
+    if (Number.isFinite(uid) && uid > 0) counts[uid] = (counts[uid] || 0) + 1;
+  };
+  try {
+    const { data } = await supabase
+      .from('core_audit_log')
+      .select('user_id')
+      .eq('organization_id', organizationId)
+      .gte('created_at', since);
+    (data || []).forEach((r) => bump((r as { user_id: number | null }).user_id));
+  } catch { /* best-effort */ }
+  try {
+    const { data } = await supabase
+      .from('core_activity_timeline')
+      .select('actor_user_id')
+      .eq('organization_id', organizationId)
+      .gte('occurred_at', since);
+    (data || []).forEach((r) => bump((r as { actor_user_id: number | null }).actor_user_id));
+  } catch { /* best-effort */ }
+  return counts;
+}
+
 export async function fetchAuditStats(organizationId: number): Promise<AuditStats> {
   const { data } = await supabase
     .from('core_audit_log')

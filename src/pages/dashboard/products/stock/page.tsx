@@ -120,7 +120,7 @@ export default function StockPage() {
       const stockActuel = product?.stock || 0;
       const nouveauStock = stockActuel + qty;
 
-      // Insert movement
+      // Insert movement (tracé par utilisateur)
       const { error: moveErr } = await supabase.from('mouvementstock').insert({
         idcommerce: userData.idcommerce,
         idarticle: selectedProduct,
@@ -128,6 +128,9 @@ export default function StockPage() {
         quantiteajouter: qty,
         stocktotal: nouveauStock,
         date: new Date().toISOString(),
+        iduser: user.id,
+        username: user.name || user.email || `Utilisateur #${user.id}`,
+        motif: qty >= 0 ? 'Entrée de stock' : 'Sortie de stock',
       });
       if (moveErr) throw moveErr;
 

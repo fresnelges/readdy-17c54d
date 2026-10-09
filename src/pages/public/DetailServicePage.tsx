@@ -6,6 +6,7 @@ import { useStoreWhatsApp, buildWhatsAppUrl } from '@/hooks/useStoreWhatsApp';
 import { htmlToText } from '@/lib/display';
 import { getOrganizationByCommerce } from '@/lib/zifekCore';
 import ReviewsSection from '@/components/feature/ReviewsSection';
+import FavoriteButton from '@/components/feature/FavoriteButton';
 
 interface ServiceItem {
   id: number;
@@ -182,9 +183,23 @@ export default function DetailServicePage() {
 
           {/* Infos */}
           <div>
-            <h1 className="text-2xl md:text-3xl font-bold font-heading text-foreground-950 mb-3">
-              {service.titre}
-            </h1>
+            <div className="flex items-start justify-between gap-4 mb-3">
+              <h1 className="text-2xl md:text-3xl font-bold font-heading text-foreground-950">
+                {service.titre}
+              </h1>
+              <FavoriteButton
+                entityType="service"
+                entityId={service.id}
+                label={service.titre}
+                metadata={{
+                  image: images[0] || null,
+                  ville: service.ville || null,
+                  price: promo ?? price,
+                  currency: monaie,
+                }}
+                className="mt-1 flex-shrink-0"
+              />
+            </div>
 
             {/* Prix */}
             <div className="flex items-end gap-3 mb-4">

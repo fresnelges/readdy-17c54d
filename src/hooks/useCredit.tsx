@@ -16,7 +16,8 @@ import { computeBalance,
   type CreditTxType,
   type CreditImportBatch,
 } from '@/lib/credit';
-import { linkCreditCustomerToCore } from '@/lib/zifekCore';
+import { getOrganizationByCommerce, linkCreditCustomerToCore } from '@/lib/zifekCore';
+import { logAudit } from '@/lib/coreAudit';
 
 export interface NewTransactionInput {
   customerId: number;
@@ -264,12 +265,27 @@ export function useCredit() {
   );
 
   const deleteCustomer = useCallback(async (id: number) => {
+    const target = customers.find((c) => c.id === id);
     const { error: delError } = await supabase.from('credit_customers').delete().eq('id', id);
     if (delError) throw delError;
     await supabase.from('credit_transactions').delete().eq('customer_id', id);
     setCustomers((prev) => prev.filter((c) => c.id !== id));
     setTransactions((prev) => prev.filter((tx) => tx.customer_id !== id));
-  }, []);
+    // Journalise la suppression (auteur + horodatage) — best-effort.
+    try {
+      if (merchantId) {
+        const org = await getOrganizationByCommerce(merchantId);
+        if (org) {
+          await logAudit({
+            tenantId: org.tenant_id, organizationId: org.id,
+            userId: user?.id ?? null, userName: user?.name ?? null,
+            action: 'delete', resourceType: 'customer', resourceId: String(id),
+            before: { full_name: target?.full_name ?? null, phone: target?.phone ?? null },
+          });
+        }
+      }
+    } catch { /* best-effort */ }
+  }, [merchantId, customers, user]);
 
   // ── Transactions (immuables) ───────────────────────────────
   const addTransaction = useCallback(

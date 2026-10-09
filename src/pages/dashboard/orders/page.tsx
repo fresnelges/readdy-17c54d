@@ -6,6 +6,7 @@ import { buildExcelDocument } from '@/lib/excelExport';
 import { useAuth } from '@/hooks/useAuth';
 import { useDisplayCurrency } from '@/hooks/useDisplayCurrency';
 import { getCommerceId } from '@/lib/ownership';
+import { logAudit } from '@/lib/coreAudit';
 import { grantDigitalAccess, searchZifekClients, type ZifekClient } from '@/lib/digitalAccess';
 import { attributeOrderToEmployee, getOrganizationByCommerce, listOrganizationEmployees, type CoreEmployee } from '@/lib/zifekCore';
 import { listCoreStatuses, statusColorClass, type CoreStatus } from '@/lib/coreSystem';
@@ -80,6 +81,23 @@ export default function OrdersPage() {
   const { equivalence } = useDisplayCurrency(user?.monaie || 'MAD');
 
   const commerceId = getCommerceId(user);
+
+  // Journalise une action sur une commande (auteur + horodatage) — best-effort.
+  const logOrderAction = useCallback(
+    async (action: string, orderId: number, resourceType: string, detail: Record<string, unknown> | null) => {
+      try {
+        if (!commerceId) return;
+        const org = await getOrganizationByCommerce(commerceId);
+        if (!org) return;
+        await logAudit({
+          tenantId: org.tenant_id, organizationId: org.id,
+          userId: user?.id ?? null, userName: user?.name ?? null,
+          action, resourceType, resourceId: String(orderId), after: detail,
+        });
+      } catch { /* best-effort */ }
+    },
+    [commerceId, user],
+  );
 
   const fetchOrders = useCallback(async () => {
     if (!commerceId) return;
@@ -211,6 +229,10 @@ export default function OrdersPage() {
       fetchOrders();
       // Met à jour tout de suite le badge « Commandes » du menu latéral.
       window.dispatchEvent(new Event('orders-changed'));
+      // Journalise le changement de statut — une annulation est tracée comme
+      // une « suppression » pour une traçabilité complète côté marchand.
+      const isCancel = /annul/i.test(newStatus);
+      logOrderAction(isCancel ? 'delete' : 'update', orderId, 'order', { statut: newStatus });
     }
   };
 
@@ -324,6 +346,7 @@ export default function OrdersPage() {
       }
       fetchOrders();
       window.dispatchEvent(new Event('orders-changed'));
+      logOrderAction('payment', order.id, 'order', { statut: 'Livrée', total });
     } catch (err: unknown) {
       setActionMsg(err instanceof Error ? err.message : 'Erreur lors de la validation du paiement.');
     } finally {

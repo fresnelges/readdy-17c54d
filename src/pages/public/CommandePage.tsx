@@ -10,6 +10,7 @@ import { chargesVat, computeVat, VAT_RATE } from '@/lib/tax';
 import { isDigitalProduct } from '@/lib/productType';
 import { emitCoreActivity } from '@/lib/coreEventHooks';
 import { dispatchCoreAction, newIdempotencyKey } from '@/lib/coreActionBridge';
+import { notifyMerchantNewOrder } from '@/lib/orderNotify';
 
 export default function CommandePublic() {
   const navigate = useNavigate();
@@ -188,6 +189,16 @@ export default function CommandePublic() {
       }
       idemKeyRef.current = '';
       const createdId = actionResult.entityId ? Number(actionResult.entityId) : null;
+
+      // E-mail + WhatsApp au marchand (best-effort, en plus du push interne).
+      void notifyMerchantNewOrder({
+        commerceId: tenant?.id ?? null,
+        orderId: createdId,
+        customerName: cleanName,
+        items: items.map((i) => ({ name: i.product.name, quantity: i.quantity })),
+        total: grandTotal,
+        currency,
+      });
 
       // Suivi Facebook Pixel : achat réalisé
       trackPurchase({

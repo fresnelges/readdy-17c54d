@@ -1,8 +1,11 @@
 import { useState, useEffect, useCallback } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useTenant } from '@/hooks/useTenant';
 import { useSectionContent } from '@/hooks/useSectionContent';
+import { useAuth } from '@/hooks/useAuth';
+import { useFavorites } from '@/hooks/useFavorites';
+import FavoriteBadge from '@/components/feature/FavoriteBadge';
 import { normalizeCurrency } from '@/lib/currency';
 
 interface ServiceItem {
@@ -37,6 +40,15 @@ export default function ServicesPublic() {
   const [error, setError] = useState<string | null>(null);
   const { tenant, isTenant } = useTenant();
   const { before, highlight, subtitle } = useSectionContent('services');
+  const { isFav, toggle: toggleFavorite } = useFavorites();
+  const { user } = useAuth();
+  const navigate = useNavigate();
+
+  // Bascule un favori depuis la liste publique (badge « déjà en favori »).
+  const toggleFavItem = (id: number, label: string, metadata: Record<string, unknown>) => {
+    if (!user) { navigate('/login-client'); return; }
+    void toggleFavorite({ userId: user.id, entityType: 'service', entityId: id, label, metadata });
+  };
 
   const monaie = normalizeCurrency(tenant?.monaie || 'MAD');
 
@@ -244,7 +256,7 @@ export default function ServicesPublic() {
                 const coverUrl = getCoverImage(service.product_image);
                 return (
                   <div key={service.id} className="bg-background-50 border border-background-200/70 rounded-lg overflow-hidden hover:border-background-300/60 transition-all duration-200">
-                    <div className="h-48 bg-background-100 overflow-hidden">
+                    <div className="h-48 bg-background-100 overflow-hidden relative">
                       {coverUrl ? (
                         <img
                           src={coverUrl}
@@ -259,6 +271,11 @@ export default function ServicesPublic() {
                           <i className="ri-service-line text-3xl text-foreground-300"></i>
                         </div>
                       )}
+                      <FavoriteBadge
+                        active={isFav('service', service.id)}
+                        onToggle={() => toggleFavItem(service.id, service.titre, { image: coverUrl || null, ville: service.ville || null, price: service.prix_promo ?? service.prix, currency: monaie })}
+                        className="absolute top-2 right-2 z-10"
+                      />
                     </div>
                     <div className="p-5">
                       <div className="flex items-start justify-between gap-2 mb-2">

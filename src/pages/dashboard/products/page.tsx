@@ -8,6 +8,8 @@ import { normalizeCurrency } from '@/lib/currency';
 import { useMerchantCurrency } from '@/hooks/useMerchantCurrency';
 import { getStoreCapabilities } from '@/lib/accountType';
 import { menuRoleLabel, MENU_ROLES } from '@/lib/menuRole';
+import { logAudit } from '@/lib/coreAudit';
+import { getOrganizationByCommerce } from '@/lib/zifekCore';
 import { uploadMediaFile, MEDIA_LIMITS } from '@/hooks/useUpload';
 import IconPicker from '@/components/feature/IconPicker';
 import ImagePicker from '@/components/feature/ImagePicker';
@@ -134,6 +136,12 @@ export default function ProductsPage() {
   const [aiStatsProduct, setAiStatsProduct] = useState<ProductItem | null>(null);
   // Produits vus via l'assistant IA (id produit → nombre d'interactions).
   const [aiSeen, setAiSeen] = useState<Record<number, number>>({});
+  // Ajout de stock (mouvement tracé : qui, combien, pourquoi).
+  const [stockProduct, setStockProduct] = useState<ProductItem | null>(null);
+  const [stockQty, setStockQty] = useState('');
+  const [stockMotif, setStockMotif] = useState('');
+  const [stockSaving, setStockSaving] = useState(false);
+  const [stockMsg, setStockMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const categoryFileRef = useRef<HTMLInputElement>(null);
 
   const fetchCategories = useCallback(async () => {
@@ -314,6 +322,7 @@ export default function ProductsPage() {
   };
 
   const handleDeleteCategory = async (id: number) => {
+    const target = categories.find((c) => c.id === id);
     try {
       const { error: delError } = await supabase
         .from('categorie')
@@ -328,6 +337,21 @@ export default function ProductsPage() {
       setDeleteConfirm(null);
       fetchCategories();
       fetchProducts();
+      // Journalise la suppression (auteur + horodatage) — best-effort.
+      try {
+        const cid = getCommerceId(user);
+        if (cid) {
+          const org = await getOrganizationByCommerce(cid);
+          if (org) {
+            await logAudit({
+              tenantId: org.tenant_id, organizationId: org.id,
+              userId: user?.id ?? null, userName: user?.name ?? null,
+              action: 'delete', resourceType: 'category', resourceId: String(id),
+              before: { name: target?.nom ?? null },
+            });
+          }
+        }
+      } catch { /* best-effort */ }
     } catch {
       setCategoryMsg('Erreur lors de la suppression');
     }
@@ -440,7 +464,62 @@ export default function ProductsPage() {
     }
   };
 
+  // Ajoute (ou retire, si négatif) du stock à un produit et journalise le
+  // mouvement dans `mouvementstock` avec l'utilisateur qui l'a effectué.
+  const openStockModal = (product: ProductItem) => {
+    setStockProduct(product);
+    setStockQty('');
+    setStockMotif('');
+    setStockMsg(null);
+  };
+
+  const handleSaveStock = async () => {
+    if (!stockProduct || !user) return;
+    const delta = parseInt(stockQty, 10);
+    if (!Number.isFinite(delta) || delta === 0) {
+      setStockMsg({ type: 'error', text: 'Indiquez une quantité valide (différente de 0).' });
+      return;
+    }
+    setStockSaving(true);
+    setStockMsg(null);
+    try {
+      const stockAvant = stockProduct.stock || 0;
+      const nouveauStock = stockAvant + delta;
+      if (nouveauStock < 0) {
+        throw new Error('Le stock ne peut pas devenir négatif.');
+      }
+
+      const { error: moveErr } = await supabase.from('mouvementstock').insert({
+        idcommerce: getCommerceId(user),
+        idarticle: stockProduct.id,
+        quantiteactuelle: stockAvant,
+        quantiteajouter: delta,
+        stocktotal: nouveauStock,
+        date: new Date().toISOString(),
+        iduser: user.id,
+        username: user.name || user.email || `Utilisateur #${user.id}`,
+        motif: stockMotif.trim() || null,
+      });
+      if (moveErr) throw moveErr;
+
+      const { error: updateErr } = await supabase
+        .from('product_items')
+        .update({ stock: nouveauStock, updated_at: new Date().toISOString() })
+        .eq('id', stockProduct.id);
+      if (updateErr) throw updateErr;
+
+      setProducts((prev) => prev.map((p) => (p.id === stockProduct.id ? { ...p, stock: nouveauStock } : p)));
+      setStockMsg({ type: 'success', text: `Stock mis à jour : ${stockAvant} → ${nouveauStock}.` });
+      setTimeout(() => { setStockProduct(null); setStockMsg(null); }, 1100);
+    } catch (err: unknown) {
+      setStockMsg({ type: 'error', text: err instanceof Error ? err.message : 'Erreur lors de la mise à jour du stock.' });
+    } finally {
+      setStockSaving(false);
+    }
+  };
+
   const handleDeleteProduct = async (productId: number) => {
+    const target = products.find((p) => p.id === productId);
     try {
       const { error: delError } = await supabase
         .from('product_items')
@@ -449,6 +528,21 @@ export default function ProductsPage() {
       if (delError) throw delError;
       setDeletingProductId(null);
       fetchProducts();
+      // Journalise la suppression (auteur + horodatage) — best-effort.
+      try {
+        const cid = getCommerceId(user);
+        if (cid) {
+          const org = await getOrganizationByCommerce(cid);
+          if (org) {
+            await logAudit({
+              tenantId: org.tenant_id, organizationId: org.id,
+              userId: user?.id ?? null, userName: user?.name ?? null,
+              action: 'delete', resourceType: 'product', resourceId: String(productId),
+              before: { name: target?.name ?? null },
+            });
+          }
+        }
+      } catch { /* best-effort */ }
     } catch {
       // silent
     }
@@ -857,6 +951,9 @@ export default function ProductsPage() {
                         title={product.is_featured ? 'Retirer de la vedette' : 'Mettre en vedette'}
                       >
                         <i className={product.is_featured ? 'ri-star-fill text-sm' : 'ri-star-line text-sm'}></i>
+                      </button>
+                      <button onClick={() => openStockModal(product)} className="w-7 h-7 flex items-center justify-center rounded-md text-foreground-400 hover:text-accent-600 hover:bg-accent-50 transition-colors cursor-pointer" title="Ajouter du stock">
+                        <i className="ri-add-box-line text-sm"></i>
                       </button>
                       <button onClick={() => initEditFromProduct(product)} className="w-7 h-7 flex items-center justify-center rounded-md text-foreground-400 hover:text-primary-600 hover:bg-primary-50 transition-colors cursor-pointer" title="Voir détails">
                         <i className="ri-eye-line text-sm"></i>
@@ -1896,6 +1993,99 @@ export default function ProductsPage() {
           merchantId={getCommerceId(user)}
           onClose={() => setAiStatsProduct(null)}
         />
+      )}
+
+      {/* Stock Modal — ajouter / retirer du stock (mouvement tracé) */}
+      {stockProduct && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center">
+          <div className="absolute inset-0 bg-black/30 animate-fade-in" onClick={() => { if (!stockSaving) { setStockProduct(null); setStockMsg(null); } }}></div>
+          <div className="relative bg-background-50 rounded-xl p-6 w-full max-w-md mx-4 animate-scale-in">
+            <div className="flex items-center justify-between mb-5">
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="w-8 h-8 rounded-full bg-accent-50 flex items-center justify-center flex-shrink-0">
+                  <i className="ri-archive-line text-accent-600"></i>
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-base font-bold font-heading text-foreground-950">Mouvement de stock</h3>
+                  <p className="text-xs text-foreground-500 truncate">{stockProduct.name}</p>
+                </div>
+              </div>
+              <button onClick={() => { setStockProduct(null); setStockMsg(null); }} disabled={stockSaving} className="w-8 h-8 flex items-center justify-center rounded-full bg-background-100 text-foreground-500 hover:text-foreground-800 disabled:opacity-50 transition-colors cursor-pointer">
+                <i className="ri-close-line"></i>
+              </button>
+            </div>
+
+            {stockMsg && (
+              <div className={`mb-4 px-3 py-2 rounded-lg text-xs font-medium ${stockMsg.type === 'success' ? 'bg-accent-50 text-accent-700' : 'bg-red-50 text-red-600'}`}>
+                {stockMsg.text}
+              </div>
+            )}
+
+            <div className="mb-4 px-4 py-3 bg-background-100 rounded-lg flex items-center justify-between">
+              <span className="text-xs text-foreground-500">Stock actuel</span>
+              <span className="text-sm font-bold text-foreground-900">{stockProduct.stock ?? 0} unités</span>
+            </div>
+
+            <div className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-foreground-700 mb-1">Quantité à ajouter / retirer *</label>
+                <input
+                  type="number"
+                  value={stockQty}
+                  onChange={(e) => setStockQty(e.target.value)}
+                  placeholder="Ex : 10  (ou -5 pour retirer)"
+                  className="w-full px-3 py-2 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-accent-300 transition-colors"
+                />
+                <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                  {[1, 5, 10, 50].map((n) => (
+                    <button
+                      key={n}
+                      type="button"
+                      onClick={() => setStockQty(String((parseInt(stockQty, 10) || 0) + n))}
+                      className="px-2.5 py-1 rounded-full bg-background-100 text-foreground-600 text-xs font-medium hover:bg-accent-50 hover:text-accent-700 transition-colors cursor-pointer whitespace-nowrap"
+                    >+{n}</button>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => setStockQty('')}
+                    className="px-2.5 py-1 rounded-full text-foreground-400 text-xs hover:text-foreground-600 transition-colors cursor-pointer whitespace-nowrap"
+                  >Effacer</button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-foreground-700 mb-1">Motif (optionnel)</label>
+                <input
+                  type="text"
+                  value={stockMotif}
+                  onChange={(e) => setStockMotif(e.target.value)}
+                  placeholder="Ex : réapprovisionnement, inventaire..."
+                  className="w-full px-3 py-2 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-accent-300 transition-colors"
+                />
+              </div>
+
+              {stockQty && (
+                <div className="px-4 py-3 bg-background-100 rounded-lg">
+                  <p className="text-xs text-foreground-500 mb-1">Nouveau stock :</p>
+                  <p className="text-sm text-foreground-900">
+                    <strong>{stockProduct.stock ?? 0}</strong>
+                    {' → '}
+                    <strong className="text-accent-700">{(stockProduct.stock ?? 0) + (parseInt(stockQty, 10) || 0)}</strong>
+                  </p>
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center gap-3 justify-end mt-5">
+              <button onClick={() => { setStockProduct(null); setStockMsg(null); }} disabled={stockSaving} className="px-4 py-2 bg-background-100 text-foreground-700 rounded-full text-sm font-medium whitespace-nowrap hover:bg-background-200/70 disabled:opacity-50 transition-colors cursor-pointer">
+                Annuler
+              </button>
+              <button onClick={handleSaveStock} disabled={stockSaving || !stockQty} className="flex items-center gap-2 px-5 py-2 bg-accent-500 text-background-50 rounded-full text-sm font-medium whitespace-nowrap hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer">
+                {stockSaving ? <><i className="ri-loader-4-line animate-spin"></i> Enregistrement...</> : <><i className="ri-check-line"></i> Enregistrer</>}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Icon Picker Modal */}

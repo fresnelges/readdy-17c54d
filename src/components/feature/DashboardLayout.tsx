@@ -62,6 +62,7 @@ interface BaseNavItem {
 const BASE_NAV_ITEMS: BaseNavItem[] = [
   { icon: 'ri-dashboard-line', label: 'Tableau de bord', tkey: 'dash.dashboard', path: '/dashboard' },
   { icon: 'ri-shopping-bag-3-line', label: 'Produits', tkey: 'dash.products', path: '/dashboard/products' },
+  { icon: 'ri-archive-line', label: 'Gestion de stock', path: '/dashboard/gestion-stock' },
   { icon: 'ri-shopping-cart-2-line', label: 'Ma caisse', tkey: 'dash.caisse', path: '/dashboard/caisse', appPage: 'caisse' },
   { icon: 'ri-service-line', label: 'Services', tkey: 'dash.services', path: '/dashboard/services' },
   { icon: 'ri-file-list-3-line', label: 'Commandes', tkey: 'dash.orders', path: '/dashboard/orders' },
@@ -72,6 +73,8 @@ const BASE_NAV_ITEMS: BaseNavItem[] = [
   { icon: 'ri-wallet-3-line', label: 'Portefeuille', tkey: 'dash.wallet', path: '/dashboard/wallet' },
   { icon: 'ri-global-line', label: 'Mon siteweb', tkey: 'dash.my_website', path: '/dashboard/mon-siteweb' },
   { icon: 'ri-organization-chart', label: 'Mon entreprise', path: '/dashboard/core' },
+  { icon: 'ri-user-settings-line', label: "Gestion d'utilisateurs", path: '/dashboard/users' },
+  { icon: 'ri-history-line', label: "Journal d'activité", path: '/dashboard/journal' },
   { icon: 'ri-stack-line', label: 'Socle central', path: '/dashboard/socle' },
   { icon: 'ri-image-line', label: 'Médias', tkey: 'dash.media', path: '/dashboard/media' },
   { icon: 'ri-file-text-line', label: 'Documents', tkey: 'dash.documents', path: '/dashboard/documents' },
@@ -245,6 +248,7 @@ export default function DashboardLayout() {
   const orderToastTimer = useRef<number | null>(null);
   const [unreadContactCount, setUnreadContactCount] = useState(0);
   const [newOrdersCount, setNewOrdersCount] = useState(0);
+  const [stockOutCount, setStockOutCount] = useState(0);
   const [aiNotifications, setAiNotifications] = useState<CoreNotification[]>([]);
   const [aiOrg, setAiOrg] = useState<{ id: number; tenantId: number | null } | null>(null);
   const [aiThread, setAiThread] = useState<{ clientId: number; context: string | null } | null>(null);
@@ -387,6 +391,22 @@ export default function DashboardLayout() {
       .eq('idvendeur', commerceId)
       .eq('statut_com_vendeur', 'En attente')
       .then(({ count }) => setNewOrdersCount(count || 0))
+      .catch(() => {});
+  }, [user]);
+
+  // Compteur de ruptures de stock (produits à 0) pour le badge « Ruptures » du menu latéral.
+  const refreshStockBadge = useCallback(() => {
+    const commerceId = getCommerceId(user);
+    if (!commerceId) {
+      setStockOutCount(0);
+      return;
+    }
+    supabase
+      .from('product_items')
+      .select('id', { count: 'exact', head: true })
+      .eq('idcommerce', commerceId)
+      .lte('stock', 0)
+      .then(({ count }) => setStockOutCount(count || 0))
       .catch(() => {});
   }, [user]);
 
@@ -549,6 +569,35 @@ export default function DashboardLayout() {
     };
   }, [user, refreshOrdersBadge, showOrderToast, fetchNotifications]);
 
+  // Charge / rafraîchit le badge « Ruptures de stock ».
+  useEffect(() => {
+    refreshStockBadge();
+  }, [refreshStockBadge, location.pathname]);
+
+  // Rafraîchit immédiatement quand un mouvement de stock est enregistré dans l'app.
+  useEffect(() => {
+    const handler = () => refreshStockBadge();
+    window.addEventListener('stock-changed', handler);
+    return () => window.removeEventListener('stock-changed', handler);
+  }, [refreshStockBadge]);
+
+  // Temps réel : toute mise à jour du stock d'un produit met à jour le badge.
+  useEffect(() => {
+    const commerceId = getCommerceId(user);
+    if (!user || !commerceId) return;
+    const channel = supabase
+      .channel('stock-badge')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'product_items', filter: `idcommerce=eq.${commerceId}` },
+        () => refreshStockBadge()
+      )
+      .subscribe();
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [user, refreshStockBadge]);
+
   // Les comptes « Développeurs » (typecompte 8) n'accèdent qu'à leur espace dédié.
   useEffect(() => {
     if (user && user.typecompte === 8) {
@@ -697,7 +746,12 @@ export default function DashboardLayout() {
     : [];
 
   const renderBaseLink = (item: BaseNavItem) => {
-    const badgeCount = item.path === '/dashboard/orders' ? newOrdersCount : 0;
+    const isStock = item.path === '/dashboard/gestion-stock';
+    const badgeCount = item.path === '/dashboard/orders'
+      ? newOrdersCount
+      : isStock
+        ? stockOutCount
+        : 0;
     return (
       <Link
         key={item.path}
@@ -715,8 +769,12 @@ export default function DashboardLayout() {
         <i className={`${item.icon} text-lg w-5 h-5 flex items-center justify-center flex-shrink-0`}></i>
         <span className="leading-snug">{t(item.tkey || item.label, { defaultValue: item.label })}</span>
         {badgeCount > 0 && (
-          <span className="ml-auto min-w-[18px] h-[18px] px-1.5 flex items-center justify-center rounded-full bg-primary-500 text-white text-[10px] font-semibold leading-none">
-            {badgeCount > 99 ? '99+' : badgeCount}
+          <span
+            title={isStock ? `${badgeCount} rupture(s) de stock` : undefined}
+            className={`ml-auto inline-flex items-center gap-1 h-[18px] px-1.5 rounded-full text-white text-[10px] font-semibold leading-none ${isStock ? 'bg-red-500 animate-badge-blink' : 'min-w-[18px] justify-center bg-primary-500'}`}
+          >
+            {isStock && <i className="ri-error-warning-line text-[11px]"></i>}
+            {isStock ? 'Ruptures ' : ''}{badgeCount > 99 ? '99+' : badgeCount}
           </span>
         )}
       </Link>

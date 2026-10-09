@@ -36,6 +36,15 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
     ],
   },
   {
+    key: 'stock',
+    label: 'Gestion de stock',
+    icon: 'ri-archive-line',
+    permissions: [
+      { key: 'stock.read', label: 'Consulter et suivre le stock' },
+      { key: 'stock.write', label: 'Ajuster le stock (entrées / sorties)' },
+    ],
+  },
+  {
     key: 'services',
     label: 'Services',
     icon: 'ri-service-line',
@@ -188,6 +197,7 @@ export interface RoutePermissionRule {
 export const DASHBOARD_ROUTE_PERMISSIONS: RoutePermissionRule[] = [
   { prefix: '/dashboard', permission: 'dashboard.view' },
   { prefix: '/dashboard/products', permission: 'products.read' },
+  { prefix: '/dashboard/gestion-stock', permission: 'stock.read' },
   { prefix: '/dashboard/caisse', permission: 'products.read' },
   { prefix: '/dashboard/services', permission: 'services.read' },
   { prefix: '/dashboard/orders', permission: 'orders.read' },
@@ -200,6 +210,8 @@ export const DASHBOARD_ROUTE_PERMISSIONS: RoutePermissionRule[] = [
   { prefix: '/dashboard/payments', permission: 'settings.read' },
   { prefix: '/dashboard/store', permission: 'settings.read' },
   { prefix: '/dashboard/core', permission: ['members.read', 'locations.read'] },
+  { prefix: '/dashboard/users', permission: ['members.read', 'members.manage', 'roles.manage'] },
+  { prefix: '/dashboard/journal', permission: ['members.read', 'members.manage', 'roles.manage'] },
   { prefix: '/dashboard/site-content', permission: 'content.read' },
   { prefix: '/dashboard/home-blocks', permission: 'content.write' },
   { prefix: '/dashboard/banners', permission: 'content.write' },

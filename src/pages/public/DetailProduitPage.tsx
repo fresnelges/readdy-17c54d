@@ -12,6 +12,7 @@ import { isDigitalProduct } from '@/lib/productType';
 import { menuRoleLabel } from '@/lib/menuRole';
 import { getOrganizationByCommerce } from '@/lib/zifekCore';
 import ReviewsSection from '@/components/feature/ReviewsSection';
+import FavoriteButton from '@/components/feature/FavoriteButton';
 
 interface ProductItem {
   id: number;
@@ -251,9 +252,23 @@ export default function DetailProduitPage() {
                 )}
               </div>
             )}
-            <h1 className="text-2xl md:text-3xl font-bold font-heading text-foreground-950 mb-3">
-              {product.name}
-            </h1>
+            <div className="flex items-start justify-between gap-4 mb-3">
+              <h1 className="text-2xl md:text-3xl font-bold font-heading text-foreground-950">
+                {product.name}
+              </h1>
+              <FavoriteButton
+                entityType="product"
+                entityId={product.id}
+                label={product.name}
+                metadata={{
+                  image: images[0] || null,
+                  ville: product.ville || null,
+                  price: effectivePrice,
+                  currency: monaie,
+                }}
+                className="mt-1 flex-shrink-0"
+              />
+            </div>
 
             {/* Prix */}
             <div className="flex items-end gap-3 mb-1">

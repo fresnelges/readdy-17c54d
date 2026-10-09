@@ -5,6 +5,7 @@ import useDigitalDownloads from '@/hooks/useDigitalDownloads';
 import { formatMoney } from '@/lib/credit';
 import { listClientStoreAccounts, type ClientStoreAccount } from '@/lib/storeBalance';
 import { DEFAULT_STORE_LOGO, storeLogoOr } from '@/lib/defaultImages';
+import InstallAppCard from '@/components/feature/InstallAppCard';
 import type { ZifekUser } from '@/hooks/useAuth';
 
 interface CommandeRow {
@@ -37,6 +38,7 @@ export type DashboardTab =
   | 'outfits'
   | 'closet'
   | 'profile'
+  | 'favorites'
   | 'chat';
 
 interface Props {
@@ -155,6 +157,7 @@ export default function OverviewTab({ user, onOpenChat, onOpenTab }: Props) {
   const quickAccess: { icon: string; label: string; desc: string; color: string; onClick: () => void }[] = [
     { icon: 'ri-receipt-line', label: 'Mes commandes', desc: 'Suivre mes achats', color: 'bg-accent-100 text-accent-700', onClick: () => onOpenTab('orders') },
     { icon: 'ri-store-2-line', label: 'Soldes magasin', desc: 'Mes crédits en boutique', color: 'bg-primary-100 text-primary-700', onClick: () => onOpenTab('store') },
+    { icon: 'ri-heart-3-line', label: 'Mes favoris', desc: 'Vos coups de cœur', color: 'bg-secondary-100 text-secondary-700', onClick: () => onOpenTab('favorites') },
     { icon: 'ri-chat-smile-3-line', label: 'Messages', desc: 'Échanges avec les marchands', color: 'bg-secondary-100 text-secondary-700', onClick: () => onOpenTab('messages') },
     { icon: 'ri-folder-3-line', label: 'Mes fichiers', desc: 'Documents & médias', color: 'bg-background-200/80 text-foreground-700', onClick: () => onOpenTab('files') },
     { icon: 'ri-shirt-line', label: 'Mon Dressing', desc: 'Tenues & armoire', color: 'bg-accent-100 text-accent-700', onClick: () => onOpenTab('outfits') },
@@ -172,6 +175,9 @@ export default function OverviewTab({ user, onOpenChat, onOpenTab }: Props) {
           Voici le récapitulatif de votre compte Zifek : vos commandes, achats et formations.
         </p>
       </div>
+
+      {/* Installer l'application + notifications */}
+      <InstallAppCard variant="client" />
 
       {/* Stats */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4">
@@ -202,7 +208,7 @@ export default function OverviewTab({ user, onOpenChat, onOpenTab }: Props) {
       {/* Accès rapides */}
       <div>
         <h3 className="text-sm font-bold font-heading text-foreground-950 mb-3">Accès rapide</h3>
-        <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
           {quickAccess.map((q, i) => (
             <button
               type="button"
@@ -213,11 +219,11 @@ export default function OverviewTab({ user, onOpenChat, onOpenTab }: Props) {
               <span className={`w-10 h-10 rounded-lg ${q.color} flex items-center justify-center flex-shrink-0`}>
                 <i className={`${q.icon} text-lg`}></i>
               </span>
-              <span className="min-w-0">
-                <span className="block text-sm font-semibold text-foreground-900 truncate">{q.label}</span>
-                <span className="block text-[11px] text-foreground-500 truncate">{q.desc}</span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm font-semibold text-foreground-900 leading-tight">{q.label}</span>
+                <span className="block text-[11px] text-foreground-500 leading-tight">{q.desc}</span>
               </span>
-              <i className="ri-arrow-right-s-line text-foreground-400 text-lg ml-auto flex-shrink-0"></i>
+              <i className="ri-arrow-right-s-line text-foreground-400 text-lg flex-shrink-0"></i>
             </button>
           ))}
         </div>

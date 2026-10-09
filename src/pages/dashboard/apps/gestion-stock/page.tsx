@@ -2,11 +2,13 @@ import { useState, useEffect, useCallback, useMemo } from 'react';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 import { getCommerceId } from '@/lib/ownership';
+import { useMerchantCurrency } from '@/hooks/useMerchantCurrency';
 
 // ============================================================
 // Gestion Stock Avancée — pilotage du stock des produits.
 // Lecture de `product_items`, ajustements persistés + historique
-// dans `mouvementstock` (isolé par commerce).
+// dans `mouvementstock` (isolé par commerce, tracé par utilisateur).
+// La devise affichée est TOUJOURS celle du marchand.
 // ============================================================
 
 interface StockProduct {
@@ -20,16 +22,25 @@ interface StockProduct {
 }
 
 type Filter = 'all' | 'out' | 'low';
+type MoveType = 'in' | 'out';
 
 export default function StockAdvancedPage() {
   const { user } = useAuth();
+  const merchantCurrency = useMerchantCurrency();
   const [products, setProducts] = useState<StockProduct[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
-  const [adjusting, setAdjusting] = useState<number | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+
+  // Modal de mouvement (ajout / retrait).
+  const [stockTarget, setStockTarget] = useState<StockProduct | null>(null);
+  const [moveType, setMoveType] = useState<MoveType>('in');
+  const [qty, setQty] = useState('');
+  const [motif, setMotif] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [modalMsg, setModalMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const fetchProducts = useCallback(async () => {
     if (!user) return;
@@ -52,32 +63,60 @@ export default function StockAdvancedPage() {
 
   useEffect(() => { fetchProducts(); }, [fetchProducts]);
 
-  const adjustStock = async (product: StockProduct, delta: number) => {
-    if (!user) return;
-    const newStock = Math.max(0, product.stock + delta);
-    if (newStock === product.stock) return;
-    setAdjusting(product.id);
+  const openModal = (product: StockProduct, type: MoveType) => {
+    setStockTarget(product);
+    setMoveType(type);
+    setQty('');
+    setMotif('');
+    setModalMsg(null);
+  };
+
+  const handleSaveMovement = async () => {
+    if (!stockTarget || !user) return;
+    const amount = Math.abs(parseInt(qty, 10) || 0);
+    if (amount <= 0) {
+      setModalMsg({ type: 'error', text: 'Indiquez une quantité supérieure à 0.' });
+      return;
+    }
+    const delta = moveType === 'in' ? amount : -amount;
+    const stockAvant = stockTarget.stock ?? 0;
+    const nouveauStock = stockAvant + delta;
+    if (nouveauStock < 0) {
+      setModalMsg({ type: 'error', text: 'Le stock ne peut pas devenir négatif.' });
+      return;
+    }
+
+    setSaving(true);
+    setModalMsg(null);
     try {
       const { error: upErr } = await supabase
         .from('product_items')
-        .update({ stock: newStock, updated_at: new Date().toISOString() })
-        .eq('id', product.id);
+        .update({ stock: nouveauStock, updated_at: new Date().toISOString() })
+        .eq('id', stockTarget.id);
       if (upErr) throw upErr;
 
-      await supabase.from('mouvementstock').insert({
+      const { error: moveErr } = await supabase.from('mouvementstock').insert({
         idcommerce: getCommerceId(user),
-        idarticle: product.id,
-        quantiteactuelle: product.stock,
+        idarticle: stockTarget.id,
+        quantiteactuelle: stockAvant,
         quantiteajouter: delta,
-        stocktotal: newStock,
+        stocktotal: nouveauStock,
         date: new Date().toISOString(),
+        iduser: user.id,
+        username: user.name || user.email || `Utilisateur #${user.id}`,
+        motif: motif.trim() || (moveType === 'in' ? 'Entrée de stock' : 'Sortie de stock'),
       });
+      if (moveErr) throw moveErr;
 
-      setProducts((prev) => prev.map((p) => (p.id === product.id ? { ...p, stock: newStock } : p)));
+      setProducts((prev) => prev.map((p) => (p.id === stockTarget.id ? { ...p, stock: nouveauStock } : p)));
+      // Met à jour en direct le badge « Ruptures » du menu latéral.
+      window.dispatchEvent(new Event('stock-changed'));
+      setModalMsg({ type: 'success', text: `Stock mis à jour : ${stockAvant} → ${nouveauStock}.` });
+      setTimeout(() => { setStockTarget(null); setModalMsg(null); }, 1100);
     } catch (e: unknown) {
-      setToast(e instanceof Error ? e.message : 'Erreur lors de l’ajustement');
+      setModalMsg({ type: 'error', text: e instanceof Error ? e.message : 'Erreur lors du mouvement de stock.' });
     } finally {
-      setAdjusting(null);
+      setSaving(false);
     }
   };
 
@@ -101,6 +140,10 @@ export default function StockAdvancedPage() {
     return <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-accent-50 text-accent-700">En stock</span>;
   };
 
+  const previewStock = stockTarget
+    ? (stockTarget.stock ?? 0) + (moveType === 'in' ? 1 : -1) * (Math.abs(parseInt(qty, 10) || 0))
+    : 0;
+
   return (
     <div className="p-4 md:p-6">
       <div className="mb-6">
@@ -119,7 +162,6 @@ export default function StockAdvancedPage() {
           { label: 'Produits suivis', value: stats.total, icon: 'ri-box-3-line', color: 'text-primary-600' },
           { label: 'Ruptures', value: stats.out, icon: 'ri-error-warning-line', color: 'text-red-500' },
           { label: 'Stock faible', value: stats.low, icon: 'ri-alert-line', color: 'text-amber-500' },
-          { label: 'Valeur du stock', value: Math.round(stats.value).toLocaleString(), icon: 'ri-money-cny-circle-line', color: 'text-accent-600' },
         ].map((s) => (
           <div key={s.label} className="bg-background-50 border border-background-200/70 rounded-lg p-4">
             <i className={`${s.icon} text-lg ${s.color}`}></i>
@@ -127,6 +169,13 @@ export default function StockAdvancedPage() {
             <div className="text-xs text-foreground-500 mt-0.5">{s.label}</div>
           </div>
         ))}
+        <div className="bg-background-50 border border-background-200/70 rounded-lg p-4">
+          <i className="ri-money-cny-circle-line text-lg text-accent-600"></i>
+          <div className="text-2xl font-bold font-heading text-foreground-950 mt-2 whitespace-nowrap">
+            {Math.round(stats.value).toLocaleString()} <span className="text-sm font-semibold text-foreground-500">{merchantCurrency}</span>
+          </div>
+          <div className="text-xs text-foreground-500 mt-0.5">Valeur du stock</div>
+        </div>
       </div>
 
       <div className="flex flex-col sm:flex-row flex-wrap gap-3 mb-4">
@@ -154,30 +203,144 @@ export default function StockAdvancedPage() {
       ) : (
         <div className="bg-background-50 border border-background-200/70 rounded-lg overflow-hidden">
           <div className="hidden sm:grid grid-cols-12 gap-4 px-5 py-3 bg-background-100 border-b border-background-200/70 text-xs font-semibold text-foreground-500 uppercase tracking-wider">
-            <div className="col-span-5">Produit</div>
+            <div className="col-span-4">Produit</div>
             <div className="col-span-2">Statut</div>
-            <div className="col-span-3">Stock</div>
-            <div className="col-span-2 text-right">Ajuster</div>
+            <div className="col-span-2">Stock</div>
+            <div className="col-span-4 text-right">Mouvement</div>
           </div>
           <div className="divide-y divide-background-200/70">
             {filtered.map((p) => (
               <div key={p.id} className="grid grid-cols-1 sm:grid-cols-12 gap-3 sm:gap-4 px-5 py-4 items-center hover:bg-background-50/50">
-                <div className="sm:col-span-5 min-w-0">
+                <div className="sm:col-span-4 min-w-0">
                   <h4 className="text-sm font-semibold text-foreground-900 truncate">{p.name}</h4>
-                  <p className="text-xs text-foreground-400">{p.price?.toLocaleString()} {p.currency || 'MAD'}</p>
+                  <p className="text-xs text-foreground-400">{p.price?.toLocaleString()} {merchantCurrency}</p>
                 </div>
                 <div className="sm:col-span-2">{stockBadge(p.stock ?? 0)}</div>
-                <div className="sm:col-span-3 text-sm text-foreground-700 font-semibold">{p.stock ?? 0} unités</div>
-                <div className="sm:col-span-2 flex items-center justify-end gap-1">
-                  <button onClick={() => adjustStock(p, -1)} disabled={adjusting === p.id || (p.stock ?? 0) <= 0}
-                    className="w-8 h-8 flex items-center justify-center rounded-full bg-background-100 text-foreground-600 hover:bg-background-200/70 disabled:opacity-40 cursor-pointer"><i className="ri-subtract-line"></i></button>
-                  <button onClick={() => adjustStock(p, 1)} disabled={adjusting === p.id}
-                    className="w-8 h-8 flex items-center justify-center rounded-full bg-primary-50 text-primary-600 hover:bg-primary-100 disabled:opacity-40 cursor-pointer"><i className="ri-add-line"></i></button>
-                  <button onClick={() => adjustStock(p, 10)} disabled={adjusting === p.id}
-                    className="px-2 h-8 flex items-center rounded-full bg-secondary-50 text-secondary-700 text-xs font-medium hover:bg-secondary-100 disabled:opacity-40 cursor-pointer whitespace-nowrap">+10</button>
+                <div className="sm:col-span-2 text-sm text-foreground-700 font-semibold">{p.stock ?? 0} unités</div>
+                <div className="sm:col-span-4 flex items-center justify-end gap-2">
+                  <button onClick={() => openModal(p, 'in')}
+                    className="flex items-center gap-1.5 px-3 h-8 rounded-full bg-accent-50 text-accent-700 text-xs font-semibold hover:bg-accent-100 transition-colors cursor-pointer whitespace-nowrap">
+                    <i className="ri-add-line"></i>Ajouter
+                  </button>
+                  <button onClick={() => openModal(p, 'out')} disabled={(p.stock ?? 0) <= 0}
+                    className="flex items-center gap-1.5 px-3 h-8 rounded-full bg-background-100 text-foreground-600 text-xs font-semibold hover:bg-background-200/70 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer whitespace-nowrap">
+                    <i className="ri-subtract-line"></i>Retirer
+                  </button>
                 </div>
               </div>
             ))}
+          </div>
+        </div>
+      )}
+
+      {/* Modal mouvement de stock */}
+      {stockTarget && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center">
+          <div className="absolute inset-0 bg-black/30 animate-fade-in" onClick={() => { if (!saving) { setStockTarget(null); setModalMsg(null); } }}></div>
+          <div className="relative bg-background-50 rounded-xl p-6 w-full max-w-md mx-4 animate-scale-in">
+            <div className="flex items-center justify-between mb-5">
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="w-8 h-8 rounded-full bg-accent-50 flex items-center justify-center flex-shrink-0">
+                  <i className="ri-swap-line text-accent-600"></i>
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-base font-bold font-heading text-foreground-950">Mouvement de stock</h3>
+                  <p className="text-xs text-foreground-500 truncate">{stockTarget.name}</p>
+                </div>
+              </div>
+              <button onClick={() => { setStockTarget(null); setModalMsg(null); }} disabled={saving} className="w-8 h-8 flex items-center justify-center rounded-full bg-background-100 text-foreground-500 hover:text-foreground-800 disabled:opacity-50 transition-colors cursor-pointer">
+                <i className="ri-close-line"></i>
+              </button>
+            </div>
+
+            {modalMsg && (
+              <div className={`mb-4 px-3 py-2 rounded-lg text-xs font-medium ${modalMsg.type === 'success' ? 'bg-accent-50 text-accent-700' : 'bg-red-50 text-red-600'}`}>
+                {modalMsg.text}
+              </div>
+            )}
+
+            {/* Type : ajouter / retirer */}
+            <div className="flex items-center gap-1 mb-4 bg-background-100 rounded-full p-1 w-fit">
+              <button
+                type="button"
+                onClick={() => setMoveType('in')}
+                className={`px-4 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${moveType === 'in' ? 'bg-background-50 text-accent-700 shadow-sm' : 'text-foreground-500 hover:text-foreground-700'}`}
+              >
+                <i className="ri-add-line mr-1"></i>Ajouter
+              </button>
+              <button
+                type="button"
+                onClick={() => setMoveType('out')}
+                className={`px-4 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${moveType === 'out' ? 'bg-background-50 text-red-600 shadow-sm' : 'text-foreground-500 hover:text-foreground-700'}`}
+              >
+                <i className="ri-subtract-line mr-1"></i>Retirer
+              </button>
+            </div>
+
+            <div className="mb-4 px-4 py-3 bg-background-100 rounded-lg flex items-center justify-between">
+              <span className="text-xs text-foreground-500">Stock actuel</span>
+              <span className="text-sm font-bold text-foreground-900">{stockTarget.stock ?? 0} unités</span>
+            </div>
+
+            <div className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-foreground-700 mb-1">Quantité *</label>
+                <input
+                  type="number"
+                  min="1"
+                  value={qty}
+                  onChange={(e) => setQty(e.target.value)}
+                  placeholder="Ex : 10"
+                  className="w-full px-3 py-2 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-accent-300 transition-colors"
+                />
+                <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                  {[1, 5, 10, 50].map((n) => (
+                    <button
+                      key={n}
+                      type="button"
+                      onClick={() => setQty(String((parseInt(qty, 10) || 0) + n))}
+                      className="px-2.5 py-1 rounded-full bg-background-100 text-foreground-600 text-xs font-medium hover:bg-accent-50 hover:text-accent-700 transition-colors cursor-pointer whitespace-nowrap"
+                    >+{n}</button>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => setQty('')}
+                    className="px-2.5 py-1 rounded-full text-foreground-400 text-xs hover:text-foreground-600 transition-colors cursor-pointer whitespace-nowrap"
+                  >Effacer</button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-foreground-700 mb-1">Motif (optionnel)</label>
+                <input
+                  type="text"
+                  value={motif}
+                  onChange={(e) => setMotif(e.target.value)}
+                  placeholder={moveType === 'in' ? 'Ex : réapprovisionnement, inventaire...' : 'Ex : vente directe, casse...'}
+                  className="w-full px-3 py-2 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-accent-300 transition-colors"
+                />
+              </div>
+
+              {qty && (
+                <div className="px-4 py-3 bg-background-100 rounded-lg">
+                  <p className="text-xs text-foreground-500 mb-1">Nouveau stock :</p>
+                  <p className="text-sm text-foreground-900">
+                    <strong>{stockTarget.stock ?? 0}</strong>
+                    {' → '}
+                    <strong className={previewStock < 0 ? 'text-red-600' : 'text-accent-700'}>{previewStock}</strong>
+                  </p>
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center gap-3 justify-end mt-5">
+              <button onClick={() => { setStockTarget(null); setModalMsg(null); }} disabled={saving} className="px-4 py-2 bg-background-100 text-foreground-700 rounded-full text-sm font-medium whitespace-nowrap hover:bg-background-200/70 disabled:opacity-50 transition-colors cursor-pointer">
+                Annuler
+              </button>
+              <button onClick={handleSaveMovement} disabled={saving || !qty} className="flex items-center gap-2 px-5 py-2 bg-accent-500 text-background-50 rounded-full text-sm font-medium whitespace-nowrap hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer">
+                {saving ? <><i className="ri-loader-4-line animate-spin"></i> Enregistrement...</> : <><i className="ri-check-line"></i> Enregistrer</>}
+              </button>
+            </div>
           </div>
         </div>
       )}

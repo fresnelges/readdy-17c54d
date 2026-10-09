@@ -1,11 +1,14 @@
 import { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useTenant } from '@/hooks/useTenant';
 import { getProductImage } from '@/lib/productMedia';
 import { useSectionContent } from '@/hooks/useSectionContent';
 import { trackEvent, trackAddToCart } from '@/lib/facebookPixel';
 import { useCart } from '@/hooks/useCart';
+import { useAuth } from '@/hooks/useAuth';
+import { useFavorites } from '@/hooks/useFavorites';
+import FavoriteBadge from '@/components/feature/FavoriteBadge';
 import { useDisplayCurrency } from '@/hooks/useDisplayCurrency';
 import { normalizeCurrency } from '@/lib/currency';
 import { isDigitalProduct } from '@/lib/productType';
@@ -48,6 +51,15 @@ export default function ProduitsPublic() {
   const { tenant, isTenant } = useTenant();
   const { before, highlight, subtitle } = useSectionContent('produits');
   const { addToCart, currency } = useCart();
+  const { isFav, toggle: toggleFavorite } = useFavorites();
+  const { user } = useAuth();
+  const navigate = useNavigate();
+
+  // Bascule un favori depuis la liste publique (badge « déjà en favori »).
+  const toggleFavItem = (id: number, label: string, metadata: Record<string, unknown>) => {
+    if (!user) { navigate('/login-client'); return; }
+    void toggleFavorite({ userId: user.id, entityType: 'product', entityId: id, label, metadata });
+  };
 
   useEffect(() => {
     setLoading(true);
@@ -345,6 +357,11 @@ export default function ProduitsPublic() {
                           </span>
                         )}
                       </div>
+                      <FavoriteBadge
+                        active={isFav('product', product.id)}
+                        onToggle={() => toggleFavItem(product.id, product.name, { image: imgSrc || null, price: eff, currency: cur })}
+                        className="absolute top-2 right-2 z-10"
+                      />
                     </Link>
                     <div className="p-4">
                       <Link to={`/product/${product.id}`} className="no-underline">

@@ -6,6 +6,7 @@ import { useOutfitReminders } from '@/hooks/useOutfitReminders';
 import { useCart } from '@/hooks/useCart';
 import AccountQrModal from '@/components/feature/AccountQrModal';
 import QrScannerModal from '@/components/feature/QrScannerModal';
+import ClientNotificationsBell from './ClientNotificationsBell';
 import { buildAccountQrData, parseAccountQrData } from '@/lib/accountQr';
 
 interface ClientDashboardNavbarProps {
@@ -187,6 +188,9 @@ export default function ClientDashboardNavbar({ onMenuToggle, menuOpen, onOpenCa
           >
             <i className="ri-qr-code-line text-lg"></i>
           </button>
+
+          {/* Cloche de notifications */}
+          <ClientNotificationsBell />
 
           {/* User menu */}
           <div className="relative" ref={menuRef}>

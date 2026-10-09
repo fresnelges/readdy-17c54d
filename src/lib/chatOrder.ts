@@ -1,5 +1,6 @@
 import { supabase } from '@/lib/supabase';
 import { emitCoreActivity } from '@/lib/coreEventHooks';
+import { notifyMerchantNewOrder } from '@/lib/orderNotify';
 import type { CartItem } from '@/hooks/useCart';
 
 // ─────────────────────────────────────────────────────────────
@@ -175,6 +176,16 @@ export async function placeOrderFromCart(params: {
       const created = (rpcData || {}) as { commande_id?: number };
       const orderId = created.commande_id ?? null;
       if (orderId) orderIds.push(orderId);
+
+      // E-mail + WhatsApp au marchand (best-effort, en plus du push interne).
+      void notifyMerchantNewOrder({
+        commerceId: ownerId,
+        orderId,
+        customerName: buyerName,
+        items: group.map((i) => ({ name: i.product.name, quantity: i.quantity })),
+        total: subtotal,
+        currency: orderCurrency,
+      });
 
       // Journalisation Core (Event Bus + Timeline) — best-effort : un échec ne
       // doit jamais faire échouer la commande, déjà créée en base.

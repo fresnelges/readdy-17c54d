@@ -16,6 +16,16 @@ import {
 } from '@/lib/pwa';
 import { countQueued, syncOfflineQueue } from '@/lib/offlineQueue';
 import { appendCurrencyEquivalence, getDisplayCurrency } from '@/lib/currency';
+import {
+  countUnreadNotifications,
+  fetchLatestNotifications,
+  registerPushDevice,
+  setAppBadge,
+  touchPushDevice,
+  notificationTitle,
+  type NotifRow,
+} from '@/lib/pushDevices';
+import { fetchOneSignalConfig, initOneSignal, loginOneSignal, logoutOneSignal } from '@/lib/onesignal';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -30,8 +40,12 @@ interface PwaContextValue {
   installed: boolean;
   notifications: NotifPermission | 'unsupported';
   updateReady: boolean;
+  badgeCount: number;
+  deviceRegistered: boolean;
   install: () => Promise<void>;
+  registerDevice: () => Promise<void>;
   enableNotifications: () => Promise<void>;
+  testNotification: () => Promise<void>;
   syncNow: () => Promise<void>;
   applyUpdate: () => Promise<void>;
   forceUpdate: () => Promise<void>;
@@ -51,6 +65,8 @@ export function PwaProvider({ children }: { children: ReactNode }) {
   const [dismissed, setDismissed] = useState(false);
   const [notifPerm, setNotifPerm] = useState<NotifPermission | 'unsupported'>(() => notificationPermission());
   const [updateReady, setUpdateReady] = useState(false);
+  const [badgeCount, setBadgeCount] = useState(0);
+  const [deviceRegistered, setDeviceRegistered] = useState(false);
   const lastNotifIdRef = useRef<number | null>(null);
 
   // ── Enregistrement du service worker + détection d'installation ──
@@ -157,53 +173,109 @@ export function PwaProvider({ children }: { children: ReactNode }) {
     };
   }, [syncNow]);
 
-  // ── Notifications de commande (sondage léger tant que l'app tourne) ──
+  // ── Système de notifications interne du PWA ──
+  // 1) enregistre l'appareil (code unique = compte + empreinte navigateur),
+  // 2) entretient le badge du nombre de notifications sur l'icône de l'app,
+  // 3) interroge les nouvelles notifications et les affiche en notification
+  //    système (façon WhatsApp) quand l'app n'est pas au premier plan.
   useEffect(() => {
-    if (!user?.id || !notificationsSupported()) return;
+    if (!user?.id) return;
     let active = true;
 
-    const tick = async () => {
-      if (!active || document.visibilityState === 'visible') {
-        return; // pas de notification système quand l'utilisateur est déjà dessus
-      }
-      try {
-        let query = supabase
-          .from('notifications')
-          .select('id, type, message, created_at')
-          .eq('user_id', user.id)
-          .eq('is_read', 0)
-          .order('id', { ascending: false })
-          .limit(5);
-        if (lastNotifIdRef.current != null) query = query.gt('id', lastNotifIdRef.current);
-        const { data } = await query;
-        const rows = data || [];
-        if (rows.length > 0) {
-          const newestId = Math.max(...rows.map((r: { id: number }) => r.id));
-          if (lastNotifIdRef.current != null) {
-            const fresh = rows
-              .filter((r: { id: number }) => r.id > (lastNotifIdRef.current as number))
-              .filter((r: { type: string }) => ['order', 'payment'].includes(r.type));
-            for (const n of fresh) {
-              const isOrder = (n as { type: string }).type === 'order';
-              await showLocalNotification(
-                isOrder ? 'Nouvelle commande' : 'Paiement reçu',
-                appendCurrencyEquivalence((n as { message: string }).message || '', user?.monaie || 'MAD', getDisplayCurrency()) || 'Vous avez une nouvelle mise à jour.',
-                { tag: `zifek-${(n as { id: number }).id}`, url: `${import.meta.env.BASE_URL || '/'}dashboard/orders` },
-              );
-            }
-          }
-          lastNotifIdRef.current = newestId;
-        }
-      } catch { /* ignore */ }
+    const refreshBadge = async () => {
+      const count = await countUnreadNotifications(user.id);
+      if (!active) return;
+      setBadgeCount(count);
+      void setAppBadge(count);
+      void touchPushDevice(user.id, { badgeCount: count });
     };
 
-    tick();
-    const interval = setInterval(tick, 45000);
-    return () => { active = false; clearInterval(interval); };
+    const checkNew = async (showSystem: boolean) => {
+      const rows: NotifRow[] = await fetchLatestNotifications(user.id, 5);
+      if (!active) return;
+      const newestId = rows.length ? Math.max(...rows.map((r) => r.id)) : null;
+      if (showSystem && lastNotifIdRef.current != null && newestId != null) {
+        const fresh = rows
+          .filter((r) => r.id > (lastNotifIdRef.current as number))
+          .sort((a, b) => a.id - b.id);
+        for (const n of fresh) {
+          const body = appendCurrencyEquivalence(n.message || '', user?.monaie || 'MAD', getDisplayCurrency())
+            || 'Vous avez une nouvelle notification.';
+          await showLocalNotification(notificationTitle(n.type), body, {
+            tag: `zifek-${n.id}`,
+            url: `${import.meta.env.BASE_URL || '/'}`,
+          });
+        }
+      }
+      if (newestId != null) lastNotifIdRef.current = newestId;
+      await refreshBadge();
+    };
+
+    // Enregistrement de l'appareil (canal de notification interne).
+    void registerPushDevice({
+      userId: user.id,
+      accountType: user.type,
+      notificationsEnabled: notificationPermission() === 'granted',
+    }).then((device) => { if (active && device) setDeviceRegistered(true); });
+
+    void checkNew(false);
+    const interval = window.setInterval(() => {
+      // Notification système uniquement quand l'utilisateur n'est pas dessus.
+      void checkNew(document.visibilityState !== 'visible');
+    }, 30000);
+
+    const onVisible = () => { void checkNew(false); };
+    document.addEventListener('visibilitychange', onVisible);
+
+    // Réception instantanée tant que l'app est ouverte.
+    const channel = supabase
+      .channel('pwa-notifications')
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'notifications', filter: `user_id=eq.${user.id}` },
+        () => { void checkNew(document.visibilityState !== 'visible'); },
+      )
+      .subscribe();
+
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisible);
+      void supabase.removeChannel(channel);
+    };
+  }, [user]);
+
+  // ── OneSignal (si activé côté SuperAdmin) ──
+  useEffect(() => {
+    if (!user?.id) {
+      void logoutOneSignal();
+      return;
+    }
+    let active = true;
+    void (async () => {
+      const cfg = await fetchOneSignalConfig();
+      if (!active || !cfg || !cfg.enabled || !cfg.appId) return;
+      const ok = await initOneSignal(cfg.appId, cfg.safariWebId);
+      if (ok && active) await loginOneSignal(user.id);
+    })();
+    return () => { active = false; };
+  }, [user]);
+
+  // Enregistre l'appareil courant (code unique) — appelé à l'installation,
+  // à la procédure iPhone, et à l'activation des notifications.
+  const registerDevice = useCallback(async () => {
+    if (!user?.id) return;
+    const device = await registerPushDevice({
+      userId: user.id,
+      accountType: user.type,
+      notificationsEnabled: notificationPermission() === 'granted',
+    });
+    if (device) setDeviceRegistered(true);
   }, [user]);
 
   // ── Déclencheur d'installation depuis n'importe où dans l'app ──
   const install = useCallback(async () => {
+    void registerDevice();
     if (!installEvent) return;
     try {
       await installEvent.prompt();
@@ -211,7 +283,7 @@ export function PwaProvider({ children }: { children: ReactNode }) {
     } finally {
       setInstallEvent(null);
     }
-  }, [installEvent]);
+  }, [installEvent, registerDevice]);
 
   useEffect(() => {
     const handler = () => { install(); };
@@ -222,7 +294,35 @@ export function PwaProvider({ children }: { children: ReactNode }) {
   const enableNotifications = useCallback(async () => {
     const result = await requestNotificationPermission();
     setNotifPerm(result);
-  }, []);
+    if (result === 'granted') {
+      if (user?.id) {
+        await registerPushDevice({ userId: user.id, accountType: user.type, notificationsEnabled: true });
+        setDeviceRegistered(true);
+      }
+      // Test visuel immédiat : confirme à l'utilisateur que tout fonctionne.
+      void showLocalNotification('Notifications activées', 'Vous recevrez désormais vos alertes ici, même app fermée.', { tag: 'zifek-welcome' });
+    }
+  }, [user]);
+
+  // Envoie une notification de test immédiate (vérifie l'affichage système).
+  const testNotification = useCallback(async () => {
+    let perm = notificationPermission();
+    if (perm === 'default') {
+      perm = await requestNotificationPermission();
+      setNotifPerm(perm);
+      if (perm === 'granted' && user?.id) {
+        await registerPushDevice({ userId: user.id, accountType: user.type, notificationsEnabled: true });
+        setDeviceRegistered(true);
+      }
+    }
+    if (perm !== 'granted') return;
+    void setAppBadge(1);
+    await showLocalNotification(
+      'Test de notification',
+      'Parfait ! Vous verrez vos alertes (commandes, messages…) exactement comme ceci.',
+      { tag: 'zifek-test' },
+    );
+  }, [user]);
 
   const dismissInstall = () => {
     setDismissed(true);
@@ -237,12 +337,16 @@ export function PwaProvider({ children }: { children: ReactNode }) {
     installed,
     notifications: notifPerm,
     updateReady,
+    badgeCount,
+    deviceRegistered,
     install,
+    registerDevice,
     enableNotifications,
+    testNotification,
     syncNow,
     applyUpdate,
     forceUpdate,
-  }), [online, pending, syncing, installEvent, installed, notifPerm, updateReady, install, enableNotifications, syncNow, applyUpdate, forceUpdate]);
+  }), [online, pending, syncing, installEvent, installed, notifPerm, updateReady, badgeCount, deviceRegistered, install, registerDevice, enableNotifications, testNotification, syncNow, applyUpdate, forceUpdate]);
 
   const showInstallBanner = !installed && !dismissed && (installEvent != null || isIosSafari());
 

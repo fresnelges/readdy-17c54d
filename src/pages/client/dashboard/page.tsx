@@ -14,6 +14,7 @@ import LookDuJour from './components/LookDuJour';
 import OverviewTab from './components/OverviewTab';
 import DownloadsTab from './components/DownloadsTab';
 import StoreBalancesTab from './components/StoreBalancesTab';
+import FavoritesTab from './components/FavoritesTab';
 import ProfileLocationCard from './components/ProfileLocationCard';
 import CreditRemindersBanner from '@/components/feature/CreditRemindersBanner';
 import PlatformVersionBadge from '@/components/feature/PlatformVersionBadge';
@@ -40,7 +41,7 @@ export default function ClientDashboardPage() {
   const navigate = useNavigate();
   const { upcomingCount, todayOutfit, todayLoading } = useOutfitReminders();
 
-  const [activeTab, setActiveTab] = useState<'overview' | 'files' | 'downloads' | 'closet' | 'outfits' | 'planning' | 'chat' | 'messages' | 'profile' | 'orders' | 'store'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'files' | 'downloads' | 'closet' | 'outfits' | 'planning' | 'chat' | 'messages' | 'profile' | 'orders' | 'store' | 'favorites'>('overview');
   const [files, setFiles] = useState<SeaweedFile[]>([]);
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
@@ -144,7 +145,7 @@ export default function ClientDashboardPage() {
         <div className="flex flex-col lg:flex-row min-h-[calc(100vh-4rem)]">
           {/* Mobile menu — fashion edition */}
           {mobileMenuOpen && (
-            <div className="lg:hidden bg-background-50 border-b border-background-200/30 animate-fade-in">
+            <div className="lg:hidden fixed top-14 left-0 right-0 z-40 max-h-[calc(100vh-3.5rem)] overflow-y-auto bg-background-50 border-b border-background-200/30 animate-fade-in shadow-lg">
               {/* User card */}
               <div className="px-4 pt-4 pb-3">
                 <div className="flex items-center gap-3 p-3 bg-background-50 border border-background-200/40 rounded-xl">
@@ -171,6 +172,7 @@ export default function ClientDashboardPage() {
                   { id: 'overview' as const, icon: 'ri-dashboard-line', label: 'Tableau de bord' },
                   { id: 'profile' as const, icon: 'ri-user-settings-line', label: 'Mon profil' },
                   { id: 'store' as const, icon: 'ri-store-2-line', label: 'Mes soldes magasin' },
+                  { id: 'favorites' as const, icon: 'ri-heart-3-line', label: 'Mes favoris' },
                   { id: 'chat' as const, icon: 'ri-robot-2-line', label: 'Chat IA' },
                   { id: 'messages' as const, icon: 'ri-chat-smile-3-line', label: 'Messages' },
                   { id: 'orders' as const, icon: 'ri-shopping-bag-3-line', label: 'Mes achats' },
@@ -391,6 +393,8 @@ export default function ClientDashboardPage() {
             {activeTab === 'downloads' && <DownloadsTab user={user} />}
 
             {activeTab === 'store' && <StoreBalancesTab />}
+
+            {activeTab === 'favorites' && <FavoritesTab />}
 
             {activeTab === 'closet' && <ClosetTab />}
 

@@ -7,6 +7,7 @@ export type ClientSidebarTab =
   | 'overview'
   | 'profile'
   | 'store'
+  | 'favorites'
   | 'chat'
   | 'messages'
   | 'orders'
@@ -51,6 +52,7 @@ export default function ClientSidebar({
     { id: 'overview', icon: 'ri-dashboard-line', label: 'Tableau de bord' },
     { id: 'profile', icon: 'ri-user-settings-line', label: 'Mon profil' },
     { id: 'store', icon: 'ri-store-2-line', label: 'Mes soldes magasin' },
+    { id: 'favorites', icon: 'ri-heart-3-line', label: 'Mes favoris' },
     { id: 'chat', icon: 'ri-robot-2-line', label: 'Chat IA' },
     { id: 'messages', icon: 'ri-chat-smile-3-line', label: 'Messages' },
     { id: 'orders', icon: 'ri-shopping-bag-3-line', label: 'Mes achats' },
@@ -98,7 +100,7 @@ export default function ClientSidebar({
 
   return (
     <aside
-      className={`hidden lg:flex flex-col ${
+      className={`hidden lg:flex flex-col lg:sticky lg:top-16 lg:self-start h-[calc(100vh-4rem)] ${
         collapsed ? 'w-[76px]' : 'w-64'
       } border-r border-background-200/40 bg-background-50/60 backdrop-blur-sm transition-[width] duration-300`}
     >

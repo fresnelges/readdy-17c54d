@@ -98,6 +98,8 @@ export interface CoreMembership {
   user_id: number;
   role: string;
   role_label: string | null;
+  role_id?: number | null;
+  permissions?: string[] | null;
   status: string;
   is_primary: boolean | null;
   joined_at: string | null;

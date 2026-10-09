@@ -2979,3 +2979,237 @@ Avant, seuls le CSS du thème était injecté ; la structure des pages restait d
 #### E. Menu latéral repliable ✅
 - La barre latérale desktop est extraite dans **`ClientSidebar`** et devient **repliable/dépliable** (`w-64` ↔ `w-[76px]`) : icônes seules + infobulles quand repliée, libellés/agendas masqués, transition fluide. Libère de l'espace pour le contenu.
 - **Fichiers clés** : `src/pages/client/dashboard/components/ClientSidebar.tsx`, `src/pages/client/dashboard/page.tsx`.
+
+### Phase 114 : Espace client — favoris d'un clic, réservation par l'IA, menu toujours visible & tableau de bord lisible ✅
+- **Objectif** : pouvoir enregistrer un résultat du chat IA en favori d'un seul clic (avec un onglet dédié), rendre le menu latéral toujours accessible quelle que soit la position de défilement, faire que l'assistant IA puisse **réellement réserver** un rendez-vous (ZCalendar) et afficher les rendez-vous du client, élargir la détection de passage de commande, et corriger la troncature des « Accès rapide ».
+
+#### A. Favoris d'un clic depuis le chat IA + onglet « Mes favoris » ✅
+- Bouton **cœur** sur chaque carte résultat du chat et dans la fiche détaillée → enregistre/retire le favori (`core_favorites`) sans quitter la conversation. Métadonnées stockées : image, ville, prix, devise, commerce, type.
+- Nouveau hook partagé **`useFavorites`** (`listFavorites` / `toggleFavorite` / `deleteFavorite`) et nouvel onglet **« Mes favoris »** dans `/mon-compte` (ouverture depuis le menu latéral, le menu mobile, les « Accès rapide ») : liste filtrable par type (produits / services / commerces), retrait en un clic, état vide pédagogique.
+- **Fichiers clés** : `src/hooks/useFavorites.ts`, `src/pages/client/dashboard/components/FavoritesTab.tsx`, `src/pages/client/dashboard/components/ClientChatTab.tsx`, `src/pages/client/dashboard/components/{ClientSidebar,OverviewTab}.tsx`, `src/pages/client/dashboard/page.tsx`.
+
+#### B. Menu latéral toujours accessible (sticky + calque) ✅
+- La barre latérale desktop devient **collante** (`lg:sticky lg:top-16`, hauteur `calc(100vh-4rem)`) → elle reste visible en haut de l'écran même après avoir défilé jusqu'en bas ; plus besoin de remonter la page pour replier/déplier le menu.
+- Le **menu mobile** est désormais un **calque fixe** (sous la barre de navigation, `fixed top-14`, scroll interne) qui s'affiche **au-dessus du contenu**, quelle que soit la position de défilement.
+- **Fichiers clés** : `src/pages/client/dashboard/components/ClientSidebar.tsx`, `src/pages/client/dashboard/page.tsx`.
+
+#### C. Chat IA — réservation de rendez-vous (ZCalendar) & affichage des RDV ✅
+- Nouvelle librairie **`chatBooking.ts`** : détection d'intention (`isBookingRequest`, `isAppointmentsRequest`), analyse du créneau demandé (`parseRequestedWhen` : jour de la semaine, « demain », « aujourd'hui », heure « 17h30 »), chargement du calendrier ZCalendar d'un service (disponibilités globales + par service, pauses, congés, RDV existants), et réservation (`attemptBookingAcross`).
+- **Réservation réelle** : « peux-tu me réserver un bon dentiste à Fès mardi à 17h30 » → l'IA cherche les prestataires réservables, vérifie le calendrier ZCalendar, **réserve le créneau exact** s'il est libre, sinon propose les créneaux les plus proches (même jour) puis les prochaines disponibilités. Notification best-effort au marchand (`send-booking-notification`).
+- **Affichage des rendez-vous** : « j'ai quel rendez-vous prévu ? » / « mes RDV » → liste des rendez-vous à venir du client (identifié par email/téléphone), avec date lisible, service, commerce et ville.
+- **Backend** : comparaison de ville **insensible aux accents** dans `zifek-client-chat` (normLoc) → « fes » trouve « Fès » (fonction redéployée).
+- **Fichiers clés** : `src/lib/chatBooking.ts`, `src/pages/client/dashboard/components/ClientChatTab.tsx`, `supabase/functions/zifek-client-chat/index.ts`.
+
+#### D. Passage de commande élargi ✅
+- La détection de commande accepte désormais davantage de formulations : « lancer la commande », « passer commande », « finaliser ma commande », « valider le panier », « envoyer la commande », « effectuer la commande »… (verbe + commande/panier, article facultatif).
+- **Fichier clé** : `src/pages/client/dashboard/components/ClientChatTab.tsx`.
+
+#### E. Tableau de bord — « Accès rapide » lisible ✅
+- Correction de la **troncature** des titres/descriptions : passage en `grid-cols-1 sm:grid-cols-2 lg:grid-cols-3`, libellés sur plusieurs lignes (`leading-tight`, plus de `truncate`), bloc texte en `flex-1` → plus de texte coupé. Ajout du raccourci **« Mes favoris »**.
+- **Fichier clé** : `src/pages/client/dashboard/components/OverviewTab.tsx`.
+
+### Phase 115 : Favoris sur les fiches publiques + annulation / déplacement de rendez-vous par l'IA ✅
+- **Objectif** : pouvoir mettre en favori un produit ou un service directement depuis sa **fiche publique** (pas seulement depuis le chat), et permettre à l'assistant IA d'**annuler** ou de **déplacer** un rendez-vous du client (avec vérification du calendrier ZCalendar).
+
+#### A. Bouton cœur sur les fiches publiques ✅
+- Nouveau composant réutilisable **`FavoriteButton`** (`src/components/feature/FavoriteButton.tsx`) : un clic enregistre/retire le favori du client connecté (`core_favorites`) ; si le visiteur n'est pas connecté, redirection vers `/login-client`. État visuel « Favori / Enregistré » (cœur plein rouge).
+- Intégré **à côté du titre** sur la **fiche produit** (`/product/:id`) et la **fiche service** (`/service/:id`), avec métadonnées (image, ville, prix, devise).
+- **Fichiers clés** : `src/components/feature/FavoriteButton.tsx`, `src/pages/public/DetailProduitPage.tsx`, `src/pages/public/DetailServicePage.tsx`.
+
+#### B. Chat IA — annulation d'un rendez-vous ✅
+- Nouvelles détections dans `chatBooking.ts` : `isCancelAppointmentRequest` (« annule mon RDV de mardi », « supprime mon rendez-vous »).
+- Le chat retrouve le rendez-vous à venir du client (par jour/heure cités via `matchAppointments`), l'annule (`cancelClientAppointment` → statut `cancelled`) et confirme. Si plusieurs RDV correspondent, demande de préciser le jour/heure ; si aucun, liste les RDV à venir.
+
+#### C. Chat IA — déplacement d'un rendez-vous ✅
+- `isRescheduleAppointmentRequest` (« déplace mon RDV à jeudi 15h », « reporte mon rendez-vous ») + analyse `parseReschedule` (partie avant/après le mot de transition « à / au / vers / pour » → RDV source vs créneau cible).
+- Le chat **vérifie le calendrier ZCalendar** du prestataire (`rescheduleClientAppointment`) : dispos, pauses, congés, créneaux occupés (en excluant le RDV déplacé), puis déplace la date/heure. Si le créneau est pris, propose les créneaux les plus proches ; si le commerce est fermé, invite à choisir un autre jour.
+- Suggestions rapides ajoutées au chat (« J'ai quel rendez-vous prévu ? », « Déplace mon rendez-vous »).
+- **Fichiers clés** : `src/lib/chatBooking.ts`, `src/pages/client/dashboard/components/ClientChatTab.tsx`.
+
+### Phase 116 : Sécurité anti-clic RDV, notification marchand & badge « déjà en favori » public ✅
+- **Objectif** : éviter les clics malheureux sur l'annulation/déplacement d'un rendez-vous, **notifier automatiquement le commerce** à chaque changement de RDV, et afficher un badge « déjà en favori » directement dans les **listes publiques** de produits et services.
+
+#### A. Confirmation avant annulation / déplacement ✅
+- Le chat n'exécute plus l'action immédiatement : il affiche un message « Vous êtes sur le point d'ANNULER / de DÉPLACER … Confirmez-vous ? » et ouvre un **panneau de confirmation** au-dessus de la zone de saisie.
+- Deux boutons : **« Non, revenir »** (annule la demande) et **« Oui, confirmer »** (exécute l'action). Nouvel état `pendingAction` (`kind: 'cancel' | 'reschedule'`) ; tout nouveau message annule la confirmation en attente.
+- L'exécution réelle est déportée dans `confirmPendingAction` (annulation ou déplacement + messages de résultat cohérents : succès, créneau pris + alternatives, commerce fermé, aucun créneau).
+- **Fichiers clés** : `src/pages/client/dashboard/components/ClientChatTab.tsx`.
+
+#### B. Notification automatique du commerce à l'annulation / déplacement ✅
+- Nouveau helper best-effort `notifyMerchantAppointmentChange` dans `chatBooking.ts` : retrouve le propriétaire du service (`booking_services.owner`), puis
+  1. dépose une **notification dans la cloche du marchand** (`notifications`, type `booking`) via `pushNotification` ;
+  2. envoie un **e-mail de courtoisie** au marchand via l'Edge Function `send-booking-notification` (`type: cancelled_booking` / `rescheduled_booking`, ancien créneau inclus).
+- `cancelClientAppointment(appointment)` et `rescheduleClientAppointment(...)` appellent désormais ce helper (jamais bloquant : l'action métier reste valide même si la notification échoue).
+- **Fichiers clés** : `src/lib/chatBooking.ts`, `src/lib/notifications.ts`.
+
+#### C. Badge « déjà en favori » dans les listes publiques ✅
+- Nouveau composant léger **`FavoriteBadge`** (`src/components/feature/FavoriteBadge.tsx`) : pastille cœ­ur qui affiche « En favori » (rouge) quand l'élément est enregistré, cœur vide sinon. Purement visuel et **sans requête propre** (l'état vient du parent) → utilisable sur des dizaines de cartes sans multiplier les lectures.
+- Affiché **en haut à droite** de chaque carte de la **liste des produits** (`/products`) et de la **liste des services** (`/services`).
+- Chaque page charge un seul `useFavorites()` au niveau page et bascule le favori (`entityType` `product` / `service`) ; un visiteur **non connecté** est redirigé vers `/login-client`.
+- **Fichiers clés** : `src/components/feature/FavoriteBadge.tsx`, `src/pages/public/ProduitsPage.tsx`, `src/pages/public/ServicesPage.tsx`.
+
+### Phase 117 : Installation app visible, notifications PWA internes (badge + push) & OneSignal ✅
+- **Objectif** : rendre l'installation de l'app visible dans les deux espaces, doter le PWA d'un **système de notifications interne** (sans dépendre d'un prestataire), afficher le **nombre de notifications sur l'icône** de l'app, et ajouter une **intégration OneSignal** pilotable depuis le SuperAdmin.
+
+#### A. Bouton « Installer l'application » visible ✅
+- Nouveau composant réutilisable **`InstallAppCard`** affiché dans l'**espace client** (`/mon-compte`, onglet Tableau de bord) et sur la **page d'accueil du dashboard commerce** (`/dashboard`).
+- Affiche l'état (installée / à installer), un bouton **Installer maintenant** (prompt natif `beforeinstallprompt`), la **procédure iPhone** en modale, et l'état des notifications + appareil enregistré.
+
+#### B. Système de notifications PWA interne ✅
+- **Nouvelle table `push_devices`** : `user_id`, `device_code` (UNIQUE), `browser_id`, `platform`, `user_agent`, `account_type`, `notifications_enabled`, `badge_count`, `last_seen` + RLS.
+- **Code unique de l'appareil** = `user_id:browser_id` (l'`browser_id` est une empreinte stable conservée dans le localStorage). Il est **inséré en base au clic sur Installer / à la procédure iPhone / à l'activation des notifications** (`registerPushDevice`, `src/lib/pushDevices.ts`).
+- **Le PWA interroge régulièrement les nouvelles notifications** liées à l'utilisateur (`notifications` où `user_id` = compte), les affiche en **notification système** (façon WhatsApp, via le service worker `showNotification`) et tient à jour le **badge du nombre de notifications sur l'icône** de l'app (Badging API `navigator.setAppBadge`).
+- Réception **instantanée** tant que l'app est ouverte (abonnement Realtime Supabase) ; rechargement du badge au retour sur l'onglet.
+- **Fichiers clés** : `src/lib/pushDevices.ts`, `src/components/feature/PwaProvider.tsx`, `public/sw.js` (message `SHOW_NOTIFICATION` déjà présent), `src/components/feature/InstallAppCard.tsx`.
+
+#### C. Intégration OneSignal (SuperAdmin → API & IA) ✅
+- **Colonnes ajoutées à `zifek`** : `onesignal_enabled`, `onesignal_app_id`, `onesignal_rest_api_key`, `onesignal_safari_web_id` + **RPC `save_zifek_onesignal`** (SECURITY DEFINER).
+- Nouvelle carte **« OneSignal — Notifications push »** dans **Paramètres SuperAdmin**, section API & IA : interrupteur **activer/désactiver**, champs **App ID / REST API Key / Safari Web ID** (clé masquée), statut configuré/activé.
+- Côté application, le SDK OneSignal (v16) n'est **chargé que si activé ET App ID renseigné** (`src/lib/onesignal.ts`), puis l'utilisateur connecté est associé (`OneSignal.login(user.id)`) ; déconnexion → `logout`.
+- **Fichiers clés** : `src/lib/onesignal.ts`, `src/pages/superadmin/settings/components/OneSignalSettings.tsx`, `src/pages/superadmin/settings/page.tsx`.
+
+- **Migration** : `CREATE TABLE push_devices` (+ index + RLS) ; `ALTER TABLE zifek ADD COLUMN onesignal_enabled BOOLEAN DEFAULT false, onesignal_app_id TEXT, onesignal_rest_api_key TEXT, onesignal_safari_web_id TEXT` ; `CREATE FUNCTION save_zifek_onesignal(...)`.
+- **Limite honnête** : le système interne fonctionne tant que l'app est ouverte ou en arrière-plan surveillé par le navigateur ; pour des notifications poussées **application totalement fermée**, OneSignal (une fois activé) prend le relais via le vrai Web Push.
+
+### Phase 118 : Cloche client, test de notification, commandes par e-mail/WhatsApp & mouvements de stock tracés ✅
+- **Objectif** : donner à l'espace client une **cloche de notifications** complète (pas seulement le badge PWA), permettre de **tester** l'affichage système en direct, prévenir le marchand d'une **commande par e-mail + WhatsApp** en plus du push, et rendre les **mouvements de stock** traçables (par utilisateur) avec un **modal** d'ajout/retrait proprement conçu et la **devise du marchand** respectée.
+
+#### A. Cloche de notifications dans l'espace client ✅
+- Nouveau composant **`ClientNotificationsBell`** monté dans la navbar de `/mon-compte` : liste les notifications (`notifications` où `user_id` = client), compteur de non-lues, marquage lu (unitaire + tout), rafraîchissement temps réel (Realtime) et bouton Actualiser.
+- Icône/label/couleur par type (commande, paiement, rendez-vous, message, transfert, fidélité…), style aligné sur l'espace « dressing ». Un clic sur un RDV ouvre le Planning.
+- **Fichiers clés** : `src/pages/client/dashboard/components/ClientNotificationsBell.tsx`, `src/pages/client/dashboard/components/ClientDashboardNavbar.tsx`.
+
+#### B. Bouton « Tester la notification » ✅
+- `PwaProvider` expose désormais **`testNotification()`** : demande la permission si besoin, puis envoie une **notification système immédiate** et pose le badge de l'icône.
+- La carte **`InstallAppCard`** affiche un bouton **« Tester la notification »** (une fois les notifications activées) avec message de retour.
+- **Fichiers clés** : `src/components/feature/PwaProvider.tsx`, `src/components/feature/InstallAppCard.tsx`.
+
+#### C. Notifications de commande par e-mail / WhatsApp au marchand ✅
+- **Nouvelle Edge Function `send-order-notification`** (publique) : envoie au marchand un **e-mail** (Resend, `RESEND_API_KEY` / `RESEND_FROM_DOMAIN`) et, si configuré, un **WhatsApp** (API Meta WhatsApp Cloud via `WHATSAPP_ACCESS_TOKEN` + `WHATSAPP_PHONE_NUMBER_ID`). Les deux canaux sont tentés indépendamment (best-effort).
+- **Nouveau helper `notifyMerchantNewOrder`** (`src/lib/orderNotify.ts`) : résout le contact du marchand (`users.email` / `telephone`) et déclenche l'envoi après chaque commande. Branché **dans le chat** (`chatOrder.ts`) **et dans la boutique publique** (`CommandePage.tsx`).
+- **Fichiers clés** : `supabase/functions/send-order-notification/index.ts`, `src/lib/orderNotify.ts`, `src/lib/chatOrder.ts`, `src/pages/public/CommandePage.tsx`.
+- **Note** : l'e-mail part dès que la clé Resend est disponible (déjà le cas). Le WhatsApp automatique s'active quand les secrets WhatsApp Cloud sont renseignés (sinon ignoré sans erreur).
+
+#### D. Traçabilité des mouvements de stock ✅
+- **Colonnes ajoutées à `mouvementstock`** : `iduser` (int), `username` (varchar), `motif` (varchar) — non destructif → tout mouvement indique **quel utilisateur** l'a effectué.
+- **Page `/dashboard/products`** : nouveau bouton **« Ajouter du stock »** (icône) sur chaque carte produit → **modal** (quantité + raccourcis +1/+5/+10/+50, motif, aperçu du nouveau stock) qui met à jour le stock et journalise le mouvement avec l'utilisateur courant.
+- **Page `/dashboard/products/stock`** : les mouvements enregistrent aussi l'utilisateur (iduser / username / motif).
+- **Fichiers clés** : `src/pages/dashboard/products/page.tsx`, `src/pages/dashboard/products/stock/page.tsx`, `src/lib/pushDevices.ts` (référence interne).
+
+#### E. Refonte de la page `/dashboard/gestion-stock` ✅
+- **Devise du marchand appliquée** : prix des produits et **Valeur du stock** affichés dans la devise unique du compte (`useMerchantCurrency`), plus de devise bancale par produit.
+- **Ajout/retrait via modal** : les boutons rapides `-1 / +1 / +10` sont remplacés par deux actions **« Ajouter »** / **« Retirer »** qui ouvrent une **modale** (segmented Ajouter/Retirer, quantité, raccourcis, motif, aperçu) et journalisent le mouvement avec l'utilisateur.
+- **Fichier clé** : `src/pages/dashboard/apps/gestion-stock/page.tsx`.
+
+- **Migration** : `ALTER TABLE mouvementstock ADD COLUMN iduser integer, username varchar(150), motif varchar(150)`
+
+### Phase 119 : Remplissage IA produit fiabilisé, champs « Entité centrale » facultatifs & Gestion d'utilisateurs (accès par application + journal d'activité) ✅
+- **Objectif** : rendre le bouton **« Remplir par IA »** fiable et accessible en haut de la page de création produit, rendre les champs **« Entité centrale »** clairement facultatifs, et offrir au marchand une page **Gestion d'utilisateurs** pour ajouter des travailleurs, leur donner un **accès précis par application** et **suivre toutes leurs actions** (y compris les suppressions).
+
+#### A. Remplissage par IA produit fiabilisé ✅
+- **Cause du « Edge Function returned a non-2xx status code »** : le client masquait le corps réel de la réponse d'erreur renvoyée par la fonction.
+- `dashboard/products/new` **extrait désormais le vrai message** de la fonction (`error.context.json()` → `error`/`message`) et l'affiche au marchand au lieu du message générique.
+- Edge Function **`product-ai-fill`** durcie : la lecture de la config IA (`zifek`) n'utilise plus `maybeSingle()` (qui échouait silencieusement en cas de plusieurs lignes) mais `limit(1)` + lecture du premier enregistrement, avec journalisation de l'erreur de config.
+- **Fichiers clés** : `src/pages/dashboard/products/new/page.tsx`, `supabase/functions/product-ai-fill/index.ts` (redéployée).
+
+#### B. Bouton « Remplir par IA » en haut de page & champs facultatifs ✅
+- Nouveau **bandeau « Remplissage par IA »** en tête de `/dashboard/products/new` (avant le formulaire) : il déclenche la même analyse et remplit **nom, description, catégorie, prix conseillé, stock, coût d'achat et champs SEO**. Le bloc IA en bas de page est conservé.
+- Section **« Entité centrale »** : mention explicite « Tous ces champs sont facultatifs » + marqueur *(optionnel)* sur Référence (SKU), Code-barres et Sous-catégorie. Aucun de ces champs n'est requis (validation limitée au nom, prix, stock).
+
+#### C. Page « Gestion d'utilisateurs » (`/dashboard/users`) ✅
+- **Nouvelle entrée de menu** « Gestion d'utilisateurs » dans la barre latérale du dashboard marchand (+ route `users` + règle de permission `members.read`/`members.manage`/`roles.manage`).
+- **Onglet « Équipe & accès »** : liste des membres (`core_memberships`) avec rôle, statut et **badges d'applications autorisées**. Bouton **« Ajouter un travailleur »** (recherche d'un compte Zifek → rôle → **sélecteur d'accès par application**), édition des accès en un clic, suspension / réactivation.
+- **Accès précis par application** : le sélecteur réutilise `PERMISSION_GROUPS` (Produits, Services, Commandes, Clients, Finance, Crédit, Contenu, Statistiques, Équipe, Établissements, Paramètres…) — chaque application regroupant ses permissions granulaires. Les permissions retenues sont enregistrées dans `core_memberships.permissions` et **appliquées réellement** (menus masqués + pages bloquées) via le système de permissions existant.
+- **Onglet « Journal d'activité »** : fusion de la **Timeline centrale** (`core_activity_timeline`) et du **journal d'audit** (`core_audit_log`), avec filtre Tout / Créations / Modifications / Suppressions et affichage de **l'auteur** + horodatage.
+- **Traçabilité des suppressions** : `dashboard/products` journalise désormais chaque **suppression de produit et de catégorie** dans `core_audit_log` (action `delete`, ressource, auteur). Les changements d'accès d'un membre (ajout / modification / suspension) sont également journalisés.
+- **Type** : `CoreMembership` expose désormais `role_id` et `permissions`.
+- **Fichiers clés** : `src/pages/dashboard/users/page.tsx` + `components/{TeamAccessTab,ActivityLogTab}.tsx`, `src/lib/zifekCore.ts`, `src/lib/corePermissions.ts`, `src/components/feature/DashboardLayout.tsx`, `src/router/config.tsx`, `src/pages/dashboard/products/page.tsx`.
+
+#### D. Création d'un compte travailleur neuf ✅
+- Le modal **« Ajouter un travailleur »** propose **deux modes** : *Compte existant* (recherche d'un compte Zifek) ou *Créer un compte* (nom, email, téléphone, **mot de passe** avec bouton Générer).
+- `src/lib/workerAccounts.ts` (`createWorkerAccount`) crée la ligne `users` (mot de passe chiffré bcrypt, même mécanique que l'inscription) rattachée au commerce (`idcommerce`), avec un `user_name` unique dérivé de l'email et un `typecompte` sûr (jamais superadmin/client/developpeur). Le rôle et les accès par application sont ensuite enregistrés sur la membership.
+- **Fichiers clés** : `src/lib/workerAccounts.ts`, `src/pages/dashboard/users/components/TeamAccessTab.tsx`.
+
+### Phase 120 : Correctif timeout IA (une bonne fois), traçabilité services/commandes, export CSV du journal & compteur d'actions ✅
+- **Objectif** : éliminer définitivement l'erreur « The upstream server is timing out » du remplissage IA produit, étendre le journal d'activité aux suppressions de services et d'ordres de commande, permettre l'export CSV du journal (par période et par travailleur) et afficher un compteur d'actions récentes sur la carte de chaque travailleur.
+
+#### A. Remplissage IA — fin du timeout ✅
+- **Cause racine** : l'appel au fournisseur IA (vision) n'était borné par aucun délai et partait avec des images lourdes (jusqu'à 3 × 320 Ko en base64). L'appel dépassait le temps max de la fonction → « upstream server is timing out », sans repli ni message utile.
+- **Edge Function `product-ai-fill` redéployée** :
+  - Un `AbortController` (`fetchWithTimeout`) **plafonne chaque appel** (38 s) et un **budget global** de 80 s empêche de dépasser le délai passerelle.
+  - **Repli automatique** : tentative avec images → sinon sans images (contexte texte seul) → sinon **fournisseur suivant** configuré (xAI → OpenRouter → OpenAI).
+  - **Images réduites côté serveur** (`MAX_IMAGES = 2`) et `max_tokens` ramené à 1200.
+  - **Message clair** renvoyé (502) en français au lieu du timeout générique, journalisation de l'usage IA conservée.
+- **Côté app** (`dashboard/products/new`) : compression d'image plus légère (`maxDimension 720`, `maxBytes 120 Ko`) et **2 images maximum** → analyse beaucoup plus rapide.
+- **Fichiers clés** : `supabase/functions/product-ai-fill/index.ts` (redéployée), `src/pages/dashboard/products/new/page.tsx`.
+
+#### B. Journal d'activité étendu aux services & commandes ✅
+- `dashboard/services` : chaque **suppression de service** (et de catégorie de service) est journalisée dans `core_audit_log` (action `delete`, ressource, auteur + horodatage).
+- `dashboard/orders` : chaque **changement de statut** de commande est journalisé (action `update`), et une **annulation** est tracée comme une `delete` — traçabilité complète côté marchand.
+- **Fichiers clés** : `src/pages/dashboard/services/page.tsx`, `src/pages/dashboard/orders/page.tsx`.
+
+#### C. Export CSV du journal (période + travailleur) ✅
+- L'onglet **Journal d'activité** gagne des **filtres** : type (Tout/Créations/Modifications/Suppressions), **plage de dates (Du / Au)** et **sélecteur de travailleur**.
+- Bouton **« Export CSV »** : exporte la sélection filtrée (Date, Heure, Type, Auteur, Action, Détail) en fichier `journal-activite_AAAA-MM-JJ.csv` (séparateur `;`, BOM UTF-8 → ouverture directe dans Excel).
+- **Fichiers clés** : `src/pages/dashboard/users/components/ActivityLogTab.tsx`.
+
+#### D. Compteur d'actions récentes par travailleur ✅
+- Nouvelle fonction `fetchRecentActionCounts(organizationId, sinceDays)` dans `src/lib/coreAudit.ts` : agrège `core_audit_log` + `core_activity_timeline` sur 30 jours et renvoie un compteur par utilisateur.
+- La page **Gestion d'utilisateurs** charge ces compteurs et la carte de chaque travailleur affiche un badge **« N action(s) · 30j »**.
+- **Fichiers clés** : `src/lib/coreAudit.ts`, `src/pages/dashboard/users/page.tsx`, `src/pages/dashboard/users/components/TeamAccessTab.tsx`.
+
+### Phase 121 : Remplissage IA par LIEN d'image (fin des timeouts), traçabilité clients/réservations & onglet « Journal » du dashboard ✅
+- **Objectif** : éliminer définitivement le « The upstream server is timing out » en envoyant à l'IA le **lien** d'une image hébergée (et non plus du base64), bloquer le remplissage IA tant qu'aucune image n'est choisie, tracer aussi les **suppressions de clients (crédit)** et de **réservations (hôtellerie)**, et offrir un accès direct au journal via un **onglet « Journal »** dans le dashboard principal.
+
+#### A. Remplissage IA — par lien d'image + image obligatoire ✅
+- **Cause** : l'image était transmise en base64 (data URL) directement au fournisseur de vision (xAI/Grok), ce qui peut le faire traîner/échouer, et le budget d'appel (80 s) dépassait le plafond de la passerelle → timeout générique.
+- **Côté app** (`dashboard/products/new`) :
+  - Une **image est désormais obligatoire** : cliquer sur « Remplir par IA » sans image affiche une alerte claire « Veuillez choisir une image du produit… » (plus de remplissage « nom seul »).
+  - Chaque image est **compressée puis téléversée temporairement** (SeaweedFS, dossier `users/{id}/ia-temp`) et son **LIEN http** est envoyé à la fonction IA. Repli en base64 seulement si l'hébergement échoue ; les images de la médiathèque déjà hébergées sont réutilisées telles quelles.
+- **Edge Function `product-ai-fill` redéployée** : import officiel `jsr:@supabase/supabase-js@2`, **délais resserrés** (`PER_CALL_TIMEOUT_MS = 20 s`, budget global `TOTAL_DEADLINE_MS = 38 s`) pour rester **sous le plafond de la passerelle**, `max_tokens = 900`. Repli vision → texte → fournisseur suivant conservé, message d'erreur clair renvoyé au marchand.
+- **Fichiers clés** : `src/pages/dashboard/products/new/page.tsx`, `supabase/functions/product-ai-fill/index.ts` (redéployée).
+
+#### B. Traçabilité clients & réservations ✅
+- `useCredit.deleteCustomer` journalise chaque **suppression de client du carnet de crédit** dans `core_audit_log` (action `delete`, ressource `customer`, auteur + horodatage).
+- `useHebergement.deleteReservation` journalise chaque **suppression de réservation** (action `delete`, ressource `booking`, infos voyageur/dates conservées).
+- **Fichiers clés** : `src/hooks/useCredit.tsx`, `src/hooks/useHebergement.ts`.
+
+#### C. Onglet « Journal » dans le dashboard principal ✅
+- **Nouvelle page** `/dashboard/journal` (+ route + entrée de menu « Journal d'activité ») réutilisant le composant `ActivityLogTab` (créations, modifications, suppressions, filtres période/travailleur, export CSV) — accès direct sans passer par la Gestion d'utilisateurs.
+- **Raccourci « Journal d'activité »** ajouté aux actions rapides de la page d'accueil du dashboard marchand.
+- **Permission** : route protégée par `members.read` / `members.manage` / `roles.manage`.
+- **Fichiers clés** : `src/pages/dashboard/journal/page.tsx`, `src/router/config.tsx`, `src/components/feature/DashboardLayout.tsx`, `src/lib/corePermissions.ts`, `src/pages/dashboard/page.tsx`.
+
+### Phase 122 : Remplissage IA — image transmise en base64 (fiable) + refus des réponses vides & alerte avec bouton « Choisir une image » ✅
+- **Objectif** : corriger définitivement le cas où, **malgré une image sélectionnée**, l'IA ne remplissait rien et renvoyait à la place un message du type « Aucune image… n'a été transmise » (puis un faux message de réussite).
+
+#### A. Cause racine ✅
+- Deux défauts combinés :
+  1. L'image était envoyée **uniquement sous forme de lien hébergé** ; si le fournisseur de vision n'arrivait pas à récupérer le lien, l'appel vision échouait → repli **texte seul**. Or ce repli s'exécutait même **sans aucun contexte** (nom/catégorie vides) : le modèle répondait alors un **refus** (« aucune image ni caractéristique transmise »).
+  2. Ce refus (texte non-JSON) était transformé en `` et **accepté comme réussite** → un faux message de succès, champs vides au mieux, et le texte de refus injecté dans la description / le SEO.
+
+#### B. Edge Function `product-ai-fill` redéployée ✅
+- **Image transmise EN PRIORITÉ en base64 (data URL)** : les octets voyagent directement, donc le modèle voit **toujours** l'image (plus de dépendance à l'accessibilité publique d'un hébergement). Le **lien hébergé** reste essayé en secours.
+- **Stratégies d'envoi ordonnées** : base64 inline → lien hébergé → repli texte **uniquement si un contexte existe** (nom/catégorie).
+- **Validation stricte du résultat** (`isUsableResult`) : une réponse sans contenu produit réel — ou contenant « aucune image / impossible de rédiger / missing image… » — est **rejetée** et l'on passe à la stratégie/fournisseur suivants. Plus aucun faux succès.
+- `max_tokens = 1000`, budget global inchangé (sous le plafond de la passerelle), message d'erreur clair en l'absence de résultat exploitable.
+
+#### C. Page produit (`dashboard/products/new`) ✅
+- Préparation de chaque image en **base64 compressé (720 px / 120 Ko) + lien de secours** (`prepareImageForAi`), envoyés tous les deux à la fonction.
+- Le message de **succès n'apparaît que si au moins un champ a réellement été rempli** ; sinon un message d'erreur explicite est affiché.
+- L'alerte « aucune image » propose désormais un bouton **« Choisir une image »** qui **ouvre directement le sélecteur de la section Médias** (bannière du haut **et** bloc IA du bas).
+- **Fichiers clés** : `src/pages/dashboard/products/new/page.tsx`, `supabase/functions/product-ai-fill/index.ts` (redéployée).
+
+### Phase 123 : Page produit simplifiée (Options avancées) & onglet « Gestion de stock » avec badge « Ruptures » en direct ✅
+- **Objectif** : rendre la création de produit **simple pour les commerces**, et donner aux travailleurs autorisés un **accès direct au stock** avec une alerte vivante des ruptures.
+
+#### A. Page produit (`/dashboard/products/new`) simplifiée ✅
+- La section **« Entité centrale »** (référence/SKU, code-barres, sous-catégorie, visibilité, TVA, suivi du stock, tags, traductions) est **déplacée à la fin du formulaire** et **repliée par défaut** sous un panneau **« Options avancées »** pliable au clic (état `advancedOpen`).
+- La page ne montre plus, par défaut, que l'essentiel : type de produit, nom, description, catégorie, statut, prix, stock, coût, promotion, médias, IA + SEO, variantes. Les champs avancés restent accessibles en un clic et sont enregistrés à l'identique.
+- **Fichier clé** : `src/pages/dashboard/products/new/page.tsx`.
+
+#### B. Onglet « Gestion de stock » + badge « Ruptures » en direct ✅
+- Nouvelle entrée **« Gestion de stock »** (`/dashboard/gestion-stock`) dans le menu latéral du dashboard (`BASE_NAV_ITEMS`), **filtrée par la permission `stock.read`** → visible uniquement pour les travailleurs autorisés (et le propriétaire).
+- **Badge rouge « Ruptures »** sur l'onglet : compteur des produits à stock ≤ 0 (`product_items` filtré par `idcommerce`), affiché avec icône d'alerte + infobulle.
+- **Mise à jour en direct** : le badge se rafraîchit à la navigation, via l'évènement applicatif `stock-changed` (émis par la page Gestion de stock après un mouvement) **et** via une **souscription temps réel** aux changements de `product_items` du commerce.
+- **Fichiers clés** : `src/components/feature/DashboardLayout.tsx`, `src/pages/dashboard/apps/gestion-stock/page.tsx`.

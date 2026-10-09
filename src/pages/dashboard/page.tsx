@@ -6,6 +6,7 @@ import { getCommerceId } from '@/lib/ownership';
 import { useReserveStats } from '@/hooks/useReserveStats';
 import { buildSubdomain, buildSubdomainHost } from '@/lib/domain';
 import { getStoreCapabilities } from '@/lib/accountType';
+import InstallAppCard from '@/components/feature/InstallAppCard';
 
 interface DashboardStats {
   todayVisits: number;
@@ -233,6 +234,9 @@ export default function DashboardPage() {
         </p>
       </div>
 
+      {/* Installer l'application + notifications push */}
+      <InstallAppCard variant="merchant" className="mb-6 md:mb-8" />
+
       {/* Badge domaine */}
       {customDomain && (
         <Link
@@ -435,6 +439,7 @@ export default function DashboardPage() {
             { icon: 'ri-service-line', label: 'Créer un service', link: '/dashboard/services', color: 'bg-accent-500 text-background-50 hover:bg-accent-600' },
             ...(caps.services ? [{ icon: 'ri-briefcase-line', label: 'Portfolio', link: '/dashboard/services/portfolio', color: 'bg-background-50 border border-background-200/70 text-foreground-700 hover:bg-background-100' }] : []),
             { icon: 'ri-robot-2-line', label: 'Recherches IA', link: '/dashboard/socle?tab=notifications', color: 'bg-background-50 border border-background-200/70 text-foreground-700 hover:bg-background-100', badge: stats.aiSearchUnread },
+            { icon: 'ri-history-line', label: 'Journal d\'activité', link: '/dashboard/journal', color: 'bg-background-50 border border-background-200/70 text-foreground-700 hover:bg-background-100' },
             { icon: 'ri-global-line', label: 'Mon siteweb', link: '/dashboard/mon-siteweb', color: 'bg-background-50 border border-background-200/70 text-foreground-700 hover:bg-background-100' },
             { icon: 'ri-store-2-line', label: 'Ma boutique', link: '/dashboard/store', color: 'bg-background-50 border border-background-200/70 text-foreground-700 hover:bg-background-100' },
             { icon: 'ri-palette-line', label: 'Statistiques', link: '/dashboard/analytics', color: 'bg-background-50 border border-background-200/70 text-foreground-700 hover:bg-background-100' },

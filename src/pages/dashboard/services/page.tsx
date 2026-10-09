@@ -3,6 +3,8 @@ import { useNavigate } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 import { getCommerceId } from '@/lib/ownership';
+import { logAudit } from '@/lib/coreAudit';
+import { getOrganizationByCommerce } from '@/lib/zifekCore';
 import { uploadMediaFile } from '@/hooks/useUpload';
 import SortableCategoryItem from '@/components/feature/SortableCategoryItem';
 import { DndContext, closestCenter, PointerSensor, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
@@ -203,11 +205,27 @@ export default function ServicesPage() {
   };
 
   const handleDeleteCategory = async (catId: number) => {
+    const target = categories.find((c) => c.id === catId);
     try {
       const { error: delErr } = await supabase.from('categorieservices').delete().eq('id', catId);
       if (delErr) throw delErr;
       setCategoryDeleteConfirm(null);
       fetchCategories();
+      // Journalise la suppression (auteur + horodatage) — best-effort.
+      try {
+        const cid = getCommerceId(user);
+        if (cid) {
+          const org = await getOrganizationByCommerce(cid);
+          if (org) {
+            await logAudit({
+              tenantId: org.tenant_id, organizationId: org.id,
+              userId: user?.id ?? null, userName: user?.name ?? null,
+              action: 'delete', resourceType: 'service_category', resourceId: String(catId),
+              before: { nom: target?.nom ?? null },
+            });
+          }
+        }
+      } catch { /* best-effort */ }
     } catch {
       // silent
     }
@@ -300,6 +318,7 @@ export default function ServicesPage() {
   }, [fetchServices, user]);
 
   const handleDelete = async (serviceId: number) => {
+    const target = services.find((s) => s.id === serviceId);
     try {
       const { error: delError } = await supabase
         .from('nospartenairesservices')
@@ -308,6 +327,21 @@ export default function ServicesPage() {
       if (delError) throw delError;
       setDeleteConfirm(null);
       fetchServices();
+      // Journalise la suppression (auteur + horodatage) — best-effort.
+      try {
+        const cid = getCommerceId(user);
+        if (cid) {
+          const org = await getOrganizationByCommerce(cid);
+          if (org) {
+            await logAudit({
+              tenantId: org.tenant_id, organizationId: org.id,
+              userId: user?.id ?? null, userName: user?.name ?? null,
+              action: 'delete', resourceType: 'service', resourceId: String(serviceId),
+              before: { titre: target?.titre ?? null },
+            });
+          }
+        }
+      } catch { /* best-effort */ }
     } catch {
       // silent
     }
