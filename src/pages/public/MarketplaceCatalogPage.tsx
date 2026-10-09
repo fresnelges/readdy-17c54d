@@ -41,6 +41,7 @@ export default function MarketplaceCatalogPage({ annonceType }: MarketplaceCatal
   const [query, setQuery] = useState('');
   const [city, setCity] = useState('');
   const [category, setCategory] = useState('');
+  const [subCategory, setSubCategory] = useState('');
 
   useEffect(() => {
     document.title = `${heading} — ${storeName}`;
@@ -61,7 +62,7 @@ export default function MarketplaceCatalogPage({ annonceType }: MarketplaceCatal
         ]);
         if (cancelled) return;
         setAnnonces(list);
-        setCategories(cats.filter((c) => !c.parent_id));
+        setCategories(cats);
       } catch {
         // silencieux
       } finally {
@@ -73,15 +74,33 @@ export default function MarketplaceCatalogPage({ annonceType }: MarketplaceCatal
 
   const cities = useMemo(() => distinctCities(annonces), [annonces]);
 
+  // Catégories racines + sous-catégories de la catégorie active.
+  const rootCategories = useMemo(() => categories.filter((c) => !c.parent_id), [categories]);
+  const subCategories = useMemo(
+    () => (category ? categories.filter((c) => c.parent_id === Number(category)) : []),
+    [categories, category],
+  );
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
+    // Une catégorie racine inclut ses sous-catégories ; une sous-catégorie
+    // sélectionnée restreint encore le résultat.
+    let matchIds: Set<number> | null = null;
+    if (subCategory) {
+      matchIds = new Set<number>([Number(subCategory)]);
+    } else if (category) {
+      const childIds = categories.filter((c) => c.parent_id === Number(category)).map((c) => c.id);
+      matchIds = new Set<number>([Number(category), ...childIds]);
+    }
     return annonces.filter((a) => {
       if (q && !(a.titre || '').toLowerCase().includes(q)) return false;
       if (city && (a.ville || '').trim() !== city) return false;
-      if (category && String(a.idcategorie ?? '') !== category) return false;
+      if (matchIds) {
+        if (a.idcategorie == null || !matchIds.has(Number(a.idcategorie))) return false;
+      }
       return true;
     });
-  }, [annonces, query, city, category]);
+  }, [annonces, query, city, category, subCategory, categories]);
 
   const pager = useProgressiveList(filtered, 12);
 
@@ -117,8 +136,11 @@ export default function MarketplaceCatalogPage({ annonceType }: MarketplaceCatal
               onCityChange={setCity}
               cities={cities}
               category={category}
-              onCategoryChange={setCategory}
-              categories={categories}
+              onCategoryChange={(v) => { setCategory(v); setSubCategory(''); }}
+              subCategory={subCategory}
+              onSubCategoryChange={setSubCategory}
+              categories={rootCategories}
+              subCategories={subCategories}
               placeholder={`Rechercher un ${itemWord} par titre…`}
             />
           </div>

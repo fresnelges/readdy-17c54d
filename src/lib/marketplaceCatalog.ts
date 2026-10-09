@@ -29,6 +29,8 @@ export interface MarketplaceAnnonce {
   idvendeur: number | null;
   owner: string | null;
   is_boost: boolean;
+  /** Annonce mise « à la une » par le vendeur, visible uniquement sur sa boutique. */
+  is_vendor_featured: boolean;
   publique: number;
   created: string | null;
 }
@@ -74,6 +76,9 @@ export interface VendorRelation {
   relationId: number;
   validation: VendorValidation;
   statut: number | null;
+  /** Catégorie principale déclarée par le vendeur. */
+  categorieId: number | null;
+  categorieNom: string | null;
 }
 
 export const VENDOR_VALIDATIONS: VendorValidation[] = ['en_attente', 'approuve', 'refuse'];
@@ -255,7 +260,7 @@ export async function fetchMarketplaceAdBanners(
 // ── Fiche détaillée d'une annonce ──────────────────────────────
 
 const ANNONCE_COLUMNS =
-  'id, titre, type, description, prix, ville, telephone, image, idcategorie, idvendeur, owner, is_boost, publique, created';
+  'id, titre, type, description, prix, ville, telephone, image, idcategorie, idvendeur, owner, is_boost, is_vendor_featured, publique, created';
 
 /** Récupère une annonce publiée par son identifiant (fiche détaillée). */
 export async function fetchMarketplaceAnnonceById(id: number): Promise<MarketplaceAnnonce | null> {
@@ -399,6 +404,36 @@ export async function setAnnonceBoost(annonceId: number, boost: boolean): Promis
   if (error) throw error;
 }
 
+/**
+ * Met une annonce du vendeur « à la une » (une seule à la fois).
+ * La mise en avant est locale à la boutique du vendeur (colonne dédiée
+ * `is_vendor_featured`), indépendante du boost géré par la marketplace.
+ */
+export async function setVendorFeaturedAnnonce(vendorId: number, annonceId: number): Promise<void> {
+  if (!vendorId || !annonceId) return;
+  const { error: onErr } = await supabase
+    .from('annonce')
+    .update({ is_vendor_featured: true })
+    .eq('id', annonceId)
+    .eq('idvendeur', vendorId);
+  if (onErr) throw onErr;
+  await supabase
+    .from('annonce')
+    .update({ is_vendor_featured: false })
+    .eq('idvendeur', vendorId)
+    .neq('id', annonceId);
+}
+
+/** Retire toute mise « à la une » des annonces du vendeur. */
+export async function clearVendorFeaturedAnnonce(vendorId: number): Promise<void> {
+  if (!vendorId) return;
+  const { error } = await supabase
+    .from('annonce')
+    .update({ is_vendor_featured: false })
+    .eq('idvendeur', vendorId);
+  if (error) throw error;
+}
+
 /** Vendeurs rattachés à la marketplace, avec leur état de mise en avant. */
 export async function fetchMarketplaceVendors(
   marketplaceId: number,
@@ -520,19 +555,93 @@ export async function fetchVendorRelation(
   try {
     const { data, error } = await supabase
       .from('userwebsite')
-      .select('id, validation, statut')
+      .select('id, validation, statut, categorie_id, categorie_nom')
       .eq('idcommerce', marketplaceId)
       .eq('iduser', userId)
       .maybeSingle();
     if (error || !data) return null;
-    const row = data as { id: number; validation: string | null; statut: number | null };
+    const row = data as {
+      id: number;
+      validation: string | null;
+      statut: number | null;
+      categorie_id: number | null;
+      categorie_nom: string | null;
+    };
     return {
       relationId: Number(row.id),
       validation: normalizeValidation(row.validation),
       statut: row.statut == null ? null : Number(row.statut),
+      categorieId: row.categorie_id == null ? null : Number(row.categorie_id),
+      categorieNom: row.categorie_nom || null,
     };
   } catch {
     return null;
+  }
+}
+
+/**
+ * Change la catégorie principale déclarée par un vendeur
+ * (relation userwebsite). Le vendeur garde la liberté de classer chaque
+ * produit/annonce dans d'autres catégories individuellement.
+ */
+export async function updateVendorCategory(
+  relationId: number,
+  categorieId: number | null,
+  categorieNom: string | null,
+): Promise<void> {
+  const { error } = await supabase
+    .from('userwebsite')
+    .update({ categorie_id: categorieId, categorie_nom: categorieNom })
+    .eq('id', relationId);
+  if (error) throw error;
+}
+
+/** Catégorie principale déclarée d'un vendeur (depuis userwebsite). */
+export async function fetchVendorDeclaredCategory(
+  marketplaceId: number,
+  userId: number,
+): Promise<{ id: number | null; nom: string | null }> {
+  const rel = await fetchVendorRelation(marketplaceId, userId);
+  return { id: rel?.categorieId ?? null, nom: rel?.categorieNom ?? null };
+}
+
+export interface VendorCategoryRef {
+  id: number;
+  nom: string;
+}
+
+/**
+ * Catégories issues des annonces publiées d'un vendeur.
+ * Un vendeur peut proposer des produits/services dans plusieurs catégories :
+ * il apparaît donc dans chacune d'elles sur la marketplace.
+ */
+export async function fetchVendorProductCategories(vendorId: number): Promise<VendorCategoryRef[]> {
+  if (!vendorId) return [];
+  try {
+    const { data: annonces, error } = await supabase
+      .from('annonce')
+      .select('idcategorie')
+      .eq('idvendeur', vendorId)
+      .eq('publique', 1);
+    if (error || !annonces) return [];
+    const ids = [
+      ...new Set(
+        (annonces as { idcategorie: number | null }[])
+          .map((a) => Number(a.idcategorie))
+          .filter((n) => Number.isFinite(n) && n > 0),
+      ),
+    ];
+    if (ids.length === 0) return [];
+    const { data: cats } = await supabase
+      .from('categorie')
+      .select('id, nom, sort_order')
+      .in('id', ids)
+      .order('sort_order', { ascending: true });
+    return ((cats as { id: number; nom: string }[] | null) || [])
+      .filter((c) => c.nom)
+      .map((c) => ({ id: Number(c.id), nom: c.nom }));
+  } catch {
+    return [];
   }
 }
 
@@ -549,7 +658,12 @@ export async function fetchVendorPublishedAnnonces(vendorId: number): Promise<Ma
       .order('created', { ascending: false });
     if (error || !data) return [];
     const list = (data as unknown as MarketplaceAnnonce[]) || [];
-    list.sort((a, b) => Number(b.is_boost) - Number(a.is_boost));
+    // « À la une » du vendeur d'abord, puis boost marketplace, puis date.
+    list.sort(
+      (a, b) =>
+        Number(b.is_vendor_featured) - Number(a.is_vendor_featured) ||
+        Number(b.is_boost) - Number(a.is_boost),
+    );
     return list;
   } catch {
     return [];

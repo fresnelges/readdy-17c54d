@@ -19,6 +19,7 @@ import {
   type MarketplaceAnnonce,
   type MarketplaceVendorRow,
 } from '@/lib/marketplaceCatalog';
+import CategoryManager from './components/CategoryManager';
 
 // ─────────────────────────────────────────────────────────────
 // Dashboard « Marketplace » — modération & mise en avant.
@@ -28,7 +29,7 @@ import {
 //   • modère (masque / réaffiche) annonces et vendeurs
 // ─────────────────────────────────────────────────────────────
 
-type Tab = 'annonces' | 'demandes' | 'vendeurs';
+type Tab = 'categories' | 'annonces' | 'demandes' | 'vendeurs';
 
 function priceLabel(prix: string | null): string {
   const n = Number(prix);
@@ -74,7 +75,7 @@ export default function MarketplaceAdminPage() {
   const { user } = useAuth();
   const merchantId = user ? Number(user.id) : null;
 
-  const [tab, setTab] = useState<Tab>('annonces');
+  const [tab, setTab] = useState<Tab>('categories');
   const [annonces, setAnnonces] = useState<MarketplaceAnnonce[]>([]);
   const [vendors, setVendors] = useState<MarketplaceVendorRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -311,6 +312,7 @@ export default function MarketplaceAdminPage() {
       {/* Onglets + recherche */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
         <div className="flex items-center gap-1 bg-background-100 rounded-full p-1 w-fit">
+          {tabButton('categories', 'ri-price-tag-3-line', 'Catégories')}
           {tabButton('annonces', 'ri-megaphone-line', 'Annonces')}
           {tabButton('demandes', 'ri-user-add-line', 'Demandes', pendingVendors.length)}
           {tabButton('vendeurs', 'ri-store-2-line', 'Vendeurs')}
@@ -322,7 +324,7 @@ export default function MarketplaceAdminPage() {
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder={tab === 'annonces' ? 'Rechercher une annonce…' : tab === 'demandes' ? 'Rechercher une demande…' : 'Rechercher un vendeur…'}
+            placeholder={tab === 'categories' ? 'Rechercher une catégorie…' : tab === 'annonces' ? 'Rechercher une annonce…' : tab === 'demandes' ? 'Rechercher une demande…' : 'Rechercher un vendeur…'}
             className="w-full h-11 pl-9 pr-3 rounded-lg border border-background-200/70 bg-background-50 text-sm text-foreground-950 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300 focus:ring-1 focus:ring-primary-300"
           />
         </div>
@@ -352,6 +354,8 @@ export default function MarketplaceAdminPage() {
         <div className="flex items-center justify-center py-20">
           <i className="ri-loader-4-line animate-spin text-2xl text-primary-500"></i>
         </div>
+      ) : tab === 'categories' ? (
+        merchantId ? <CategoryManager commerceId={merchantId} /> : null
       ) : tab === 'annonces' ? (
         annoncePager.total === 0 ? (
           <EmptyBlock icon="ri-megaphone-line" text="Aucune annonce publiée par vos vendeurs pour le moment." />

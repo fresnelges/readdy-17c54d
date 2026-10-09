@@ -3349,3 +3349,57 @@ Avant, seuls le CSS du thème était injecté ; la structure des pages restait d
 
 #### F. Vérifications
 - Build ✅. Non cliqué dans le navigateur : à tester — enchaîner message/commande/stock après réinstallation de l'app (abonnement push) ; vérifier que la marketplace mixte n'affiche que ses catégories ; se connecter/créer un compte client depuis le site public ; s'inscrire comme vendeur en choisissant pays/ville/catégorie.
+
+---
+
+### Phase 129 : Tableau de bord vendeur `/vendor-dashboard`, catégorie vendeur & gestion des catégories par commerce ✅
+- **Objectif** : offrir au vendeur une vraie interface de gestion dans la marketplace, afficher/modifier sa catégorie sur sa boutique publique, et permettre au propriétaire de gérer ses catégories de façon strictement isolée.
+
+#### A. Tableau de bord vendeur `/vendor-dashboard` ✅
+- Interface dédiée avec **barre latérale** (mobile : onglets défilables) et 10 sections : Vue d'ensemble, Mes produits, Mes services, Mes annonces, Commandes, Réservations, Statistiques, Bannières, Ma catégorie, Applications.
+- `VendorOverview` : cartes de synthèse (produits/services/annonces/publiés), revenus + commandes, actions rapides, commandes récentes.
+- `VendorReservations` : réservations liées aux services de réservation (`booking_services` → `booking_appointments`) du vendeur.
+- Réutilise `VendorProductForm` (nouveau `defaultType`), `VendorStatsTab`, `VendorBannersTab`, `VendorAppsTab`.
+- Routes : `/vendor-dashboard` (+ alias existant `/vendeur/espace`) dans `TenantStore`. `TenantNavbar` pointe vers `/vendor-dashboard`. Après inscription (`/vendeur/inscription`), redirection automatique vers le tableau de bord.
+
+#### B. Catégorie du vendeur visible & modifiable ✅
+- `marketplaceCatalog` : `VendorRelation` étendue (`categorieId`, `categorieNom`), `updateVendorCategory`, `fetchVendorDeclaredCategory`, `fetchVendorProductCategories` (catégories dérivées des annonces publiées).
+- Boutique publique (`/boutique/:id`) : affiche la **catégorie principale** déclarée + les **catégories des contenus** (un vendeur apparaît dans chacune des catégories de ses produits/services).
+- `VendorCategoryCard` (section « Ma catégorie ») : le vendeur choisit/modifie sa catégorie principale ; il conserve la liberté de classer chaque contenu dans une autre catégorie.
+
+#### C. Gestion des catégories par commerce ✅
+- Nouvelle lib `marketplaceCategories.ts` : CRUD + réordonnancement sur la table `categorie`, **toujours filtré par `idcommerce = commerceId`** (isolation stricte ; catégories globales/autres commerces exclues).
+- `CategoryManager` (onglet « Catégories » du dashboard `/dashboard/marketplace`) : créer/modifier, sous-catégories, réordonner (monter/descendre via `sort_order`), masquer/afficher, supprimer, image + icône.
+
+#### D. Pages client sur le site public ✅
+- `/login-client`, `/register-client`, `/mon-compte` restent accessibles **directement sur le sous-domaine** (déjà gérés via `APP_PATH_RE`).
+- `TenantColorBridge` : sur un sous-domaine/domaine personnalisé, les pages client adoptent les **couleurs du site public** (charte + `primary`/`accent`) ; sur zifek.fr, les couleurs Zifek par défaut sont conservées.
+- **Fichiers clés** : `src/pages/tenant/vendeur/page.tsx` (+ `components/VendorOverview|VendorReservations|VendorCategoryCard`), `src/lib/marketplaceCategories.ts`, `src/pages/dashboard/marketplace/page.tsx` (+ `components/CategoryManager`), `src/lib/marketplaceCatalog.ts`, `src/pages/public/VendorShopPage.tsx`, `src/components/feature/TenantColorBridge.tsx`, `src/pages/tenant/TenantStore.tsx`, `src/pages/tenant/TenantNavbar.tsx`.
+
+#### E. Vérifications
+- Build ✅. Non cliqué dans le navigateur : à tester — créer un compte vendeur puis arriver sur `/vendor-dashboard` ; ajouter produit/service/annonce ; modifier « Ma catégorie » et vérifier l'affichage sur `/boutique/:id` ; côté dashboard marketplace, créer/réordonner/masquer des catégories et vérifier qu'elles n'apparaissent que sur ce commerce.
+
+### Phase 130 : Filtre catégories/sous-catégories marketplace, mini-graphe de ventes vendeur & annonce « à la une » par boutique ✅
+- **Objectif** : affiner la navigation des pages publiques Produits/Services de la marketplace, donner au vendeur une lecture visuelle de ses ventes récentes, et lui permettre de mettre en avant une de ses annonces **uniquement sur sa propre boutique**.
+
+#### A. Filtre par catégorie (et sous-catégories) — pages publiques marketplace ✅
+- `MarketplaceCatalogPage` (`/marketplace/produits` et `/marketplace/services`) conserve désormais **toutes** les catégories (racines + enfants) au lieu des seules racines.
+- Nouvel état **sous-catégorie** : sélectionner une catégorie racine affiche ses sous-catégories en puces (`MarketplaceFilters`), et le filtrage d'une racine **inclut ses enfants** ; choisir une sous-catégorie restreint encore le résultat. La sous-catégorie se réinitialise au changement de catégorie.
+- `MarketplaceFilters` : nouveaux props `subCategory` / `onSubCategoryChange` / `subCategories` + rangée de puces accent (icône ou image de couverture).
+- **Fichiers clés** : `src/components/feature/marketplace/MarketplaceFilters.tsx`, `src/pages/public/MarketplaceCatalogPage.tsx`.
+
+#### B. Mini-graphe de ventes 7/30 jours (Vue d'ensemble vendeur) ✅
+- Nouveau bloc **« Ventes »** dans `VendorOverview` : sélecteur **7 / 30 jours**, résumé (revenus période, commandes, moyenne/jour) et histogramme en barres (`/dashboard` → `/vendor-dashboard` onglet Vue d'ensemble).
+- Les barres sont calculées directement depuis les commandes du vendeur (`commande.date_time` + `totalttc`), bucketées par jour en **heure locale** ; le meilleur jour est mis en évidence (accent), info-bulle par jour (date · montant · nb commandes), axe des dates début/fin.
+- **Fichiers clés** : `src/pages/tenant/vendeur/components/VendorOverview.tsx` (sous-composant `SalesChart`).
+
+#### C. Annonce « à la une » limitée à la boutique du vendeur ✅
+- **Colonne dédiée** `annonce.is_vendor_featured boolean DEFAULT false` (indépendante du `is_boost` géré par la marketplace) → une mise en avant locale au vendeur **ne remonte pas** sur les listes de la marketplace.
+- `marketplaceCatalog` : champ `is_vendor_featured` dans `MarketplaceAnnonce` + `ANNONCE_COLUMNS`, fonctions `setVendorFeaturedAnnonce(vendorId, annonceId)` (une seule à la fois) et `clearVendorFeaturedAnnonce(vendorId)`, tri de `fetchVendorPublishedAnnonces` par `is_vendor_featured` puis `is_boost`.
+- **Dashboard vendeur** : bouton **étoile** sur chaque carte (produits/services/annonces) → « Mettre / Retirer de la une » (mise à jour optimiste avec rollback), badge **« À la une »** sur la vignette. `AnnonceItem` étendu.
+- **Boutique publique** (`/boutique/:id`) : nouvelle section **« Annonce à la une »** en tête (encart accent), l'annonce mise en avant est retirée de la grille « Les annonces de … » pour éviter le doublon.
+- **Fichiers clés** : `src/lib/marketplaceCatalog.ts`, `src/pages/tenant/vendeur/page.tsx`, `src/pages/tenant/vendeur/components/VendorProductForm.tsx`, `src/pages/public/VendorShopPage.tsx`.
+- **Migration** : `ALTER TABLE annonce ADD COLUMN is_vendor_featured boolean DEFAULT false`.
+
+#### D. Vérifications
+- Build ✅. Non cliqué dans le navigateur : à tester — filtrer par catégorie puis sous-catégorie sur `/marketplace/produits` et `/marketplace/services` ; dans `/vendor-dashboard`, basculer la Vue d'ensemble sur 7 puis 30 jours ; étoiler une annonce puis vérifier qu'elle apparaît en « Annonce à la une » sur `/boutique/:id` (et qu'elle ne remonte pas sur la marketplace).

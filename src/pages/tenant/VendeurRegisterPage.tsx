@@ -93,6 +93,13 @@ export default function VendeurRegisterPage() {
     document.title = 'Devenir vendeur';
   }, []);
 
+  // Après création du compte, on ouvre directement le tableau de bord vendeur.
+  useEffect(() => {
+    if (!done) return;
+    const t = window.setTimeout(() => navigate('/vendor-dashboard'), 2500);
+    return () => window.clearTimeout(t);
+  }, [done, navigate]);
+
   const storeName = resolveStoreName(tenant, theme);
 
   const set = (key: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
@@ -157,16 +164,24 @@ export default function VendeurRegisterPage() {
             Votre compte vendeur est créé !
           </h1>
           <p className="text-sm text-foreground-500 mb-6">
-            Bienvenue sur <strong>{storeName}</strong>. Vous pouvez désormais proposer vos produits sur cette marketplace.
+            Bienvenue sur <strong>{storeName}</strong>. Votre tableau de bord vendeur est prêt : ajoutez vos produits, services et annonces.
           </p>
           <div className="flex flex-col sm:flex-row gap-3 justify-center">
             <Link
+              to="/vendor-dashboard"
+              className="px-6 py-2.5 bg-primary-500 text-background-50 rounded-full text-sm font-semibold no-underline hover:bg-primary-600 transition-colors whitespace-nowrap flex items-center justify-center gap-2"
+            >
+              <i className="ri-dashboard-line"></i>
+              Accéder à mon tableau de bord
+            </Link>
+            <Link
               to="/"
-              className="px-6 py-2.5 bg-primary-500 text-background-50 rounded-full text-sm font-medium no-underline hover:bg-primary-600 transition-colors whitespace-nowrap"
+              className="px-6 py-2.5 bg-background-100 text-foreground-700 rounded-full text-sm font-medium no-underline hover:bg-background-200/70 transition-colors whitespace-nowrap"
             >
               Retour à la boutique
             </Link>
           </div>
+          <p className="mt-4 text-xs text-foreground-400">Redirection automatique vers votre tableau de bord…</p>
         </div>
       </div>
     );

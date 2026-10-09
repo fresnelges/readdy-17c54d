@@ -180,6 +180,7 @@ export default function TenantStore() {
             ))}
             <Route path="/vendeur/inscription" element={<VendeurRegisterPage />} />
             <Route path="/vendeur/espace" element={<VendeurEspacePage />} />
+            <Route path="/vendor-dashboard" element={<VendeurEspacePage />} />
             <Route path="/vendeurs" element={<VendeursPage />} />
             <Route path="/categories" element={<CategoriesPage />} />
             <Route path="/annonces" element={<AnnoncesPage />} />

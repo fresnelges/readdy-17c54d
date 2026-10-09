@@ -14,6 +14,8 @@ export interface AnnonceItem {
   image: string | null;
   publique: number;
   idcategorie: number | null;
+  /** Annonce mise « à la une » par le vendeur (visible sur sa boutique). */
+  is_vendor_featured?: boolean | null;
   created: string | null;
 }
 
@@ -23,6 +25,8 @@ interface VendorProductFormProps {
   editing: AnnonceItem | null;
   onClose: () => void;
   onSaved: () => void;
+  /** Type pré-sélectionné à la création (produits / services / autre). */
+  defaultType?: string;
 }
 
 const EMPTY = {
@@ -44,10 +48,10 @@ interface CategoryOption {
   idcommerce: number | null;
 }
 
-export default function VendorProductForm({ user, marketplaceId, editing, onClose, onSaved }: VendorProductFormProps) {
+export default function VendorProductForm({ user, marketplaceId, editing, onClose, onSaved, defaultType }: VendorProductFormProps) {
   const [form, setForm] = useState(() => ({
     titre: editing?.titre ?? EMPTY.titre,
-    type: editing?.type ?? EMPTY.type,
+    type: editing?.type ?? (defaultType || EMPTY.type),
     description: editing?.description ?? EMPTY.description,
     prix: editing?.prix ?? EMPTY.prix,
     ville: editing?.ville ?? EMPTY.ville,

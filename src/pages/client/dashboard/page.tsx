@@ -18,6 +18,7 @@ import FavoritesTab from './components/FavoritesTab';
 import ProfileLocationCard from './components/ProfileLocationCard';
 import CreditRemindersBanner from '@/components/feature/CreditRemindersBanner';
 import PlatformVersionBadge from '@/components/feature/PlatformVersionBadge';
+import TenantColorBridge from '@/components/feature/TenantColorBridge';
 
 function formatDate(dateStr: string): string {
   if (!dateStr) return '';
@@ -134,6 +135,7 @@ export default function ClientDashboardPage() {
 
   return (
     <div className="min-h-screen bg-background-50 flex flex-col">
+      <TenantColorBridge />
       <ClientDashboardNavbar
         onMenuToggle={() => setMobileMenuOpen(!mobileMenuOpen)}
         menuOpen={mobileMenuOpen}

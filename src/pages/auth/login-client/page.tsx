@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useAuth, isSuperAdmin } from '@/hooks/useAuth';
 import Navbar from '@/pages/home/components/Navbar';
 import Footer from '@/pages/home/components/Footer';
+import TenantColorBridge from '@/components/feature/TenantColorBridge';
 
 export default function LoginClientPage() {
   const { user, login, loading } = useAuth();
@@ -54,6 +55,7 @@ export default function LoginClientPage() {
 
   return (
     <div className="min-h-screen bg-background-50 flex flex-col">
+      <TenantColorBridge />
       <Navbar forceScrolled={true} />
 
       <main className="flex-1 flex items-center justify-center px-4 pt-20 pb-10">

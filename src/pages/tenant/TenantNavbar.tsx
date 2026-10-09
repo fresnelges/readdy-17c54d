@@ -235,7 +235,7 @@ export default function TenantNavbar() {
     allLinks.push({ key: 'categories', path: '/categories', label: 'Catégories', icon: 'ri-apps-2-line', isExternal: false });
     allLinks.push({ key: 'vendeurs', path: '/vendeurs', label: 'Nos vendeurs', icon: 'ri-store-2-line', isExternal: false });
     if (user && (user.typecompte === TYPE_COMPTE_VENDEUR || user.type === 'Vendeur')) {
-      allLinks.push({ key: 'espace', path: '/vendeur/espace', label: 'Mon espace', icon: 'ri-dashboard-line', isExternal: false });
+      allLinks.push({ key: 'espace', path: '/vendor-dashboard', label: 'Mon tableau de bord', icon: 'ri-dashboard-line', isExternal: false });
     } else {
       allLinks.push({ key: 'vendeur', path: '/vendeur/inscription', label: 'Vendre', icon: 'ri-star-line', isExternal: false });
     }

@@ -6,6 +6,7 @@ import { useUsernameAvailability } from '@/hooks/useUsernameAvailability';
 import Navbar from '@/pages/home/components/Navbar';
 import Footer from '@/pages/home/components/Footer';
 import AntiBotGuard from '@/components/feature/AntiBotGuard';
+import TenantColorBridge from '@/components/feature/TenantColorBridge';
 
 const BENEFITS = [
   { icon: 'ri-folder-user-line', text: 'Stockez vos fichiers en ligne' },
@@ -85,6 +86,7 @@ export default function RegisterClientPage() {
 
   return (
     <div className="min-h-screen bg-background-50 flex flex-col">
+      <TenantColorBridge />
       <Navbar forceScrolled={true} />
 
       <main className="flex-1 flex pt-20">

@@ -10,10 +10,13 @@ import {
   fetchSellersByIds,
   fetchVendorPublishedAnnonces,
   fetchVendorBanners,
+  fetchVendorProductCategories,
+  fetchVendorDeclaredCategory,
   incrementBannerClick,
   type MarketplaceSeller,
   type MarketplaceAnnonce,
   type VendorBanner,
+  type VendorCategoryRef,
 } from '@/lib/marketplaceCatalog';
 
 // ─────────────────────────────────────────────────────────────
@@ -33,6 +36,8 @@ export default function VendorShopPage() {
   const [seller, setSeller] = useState<MarketplaceSeller | null>(null);
   const [banners, setBanners] = useState<VendorBanner[]>([]);
   const [annonces, setAnnonces] = useState<MarketplaceAnnonce[]>([]);
+  const [declaredCat, setDeclaredCat] = useState<{ id: number | null; nom: string | null }>({ id: null, nom: null });
+  const [productCats, setProductCats] = useState<VendorCategoryRef[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -44,15 +49,21 @@ export default function VendorShopPage() {
     setLoading(true);
     (async () => {
       try {
-        const [list, ann, bann] = await Promise.all([
+        const [list, ann, bann, prodCats] = await Promise.all([
           fetchSellersByIds([vendorId]),
           fetchVendorPublishedAnnonces(vendorId),
           merchantId ? fetchVendorBanners(merchantId, vendorId) : Promise.resolve([]),
+          fetchVendorProductCategories(vendorId),
         ]);
+        const cat = merchantId
+          ? await fetchVendorDeclaredCategory(merchantId, vendorId)
+          : { id: null, nom: null };
         if (cancelled) return;
         setSeller(list[0] ?? null);
         setAnnonces(ann);
         setBanners(bann);
+        setProductCats(prodCats);
+        setDeclaredCat(cat);
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -71,6 +82,16 @@ export default function VendorShopPage() {
     : '';
 
   const visibleBanners = useMemo(() => banners.filter((b) => b.image || b.titre), [banners]);
+
+  // Annonce « à la une » choisie par le vendeur (unique), affichée en tête.
+  const featuredAnnonce = useMemo(
+    () => annonces.find((a) => a.is_vendor_featured) ?? null,
+    [annonces],
+  );
+  const otherAnnonces = useMemo(
+    () => (featuredAnnonce ? annonces.filter((a) => a.id !== featuredAnnonce.id) : annonces),
+    [annonces, featuredAnnonce],
+  );
 
   if (loading) {
     return (
@@ -143,6 +164,35 @@ export default function VendorShopPage() {
               {seller.description && (
                 <p className="text-sm text-foreground-600 mt-3 leading-relaxed">{seller.description}</p>
               )}
+
+              {(declaredCat.nom || productCats.length > 0) && (
+                <div className="flex flex-wrap items-center gap-2 mt-3">
+                  <span className="text-[11px] text-foreground-400 flex items-center gap-1">
+                    <i className="ri-price-tag-3-line"></i>
+                    Catégories
+                  </span>
+                  {declaredCat.nom && (
+                    <Link
+                      to={declaredCat.id ? `/marketplace/categorie/${declaredCat.id}` : '/categories'}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-primary-100 text-primary-700 text-[11px] font-semibold no-underline hover:bg-primary-200 transition-colors whitespace-nowrap"
+                    >
+                      <i className="ri-star-fill text-[9px]"></i>
+                      {declaredCat.nom}
+                    </Link>
+                  )}
+                  {productCats
+                    .filter((c) => c.id !== declaredCat.id)
+                    .map((c) => (
+                      <Link
+                        key={c.id}
+                        to={`/marketplace/categorie/${c.id}`}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-secondary-100 text-secondary-900 text-[11px] font-medium no-underline hover:bg-secondary-200 transition-colors whitespace-nowrap"
+                      >
+                        {c.nom}
+                      </Link>
+                    ))}
+                </div>
+              )}
             </div>
             <div className="flex flex-wrap gap-2 flex-shrink-0">
               {whatsappUrl && (
@@ -184,27 +234,48 @@ export default function VendorShopPage() {
           </section>
         )}
 
+        {/* Annonce à la une du vendeur */}
+        {featuredAnnonce && (
+          <section className="mb-10">
+            <h2 className="text-lg font-bold font-heading text-foreground-950 mb-4 flex items-center gap-2">
+              <i className="ri-star-fill text-accent-500"></i>
+              Annonce à la une
+            </h2>
+            <div className="rounded-xl border border-accent-200 bg-accent-50/50 p-4 md:p-5">
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-5">
+                <AnnonceCard annonce={featuredAnnonce} monaie={monaie} />
+              </div>
+            </div>
+          </section>
+        )}
+
         {/* Annonces du vendeur */}
-        <section>
-          <h2 className="text-lg font-bold font-heading text-foreground-950 mb-4 flex items-center gap-2">
-            <i className="ri-shopping-bag-3-line text-primary-500"></i>
-            Les annonces de {seller.nomcommerce}
-          </h2>
-          {annonces.length === 0 ? (
+        {annonces.length === 0 ? (
+          <section>
+            <h2 className="text-lg font-bold font-heading text-foreground-950 mb-4 flex items-center gap-2">
+              <i className="ri-shopping-bag-3-line text-primary-500"></i>
+              Les annonces de {seller.nomcommerce}
+            </h2>
             <div className="flex flex-col items-center justify-center py-16 text-center">
               <div className="w-14 h-14 rounded-full bg-background-100 flex items-center justify-center mb-3">
                 <i className="ri-shopping-bag-line text-xl text-foreground-400"></i>
               </div>
               <p className="text-sm text-foreground-500">Ce vendeur n&apos;a pas encore publié d&apos;annonce.</p>
             </div>
-          ) : (
+          </section>
+        ) : otherAnnonces.length > 0 ? (
+          <section>
+            <h2 className="text-lg font-bold font-heading text-foreground-950 mb-4 flex items-center gap-2">
+              <i className="ri-shopping-bag-3-line text-primary-500"></i>
+              Les annonces de {seller.nomcommerce}
+            </h2>
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-5">
-              {annonces.map((a) => (
+              {otherAnnonces.map((a) => (
                 <AnnonceCard key={a.id} annonce={a} monaie={monaie} />
               ))}
             </div>
-          )}
-        </section>
+          </section>
+        ) : null}
       </div>
     </div>
   );

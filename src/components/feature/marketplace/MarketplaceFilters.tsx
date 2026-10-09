@@ -2,7 +2,9 @@ import type { MarketplaceCategory } from '@/lib/marketplaceCatalog';
 
 // ─────────────────────────────────────────────────────────────
 // Barre de filtres des pages de listes marketplace :
-// recherche par nom + filtre par ville + filtre par catégorie.
+// recherche par nom + filtre par ville + filtre par catégorie
+// et sous-catégories (puces affichées sous la barre quand une
+// catégorie racine est sélectionnée).
 // ─────────────────────────────────────────────────────────────
 
 interface MarketplaceFiltersProps {
@@ -14,6 +16,9 @@ interface MarketplaceFiltersProps {
   category: string;
   onCategoryChange: (value: string) => void;
   categories: MarketplaceCategory[];
+  subCategory: string;
+  onSubCategoryChange: (value: string) => void;
+  subCategories: MarketplaceCategory[];
   placeholder?: string;
 }
 
@@ -26,6 +31,9 @@ export default function MarketplaceFilters({
   category,
   onCategoryChange,
   categories,
+  subCategory,
+  onSubCategoryChange,
+  subCategories,
   placeholder = 'Rechercher…',
 }: MarketplaceFiltersProps) {
   return (
@@ -72,6 +80,48 @@ export default function MarketplaceFilters({
           <i className="ri-arrow-down-s-line absolute right-2.5 top-1/2 -translate-y-1/2 text-foreground-400 pointer-events-none"></i>
         </div>
       </div>
+
+      {/* Sous-catégories de la catégorie sélectionnée */}
+      {subCategories.length > 0 && (
+        <div className="flex items-center gap-2 flex-wrap mt-3 pt-3 border-t border-background-200/70">
+          <span className="text-xs text-foreground-400 flex items-center gap-1">
+            <i className="ri-corner-down-right-line"></i>
+            Sous-catégories :
+          </span>
+          <button
+            type="button"
+            onClick={() => onSubCategoryChange('')}
+            className={`px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
+              subCategory === ''
+                ? 'bg-accent-500 text-background-50'
+                : 'bg-accent-50 text-accent-700 hover:bg-accent-100'
+            }`}
+          >
+            Tout afficher
+          </button>
+          {subCategories.map((sub) => (
+            <button
+              key={sub.id}
+              type="button"
+              onClick={() => onSubCategoryChange(String(sub.id))}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                subCategory === String(sub.id)
+                  ? 'bg-accent-500 text-background-50'
+                  : 'bg-accent-50 text-accent-700 hover:bg-accent-100'
+              }`}
+            >
+              {sub.icon ? (
+                <i className={`${sub.icon} text-sm`}></i>
+              ) : sub.image_couverture ? (
+                <span className={`w-5 h-5 rounded-full overflow-hidden flex-shrink-0 border ${subCategory === String(sub.id) ? 'border-white/40' : 'border-background-200/70'}`}>
+                  <img src={sub.image_couverture} alt="" className="w-full h-full object-cover" />
+                </span>
+              ) : null}
+              {sub.nom}
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
