@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { supabase } from '@/lib/supabase';
 import { useTenant } from '@/hooks/useTenant';
+import { fetchMarketplaceSellerIds } from '@/lib/marketplaceCatalog';
 
 interface Annonce {
   id: number;
@@ -24,23 +25,36 @@ export default function MarketplaceProductsTag({ limit }: { limit?: number }) {
 
   useEffect(() => {
     if (!tenant) return;
-
-    let query = supabase
-      .from('annonce')
-      .select('*')
-      .eq('publique', 1)
-      .order('created', { ascending: false });
-
-    if (limit) query = query.limit(limit);
-
-    query
-      .then(({ data, error: fetchErr }) => {
+    let cancelled = false;
+    (async () => {
+      try {
+        // Isolation : on n'affiche que les annonces publiées par la
+        // marketplace elle-même ou par SES vendeurs approuvés. Les annonces
+        // des autres marketplaces / commerces sont exclues.
+        const sellerIds = await fetchMarketplaceSellerIds(Number(tenant.id));
+        const owners = [Number(tenant.id), ...sellerIds].filter((n) => Number.isFinite(n) && n > 0);
+        if (owners.length === 0) {
+          if (!cancelled) setProducts([]);
+          return;
+        }
+        let query = supabase
+          .from('annonce')
+          .select('*')
+          .eq('publique', 1)
+          .in('idvendeur', owners)
+          .order('created', { ascending: false });
+        if (limit) query = query.limit(limit);
+        const { data, error: fetchErr } = await query;
         if (fetchErr) throw fetchErr;
-        setProducts((data as Annonce[]) || []);
-      })
-      .catch((err) => setError(err.message))
-      .finally(() => setLoading(false));
-  }, [tenant?.id, limit]);
+        if (!cancelled) setProducts((data as Annonce[]) || []);
+      } catch (err) {
+        if (!cancelled) setError(err instanceof Error ? err.message : 'Erreur de chargement');
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [tenant, limit]);
 
   if (loading) {
     return (

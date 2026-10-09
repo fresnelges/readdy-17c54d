@@ -3322,3 +3322,30 @@ Avant, seuls le CSS du thème était injecté ; la structure des pages restait d
 
 #### D. Vérifications
 - Build ✅. Non cliqué dans le navigateur : à tester — envoyer un message depuis la fiche commerce du chat IA et vérifier le **chiffre sur l'icône** de l'app installée + l'espace de notification ; ouvrir la conversation pour voir le compteur retomber ; couper le réseau et faire une vente en caisse pour voir le **badge hors-ligne** avec le nombre d'opérations en attente, puis rebrancher pour la synchronisation.
+
+### Phase 128 : Correctif racine des notifications, isolation marketplace, inscription vendeur (pays/ville/catégorie) & accueil Boutique élargi ✅
+- **Objectif** : réparer définitivement les notifications (messages/commandes/stock), isoler le site public d'une marketplace mixte (uniquement ses contenus), garder la connexion client **dans** le site public, alimenter l'inscription vendeur depuis la base (pays, ville, catégorie) et élargir la détection « produits uniquement ».
+
+#### A. Correctif RACINE des notifications ✅
+- **Cause identifiée** : la table `notifications` portait une contrainte héritée `notifications_type_check` n'autorisant que `type IN ('comment','like')`. Or l'app insère `message`, `order`, `stock`, `booking`, `form`, etc. → **chaque** insertion échouait silencieusement, donc **aucune** cloche, **aucun** push, **aucun** badge.
+- **Correctif** : table `notifications` reconstruite sans la contrainte (migration atomique : renommage de l'ancienne table/contrainte/séquence, nouvelle table + séquence + grants + RLS). Un insert `type='message'` passe désormais ✅.
+- `notifyPush.triggerPushForUser` accepte un **titre/corps/tag** explicites ; `pushNotification` les transmet (`notificationTitle(type)` + message) → l'envoi **ne dépend plus** d'une relecture de base qui pouvait être vide.
+
+#### B. Isolation du site public (marketplace mixte) ✅
+- `fetchMarketplaceCategories` : `.eq('idcommerce', marketplaceId)` (au lieu de `idcommerce.eq.0 / is.null`) → chaque marketplace n'affiche **que** ses catégories, pas celles des autres commerces/globales.
+- `MarketplaceProductsTag` : annonces limitées à la marketplace elle-même + **ses vendeurs approuvés** (`in('idvendeur', owners)`).
+
+#### C. Connexion client DANS le site public ✅
+- `TenantNavbar` : « Mon compte » et le menu client utilisent désormais `<Link>` (routeur) au lieu d'ancres `href` → la navigation reste **dans** le site public de la marketplace, sans sortir vers l'URL racine.
+
+#### D. Inscription vendeur alimentée par la base ✅
+- `/vendeur/inscription` : **Pays** et **Ville** deviennent des listes déroulantes (ville dépend du pays, liaison `ville.id_pays = pays.codepays`) ; la **catégorie** est désormais **obligatoire** (catégories produits + services de la marketplace, table `categorie` filtrée sur `idcommerce`).
+- Colonnes `userwebsite.categorie_id` / `categorie_nom` ajoutées ; `VendeurRegisterData` étendu ; insertion enrichie dans `registerVendeur`.
+
+#### E. Accueil « Boutique » élargi & divers ✅
+- `getStoreCapabilities` : détection « produits uniquement » élargie via les **ids de type de compte** (`3` Boutique, `5` Mode et couture, `11` Beauté, `13` Marketplace produits → produits ; `4/10/12/14` → services ; `7` → mixte), y compris quand `users.type` contient un identifiant numérique. Restauration (`typecompte=2`) laissée inchangée.
+- `/login` : bloc « Comptes de démonstration » retiré.
+- **Fichiers clés** : `src/lib/notifications.ts`, `src/lib/notifyPush.ts`, `src/lib/marketplaceCatalog.ts`, `src/components/feature/template-tags/MarketplaceProductsTag.tsx`, `src/pages/tenant/TenantNavbar.tsx`, `src/pages/tenant/VendeurRegisterPage.tsx`, `src/hooks/useAuth.tsx`, `src/lib/accountType.ts`, `src/pages/auth/login/page.tsx`.
+
+#### F. Vérifications
+- Build ✅. Non cliqué dans le navigateur : à tester — enchaîner message/commande/stock après réinstallation de l'app (abonnement push) ; vérifier que la marketplace mixte n'affiche que ses catégories ; se connecter/créer un compte client depuis le site public ; s'inscrire comme vendeur en choisissant pays/ville/catégorie.

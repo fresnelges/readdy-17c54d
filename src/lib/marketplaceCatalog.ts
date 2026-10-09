@@ -154,10 +154,13 @@ export async function fetchMarketplaceCategories(
 ): Promise<MarketplaceCategory[]> {
   if (!marketplaceId) return [];
   try {
+    // Isolation stricte : chaque marketplace n'affiche QUE ses propres
+    // catégories (idcommerce = cette marketplace). Les catégories globales
+    // (idcommerce = 0 / null) et celles des autres commerces sont exclues.
     const { data, error } = await supabase
       .from('categorie')
       .select('id, nom, icon, image_couverture, parent_id, sort_order, type, afficher, idcommerce')
-      .or(`idcommerce.eq.${marketplaceId},idcommerce.eq.0,idcommerce.is.null`)
+      .eq('idcommerce', marketplaceId)
       .order('sort_order', { ascending: true })
       .order('nom', { ascending: true });
     if (error || !data) return [];

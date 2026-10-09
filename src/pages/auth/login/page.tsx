@@ -150,32 +150,6 @@ export default function LoginPage() {
               </p>
             </div>
 
-            <div className="mt-6 pt-5 border-t border-background-200/70">
-              <p className="text-xs text-foreground-400 text-center mb-3">Comptes de d&eacute;monstration</p>
-              <div className="space-y-2">
-                {[
-                  { email: 'admin@zifek.fr', pass: 'admin123', label: 'Admin (bcrypt)' },
-                  { email: 'fatima@zifek.fr', pass: 'test123', label: 'Marchand (MD5)' },
-                  { email: 'youssef@zifek.fr', pass: 'demo123', label: 'Prestataire (MD5)' },
-                ].map((demo) => (
-                  <button
-                    key={demo.email}
-                    type="button"
-                    onClick={() => {
-                      setIdentifier(demo.email);
-                      setPassword(demo.pass);
-                    }}
-                    className="w-full text-left px-3 py-2 rounded-md border border-background-200/70 hover:border-primary-200/50 hover:bg-background-100 transition-colors cursor-pointer"
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-medium text-foreground-700">{demo.label}</span>
-                      <span className="text-xs text-foreground-400">{demo.pass}</span>
-                    </div>
-                    <div className="text-xs text-foreground-500 mt-0.5">{demo.email}</div>
-                  </button>
-                ))}
-              </div>
-            </div>
           </div>
         </div>
       </main>

@@ -368,20 +368,20 @@ export default function TenantNavbar() {
                           <p className="text-xs font-semibold text-foreground-800 truncate">{user.name}</p>
                           <p className="text-[10px] text-foreground-500 truncate">{user.email}</p>
                         </div>
-                        <a
-                          href="/mon-compte"
+                        <Link
+                          to="/mon-compte"
                           className="flex items-center gap-2 px-3 py-2 text-xs text-foreground-700 hover:bg-background-100 cursor-pointer no-underline transition-colors"
                         >
                           <i className="ri-dashboard-line text-sm text-accent-500"></i>
                           Mon espace Zifek
-                        </a>
-                        <a
-                          href="/mon-compte"
+                        </Link>
+                        <Link
+                          to="/mon-compte"
                           className="flex items-center gap-2 px-3 py-2 text-xs text-foreground-700 hover:bg-background-100 cursor-pointer no-underline transition-colors"
                         >
                           <i className="ri-t-shirt-line text-sm text-accent-500"></i>
                           Mon Armoire
-                        </a>
+                        </Link>
                         <div className="border-t border-background-200/70 mt-1 pt-1">
                           <button
                             onClick={() => {
@@ -398,13 +398,13 @@ export default function TenantNavbar() {
                     )}
                   </>
                 ) : (
-                  <a
-                    href="/login-client"
+                  <Link
+                    to="/login-client"
                     className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium cursor-pointer transition-colors whitespace-nowrap no-underline bg-accent-500 text-background-50 hover:bg-accent-600"
                   >
                     <i className="ri-user-line text-sm"></i>
                     <span className="hidden md:inline">Mon compte</span>
-                  </a>
+                  </Link>
                 )}
               </div>
             </div>

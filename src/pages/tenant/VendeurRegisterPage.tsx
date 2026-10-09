@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useTenant } from '@/hooks/useTenant';
 import { useAuth } from '@/hooks/useAuth';
+import { supabase } from '@/lib/supabase';
 import { resolveStoreName } from '@/lib/display';
 import AntiBotGuard from '@/components/feature/AntiBotGuard';
 
@@ -24,6 +25,69 @@ export default function VendeurRegisterPage() {
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState(false);
   const [humanOk, setHumanOk] = useState(false);
+  const [paysList, setPaysList] = useState<Array<{ id: number; nom_pays: string; codepays: number }>>([]);
+  const [villeList, setVilleList] = useState<Array<{ id: number; nom_ville: string }>>([]);
+  const [paysCode, setPaysCode] = useState<number | null>(null);
+  const [categorieId, setCategorieId] = useState<number | null>(null);
+  const [categories, setCategories] = useState<Array<{ id: number; nom: string }>>([]);
+
+  // Pays : chargés depuis la base de données.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const { data } = await supabase
+        .from('pays')
+        .select('id, nom_pays, codepays')
+        .order('nom_pays', { ascending: true });
+      if (!cancelled && data) {
+        setPaysList((data as Array<{ id: number; nom_pays: string; codepays: number }>).filter((p) => p && p.nom_pays));
+      }
+    })();
+    return () => { cancelled = true; };
+  }, []);
+
+  // Villes : dépendent du pays sélectionné (ville.id_pays = pays.codepays).
+  useEffect(() => {
+    if (paysCode == null) { setVilleList([]); return; }
+    let cancelled = false;
+    (async () => {
+      const { data } = await supabase
+        .from('ville')
+        .select('id, nom_ville')
+        .eq('id_pays', paysCode)
+        .order('nom_ville', { ascending: true });
+      if (!cancelled) setVilleList((data as Array<{ id: number; nom_ville: string }>) || []);
+    })();
+    return () => { cancelled = true; };
+  }, [paysCode]);
+
+  // Catégories de la marketplace (catégories produits ET services).
+  useEffect(() => {
+    if (!tenant?.id) return;
+    let cancelled = false;
+    (async () => {
+      const { data } = await supabase
+        .from('categorie')
+        .select('id, nom, type, afficher')
+        .eq('idcommerce', tenant.id)
+        .order('nom', { ascending: true });
+      if (!cancelled && data) {
+        setCategories(
+          (data as Array<{ id: number; nom: string; type: string | null; afficher: number | null }>)
+            .filter((c) => c.nom && (c.afficher == null || Number(c.afficher) === 1))
+            .map((c) => ({ id: c.id, nom: c.nom })),
+        );
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [tenant?.id]);
+
+  const handlePaysChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
+    const code = Number(e.target.value);
+    const found = paysList.find((p) => Number(p.codepays) === code);
+    setPaysCode(Number.isFinite(code) && code !== 0 ? code : null);
+    setForm((f) => ({ ...f, pays: found?.nom_pays || '', ville: '' }));
+  };
 
   useEffect(() => {
     document.title = 'Devenir vendeur';
@@ -31,7 +95,7 @@ export default function VendeurRegisterPage() {
 
   const storeName = resolveStoreName(tenant, theme);
 
-  const set = (key: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) =>
+  const set = (key: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
     setForm((f) => ({ ...f, [key]: e.target.value }));
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -54,6 +118,10 @@ export default function VendeurRegisterPage() {
       setError('La marketplace est introuvable.');
       return;
     }
+    if (!categorieId) {
+      setError('Veuillez sélectionner une catégorie pour votre boutique.');
+      return;
+    }
 
     setSubmitting(true);
     const result = await registerVendeur({
@@ -66,6 +134,8 @@ export default function VendeurRegisterPage() {
       Ville: form.ville.trim(),
       Pays: form.pays.trim(),
       marketplaceId: tenant.id,
+      categorieId,
+      categorieNom: categories.find((c) => c.id === categorieId)?.nom || null,
     });
     setSubmitting(false);
 
@@ -229,15 +299,19 @@ export default function VendeurRegisterPage() {
                 <label htmlFor="vd-city" className="block text-sm font-medium text-foreground-700 mb-1.5">
                   Ville
                 </label>
-                <input
+                <select
                   id="vd-city"
                   name="ville"
-                  type="text"
                   value={form.ville}
                   onChange={set('ville')}
-                  placeholder="Votre ville"
-                  className="w-full px-4 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300"
-                />
+                  disabled={paysCode == null}
+                  className="w-full px-4 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 focus:outline-none focus:border-primary-300 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+                >
+                  <option value="">{paysCode == null ? 'Choisissez d\u2019abord un pays' : 'Sélectionnez une ville'}</option>
+                  {villeList.map((v) => (
+                    <option key={v.id} value={v.nom_ville}>{v.nom_ville}</option>
+                  ))}
+                </select>
               </div>
             </div>
 
@@ -245,15 +319,40 @@ export default function VendeurRegisterPage() {
               <label htmlFor="vd-country" className="block text-sm font-medium text-foreground-700 mb-1.5">
                 Pays
               </label>
-              <input
+              <select
                 id="vd-country"
                 name="pays"
-                type="text"
-                value={form.pays}
-                onChange={set('pays')}
-                placeholder="Votre pays"
-                className="w-full px-4 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300"
-              />
+                value={paysCode ?? ''}
+                onChange={handlePaysChange}
+                className="w-full px-4 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 focus:outline-none focus:border-primary-300 cursor-pointer"
+              >
+                <option value="">Sélectionnez un pays</option>
+                {paysList.map((p) => (
+                  <option key={p.id} value={p.codepays}>{p.nom_pays}</option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label htmlFor="vd-category" className="block text-sm font-medium text-foreground-700 mb-1.5">
+                Catégorie <span className="text-red-500">*</span>
+              </label>
+              <select
+                id="vd-category"
+                name="categorie"
+                value={categorieId ?? ''}
+                onChange={(e) => setCategorieId(e.target.value ? Number(e.target.value) : null)}
+                className="w-full px-4 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 focus:outline-none focus:border-primary-300 cursor-pointer"
+                required
+              >
+                <option value="">Sélectionnez une catégorie</option>
+                {categories.map((c) => (
+                  <option key={c.id} value={c.id}>{c.nom}</option>
+                ))}
+              </select>
+              <p className="mt-1 text-xs text-foreground-400">
+                Choisissez la catégorie (produits ou services) qui décrit le mieux votre activité.
+              </p>
             </div>
 
             {error && (

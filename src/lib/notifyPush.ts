@@ -10,15 +10,26 @@ import { supabase } from '@/lib/supabase';
 // métier (commande, message, mouvement de stock…).
 // ─────────────────────────────────────────────────────────────
 
+export interface PushPayload {
+  title?: string;
+  body?: string;
+  tag?: string;
+  url?: string;
+}
+
 export async function triggerPushForUser(
   userId: number | string | null | undefined,
+  payload?: PushPayload,
 ): Promise<void> {
   const uid = Number(userId);
   if (!Number.isFinite(uid) || uid <= 0) return;
+  const body: Record<string, unknown> = { action: 'notify', userId: uid };
+  if (payload?.title) body.title = payload.title;
+  if (payload?.body) body.body = payload.body;
+  if (payload?.tag) body.tag = payload.tag;
+  if (payload?.url) body.url = payload.url;
   try {
-    await supabase.functions.invoke('send-push', {
-      body: { action: 'notify', userId: uid },
-    });
+    await supabase.functions.invoke('send-push', { body });
   } catch {
     /* best-effort */
   }
