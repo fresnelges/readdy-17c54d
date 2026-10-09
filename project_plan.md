@@ -3213,3 +3213,61 @@ Avant, seuls le CSS du thème était injecté ; la structure des pages restait d
 - **Badge rouge « Ruptures »** sur l'onglet : compteur des produits à stock ≤ 0 (`product_items` filtré par `idcommerce`), affiché avec icône d'alerte + infobulle.
 - **Mise à jour en direct** : le badge se rafraîchit à la navigation, via l'évènement applicatif `stock-changed` (émis par la page Gestion de stock après un mouvement) **et** via une **souscription temps réel** aux changements de `product_items` du commerce.
 - **Fichiers clés** : `src/components/feature/DashboardLayout.tsx`, `src/pages/dashboard/apps/gestion-stock/page.tsx`.
+
+### Phase 124 : Installation PWA selon l'appareil, entrée directe au dashboard, notifications enrichies, IA à accès commerces & vérification humaine des formulaires ✅
+- **Objectif** : rendre l'installation de l'app adaptée à l'appareil, ouvrir directement le dashboard quand la session est déjà active, faire sonner/afficher les notifications utiles (commandes, messages, réservations, formulaires, stock faible), permettre à l'IA client d'accéder aux commerces, corriger « passe ma commande », et ajouter une vérification humaine aux formulaires zForm.
+
+#### A. Carte « Installer l'application » selon l'appareil ✅
+- **Détection** iPhone/iPad, Android, ordinateur (`detectPlatform` + heuristique iPad).
+- **Android / ordinateur** : « Installer maintenant » **lance l'installation PWA** puis **demande l'abonnement aux notifications** dans la foulée ; si le prompt natif n'est pas dispo, un guide navigateur s'affiche.
+- **iPhone** : ouvre la **procédure** « Partager → Sur l'écran d'accueil » **avec bouton d'abonnement aux notifications**.
+- **Fichier clé** : `src/components/feature/InstallAppCard.tsx`.
+
+#### B. Entrée directe au dashboard en mode PWA ✅
+- Nouveau composant `PwaEntryRedirect` : lorsque l'app est **installée** (mode standalone) **et** que la **session est ouverte**, la page d'accueil `/` redirige immédiatement vers l'espace (superadmin → `/superadmin`, client → `/mon-compte`, développeur → `/developpeur`, sinon → `/dashboard`).
+- **Fichiers clés** : `src/components/feature/PwaEntryRedirect.tsx`, `src/App.tsx`.
+
+#### C. Notifications marchand enrichies ✅
+- **Son d'alerte** pour les **messages**, **réservations**, **formulaires** et **alertes de stock** (les commandes gardaient déjà leur toast + son) via la souscription temps réel à `notifications`.
+- **Alerte de stock faible/rupture précise** : nouvelle fonction `notifyLowStockAlert` listant les **noms des produits** concernés avec la quantité restante ; déclenchée après un mouvement de stock (`< 10`). Nouveaux types `stock` (→ `/dashboard/gestion-stock`) et `form` (→ `/dashboard/apps/forms/responses`) dans la cloche (icône, libellé, cible) et dans les notifications système PWA.
+- **Nouvelle réservation** : notification in-app + PWA au marchand depuis le chat IA (`chatBooking`), la page publique de réservation (`BookingPage`) et la réservation rapide client (`QuickBookingModal`).
+- **Nouveau formulaire rempli** : notification in-app + PWA au marchand à la soumission d'un formulaire public (`FormPage`).
+- **Fichiers clés** : `src/lib/notifications.ts`, `src/lib/pushDevices.ts`, `src/components/feature/DashboardLayout.tsx`, `src/pages/dashboard/apps/gestion-stock/page.tsx`, `src/lib/chatBooking.ts`, `src/pages/public/BookingPage.tsx`, `src/pages/client/dashboard/components/QuickBookingModal.tsx`, `src/pages/public/FormPage.tsx`.
+
+#### D. Assistant IA client — accès aux commerces & commande corrigée ✅
+- **Accès aux commerces** : filet de sécurité dans `zifek-client-chat` — si aucune offre n'est trouvée mais qu'une ville est précisée, l'assistant liste les **commerces / prestataires** de cette ville (nom, contact, fiche boutique). Le texte de réponse est adapté.
+- **« passe ma commande » corrigé** : la détection de passage de commande acceptait mal les variantes verbales (« passes ma commande ») → regex élargie dans `ClientChatTab` (`isOrderRequest`), le récapitulatif + confirmation s'affichent désormais correctement au lieu de « Aucun résultat ».
+- **Fichiers clés** : `supabase/functions/zifek-client-chat/index.ts` (redéployée), `src/pages/client/dashboard/components/ClientChatTab.tsx`.
+
+#### E. zForm — vérification humaine par opération aléatoire ✅
+- Chaque formulaire public (`FormPage`) affiche une **opération mathématique tirée au hasard** (addition, soustraction, multiplication simples, résultat toujours positif), **régénérée à chaque actualisation** de la page.
+- L'envoi est bloqué tant que la réponse est fausse ; en cas d'erreur, une **nouvelle opération** est tirée (anti-robot) ; bouton de renouvellement manuel.
+- **Fichier clé** : `src/pages/public/FormPage.tsx`.
+
+#### F. Vérifications
+- Build ✅ — fonction `zifek-client-chat` **redéployée**. Non cliqué dans le navigateur : à tester (installation PWA par appareil, notifications, chat IA « Fès », « passe ma commande », opération de vérification d'un formulaire).
+
+### Phase 125 : Seuil de stock réglable, réglages PWA du SuperAdmin & équipe plateforme à permissions ✅
+- **Objectif** : rendre le seuil d'alerte « stock faible » réglable par chaque marchand (défaut 5), ajouter une page SuperAdmin de réglages de l'application PWA (logo d'installation, infos, compteur d'installations) et une gestion d'équipe plateforme avec autorisations précises.
+
+#### A. Seuil d'alerte de stock faible réglable ✅
+- Nouvelle colonne `users.stock_alert_threshold` (**défaut 5**). Hook `useStockThreshold` (lecture/écriture par marchand).
+- Le seuil remplace le « &lt; 10 » codé en dur partout : page **Gestion Stock Avancée** (réglage inline + statistiques + filtre + badge + **alerte**), page **Mouvements de stock** (`products/stock`), catalogue **Produits** (couleurs de stock) — et l'alerte `notifyLowStockAlert` se déclenche sous le seuil.
+- **Fichiers clés** : `src/hooks/useStockThreshold.tsx`, `src/pages/dashboard/apps/gestion-stock/page.tsx`, `src/pages/dashboard/products/stock/page.tsx`, `src/pages/dashboard/products/page.tsx`.
+
+#### B. Application PWA — réglages & suivi (SuperAdmin) ✅
+- Réglages stockés dans `zifek` (`pwa_name`, `pwa_short_name`, `pwa_description`, `pwa_logo`, `pwa_theme_color`, `pwa_background_color`, `pwa_display`).
+- Nouveau composant `PwaManifestSync` : génère un **manifeste dynamique** (logo d'installation, nom, couleurs, mode d'affichage) et met à jour le `<link rel="manifest">`, `theme-color` et l'icône Apple — le manifeste statique reste en repli.
+- **Suivi des installations** : table `pwa_installs`, journalisée à l'événement `appinstalled` (`recordPwaInstall`), avec stats (total, 30 jours, répartition par appareil) affichées dans la page.
+- Nouvelle page SuperAdmin **`/superadmin/pwa`** (logo, nom/nom court, description, couleurs, mode d'affichage, compteur d'installations).
+- **Fichiers clés** : `src/pages/superadmin/pwa/page.tsx`, `src/components/feature/PwaManifestSync.tsx`, `src/lib/pwaInstalls.ts`, `src/components/feature/PwaProvider.tsx`, `src/App.tsx`.
+
+#### C. SuperAdmin — équipe plateforme à permissions précises ✅
+- Nouvelle table `platform_team` (user_id, role_label, permissions jsonb, status) + catalogue de permissions plateforme (`PLATFORM_PERMISSION_GROUPS`) et règles d'accès aux routes SuperAdmin (`SUPERADMIN_ROUTE_PERMISSIONS`).
+- Hook `usePlatformPermissions` : superadmin principal (typecompte 0) ou superadmin sans ligne `platform_team` → **accès complet** ; travailleur avec ligne → **accès limité** à ses permissions (suspendu → aucun accès).
+- Layout SuperAdmin : **menu latéral et barre mobile filtrés** par permission + **garde d'accès** (`PlatformPermissionGuard`) sur les routes.
+- Nouvelle page **`/superadmin/team`** : ajouter un travailleur (création de compte, mot de passe généré), choisir précisément les autorisations (cases par module), gérer les accès, réinitialiser le mot de passe, suspendre/réactiver/retirer.
+- **Fichiers clés** : `src/lib/platformPermissions.ts`, `src/lib/platformTeam.ts`, `src/hooks/usePlatformPermissions.tsx`, `src/components/feature/PlatformPermissionGuard.tsx`, `src/pages/superadmin/team/page.tsx`, `src/components/feature/SuperAdminLayout.tsx`, `src/router/config.tsx`.
+
+#### D. Vérifications
+- Build ✅. Non cliqué dans le navigateur : à tester (réglage du seuil depuis `/dashboard/gestion-stock`, page `/superadmin/pwa` avec logo + compteur, création d'un travailleur plateforme dans `/superadmin/team` puis vérification de ses accès limités).

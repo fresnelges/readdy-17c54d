@@ -11,6 +11,8 @@ import { PlatformStatsProvider } from "./hooks/usePlatformStats";
 import { useTranslationSync } from "./hooks/useTranslationSync";
 import { CoreSettingsProvider } from "./hooks/useCoreSettings";
 import { PwaProvider } from "./components/feature/PwaProvider";
+import PwaEntryRedirect from "./components/feature/PwaEntryRedirect";
+import PwaManifestSync from "./components/feature/PwaManifestSync";
 import ErrorBoundary from "./components/feature/ErrorBoundary";
 import GoogleAnalytics, { RouteChangeTracker } from "./components/feature/GoogleAnalytics";
 import TenantStore from "./pages/tenant/TenantStore";
@@ -60,6 +62,7 @@ function AppShell() {
           <CoreSettingsProvider>
             <BrowserRouter basename={__BASE_PATH__}>
               <RouteChangeTracker />
+              <PwaEntryRedirect />
               <AppRoutes />
             </BrowserRouter>
           </CoreSettingsProvider>
@@ -74,6 +77,7 @@ function App() {
   return (
     <I18nextProvider i18n={i18n}>
       <GoogleAnalytics />
+      <PwaManifestSync />
       <AuthProvider>
         <TenantProvider>
           <CartProvider>

@@ -151,6 +151,8 @@ const NOTIF_TYPE_META: Record<string, { icon: string; className: string }> = {
   booking: { icon: 'ri-calendar-check-line', className: 'text-accent-600 bg-accent-50' },
   contact: { icon: 'ri-mail-line', className: 'text-secondary-600 bg-secondary-50' },
   vendor: { icon: 'ri-store-2-line', className: 'text-primary-600 bg-primary-50' },
+  stock: { icon: 'ri-error-warning-line', className: 'text-red-600 bg-red-50' },
+  form: { icon: 'ri-survey-line', className: 'text-secondary-600 bg-secondary-50' },
   system: { icon: 'ri-information-line', className: 'text-foreground-600 bg-background-100' },
 };
 
@@ -164,6 +166,8 @@ const NOTIF_TYPE_LABEL: Record<string, string> = {
   vendor: 'Vendeur',
   store_transfer: 'Transfert',
   loyalty_points: 'Fidélité',
+  stock: 'Stock',
+  form: 'Formulaire',
 };
 
 function notifMeta(type: string) {
@@ -204,6 +208,10 @@ function notificationTarget(n: Notification): string | null {
       return '/dashboard/apps/customer-support';
     case 'booking':
       return '/dashboard/apps/zcalendar';
+    case 'stock':
+      return '/dashboard/gestion-stock';
+    case 'form':
+      return '/dashboard/apps/forms/responses';
     case 'vendor':
       return '/dashboard/marketplace';
     case 'store_transfer':
@@ -508,13 +516,19 @@ export default function DashboardLayout() {
       .on(
         'postgres_changes',
         { event: 'INSERT', schema: 'public', table: 'notifications', filter: `user_id=eq.${user.id}` },
-        () => fetchNotifications()
+        (payload) => {
+          fetchNotifications();
+          // 🔔 Son d'alerte pour les messages, réservations, formulaires et
+          // alertes de stock (les commandes ont déjà leur propre toast + son).
+          const type = (payload.new as { type?: string } | null)?.type;
+          if (type && type !== 'order' && type !== 'payment') playOrderChime();
+        }
       )
       .subscribe();
     return () => {
       void supabase.removeChannel(channel);
     };
-  }, [user, fetchNotifications]);
+  }, [user, fetchNotifications, playOrderChime]);
 
   // Charge les recherches IA clients quand l'utilisateur est disponible
   useEffect(() => {

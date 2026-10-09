@@ -1008,6 +1008,19 @@ Deno.serve(async (req: Request) => {
       await runGeneralSearch();
     }
 
+    // Filet de sécurité n°2 : si rien n'a été trouvé mais qu'une ville est
+    // précisée, l'assistant présente les commerces / prestataires de cette
+    // ville avec leurs informations (nom, contact, boutique ouverte).
+    if (results.length === 0 && location && !awaitingCity) {
+      const boutiqueResults = await searchBoutiques(supabase, category, location);
+      if (boutiqueResults.length > 0) {
+        resultType.push("boutiques");
+        results.push(...boutiqueResults);
+        const place = location.charAt(0).toUpperCase() + location.slice(1);
+        replyText = `Voici ${boutiqueResults.length} commerce${boutiqueResults.length > 1 ? "s" : ""} et prestataire${boutiqueResults.length > 1 ? "s" : ""} à ${place}. Ouvrez une fiche pour découvrir ses produits, ses services et ses coordonnées.`;
+      }
+    }
+
     // Zifek Core — persiste le fil + diffuse Timeline/notifications (best-effort).
     // ⚡ On NE l'attend PAS : la réponse au client part immédiatement, la
     // persistance se termine en arrière-plan via EdgeRuntime.waitUntil.

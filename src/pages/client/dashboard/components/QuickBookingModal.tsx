@@ -15,6 +15,7 @@ import {
   type BookingHoliday,
   type BookingAppointment,
 } from '@/lib/booking';
+import { pushNotification } from '@/lib/notifications';
 
 interface Props {
   serviceId: number;
@@ -141,6 +142,13 @@ export default function QuickBookingModal({ serviceId, serviceName, onClose, onV
         .single();
 
       if (insertErr) throw insertErr;
+
+      // 🔔 Cloche + notification PWA du prestataire (avec son d'alerte).
+      void pushNotification({
+        userId: service.owner,
+        type: 'booking',
+        message: `Nouvelle réservation : ${service.service_name}, le ${selectedDate} à ${selectedTime} (${user.name}).`,
+      });
 
       if (ownerEmail) {
         supabase.functions.invoke('send-booking-notification', {

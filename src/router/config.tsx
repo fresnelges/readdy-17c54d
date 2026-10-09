@@ -110,6 +110,8 @@ import SuperAdminApps from "../pages/superadmin/apps/page";
 import AppBuilderPage from "../pages/superadmin/apps/builder/page";
 import SuperAdminLogs from "../pages/superadmin/logs/page";
 import SuperAdminSettings from "../pages/superadmin/settings/page";
+import SuperAdminPwaPage from "../pages/superadmin/pwa/page";
+import SuperAdminTeamPage from "../pages/superadmin/team/page";
 import SuperAdminHomepage from "../pages/superadmin/homepage/page";
 import SuperAdminStorage from "../pages/superadmin/storage/page";
 import ExchangeRatesPage from "../pages/superadmin/rates/page";
@@ -450,6 +452,8 @@ const routes: RouteObject[] = [
       { path: "core", element: <SuperAdminCore /> },
       { path: "database", element: <SuperAdminDatabase /> },
       { path: "settings", element: <SuperAdminSettings /> },
+      { path: "pwa", element: <SuperAdminPwaPage /> },
+      { path: "team", element: <SuperAdminTeamPage /> },
       { path: "homepage", element: <SuperAdminHomepage /> },
       { path: "storage", element: <SuperAdminStorage /> },
       { path: "rates", element: <ExchangeRatesPage /> },

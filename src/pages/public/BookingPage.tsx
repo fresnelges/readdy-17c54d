@@ -3,6 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { getOrganizationByCommerce } from '@/lib/zifekCore';
 import { listCoreStatuses } from '@/lib/coreSystem';
+import { pushNotification } from '@/lib/notifications';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 interface BookingService {
@@ -242,6 +243,13 @@ export default function BookingPage() {
       }).select('id').single();
 
       if (insertErr) { setFormError('Erreur lors de la réservation. Veuillez réessayer.'); setSubmitting(false); return; }
+
+      // 🔔 Cloche + notification PWA du prestataire (avec son d'alerte).
+      void pushNotification({
+        userId: service.owner,
+        type: 'booking',
+        message: `Nouvelle réservation : ${service.service_name}, le ${selectedDate} à ${selectedTime} (${formData.fullname.trim()}).`,
+      });
 
       // Send notification email to owner via Edge Function
       if (owner?.email) {

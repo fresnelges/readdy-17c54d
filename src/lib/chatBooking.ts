@@ -410,7 +410,16 @@ async function insertAppointment(
   });
   if (error) throw error;
 
-  // Notification best-effort au marchand (n'empêche jamais la réservation).
+  // 🔔 Cloche + notification PWA du marchand (avec son d'alerte côté layout).
+  if (service.owner) {
+    void pushNotification({
+      userId: service.owner,
+      type: 'booking',
+      message: `Nouvelle réservation : ${service.name}, le ${date} à ${time} (${user.name || 'Client'}).`,
+    });
+  }
+
+  // Notification e-mail best-effort au marchand (n'empêche jamais la réservation).
   try {
     if (service.owner) {
       const { data: owner } = await supabase

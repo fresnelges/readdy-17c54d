@@ -100,7 +100,7 @@ function countVideos(r: SearchResult): number {
 }
 
 /** Détecte une demande explicite de passage de commande (et non une recherche). */
-const ORDER_REQUEST_RE = /(passe|passer|passez|lance|lancer|lancez|valide|valider|validez|finalise|finaliser|finalisez|confirme|confirmer|confirmez|envoie|envoyer|envoyez|effectue|effectuer|effectuez|place|placer|placez)(?:\s+(la|ma|mon|le|les|une|un|des|mes|nos))?\s*(commande|commandes|achats?|panier|cart)/i;
+const ORDER_REQUEST_RE = /(passe|passes|passer|passez|pass\u00e9|pass\u00e9e|passent|passait|lance|lancent|lancer|lancez|valide|valides|valider|validez|finalise|finalises|finaliser|finalisez|confirme|confirmes|confirmer|confirmez|envoie|envoyes|envoyer|envoyez|effectue|effectues|effectuer|effectuez|place|places|placer|placez)(?:\s+(la|ma|mon|le|les|une|un|des|mes|nos))?\s*(commande|commandes|achats?|panier|cart)/i;
 function isOrderRequest(text: string): boolean {
   if (ORDER_REQUEST_RE.test(text)) return true;
   // Variantes sans article : « lancer la commande », « passer commande », « finaliser ma commande »…

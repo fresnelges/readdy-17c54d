@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
+import { useStockThreshold } from '@/hooks/useStockThreshold';
 
 interface StockMovement {
   id: number;
@@ -25,6 +26,7 @@ interface ProductItem {
 export default function StockPage() {
   const { user } = useAuth();
   const navigate = useNavigate();
+  const { threshold: lowStockThreshold } = useStockThreshold();
   const [movements, setMovements] = useState<StockMovement[]>([]);
   const [products, setProducts] = useState<ProductItem[]>([]);
   const [typeFilter, setTypeFilter] = useState<'all' | 'physical' | 'digital'>('all');
@@ -228,8 +230,8 @@ export default function StockPage() {
               <i className="ri-alert-line text-red-500 text-lg"></i>
             </div>
             <div>
-              <p className="text-xs text-foreground-500">Stock faible (&lt; 10)</p>
-              <p className="text-xl font-bold text-red-500">{products.filter((p) => (p.stock || 0) < 10).length}</p>
+              <p className="text-xs text-foreground-500">Stock faible (&lt; {lowStockThreshold})</p>
+              <p className="text-xl font-bold text-red-500">{products.filter((p) => (p.stock || 0) < lowStockThreshold).length}</p>
             </div>
           </div>
         </div>

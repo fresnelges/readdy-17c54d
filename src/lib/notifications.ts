@@ -15,6 +15,8 @@ export type NotificationType =
   | 'booking'
   | 'payment'
   | 'vendor'
+  | 'stock'
+  | 'form'
   | 'system';
 
 export interface PushNotificationInput {
@@ -53,4 +55,30 @@ export async function pushNotification(input: PushNotificationInput): Promise<vo
   } catch {
     /* best-effort : on ignore les erreurs de notification */
   }
+}
+
+export interface LowStockItem {
+  name: string;
+  stock: number;
+}
+
+/**
+ * Alerte de stock faible/rupture : une seule notification listant les noms
+ * précis des produits concernés (affichée dans la cloche ET en notification
+ * système PWA, avec le son d'alerte). Best-effort.
+ */
+export async function notifyLowStockAlert(
+  userId: number | null | undefined,
+  items: LowStockItem[],
+): Promise<void> {
+  const valid = (items || []).filter((i) => i && i.name);
+  if (valid.length === 0) return;
+  const shown = valid.slice(0, 6).map((i) => `${i.name} (${Math.max(0, Math.trunc(i.stock)) || 0})`);
+  const more = valid.length > 6 ? ` et ${valid.length - 6} autre(s) produit(s)` : '';
+  const label = valid.length === 1 ? 'Alerte stock' : 'Alerte stock faible';
+  await pushNotification({
+    userId,
+    type: 'stock',
+    message: `${label} : ${shown.join(', ')}${more}. Pensez à réapprovisionner.`,
+  });
 }

@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { trackEvent } from '@/lib/facebookPixel';
+import { pushNotification } from '@/lib/notifications';
 
 interface FormFieldDef {
   id: number;
@@ -25,6 +26,41 @@ function genCode(): string {
   return `r_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
 }
 
+interface MathChallenge {
+  a: number;
+  b: number;
+  op: '+' | '-' | '\u00d7';
+  answer: number;
+}
+
+/**
+ * Génère une opération mathématique SIMPLE et aléatoire (addition,
+ * soustraction ou multiplication) pour la vérification humaine du formulaire.
+ * Le résultat reste toujours positif et facile à calculer de tête.
+ * Une nouvelle opération est tirée à chaque actualisation de la page.
+ */
+function genMathChallenge(): MathChallenge {
+  const ops: Array<'+' | '-' | '\u00d7'> = ['+', '-', '\u00d7'];
+  const op = ops[Math.floor(Math.random() * ops.length)];
+  let a = 1;
+  let b = 1;
+  let answer = 2;
+  if (op === '+') {
+    a = 1 + Math.floor(Math.random() * 9);
+    b = 1 + Math.floor(Math.random() * 9);
+    answer = a + b;
+  } else if (op === '-') {
+    a = 2 + Math.floor(Math.random() * 9);
+    b = 1 + Math.floor(Math.random() * (a - 1));
+    answer = a - b;
+  } else {
+    a = 1 + Math.floor(Math.random() * 6);
+    b = 1 + Math.floor(Math.random() * 6);
+    answer = a * b;
+  }
+  return { a, b, op, answer };
+}
+
 export default function PublicFormPage() {
   const { id: formIdStr } = useParams<{ id: string }>();
   const navigate = useNavigate();
@@ -42,6 +78,10 @@ export default function PublicFormPage() {
   // Form values
   const [values, setValues] = useState<Record<string, string | string[]>>({});
   const [honeypot, setHoneypot] = useState('');
+  // Vérification humaine : opération tirée aléatoirement à l'ouverture de la page.
+  const [captcha, setCaptcha] = useState<MathChallenge>(() => genMathChallenge());
+  const [captchaAnswer, setCaptchaAnswer] = useState('');
+  const [captchaError, setCaptchaError] = useState('');
 
   useEffect(() => {
     if (!formId) {
@@ -172,12 +212,26 @@ export default function PublicFormPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    // Honeypot check
+    // Honeypot check (robot)
     if (honeypot.trim()) return;
 
     if (!validate()) return;
 
     if (!form || !formId) return;
+
+    // Vérification humaine — l'utilisateur doit résoudre l'opération affichée.
+    const hasSubmittableFields = fields.some((f) => f.type !== 'heading');
+    if (hasSubmittableFields) {
+      const given = parseInt(captchaAnswer.trim(), 10);
+      if (!captchaAnswer.trim() || Number.isNaN(given) || given !== captcha.answer) {
+        setCaptchaError('Réponse incorrecte. Veuillez résoudre l\u2019opération.');
+        // Nouvelle opération en cas d'erreur, pour décourager les robots.
+        setCaptcha(genMathChallenge());
+        setCaptchaAnswer('');
+        return;
+      }
+    }
+    setCaptchaError('');
 
     setSubmitting(true);
 
@@ -211,6 +265,16 @@ export default function PublicFormPage() {
         const { error: insertErr } = await supabase.from('form_responses').insert(responseRows);
         if (insertErr) throw insertErr;
       }
+
+      // 🔔 Cloche + notification PWA du marchand (avec son d'alerte) : un
+      // formulaire vient d'être rempli, avec l'email du répondant si fourni.
+      const emailField = fields.find((f) => f.type === 'email');
+      const submittedEmail = emailField ? String(values[`field_${emailField.id}`] || '').trim() : '';
+      void pushNotification({
+        userId: form.commerceid,
+        type: 'form',
+        message: `Nouveau formulaire rempli : « ${form.title || 'Formulaire'} »${submittedEmail ? ` — ${submittedEmail}` : ''}.`,
+      });
 
       // Also submit to the Readdy form URL
       try {
@@ -520,6 +584,46 @@ export default function PublicFormPage() {
             aria-hidden="true"
             className="form-hp-field"
           />
+
+          {/* Vérification humaine (anti-robot) — opération aléatoire */}
+          {fields.some((f) => f.type !== 'heading') && (
+            <div className="pt-1">
+              <label className="block text-sm font-medium text-foreground-800">
+                Vérification humaine <span className="text-red-500">*</span>
+              </label>
+              <p className="text-xs text-foreground-500 mt-0.5 mb-2">
+                Pour confirmer que vous êtes une personne, saisissez le résultat de cette opération.
+              </p>
+              <div className="flex items-center gap-2.5">
+                <span className="inline-flex items-center justify-center gap-2 h-11 min-w-[110px] px-4 rounded-lg bg-background-100 border border-background-200/70 text-base font-bold text-foreground-900 whitespace-nowrap">
+                  {captcha.a} {captcha.op} {captcha.b} =
+                </span>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  name="captcha"
+                  value={captchaAnswer}
+                  onChange={(e) => {
+                    setCaptchaAnswer(e.target.value.replace(/[^0-9-]/g, ''));
+                    if (captchaError) setCaptchaError('');
+                  }}
+                  placeholder="Votre réponse"
+                  aria-label="Résultat de l'opération"
+                  className={`flex-1 px-4 h-11 bg-background-50 border rounded-lg text-sm text-foreground-900 focus:outline-none focus:border-primary-300 transition-colors ${captchaError ? 'border-red-400' : 'border-background-200/70'}`}
+                />
+                <button
+                  type="button"
+                  onClick={() => { setCaptcha(genMathChallenge()); setCaptchaAnswer(''); setCaptchaError(''); }}
+                  className="w-11 h-11 flex items-center justify-center rounded-lg border border-background-200/70 text-foreground-500 hover:bg-background-100 hover:text-foreground-800 transition-colors cursor-pointer flex-shrink-0"
+                  title="Nouvelle opération"
+                  aria-label="Générer une nouvelle opération"
+                >
+                  <i className="ri-refresh-line text-lg"></i>
+                </button>
+              </div>
+              {captchaError && <p className="text-xs text-red-500 mt-1.5">{captchaError}</p>}
+            </div>
+          )}
 
           {/* Submit — only show if there are non-heading fields */}
           {fields.some((f) => f.type !== 'heading') && (

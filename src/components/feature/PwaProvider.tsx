@@ -15,6 +15,7 @@ import {
   type NotifPermission,
 } from '@/lib/pwa';
 import { countQueued, syncOfflineQueue } from '@/lib/offlineQueue';
+import { recordPwaInstall } from '@/lib/pwaInstalls';
 import { appendCurrencyEquivalence, getDisplayCurrency } from '@/lib/currency';
 import {
   countUnreadNotifications,
@@ -92,6 +93,13 @@ export function PwaProvider({ children }: { children: ReactNode }) {
       window.removeEventListener('appinstalled', onInstalled);
     };
   }, []);
+
+  // ── Suivi des installations (compteur SuperAdmin) ──
+  useEffect(() => {
+    const onInstalled = () => { void recordPwaInstall(user?.id ?? null); };
+    window.addEventListener('appinstalled', onInstalled);
+    return () => window.removeEventListener('appinstalled', onInstalled);
+  }, [user?.id]);
 
   // ── Mises à jour de l'application (nouvelles pages / nouvelle version) ──
   // Dès qu'une nouvelle version est prête, on affiche une bannière « Mettre à

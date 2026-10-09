@@ -6,6 +6,7 @@ import { useAuth, isSuperAdmin } from '@/hooks/useAuth';
 import { getCommerceId } from '@/lib/ownership';
 import { normalizeCurrency } from '@/lib/currency';
 import { useMerchantCurrency } from '@/hooks/useMerchantCurrency';
+import { useStockThreshold } from '@/hooks/useStockThreshold';
 import { getStoreCapabilities } from '@/lib/accountType';
 import { menuRoleLabel, MENU_ROLES } from '@/lib/menuRole';
 import { logAudit } from '@/lib/coreAudit';
@@ -82,6 +83,7 @@ export default function ProductsPage() {
   // dans cette devise (et non dans celle, éventuellement obsolète, stockée
   // par produit). Évite l'incohérence « compte en MAD, produits en USD ».
   const merchantCurrency = useMerchantCurrency();
+  const { threshold: lowStockThreshold } = useStockThreshold();
   // Le rôle au menu ne concerne que les comptes Restauration.
   const caps = getStoreCapabilities(user?.type, user?.typecompte);
   const isRestaurant = caps.restaurant;
@@ -934,7 +936,7 @@ export default function ProductsPage() {
                   <div className="flex items-center justify-between">
                     <span className={`text-xs font-medium ${
                       product.stock === 0 ? 'text-red-500' :
-                      product.stock < 10 ? 'text-amber-500' :
+                      product.stock < lowStockThreshold ? 'text-amber-500' :
                       'text-foreground-500'
                     }`}>
                       <i className="ri-archive-line mr-0.5"></i>
@@ -1779,7 +1781,7 @@ export default function ProductsPage() {
                     <span className="block text-xs text-foreground-400 mb-0.5">Stock</span>
                     <span className={`text-sm font-semibold ${
                       detailProduct.stock === 0 ? 'text-red-500' :
-                      detailProduct.stock < 10 ? 'text-amber-500' :
+                      detailProduct.stock < lowStockThreshold ? 'text-amber-500' :
                       'text-foreground-800'
                     }`}>
                       <i className="ri-archive-line mr-1 text-foreground-400"></i>

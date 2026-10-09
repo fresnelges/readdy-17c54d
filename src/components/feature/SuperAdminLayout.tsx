@@ -9,26 +9,38 @@ import DomainAlertBanner from '@/components/feature/DomainAlertBanner';
 import useDomainMonitor from '@/hooks/useDomainMonitor';
 import PlatformVersionBadge from '@/components/feature/PlatformVersionBadge';
 import MobileBottomNav from '@/components/feature/MobileBottomNav';
+import PlatformPermissionGuard from '@/components/feature/PlatformPermissionGuard';
+import { usePlatformPermissions } from '@/hooks/usePlatformPermissions';
 
-const NAV_ITEMS = [
-  { icon: 'ri-dashboard-line', label: 'Tableau de bord', tkey: 'sa.dashboard', path: '/superadmin' },
-  { icon: 'ri-user-line', label: 'Utilisateurs', tkey: 'sa.users', path: '/superadmin/users' },
-  { icon: 'ri-organization-chart', label: 'Zifek Core', tkey: 'sa.core', path: '/superadmin/core' },
-  { icon: 'ri-palette-line', label: 'Theme Builder', tkey: 'sa.themes', path: '/superadmin/themes' },
-  { icon: 'ri-book-open-line', label: 'Catégories de thèmes', tkey: 'sa.themeCategories', path: '/superadmin/themes/categories' },
-  { icon: 'ri-apps-2-line', label: 'App Builder', tkey: 'sa.apps', path: '/superadmin/apps' },
-  { icon: 'ri-graduation-cap-line', label: 'Formations', tkey: 'sa.formations', path: '/superadmin/formations' },
-  { icon: 'ri-coin-line', label: 'Usage IA & Coûts', tkey: 'sa.aiUsage', path: '/superadmin/ai-usage' },
-  { icon: 'ri-home-8-line', label: "Page d'accueil", tkey: 'sa.homepage', path: '/superadmin/homepage' },
-  { icon: 'ri-translate', label: 'Langues & Traductions', tkey: 'sa.translations', path: '/superadmin/translations' },
-  { icon: 'ri-customer-service-2-line', label: 'Support client', tkey: 'sa.support', path: '/superadmin/support' },
-  { icon: 'ri-global-line', label: 'Domaines personnalisés', tkey: 'sa.domains', path: '/superadmin/domains' },
-  { icon: 'ri-price-tag-3-line', label: 'Types de compte', tkey: 'sa.accountTypes', path: '/superadmin/account-types' },
-  { icon: 'ri-database-2-line', label: 'Base de données & API', tkey: 'sa.database', path: '/superadmin/database' },
-  { icon: 'ri-terminal-line', label: 'Logs Système', tkey: 'sa.logs', path: '/superadmin/logs' },
-  { icon: 'ri-database-2-line', label: 'Stockage', tkey: 'sa.storage', path: '/superadmin/storage' },
-  { icon: 'ri-exchange-dollar-line', label: 'Taux de change', tkey: 'sa.rates', path: '/superadmin/rates' },
-  { icon: 'ri-shield-keyhole-line', label: 'Paramètres IA', tkey: 'sa.settings', path: '/superadmin/settings' },
+interface NavItem {
+  icon: string;
+  label: string;
+  tkey: string;
+  path: string;
+  permission: string | null;
+}
+
+const NAV_ITEMS: NavItem[] = [
+  { icon: 'ri-dashboard-line', label: 'Tableau de bord', tkey: 'sa.dashboard', path: '/superadmin', permission: null },
+  { icon: 'ri-user-line', label: 'Utilisateurs', tkey: 'sa.users', path: '/superadmin/users', permission: 'users.read' },
+  { icon: 'ri-admin-line', label: 'Équipe plateforme', tkey: 'sa.team', path: '/superadmin/team', permission: 'team.read' },
+  { icon: 'ri-organization-chart', label: 'Zifek Core', tkey: 'sa.core', path: '/superadmin/core', permission: 'core.read' },
+  { icon: 'ri-palette-line', label: 'Theme Builder', tkey: 'sa.themes', path: '/superadmin/themes', permission: 'themes.read' },
+  { icon: 'ri-book-open-line', label: 'Catégories de thèmes', tkey: 'sa.themeCategories', path: '/superadmin/themes/categories', permission: 'themes.read' },
+  { icon: 'ri-apps-2-line', label: 'App Builder', tkey: 'sa.apps', path: '/superadmin/apps', permission: 'apps.read' },
+  { icon: 'ri-graduation-cap-line', label: 'Formations', tkey: 'sa.formations', path: '/superadmin/formations', permission: 'formations.read' },
+  { icon: 'ri-coin-line', label: 'Usage IA & Coûts', tkey: 'sa.aiUsage', path: '/superadmin/ai-usage', permission: 'ai.read' },
+  { icon: 'ri-home-8-line', label: "Page d'accueil", tkey: 'sa.homepage', path: '/superadmin/homepage', permission: 'content.read' },
+  { icon: 'ri-translate', label: 'Langues & Traductions', tkey: 'sa.translations', path: '/superadmin/translations', permission: 'translations.manage' },
+  { icon: 'ri-customer-service-2-line', label: 'Support client', tkey: 'sa.support', path: '/superadmin/support', permission: 'support.read' },
+  { icon: 'ri-global-line', label: 'Domaines personnalisés', tkey: 'sa.domains', path: '/superadmin/domains', permission: 'domains.read' },
+  { icon: 'ri-price-tag-3-line', label: 'Types de compte', tkey: 'sa.accountTypes', path: '/superadmin/account-types', permission: 'accountTypes.read' },
+  { icon: 'ri-database-2-line', label: 'Base de données & API', tkey: 'sa.database', path: '/superadmin/database', permission: 'database.read' },
+  { icon: 'ri-terminal-line', label: 'Logs Système', tkey: 'sa.logs', path: '/superadmin/logs', permission: 'logs.read' },
+  { icon: 'ri-hard-drive-3-line', label: 'Stockage', tkey: 'sa.storage', path: '/superadmin/storage', permission: 'storage.read' },
+  { icon: 'ri-exchange-dollar-line', label: 'Taux de change', tkey: 'sa.rates', path: '/superadmin/rates', permission: 'rates.manage' },
+  { icon: 'ri-smartphone-line', label: 'Application PWA', tkey: 'sa.pwa', path: '/superadmin/pwa', permission: 'pwa.read' },
+  { icon: 'ri-shield-keyhole-line', label: 'Paramètres IA', tkey: 'sa.settings', path: '/superadmin/settings', permission: 'settings.read' },
 ];
 
 export default function SuperAdminLayout() {
@@ -38,6 +50,9 @@ export default function SuperAdminLayout() {
   const navigate = useNavigate();
   const location = useLocation();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const platform = usePlatformPermissions();
+
+  const visibleNav = NAV_ITEMS.filter((item) => platform.has(item.permission));
 
   // Vérification périodique automatique de TOUS les domaines personnalisés.
   const domainMonitor = useDomainMonitor({ userId: user?.id, userEmail: user?.email, mode: 'admin' });
@@ -116,7 +131,7 @@ export default function SuperAdminLayout() {
           {/* Navigation - scrollable */}
           <nav className="sidebar-scroll flex-1 overflow-y-auto px-3 pb-4 overscroll-contain" style={{ scrollbarWidth: 'thin', scrollbarColor: 'oklch(var(--foreground-200) / 0.5) transparent' }}>
             <div className="space-y-0.5">
-              {NAV_ITEMS.map((item) => (
+              {visibleNav.map((item) => (
                 <Link
                   key={item.path}
                   to={item.path}
@@ -142,7 +157,7 @@ export default function SuperAdminLayout() {
               </div>
               <div className="min-w-0">
                 <div className="text-sm font-semibold text-foreground-950 truncate">{user.name}</div>
-                <div className="text-xs text-foreground-500 truncate">Super Admin</div>
+                <div className="text-xs text-foreground-500 truncate">{platform.roleLabel || 'Super Admin'}</div>
               </div>
             </div>
             <Link
@@ -205,7 +220,9 @@ export default function SuperAdminLayout() {
               />
             </div>
           )}
-          <Outlet />
+          <PlatformPermissionGuard>
+            <Outlet />
+          </PlatformPermissionGuard>
         </main>
       </div>
 
@@ -213,9 +230,9 @@ export default function SuperAdminLayout() {
       <MobileBottomNav
         items={[
           { icon: 'ri-dashboard-line', label: 'Tableau de bord', tkey: 'sa.dashboard', to: '/superadmin', active: isActive('/superadmin') },
-          { icon: 'ri-user-line', label: 'Utilisateurs', tkey: 'sa.users', to: '/superadmin/users', active: isActive('/superadmin/users') },
-          { icon: 'ri-organization-chart', label: 'Zifek Core', tkey: 'sa.core', to: '/superadmin/core', active: isActive('/superadmin/core') },
-          { icon: 'ri-palette-line', label: 'Thèmes', tkey: 'sa.themes', to: '/superadmin/themes', active: isActive('/superadmin/themes') },
+          ...(platform.has('users.read') ? [{ icon: 'ri-user-line', label: 'Utilisateurs', tkey: 'sa.users', to: '/superadmin/users', active: isActive('/superadmin/users') }] : []),
+          ...(platform.has('core.read') ? [{ icon: 'ri-organization-chart', label: 'Zifek Core', tkey: 'sa.core', to: '/superadmin/core', active: isActive('/superadmin/core') }] : []),
+          ...(platform.has('themes.read') ? [{ icon: 'ri-palette-line', label: 'Thèmes', tkey: 'sa.themes', to: '/superadmin/themes', active: isActive('/superadmin/themes') }] : []),
         ]}
         onMore={() => setMobileMenuOpen(true)}
         moreLabel="Plus"

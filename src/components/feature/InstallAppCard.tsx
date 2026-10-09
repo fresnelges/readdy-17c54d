@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { usePwa } from '@/components/feature/PwaProvider';
+import { detectPlatform } from '@/lib/pushDevices';
 
 interface Props {
   /** Contexte d'affichage (adapte le texte). */
@@ -7,28 +8,45 @@ interface Props {
   className?: string;
 }
 
-function isIosSafari(): boolean {
-  if (typeof navigator === 'undefined') return false;
+type DeviceKind = 'ios' | 'android' | 'desktop';
+
+/** Détecte précisément l'appareil : iPhone/iPad, Android, ou ordinateur. */
+function detectDevice(): DeviceKind {
+  if (typeof navigator === 'undefined') return 'desktop';
   const ua = navigator.userAgent;
-  const isIos = /iPad|iPhone|iPod/.test(ua) || (ua.includes('Mac') && 'ontouchend' in document);
-  const isSafari = /Safari/.test(ua) && !/Chrome|CriOS|FxiOS/.test(ua);
-  return isIos && isSafari;
+  const platform = detectPlatform();
+  if (platform === 'ios') return 'ios';
+  if (platform === 'android') return 'android';
+  // iPad récent qui se présente comme Mac + écran tactile.
+  if (/Macintosh/.test(ua) && typeof document !== 'undefined' && 'ontouchend' in document) return 'ios';
+  return 'desktop';
 }
+
+const DEVICE_LABEL: Record<DeviceKind, string> = {
+  ios: 'iPhone / iPad',
+  android: 'Android',
+  desktop: 'Ordinateur',
+};
 
 /**
  * Carte « Installer l'application » affichée dans les espaces (compte client
- * et dashboard commerçant). Elle installe le PWA, enregistre l'appareil
- * (code unique) et permet d'activer les notifications, avec les instructions
- * iPhone quand le prompt natif n'est pas disponible.
+ * et dashboard commerçant).
+ *
+ * • Détecte l'appareil (iPhone, Android, ordinateur).
+ * • Android / ordinateur : « Installer maintenant » lance DIRECTEMENT
+ *   l'installation PWA puis demande l'abonnement aux notifications.
+ * • iPhone : affiche la procédure « Sur l'écran d'accueil » ET propose
+ *   l'abonnement aux notifications.
  */
 export default function InstallAppCard({ variant = 'merchant', className = '' }: Props) {
   const { installed, canInstall, install, notifications, enableNotifications, testNotification, badgeCount, deviceRegistered } = usePwa();
-  const [showIos, setShowIos] = useState(false);
+  const [guide, setGuide] = useState<DeviceKind | null>(null);
   const [testing, setTesting] = useState(false);
   const [testMsg, setTestMsg] = useState<string | null>(null);
 
-  const iosMode = isIosSafari();
+  const device = detectDevice();
   const notifGranted = notifications === 'granted';
+  const notifBlocked = notifications === 'denied';
 
   const handleTest = async () => {
     setTesting(true);
@@ -44,12 +62,25 @@ export default function InstallAppCard({ variant = 'merchant', className = '' }:
     }
   };
 
+  // Clic sur « Installer maintenant ».
   const handleInstall = async () => {
-    if (canInstall) {
-      await install();
-    } else {
-      setShowIos(true);
+    // iPhone : pas de prompt natif → on montre la procédure, tout en
+    // proposant l'abonnement aux notifications.
+    if (device === 'ios') {
+      setGuide('ios');
+      return;
     }
+    // Android / ordinateur : on lance l'installation, puis on demande
+    // l'abonnement aux notifications (dans la foulée).
+    await install();
+    await enableNotifications();
+    // Si le navigateur n'a pas fourni de prompt d'installation, on guide.
+    if (!canInstall) setGuide('desktop');
+  };
+
+  // Abonnement aux notifications depuis la procédure iPhone / le guide desktop.
+  const subscribeFromGuide = async () => {
+    await enableNotifications();
   };
 
   const subtitle = variant === 'client'
@@ -60,7 +91,7 @@ export default function InstallAppCard({ variant = 'merchant', className = '' }:
     <div className={`bg-background-50 border border-background-200/50 rounded-xl p-5 ${className}`}>
       <div className="flex items-start gap-4">
         <div className={`w-12 h-12 rounded-xl flex items-center justify-center flex-shrink-0 ${installed ? 'bg-secondary-100 text-secondary-700' : 'bg-primary-100 text-primary-700'}`}>
-          <i className={`text-xl ${installed ? 'ri-checkbox-circle-line' : 'ri-smartphone-line'}`}></i>
+          <i className={`text-xl ${installed ? 'ri-checkbox-circle-line' : device === 'ios' ? 'ri-apple-line' : device === 'android' ? 'ri-android-line' : 'ri-computer-line'}`}></i>
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2 flex-wrap">
@@ -77,6 +108,9 @@ export default function InstallAppCard({ variant = 'merchant', className = '' }:
                 <i className="ri-notification-3-line"></i>{badgeCount} non lue{badgeCount > 1 ? 's' : ''}
               </span>
             )}
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-background-100 text-foreground-500">
+              <i className="ri-device-line"></i>{DEVICE_LABEL[device]}
+            </span>
           </div>
           <p className="text-xs text-foreground-500 mt-1 leading-snug">{subtitle}</p>
 
@@ -86,8 +120,8 @@ export default function InstallAppCard({ variant = 'merchant', className = '' }:
                 onClick={handleInstall}
                 className="h-9 px-4 rounded-full bg-primary-500 text-background-50 text-xs font-semibold whitespace-nowrap hover:bg-primary-600 transition-colors cursor-pointer flex items-center gap-1.5"
               >
-                <i className={iosMode ? 'ri-apple-line' : 'ri-download-2-line'}></i>
-                {iosMode ? 'Installer sur iPhone' : 'Installer maintenant'}
+                <i className={device === 'ios' ? 'ri-apple-line' : 'ri-download-2-line'}></i>
+                {device === 'ios' ? 'Installer sur iPhone' : 'Installer maintenant'}
               </button>
             )}
 
@@ -97,7 +131,7 @@ export default function InstallAppCard({ variant = 'merchant', className = '' }:
                 className="h-9 px-4 rounded-full border border-accent-300 text-accent-700 text-xs font-semibold whitespace-nowrap hover:bg-accent-50 transition-colors cursor-pointer flex items-center gap-1.5"
               >
                 <i className="ri-notification-3-line"></i>
-                Activer les notifications
+                {notifBlocked ? 'Notifications bloquées' : 'Activer les notifications'}
               </button>
             )}
 
@@ -109,6 +143,15 @@ export default function InstallAppCard({ variant = 'merchant', className = '' }:
               >
                 <i className={testing ? 'ri-loader-4-line animate-spin' : 'ri-notification-badge-line'}></i>
                 Tester la notification
+              </button>
+            )}
+
+            {device !== 'ios' && !installed && (
+              <button
+                onClick={() => setGuide('ios')}
+                className="h-9 px-3 rounded-full text-[11px] font-medium text-foreground-500 hover:text-primary-600 hover:bg-background-100 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                Vous êtes sur iPhone ?
               </button>
             )}
 
@@ -126,44 +169,77 @@ export default function InstallAppCard({ variant = 'merchant', className = '' }:
               {testMsg}
             </p>
           )}
-
-          {!installed && !iosMode && (
-            <button
-              onClick={() => setShowIos(true)}
-              className="mt-2.5 text-[11px] text-foreground-400 hover:text-primary-600 transition-colors cursor-pointer underline underline-offset-2"
-            >
-              Vous êtes sur iPhone ? Voir la procédure
-            </button>
-          )}
         </div>
       </div>
 
-      {showIos && (
+      {guide && (
         <>
-          <div className="fixed inset-0 bg-black/40 z-[70]" onClick={() => setShowIos(false)} />
-          <div className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-[70] w-[calc(100vw-2rem)] max-w-sm bg-background-50 rounded-2xl border border-background-200/70 p-6">
+          <div className="fixed inset-0 bg-black/40 z-[70]" onClick={() => setGuide(null)} />
+          <div className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-[70] w-[calc(100vw-2rem)] max-w-sm bg-background-50 rounded-2xl border border-background-200/70 p-6 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center gap-3 mb-4">
               <div className="w-11 h-11 rounded-xl bg-primary-100 text-primary-600 flex items-center justify-center flex-shrink-0">
-                <i className="ri-smartphone-line text-xl"></i>
+                <i className={`text-xl ${guide === 'ios' ? 'ri-apple-line' : 'ri-smartphone-line'}`}></i>
               </div>
               <div>
                 <h3 className="text-sm font-bold text-foreground-950">Installer l&apos;application</h3>
-                <p className="text-xs text-foreground-500 mt-0.5">Ajoutez-la à votre écran d&apos;accueil.</p>
+                <p className="text-xs text-foreground-500 mt-0.5">
+                  {guide === 'ios' ? 'Sur iPhone / iPad (Safari ou Chrome).' : 'Depuis votre navigateur.'}
+                </p>
               </div>
             </div>
-            <div className="space-y-3 text-sm text-foreground-700">
-              <div className="flex items-start gap-2.5">
-                <i className="ri-apple-line text-lg text-accent-600 mt-0.5"></i>
-                <p><strong>iPhone (Safari) :</strong> appuyez sur <strong>Partager</strong> <i className="ri-share-forward-line"></i> puis <strong>« Sur l&apos;écran d&apos;accueil »</strong>.</p>
+
+            {guide === 'ios' ? (
+              <div className="space-y-3 text-sm text-foreground-700">
+                <div className="flex items-start gap-2.5">
+                  <i className="ri-share-forward-line text-lg text-accent-600 mt-0.5"></i>
+                  <p><strong>1.</strong> Appuyez sur <strong>Partager</strong> <i className="ri-share-forward-line"></i> en bas de l&apos;écran.</p>
+                </div>
+                <div className="flex items-start gap-2.5">
+                  <i className="ri-add-box-line text-lg text-accent-600 mt-0.5"></i>
+                  <p><strong>2.</strong> Choisissez <strong>« Sur l&apos;écran d&apos;accueil »</strong>, puis <strong>Ajouter</strong>.</p>
+                </div>
+                <div className="flex items-start gap-2.5">
+                  <i className="ri-notification-3-line text-lg text-accent-600 mt-0.5"></i>
+                  <p><strong>3.</strong> Ouvrez l&apos;application, puis <strong>abonnez-vous aux notifications</strong> pour recevoir les commandes, messages et réservations.</p>
+                </div>
               </div>
-              <div className="flex items-start gap-2.5">
-                <i className="ri-android-line text-lg text-accent-600 mt-0.5"></i>
-                <p><strong>Android :</strong> ouvrez le menu du navigateur (⋮) puis <strong>« Installer l&apos;application »</strong>.</p>
+            ) : (
+              <div className="space-y-3 text-sm text-foreground-700">
+                <div className="flex items-start gap-2.5">
+                  <i className="ri-more-2-line text-lg text-accent-600 mt-0.5"></i>
+                  <p><strong>1.</strong> Ouvrez le menu du navigateur (icône <strong>⋮</strong> ou <strong>⋮⋮</strong>).</p>
+                </div>
+                <div className="flex items-start gap-2.5">
+                  <i className="ri-download-2-line text-lg text-accent-600 mt-0.5"></i>
+                  <p><strong>2.</strong> Choisissez <strong>« Installer l&apos;application »</strong> / <strong>« Créer un raccourci »</strong>.</p>
+                </div>
+                <div className="flex items-start gap-2.5">
+                  <i className="ri-notification-3-line text-lg text-accent-600 mt-0.5"></i>
+                  <p><strong>3.</strong> Confirmez, puis <strong>abonnez-vous aux notifications</strong> ci-dessous.</p>
+                </div>
               </div>
-            </div>
+            )}
+
+            {!notifGranted && notifications !== 'unsupported' && (
+              <button
+                onClick={subscribeFromGuide}
+                className="mt-5 w-full h-11 rounded-full border border-accent-300 text-accent-700 text-sm font-semibold whitespace-nowrap hover:bg-accent-50 transition-colors cursor-pointer flex items-center justify-center gap-2"
+              >
+                <i className="ri-notification-3-line"></i>
+                S&apos;abonner aux notifications
+              </button>
+            )}
+
+            {notifGranted && (
+              <p className="mt-4 text-xs text-secondary-700 flex items-center gap-1.5">
+                <i className="ri-checkbox-circle-line"></i>
+                Notifications déjà activées sur cet appareil.
+              </p>
+            )}
+
             <button
-              onClick={() => setShowIos(false)}
-              className="mt-5 w-full h-11 rounded-full bg-primary-500 text-background-50 text-sm font-semibold whitespace-nowrap hover:bg-primary-600 transition-colors cursor-pointer"
+              onClick={() => setGuide(null)}
+              className="mt-3 w-full h-11 rounded-full bg-primary-500 text-background-50 text-sm font-semibold whitespace-nowrap hover:bg-primary-600 transition-colors cursor-pointer"
             >
               Compris
             </button>

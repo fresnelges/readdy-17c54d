@@ -3,6 +3,8 @@ import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 import { getCommerceId } from '@/lib/ownership';
 import { useMerchantCurrency } from '@/hooks/useMerchantCurrency';
+import { useStockThreshold } from '@/hooks/useStockThreshold';
+import { notifyLowStockAlert } from '@/lib/notifications';
 
 // ============================================================
 // Gestion Stock Avancée — pilotage du stock des produits.
@@ -27,6 +29,9 @@ type MoveType = 'in' | 'out';
 export default function StockAdvancedPage() {
   const { user } = useAuth();
   const merchantCurrency = useMerchantCurrency();
+  const { threshold: lowStockThreshold, saving: savingThreshold, save: saveThreshold } = useStockThreshold();
+  const [thresholdDraft, setThresholdDraft] = useState('5');
+  const [thresholdSaved, setThresholdSaved] = useState(false);
   const [products, setProducts] = useState<StockProduct[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -62,6 +67,15 @@ export default function StockAdvancedPage() {
   }, [user]);
 
   useEffect(() => { fetchProducts(); }, [fetchProducts]);
+
+  useEffect(() => { setThresholdDraft(String(lowStockThreshold)); }, [lowStockThreshold]);
+
+  const handleSaveThreshold = async () => {
+    const value = Math.max(0, parseInt(thresholdDraft, 10) || 0);
+    await saveThreshold(value);
+    setThresholdSaved(true);
+    setTimeout(() => setThresholdSaved(false), 2200);
+  };
 
   const openModal = (product: StockProduct, type: MoveType) => {
     setStockTarget(product);
@@ -111,6 +125,12 @@ export default function StockAdvancedPage() {
       setProducts((prev) => prev.map((p) => (p.id === stockTarget.id ? { ...p, stock: nouveauStock } : p)));
       // Met à jour en direct le badge « Ruptures » du menu latéral.
       window.dispatchEvent(new Event('stock-changed'));
+      // 🔔 Notification PWA précise quand le stock devient faible ou nul
+      // (nom du produit + quantité restante). Le son d'alerte est joué par le
+      // layout marchand dès la réception de la notification.
+      if (nouveauStock < lowStockThreshold) {
+        void notifyLowStockAlert(user.id, [{ name: stockTarget.name, stock: nouveauStock }]);
+      }
       setModalMsg({ type: 'success', text: `Stock mis à jour : ${stockAvant} → ${nouveauStock}.` });
       setTimeout(() => { setStockTarget(null); setModalMsg(null); }, 1100);
     } catch (e: unknown) {
@@ -122,21 +142,21 @@ export default function StockAdvancedPage() {
 
   const stats = useMemo(() => {
     const out = products.filter((p) => (p.stock ?? 0) <= 0).length;
-    const low = products.filter((p) => (p.stock ?? 0) > 0 && (p.stock ?? 0) < 10).length;
+    const low = products.filter((p) => (p.stock ?? 0) > 0 && (p.stock ?? 0) < lowStockThreshold).length;
     const value = products.reduce((s, p) => s + (p.stock || 0) * (p.cost_price || p.price || 0), 0);
     return { total: products.length, out, low, value };
-  }, [products]);
+  }, [products, lowStockThreshold]);
 
   const filtered = products.filter((p) => {
     if (filter === 'out' && (p.stock ?? 0) > 0) return false;
-    if (filter === 'low' && !((p.stock ?? 0) > 0 && (p.stock ?? 0) < 10)) return false;
+    if (filter === 'low' && !((p.stock ?? 0) > 0 && (p.stock ?? 0) < lowStockThreshold)) return false;
     if (search && !p.name.toLowerCase().includes(search.toLowerCase())) return false;
     return true;
   });
 
   const stockBadge = (stock: number) => {
     if (stock <= 0) return <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-red-50 text-red-600">Rupture</span>;
-    if (stock < 10) return <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-50 text-amber-600">Stock faible</span>;
+    if (stock < lowStockThreshold) return <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-50 text-amber-600">Stock faible</span>;
     return <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-accent-50 text-accent-700">En stock</span>;
   };
 
@@ -149,6 +169,36 @@ export default function StockAdvancedPage() {
       <div className="mb-6">
         <h2 className="text-xl md:text-2xl font-bold font-heading text-foreground-950"><i className="ri-archive-line mr-2 text-secondary-600"></i>Gestion Stock Avancée</h2>
         <p className="text-sm text-foreground-500 mt-1">Suivez et ajustez le stock de vos produits en temps réel</p>
+      </div>
+
+      {/* Réglage du seuil d'alerte de stock faible (propre au marchand) */}
+      <div className="mb-6 bg-background-50 border border-background-200/70 rounded-lg p-4 md:p-5 flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4">
+        <div className="flex items-center gap-3 flex-1 min-w-0">
+          <div className="w-10 h-10 rounded-lg bg-amber-50 flex items-center justify-center flex-shrink-0">
+            <i className="ri-alert-line text-amber-600 text-lg"></i>
+          </div>
+          <div className="min-w-0">
+            <div className="text-sm font-semibold text-foreground-900">Seuil d&apos;alerte de stock faible</div>
+            <p className="text-xs text-foreground-500">Un produit est signalé comme « stock faible » en dessous de cette quantité.</p>
+          </div>
+        </div>
+        <div className="flex items-center gap-2 flex-shrink-0">
+          <input
+            type="number"
+            min="0"
+            value={thresholdDraft}
+            onChange={(e) => setThresholdDraft(e.target.value)}
+            className="w-24 px-3 py-2 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 focus:outline-none focus:border-amber-300 transition-colors"
+          />
+          <button
+            onClick={handleSaveThreshold}
+            disabled={savingThreshold}
+            className="flex items-center gap-1.5 px-4 py-2 rounded-full bg-foreground-950 text-background-50 text-sm font-semibold whitespace-nowrap hover:bg-foreground-800 disabled:opacity-50 transition-colors cursor-pointer"
+          >
+            {savingThreshold ? <i className="ri-loader-4-line animate-spin"></i> : thresholdSaved ? <i className="ri-check-line"></i> : <i className="ri-save-line"></i>}
+            {thresholdSaved ? 'Enregistré' : 'Enregistrer'}
+          </button>
+        </div>
       </div>
 
       {toast && (

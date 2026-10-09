@@ -209,6 +209,8 @@ export function notificationTitle(type: string | null | undefined, fallback = 'Z
     case 'contact': return 'Nouveau message de contact';
     case 'booking': return 'Rendez-vous';
     case 'vendor': return 'Nouveau vendeur';
+    case 'stock': return 'Alerte stock';
+    case 'form': return 'Nouveau formulaire rempli';
     case 'store_transfer': return 'Transfert reçu';
     case 'loyalty_points': return 'Points de fidélité';
     default: return fallback;
