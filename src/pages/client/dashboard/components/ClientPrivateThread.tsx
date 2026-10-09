@@ -123,6 +123,7 @@ export default function ClientPrivateThread({
       void pushNotification({
         userId: merchantId,
         senderId: userId,
+        publicationId: userId,
         type: 'message',
         message: text
           ? `Nouveau message : ${text.slice(0, 120)}`

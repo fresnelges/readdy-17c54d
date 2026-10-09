@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useAuth } from '@/hooks/useAuth';
-import { invalidatePlatformPermissions } from '@/hooks/usePlatformPermissions';
+import { invalidatePlatformPermissions, usePlatformPermissions } from '@/hooks/usePlatformPermissions';
+import { logPlatformActivity } from '@/lib/platformActivity';
 import { PLATFORM_PERMISSION_GROUPS } from '@/lib/platformPermissions';
 import {
   listPlatformTeam,
@@ -35,6 +36,7 @@ function groupKeys(groupKey: string): string[] {
 
 export default function SuperAdminTeamPage() {
   const { user } = useAuth();
+  const platform = usePlatformPermissions();
   const [members, setMembers] = useState<PlatformTeamRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -113,13 +115,25 @@ export default function SuperAdminTeamPage() {
       if (editing) {
         await updatePlatformStaff(editing.id, { roleLabel, permissions: perms });
         invalidatePlatformPermissions(editing.user_id);
+        void logPlatformActivity({
+          actorId: user?.id, actorName: user?.name, actorRole: platform.roleLabel,
+          action: 'team.update',
+          description: `Accès modifiés pour ${editing.name} (${perms.length} autorisation${perms.length > 1 ? 's' : ''})`,
+          targetType: 'platform_staff', targetId: editing.user_id,
+        });
       } else {
         if (!name.trim()) { setFormError('Renseignez le nom du travailleur.'); setSaving(false); return; }
         if (!email.trim()) { setFormError("Renseignez l'email du travailleur."); setSaving(false); return; }
         if (password.trim().length < 6) { setFormError('Le mot de passe doit contenir au moins 6 caractères.'); setSaving(false); return; }
-        await createPlatformStaff({
+        const newId = await createPlatformStaff({
           name, email, telephone: phone, password,
           roleLabel, permissions: perms, createdBy: user?.id ?? null,
+        });
+        void logPlatformActivity({
+          actorId: user?.id, actorName: user?.name, actorRole: platform.roleLabel,
+          action: 'team.create', level: 'success',
+          description: `Nouveau travailleur plateforme : ${name} (${email}) — ${perms.length} autorisation(s)`,
+          targetType: 'platform_staff', targetId: newId,
         });
       }
       setOpen(false);
@@ -137,6 +151,13 @@ export default function SuperAdminTeamPage() {
     try {
       await setPlatformStaffStatus(m.id, suspending ? 'suspended' : 'active');
       invalidatePlatformPermissions(m.user_id);
+      void logPlatformActivity({
+        actorId: user?.id, actorName: user?.name, actorRole: platform.roleLabel,
+        action: suspending ? 'team.suspend' : 'team.activate',
+        level: suspending ? 'warning' : 'success',
+        description: `${suspending ? 'Suspension' : 'Réactivation'} de ${m.name}`,
+        targetType: 'platform_staff', targetId: m.user_id,
+      });
       await load();
     } finally {
       setBusyId(null);
@@ -148,6 +169,12 @@ export default function SuperAdminTeamPage() {
     try {
       await deletePlatformStaff(m.id);
       invalidatePlatformPermissions(m.user_id);
+      void logPlatformActivity({
+        actorId: user?.id, actorName: user?.name, actorRole: platform.roleLabel,
+        action: 'team.remove', level: 'danger',
+        description: `Retrait du travailleur plateforme ${m.name}`,
+        targetType: 'platform_staff', targetId: m.user_id,
+      });
       await load();
     } finally {
       setBusyId(null);
@@ -160,6 +187,12 @@ export default function SuperAdminTeamPage() {
     setPwdError('');
     try {
       await resetPlatformStaffPassword(pwdTarget.user_id, newPwd);
+      void logPlatformActivity({
+        actorId: user?.id, actorName: user?.name, actorRole: platform.roleLabel,
+        action: 'team.password',
+        description: `Mot de passe réinitialisé pour ${pwdTarget.name}`,
+        targetType: 'platform_staff', targetId: pwdTarget.user_id,
+      });
       setPwdTarget(null);
       setNewPwd('');
     } catch (e) {

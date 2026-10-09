@@ -112,6 +112,7 @@ import SuperAdminLogs from "../pages/superadmin/logs/page";
 import SuperAdminSettings from "../pages/superadmin/settings/page";
 import SuperAdminPwaPage from "../pages/superadmin/pwa/page";
 import SuperAdminTeamPage from "../pages/superadmin/team/page";
+import SuperAdminActivityPage from "../pages/superadmin/activity/page";
 import SuperAdminHomepage from "../pages/superadmin/homepage/page";
 import SuperAdminStorage from "../pages/superadmin/storage/page";
 import ExchangeRatesPage from "../pages/superadmin/rates/page";
@@ -454,6 +455,7 @@ const routes: RouteObject[] = [
       { path: "settings", element: <SuperAdminSettings /> },
       { path: "pwa", element: <SuperAdminPwaPage /> },
       { path: "team", element: <SuperAdminTeamPage /> },
+      { path: "activity", element: <SuperAdminActivityPage /> },
       { path: "homepage", element: <SuperAdminHomepage /> },
       { path: "storage", element: <SuperAdminStorage /> },
       { path: "rates", element: <ExchangeRatesPage /> },

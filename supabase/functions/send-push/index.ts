@@ -1,0 +1,162 @@
+// ─────────────────────────────────────────────────────────────
+// send-push — Envoi de notifications Web Push (PWA) au marchand.
+//   { action: 'get-key' }             → renvoie la clé publique VAPID
+//   { action: 'notify', userId, ... } → envoie une notification à TOUS
+//                                       les appareils abonnés de l'utilisateur.
+// ─────────────────────────────────────────────────────────────
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import webpush from 'npm:web-push@3.6.7';
+
+const SUPABASE_URL = Deno.env.get('SUPABASE_URL') ?? '';
+const SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
+
+const CORS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+};
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { ...CORS, 'Content-Type': 'application/json' },
+  });
+}
+
+function notifTitle(type: string | null | undefined): string {
+  switch (type) {
+    case 'order': return 'Nouvelle commande';
+    case 'payment': return 'Paiement reçu';
+    case 'message': return 'Nouveau message';
+    case 'contact': return 'Nouveau message de contact';
+    case 'booking': return 'Nouveau rendez-vous';
+    case 'vendor': return 'Nouveau vendeur';
+    case 'stock': return 'Alerte stock';
+    case 'form': return 'Nouveau formulaire rempli';
+    case 'store_transfer': return 'Transfert reçu';
+    case 'loyalty_points': return 'Points de fidélité';
+    default: return 'Zifek';
+  }
+}
+
+Deno.serve(async (req) => {
+  if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
+
+  try {
+    if (!SUPABASE_URL || !SERVICE_ROLE_KEY) {
+      return json({ error: 'server_not_configured' }, 500);
+    }
+
+    let payload: Record<string, unknown> = {};
+    try {
+      payload = (await req.json()) as Record<string, unknown>;
+    } catch {
+      payload = {};
+    }
+
+    const action = String(payload.action || 'notify');
+    const admin = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, {
+      auth: { persistSession: false },
+    });
+
+    let publicKey = '';
+    let privateKey = '';
+    const { data: cfg } = await admin
+      .from('push_config')
+      .select('vapid_public_key, vapid_private_key')
+      .eq('id', 1)
+      .maybeSingle();
+
+    if (cfg?.vapid_public_key && cfg?.vapid_private_key) {
+      publicKey = String(cfg.vapid_public_key);
+      privateKey = String(cfg.vapid_private_key);
+    } else {
+      const keys = webpush.generateVAPIDKeys();
+      publicKey = keys.publicKey;
+      privateKey = keys.privateKey;
+      await admin.from('push_config').upsert({
+        id: 1,
+        vapid_public_key: publicKey,
+        vapid_private_key: privateKey,
+        updated_at: new Date().toISOString(),
+      });
+    }
+
+    if (action === 'get-key') return json({ publicKey });
+
+    const userId = Number(payload.userId);
+    if (!Number.isFinite(userId) || userId <= 0) {
+      return json({ sent: 0, reason: 'no_user' });
+    }
+
+    webpush.setVapidDetails('mailto:noreply@zifek.fr', publicKey, privateKey);
+
+    let icon: string | undefined;
+    try {
+      const { data: z } = await admin
+        .from('zifek')
+        .select('pwa_logo, lienimg')
+        .limit(1)
+        .maybeSingle();
+      icon = (z?.pwa_logo || z?.lienimg) || undefined;
+    } catch {
+      /* icône optionnelle */
+    }
+
+    let title = payload.title ? String(payload.title) : '';
+    let bodyMsg = payload.body ? String(payload.body) : '';
+    let tag = payload.tag ? String(payload.tag) : '';
+    const url = payload.url ? String(payload.url) : undefined;
+
+    if (!title || !bodyMsg) {
+      const { data: rows } = await admin
+        .from('notifications')
+        .select('id, type, message')
+        .eq('user_id', userId)
+        .eq('is_read', 0)
+        .order('id', { ascending: false })
+        .limit(1);
+      const latest = rows?.[0];
+      if (latest) {
+        title = title || notifTitle(latest.type as string | null);
+        bodyMsg = bodyMsg || String(latest.message || '');
+        tag = tag || `zifek-${latest.id}`;
+      }
+    }
+    if (!title && !bodyMsg) return json({ sent: 0, reason: 'empty' });
+
+    const { data: subs } = await admin
+      .from('push_subscriptions')
+      .select('id, endpoint, p256dh, auth')
+      .eq('user_id', userId);
+
+    const list = subs || [];
+    let sent = 0;
+    const deadIds: number[] = [];
+
+    for (const s of list) {
+      try {
+        const subscription = {
+          endpoint: String(s.endpoint),
+          keys: { p256dh: String(s.p256dh), auth: String(s.auth) },
+        };
+        await webpush.sendNotification(
+          subscription as unknown as Parameters<typeof webpush.sendNotification>[0],
+          JSON.stringify({ title, body: bodyMsg, tag, url, icon }),
+        );
+        sent += 1;
+      } catch (err) {
+        const code = (err as { statusCode?: number }).statusCode;
+        if (code === 404 || code === 410) deadIds.push(Number(s.id));
+      }
+    }
+
+    if (deadIds.length > 0) {
+      await admin.from('push_subscriptions').delete().in('id', deadIds);
+    }
+
+    return json({ sent, total: list.length });
+  } catch (err) {
+    return json({ error: String(err) }, 500);
+  }
+});

@@ -15,10 +15,11 @@ import {
   type NotifPermission,
 } from '@/lib/pwa';
 import { countQueued, syncOfflineQueue } from '@/lib/offlineQueue';
+import { ensureWebPushSubscription, registerPeriodicSync } from '@/lib/webPush';
 import { recordPwaInstall } from '@/lib/pwaInstalls';
 import { appendCurrencyEquivalence, getDisplayCurrency } from '@/lib/currency';
 import {
-  countUnreadNotifications,
+  computeAppBadgeCount,
   fetchLatestNotifications,
   registerPushDevice,
   setAppBadge,
@@ -191,7 +192,8 @@ export function PwaProvider({ children }: { children: ReactNode }) {
     let active = true;
 
     const refreshBadge = async () => {
-      const count = await countUnreadNotifications(user.id);
+      // Badge façon WhatsApp : messages privés + notifications non lues.
+      const count = await computeAppBadgeCount(user.id);
       if (!active) return;
       setBadgeCount(count);
       void setAppBadge(count);
@@ -253,6 +255,83 @@ export function PwaProvider({ children }: { children: ReactNode }) {
     };
   }, [user]);
 
+  // ── Badge de l'icône « façon WhatsApp » ──
+  // Le numéro affiché sur l'icône de l'application (et dans l'espace de
+  // notification) doit se mettre à jour aussitôt qu'un nouveau message, une
+  // nouvelle commande ou toute autre notification arrive, même sans ouvrir la
+  // conversation. On écoute donc en temps réel les messages privés ET les
+  // notifications, plus un rafraîchissement au retour au premier plan.
+  useEffect(() => {
+    if (!user?.id) return;
+    let active = true;
+
+    const refresh = async () => {
+      const count = await computeAppBadgeCount(user.id);
+      if (!active) return;
+      setBadgeCount(count);
+      void setAppBadge(count);
+      void touchPushDevice(user.id, { badgeCount: count });
+    };
+
+    const channel = supabase
+      .channel('pwa-badge')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'messages', filter: `receiver_id=eq.${user.id}` },
+        () => { void refresh(); },
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'notifications', filter: `user_id=eq.${user.id}` },
+        () => { void refresh(); },
+      )
+      .subscribe();
+
+    const onChanged = () => { void refresh(); };
+    window.addEventListener('notifications-changed', onChanged);
+    window.addEventListener('messages-changed', onChanged);
+    const onVisible = () => { if (document.visibilityState === 'visible') void refresh(); };
+    document.addEventListener('visibilitychange', onVisible);
+
+    return () => {
+      active = false;
+      void supabase.removeChannel(channel);
+      window.removeEventListener('notifications-changed', onChanged);
+      window.removeEventListener('messages-changed', onChanged);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [user]);
+
+  // ── Web Push : abonnement réel aux notifications (reçues même app fermée) ──
+  // Le polling ci-dessus ne fonctionne que lorsque l'app est ouverte. L'abonnement
+  // Web Push permet au service worker d'être réveillé par le serveur, même quand
+  // le téléphone a fermé l'application.
+  useEffect(() => {
+    if (!user?.id) return;
+    const sync = () => {
+      if (notificationPermission() === 'granted') {
+        void ensureWebPushSubscription(user.id);
+      }
+    };
+    sync();
+    void registerPeriodicSync();
+    const onVisible = () => { if (document.visibilityState === 'visible') sync(); };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [user]);
+
+  // Messages du service worker : ré-abonnement push / vérification périodique.
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+    const onMessage = (event: MessageEvent) => {
+      const type = (event.data as { type?: string } | null)?.type;
+      if (type === 'PUSH_RESUBSCRIBE' && user?.id) void ensureWebPushSubscription(user.id);
+      if (type === 'PERIODIC_CHECK') window.dispatchEvent(new Event('zifek-periodic-check'));
+    };
+    navigator.serviceWorker.addEventListener('message', onMessage);
+    return () => navigator.serviceWorker.removeEventListener('message', onMessage);
+  }, [user]);
+
   // ── OneSignal (si activé côté SuperAdmin) ──
   useEffect(() => {
     if (!user?.id) {
@@ -305,8 +384,10 @@ export function PwaProvider({ children }: { children: ReactNode }) {
     if (result === 'granted') {
       if (user?.id) {
         await registerPushDevice({ userId: user.id, accountType: user.type, notificationsEnabled: true });
+        await ensureWebPushSubscription(user.id);
         setDeviceRegistered(true);
       }
+      void registerPeriodicSync();
       // Test visuel immédiat : confirme à l'utilisateur que tout fonctionne.
       void showLocalNotification('Notifications activées', 'Vous recevrez désormais vos alertes ici, même app fermée.', { tag: 'zifek-welcome' });
     }

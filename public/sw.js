@@ -182,21 +182,88 @@ self.addEventListener('message', (event) => {
       .catch(() => {});
   }
   if (data.type === 'SHOW_NOTIFICATION') {
-    const { title, body, tag, url } = data;
+    showNotificationFrom(data);
+  }
+});
+
+// ── Notifications PUSH (Web Push) : reçues MÊME application fermée ──
+// Le navigateur réveille le service worker à la réception d'un message
+// poussé par le serveur (fonction `send-push`). La notification système est
+// alors affichée (avec vibration) même si aucun onglet n'est ouvert.
+self.addEventListener('push', (event) => {
+  let payload = {};
+  try {
+    payload = event.data ? event.data.json() : {};
+  } catch (e) {
     try {
-      self.registration.showNotification(title || 'Zifek', {
-        body: body || '',
-        tag: tag || 'zifek',
-        icon: data.icon || undefined,
-        badge: data.icon || undefined,
-        data: { url: url || BASE },
-        vibrate: [80, 40, 80],
+      payload = { body: event.data ? event.data.text() : '' };
+    } catch (_) {
+      payload = {};
+    }
+  }
+  event.waitUntil((async () => {
+    try {
+      await showNotificationFrom({
+        title: payload.title,
+        body: payload.body || payload.message,
+        tag: payload.tag,
+        url: payload.url,
+        icon: payload.icon,
       });
     } catch (e) {
       /* notifications indisponibles */
     }
-  }
+  })());
 });
+
+// Le navigateur invalide parfois l'abonnement push : on demande au client de
+// se ré-abonner auprès du serveur.
+self.addEventListener('pushsubscriptionchange', () => {
+  self.clients
+    .matchAll({ type: 'window', includeUncontrolled: true })
+    .then((all) => all.forEach((c) => {
+      try { c.postMessage({ type: 'PUSH_RESUBSCRIBE' }); } catch (e) { /* ignore */ }
+    }))
+    .catch(() => {});
+});
+
+// Synchronisation périodique en arrière-plan (Android / Chrome) : l'app
+// installée est réveillée périodiquement pour vérifier les nouveautés.
+self.addEventListener('periodicsync', (event) => {
+  if (event.tag !== 'zifek-refresh') return;
+  event.waitUntil((async () => {
+    try {
+      const all = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+      all.forEach((c) => {
+        try { c.postMessage({ type: 'PERIODIC_CHECK' }); } catch (e) { /* ignore */ }
+      });
+    } catch (e) {
+      /* ignore */
+    }
+  })());
+});
+
+// Affiche une notification système à partir d'un contenu simple.
+async function showNotificationFrom(data) {
+  const title = (data && data.title) || 'Zifek';
+  const body = (data && data.body) || '';
+  const tag = (data && data.tag) || 'zifek';
+  const icon = (data && data.icon) || undefined;
+  const url = (data && data.url) || BASE;
+  try {
+    await self.registration.showNotification(title, {
+      body,
+      tag,
+      icon,
+      badge: icon,
+      data: { url },
+      vibrate: [120, 60, 120],
+      renotify: true,
+    });
+  } catch (e) {
+    /* notifications indisponibles */
+  }
+}
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();

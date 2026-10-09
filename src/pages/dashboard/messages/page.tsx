@@ -127,8 +127,23 @@ export default function MerchantMessagesPage() {
     const unread = selected.messages.filter((m) => m.receiver_id === commerceId && !m.is_read);
     if (unread.length === 0) return;
     const ids = unread.map((m) => m.id);
-    void supabase.from('messages').update({ is_read: 1 }).in('id', ids).then(() => {});
+    void supabase
+      .from('messages')
+      .update({ is_read: 1 })
+      .in('id', ids)
+      .then(() => window.dispatchEvent(new Event('messages-changed')));
     setRows((prev) => prev.map((m) => (ids.includes(m.id) ? { ...m, is_read: 1 } : m)));
+
+    // Cloche + badge de l'icône : on solde aussi les notifications « message »
+    // liées à ce fil, pour que le compteur se mette à jour aussitôt.
+    void supabase
+      .from('notifications')
+      .update({ is_read: 1 })
+      .eq('user_id', commerceId)
+      .eq('type', 'message')
+      .eq('publication_id', selected.contactId)
+      .eq('is_read', 0)
+      .then(() => window.dispatchEvent(new Event('notifications-changed')));
   }, [selected, commerceId]);
 
   const sendReply = useCallback(async (text: string, attachment?: MessageAttachment | null): Promise<boolean> => {

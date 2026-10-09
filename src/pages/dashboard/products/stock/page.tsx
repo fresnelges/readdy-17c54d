@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 import { useStockThreshold } from '@/hooks/useStockThreshold';
+import { enqueueOp, isOffline, isNetworkError } from '@/lib/offlineQueue';
 
 interface StockMovement {
   id: number;
@@ -107,6 +108,36 @@ export default function StockPage() {
     if (!selectedProduct || !quantity || !user) return;
     setSaving(true);
     setMsg(null);
+
+    const qty = parseInt(quantity, 10);
+    const product = products.find((p) => p.id === selectedProduct);
+    const stockActuel = product?.stock || 0;
+    const nouveauStock = stockActuel + qty;
+    const username = user.name || user.email || `Utilisateur #${user.id}`;
+    const motif = qty >= 0 ? 'Entrée de stock' : 'Sortie de stock';
+
+    const finalize = (text: string) => {
+      setProducts((prev) => prev.map((p) => (p.id === selectedProduct ? { ...p, stock: nouveauStock } : p)));
+      window.dispatchEvent(new Event('stock-changed'));
+      setMsg({ type: 'success', text });
+      setQuantity('');
+      setSelectedProduct(null);
+      setTimeout(() => { setShowModal(false); setMsg(null); }, 1000);
+    };
+
+    // Hors ligne : on met le mouvement en file, synchronisé au retour du réseau.
+    if (isOffline()) {
+      try {
+        await enqueueOp('stock_movement', { productId: selectedProduct, delta: qty, motif, username, userId: user.id });
+        finalize('Mouvement enregistré hors ligne, synchronisé automatiquement.');
+      } catch (err: unknown) {
+        setMsg({ type: 'error', text: err instanceof Error ? err.message : 'Impossible d\u2019enregistrer hors ligne.' });
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
+
     try {
       // Get user's idcommerce
       const { data: userData } = await supabase
@@ -117,11 +148,6 @@ export default function StockPage() {
 
       if (!userData?.idcommerce) throw new Error('ID commerce introuvable');
 
-      const qty = parseInt(quantity, 10);
-      const product = products.find((p) => p.id === selectedProduct);
-      const stockActuel = product?.stock || 0;
-      const nouveauStock = stockActuel + qty;
-
       // Insert movement (tracé par utilisateur)
       const { error: moveErr } = await supabase.from('mouvementstock').insert({
         idcommerce: userData.idcommerce,
@@ -131,8 +157,8 @@ export default function StockPage() {
         stocktotal: nouveauStock,
         date: new Date().toISOString(),
         iduser: user.id,
-        username: user.name || user.email || `Utilisateur #${user.id}`,
-        motif: qty >= 0 ? 'Entrée de stock' : 'Sortie de stock',
+        username,
+        motif,
       });
       if (moveErr) throw moveErr;
 
@@ -149,6 +175,16 @@ export default function StockPage() {
       fetchData();
       setTimeout(() => { setShowModal(false); setMsg(null); }, 1000);
     } catch (err: unknown) {
+      // Coupure réseau en plein enregistrement : on bascule en file hors-ligne.
+      if (isNetworkError(err)) {
+        try {
+          await enqueueOp('stock_movement', { productId: selectedProduct, delta: qty, motif, username, userId: user.id });
+          finalize('Mouvement enregistré hors ligne, synchronisé automatiquement.');
+          return;
+        } catch {
+          /* on affiche l'erreur initiale ci-dessous */
+        }
+      }
       setMsg({ type: 'error', text: err instanceof Error ? err.message : 'Erreur lors de l\'enregistrement' });
     } finally {
       setSaving(false);

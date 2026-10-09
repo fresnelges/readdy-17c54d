@@ -11,6 +11,7 @@ import PlatformVersionBadge from '@/components/feature/PlatformVersionBadge';
 import MobileBottomNav from '@/components/feature/MobileBottomNav';
 import PlatformPermissionGuard from '@/components/feature/PlatformPermissionGuard';
 import { usePlatformPermissions } from '@/hooks/usePlatformPermissions';
+import { logPlatformActivity } from '@/lib/platformActivity';
 
 interface NavItem {
   icon: string;
@@ -24,6 +25,7 @@ const NAV_ITEMS: NavItem[] = [
   { icon: 'ri-dashboard-line', label: 'Tableau de bord', tkey: 'sa.dashboard', path: '/superadmin', permission: null },
   { icon: 'ri-user-line', label: 'Utilisateurs', tkey: 'sa.users', path: '/superadmin/users', permission: 'users.read' },
   { icon: 'ri-admin-line', label: 'Équipe plateforme', tkey: 'sa.team', path: '/superadmin/team', permission: 'team.read' },
+  { icon: 'ri-history-line', label: "Journal d'activité", tkey: 'sa.activity', path: '/superadmin/activity', permission: 'activity.read' },
   { icon: 'ri-organization-chart', label: 'Zifek Core', tkey: 'sa.core', path: '/superadmin/core', permission: 'core.read' },
   { icon: 'ri-palette-line', label: 'Theme Builder', tkey: 'sa.themes', path: '/superadmin/themes', permission: 'themes.read' },
   { icon: 'ri-book-open-line', label: 'Catégories de thèmes', tkey: 'sa.themeCategories', path: '/superadmin/themes/categories', permission: 'themes.read' },
@@ -66,6 +68,26 @@ export default function SuperAdminLayout() {
       navigate('/dashboard', { replace: true });
     }
   }, [user, navigate]);
+
+  // Journal d'activité : on trace la connexion des travailleurs plateforme
+  // (les superadmins principaux ne sont pas concernés).
+  useEffect(() => {
+    if (!user || !platform.isStaff) return;
+    const key = `zifek-platform-login-${user.id}`;
+    try {
+      if (sessionStorage.getItem(key)) return;
+      sessionStorage.setItem(key, '1');
+    } catch {
+      /* stockage indisponible */
+    }
+    void logPlatformActivity({
+      actorId: user.id,
+      actorName: user.name,
+      actorRole: platform.roleLabel,
+      action: 'login',
+      description: `Connexion au back-office (${platform.roleLabel || 'travailleur plateforme'})`,
+    });
+  }, [user, platform.isStaff, platform.roleLabel]);
 
   const handleLogout = () => {
     logout();

@@ -16,7 +16,7 @@ const DB_NAME = 'zifek-offline';
 const STORE = 'queue';
 const DB_VERSION = 1;
 
-export type OfflineOpKind = 'credit_tx' | 'sale';
+export type OfflineOpKind = 'credit_tx' | 'sale' | 'stock_movement' | 'product_update';
 
 /** Vrai lorsque le navigateur signale l'absence de réseau. */
 export function isOffline(): boolean {
@@ -59,7 +59,27 @@ export interface SalePayload {
   currency: string;
 }
 
-export type OfflinePayload = CreditTxPayload | SalePayload;
+/** Mouvement de stock saisi hors-ligne (entrée/sortie d'un produit). */
+export interface StockMovementPayload {
+  productId: number;
+  /** Quantité signée : positive = entrée, négative = sortie. */
+  delta: number;
+  motif: string | null;
+  username: string;
+  userId: number;
+}
+
+/** Modification d'un produit saisie hors-ligne (ex : correction de stock). */
+export interface ProductUpdatePayload {
+  productId: number;
+  patch: Record<string, unknown>;
+}
+
+export type OfflinePayload =
+  | CreditTxPayload
+  | SalePayload
+  | StockMovementPayload
+  | ProductUpdatePayload;
 
 export interface OfflineOp {
   id?: number;
@@ -171,6 +191,23 @@ function isValidSale(payload: unknown): payload is SalePayload {
   );
 }
 
+function isValidStockMovement(payload: unknown): payload is StockMovementPayload {
+  const p = payload as StockMovementPayload;
+  if (!p || typeof p !== 'object') return false;
+  if (!isPositiveInt(p.productId)) return false;
+  if (typeof p.delta !== 'number' || !Number.isInteger(p.delta) || p.delta === 0) return false;
+  if (typeof p.userId !== 'number' || !Number.isFinite(p.userId)) return false;
+  return true;
+}
+
+function isValidProductUpdate(payload: unknown): payload is ProductUpdatePayload {
+  const p = payload as ProductUpdatePayload;
+  if (!p || typeof p !== 'object') return false;
+  if (!isPositiveInt(p.productId)) return false;
+  if (!p.patch || typeof p.patch !== 'object') return false;
+  return true;
+}
+
 // ── Écritures réelles (au retour du réseau) ───────────────────
 
 async function applyCreditTx(merchantId: number, payload: CreditTxPayload): Promise<void> {
@@ -235,6 +272,51 @@ async function applySale(merchantId: number, payload: SalePayload): Promise<void
   }
 }
 
+async function applyStockMovement(
+  merchantId: number,
+  payload: StockMovementPayload,
+): Promise<void> {
+  const { data: prod } = await supabase
+    .from('product_items')
+    .select('stock')
+    .eq('id', payload.productId)
+    .maybeSingle();
+  const current = Number(prod?.stock ?? 0);
+  const nouveau = Math.max(0, current + payload.delta);
+  const now = new Date().toISOString();
+
+  const { error: upErr } = await supabase
+    .from('product_items')
+    .update({ stock: nouveau, updated_at: now })
+    .eq('id', payload.productId);
+  if (upErr) throw upErr;
+
+  const { error: moveErr } = await supabase.from('mouvementstock').insert({
+    idcommerce: merchantId,
+    idarticle: payload.productId,
+    quantiteactuelle: current,
+    quantiteajouter: payload.delta,
+    stocktotal: nouveau,
+    date: now,
+    iduser: payload.userId,
+    username: payload.username || `Utilisateur #${payload.userId}`,
+    motif: payload.motif || 'Mouvement hors ligne',
+  });
+  if (moveErr) throw moveErr;
+}
+
+async function applyProductUpdate(
+  merchantId: number,
+  payload: ProductUpdatePayload,
+): Promise<void> {
+  const { error } = await supabase
+    .from('product_items')
+    .update({ ...payload.patch, updated_at: new Date().toISOString() })
+    .eq('id', payload.productId)
+    .eq('idcommerce', merchantId);
+  if (error) throw error;
+}
+
 /**
  * Rejoue la file d'attente. `merchantId` provient TOUJOURS de la session.
  * Renvoie le nombre d'opérations synchronisées et échouées.
@@ -254,6 +336,14 @@ export async function syncOfflineQueue(
         synced += 1;
       } else if (op.kind === 'sale' && isValidSale(op.payload)) {
         await applySale(merchantId, op.payload);
+        await removeOp(op.id);
+        synced += 1;
+      } else if (op.kind === 'stock_movement' && isValidStockMovement(op.payload)) {
+        await applyStockMovement(merchantId, op.payload);
+        await removeOp(op.id);
+        synced += 1;
+      } else if (op.kind === 'product_update' && isValidProductUpdate(op.payload)) {
+        await applyProductUpdate(merchantId, op.payload);
         await removeOp(op.id);
         synced += 1;
       } else {

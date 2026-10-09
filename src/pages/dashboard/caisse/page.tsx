@@ -4,9 +4,11 @@ import { useTranslation } from 'react-i18next';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 import { enqueueOp, isOffline, isNetworkError, type SalePayload } from '@/lib/offlineQueue';
+import { saveCatalogPart, readCatalogPart } from '@/lib/offlineCatalog';
 import { normalizeCurrency } from '@/lib/currency';
 import { getCommerceId } from '@/lib/ownership';
 import { chargesVat, computeVat, VAT_RATE } from '@/lib/tax';
+import { usePwa } from '@/components/feature/PwaProvider';
 
 interface ProductItem {
   id: number;
@@ -60,6 +62,8 @@ export default function CaissePage() {
   const { user } = useAuth();
   const navigate = useNavigate();
   const { t } = useTranslation();
+  // État réseau + file d'attente hors-ligne (badge précis sur la caisse).
+  const { online, pending, syncing, syncNow } = usePwa();
   const [accessChecked, setAccessChecked] = useState(false);
 
   // Check if app is installed
@@ -118,12 +122,13 @@ export default function CaissePage() {
     if (!user) return;
     setLoading(true);
     setError(null);
+    const commerceId = getCommerceId(user);
     try {
       let query = supabase
         .from('product_items')
         .select('*, product_categories(id, name)')
         .eq('status', 'active')
-        .eq('idcommerce', getCommerceId(user))
+        .eq('idcommerce', commerceId)
         .order('name');
 
       if (categoryFilter) {
@@ -133,7 +138,18 @@ export default function CaissePage() {
       const { data, error: fetchError } = await query;
       if (fetchError) throw fetchError;
       setProducts(data || []);
+      // Cache hors-ligne : la caisse reste utilisable sans internet.
+      if (!categoryFilter) void saveCatalogPart(commerceId, 'products', data || []);
     } catch (err: unknown) {
+      // Réseau indisponible : on ressort le dernier catalogue connu (mode caisse hors-ligne).
+      if (isNetworkError(err) || isOffline()) {
+        const cached = await readCatalogPart<ProductItem>(commerceId, 'products');
+        if (cached && cached.length > 0) {
+          setProducts(categoryFilter ? cached.filter((p) => p.category_id === categoryFilter) : cached);
+          setError(null);
+          return;
+        }
+      }
       setError(err instanceof Error ? err.message : t('csf.load_error', { defaultValue: 'Erreur chargement produits' }));
     } finally {
       setLoading(false);
@@ -143,14 +159,20 @@ export default function CaissePage() {
   // Fetch categories
   const fetchCategories = useCallback(async () => {
     if (!user) return;
+    const commerceId = getCommerceId(user);
     try {
       const { data } = await supabase
         .from('categorie')
         .select('id, nom, icon')
-        .eq('idcommerce', getCommerceId(user))
+        .eq('idcommerce', commerceId)
         .order('nom');
       setCategories(data || []);
-    } catch { /* silent */ }
+      if (data && data.length > 0) void saveCatalogPart(commerceId, 'categories', data);
+    } catch {
+      // Hors ligne : on ressort les catégories mises en cache.
+      const cached = await readCatalogPart<Category>(commerceId, 'categories');
+      if (cached && cached.length > 0) setCategories(cached);
+    }
   }, [user]);
 
   useEffect(() => {
@@ -420,6 +442,47 @@ export default function CaissePage() {
                 {t('caisse.title', { defaultValue: 'Ma caisse' })}
               </h2>
               <p className="text-xs text-foreground-500 mt-0.5">{t('caisse.subtitle', { defaultValue: 'Caisse enregistreuse' })}</p>
+
+              {/* Badge hors-ligne précis : état réseau + opérations en attente. */}
+              {(!online || pending > 0 || syncing) && (
+                <button
+                  type="button"
+                  onClick={() => { if (online && pending > 0 && !syncing) void syncNow(); }}
+                  disabled={!online || syncing}
+                  className={`mt-2 inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold whitespace-nowrap transition-colors ${
+                    !online
+                      ? 'bg-foreground-950 text-background-50 cursor-default'
+                      : syncing
+                        ? 'bg-accent-100 text-accent-800 cursor-default'
+                        : 'bg-accent-500 text-background-50 hover:bg-accent-600 cursor-pointer'
+                  }`}
+                  title={
+                    !online
+                      ? 'Hors ligne : les ventes sont enregistrées localement puis synchronisées au retour du réseau.'
+                      : 'Synchroniser maintenant'
+                  }
+                >
+                  <i className={!online ? 'ri-wifi-off-line' : syncing ? 'ri-loader-4-line animate-spin' : 'ri-cloud-off-line'}></i>
+                  {!online ? (
+                    <>
+                      Hors ligne
+                      {pending > 0 && (
+                        <span className="px-1.5 py-0.5 rounded-full bg-background-50/20 tabular-nums">
+                          {pending} en attente
+                        </span>
+                      )}
+                    </>
+                  ) : syncing ? (
+                    'Synchronisation…'
+                  ) : (
+                    <>
+                      <span className="tabular-nums">{pending}</span>
+                      opération{pending > 1 ? 's' : ''} à synchroniser
+                      <i className="ri-refresh-line"></i>
+                    </>
+                  )}
+                </button>
+              )}
             </div>
             {cart.length > 0 && (
               <div className="flex items-center gap-2 lg:hidden">

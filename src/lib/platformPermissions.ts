@@ -37,6 +37,14 @@ export const PLATFORM_PERMISSION_GROUPS: PlatformPermissionGroup[] = [
     ],
   },
   {
+    key: 'activity',
+    label: "Journal d'activité",
+    icon: 'ri-history-line',
+    permissions: [
+      { key: 'activity.read', label: "Consulter le journal d'activité du back-office" },
+    ],
+  },
+  {
     key: 'themes',
     label: 'Thèmes & Design',
     icon: 'ri-palette-line',
@@ -196,6 +204,7 @@ export interface PlatformRouteRule {
 export const SUPERADMIN_ROUTE_PERMISSIONS: PlatformRouteRule[] = [
   { prefix: '/superadmin/users', permission: 'users.read' },
   { prefix: '/superadmin/team', permission: 'team.read' },
+  { prefix: '/superadmin/activity', permission: 'activity.read' },
   { prefix: '/superadmin/themes', permission: 'themes.read' },
   { prefix: '/superadmin/apps', permission: 'apps.read' },
   { prefix: '/superadmin/formations', permission: 'formations.read' },

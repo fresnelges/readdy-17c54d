@@ -5,6 +5,8 @@ import { getCommerceId } from '@/lib/ownership';
 import { useMerchantCurrency } from '@/hooks/useMerchantCurrency';
 import { useStockThreshold } from '@/hooks/useStockThreshold';
 import { notifyLowStockAlert } from '@/lib/notifications';
+import { enqueueOp, isOffline, isNetworkError } from '@/lib/offlineQueue';
+import { saveCatalogPart, readCatalogPart } from '@/lib/offlineCatalog';
 
 // ============================================================
 // Gestion Stock Avancée — pilotage du stock des produits.
@@ -51,15 +53,27 @@ export default function StockAdvancedPage() {
     if (!user) return;
     setLoading(true);
     setError(null);
+    const commerceId = getCommerceId(user);
     try {
       const { data, error: err } = await supabase
         .from('product_items')
         .select('id, name, stock, price, cost_price, currency, status')
-        .eq('idcommerce', getCommerceId(user))
+        .eq('idcommerce', commerceId)
         .order('stock', { ascending: true });
       if (err) throw err;
       setProducts((data || []) as StockProduct[]);
+      // Cache hors-ligne : la gestion de stock reste consultable sans internet.
+      void saveCatalogPart(commerceId, 'products', data || []);
     } catch (e: unknown) {
+      // Réseau indisponible : on ressort le dernier catalogue connu.
+      if (isNetworkError(e) || isOffline()) {
+        const cached = await readCatalogPart<StockProduct>(commerceId, 'products');
+        if (cached && cached.length > 0) {
+          setProducts(cached);
+          setError(null);
+          return;
+        }
+      }
       setError(e instanceof Error ? e.message : 'Erreur de chargement');
     } finally {
       setLoading(false);
@@ -102,6 +116,37 @@ export default function StockAdvancedPage() {
 
     setSaving(true);
     setModalMsg(null);
+
+    const username = user.name || user.email || `Utilisateur #${user.id}`;
+    const motifFinal = motif.trim() || (moveType === 'in' ? 'Entrée de stock' : 'Sortie de stock');
+    const finalizeLocal = (text: string) => {
+      setProducts((prev) => prev.map((p) => (p.id === stockTarget.id ? { ...p, stock: nouveauStock } : p)));
+      // Met à jour en direct le badge « Ruptures » du menu latéral.
+      window.dispatchEvent(new Event('stock-changed'));
+      // 🔔 Notification PWA précise quand le stock devient faible ou nul
+      // (nom du produit + quantité restante).
+      if (nouveauStock < lowStockThreshold) {
+        void notifyLowStockAlert(user.id, [{ name: stockTarget.name, stock: nouveauStock }]);
+      }
+      setModalMsg({ type: 'success', text });
+      setTimeout(() => { setStockTarget(null); setModalMsg(null); }, 1100);
+    };
+
+    // Hors ligne : le mouvement est mis en file et synchronisé au retour du réseau.
+    if (isOffline()) {
+      try {
+        await enqueueOp('stock_movement', {
+          productId: stockTarget.id, delta, motif: motifFinal, username, userId: user.id,
+        });
+        finalizeLocal(`Mouvement enregistré hors ligne : ${stockAvant} → ${nouveauStock}. Synchronisation automatique au retour d'internet.`);
+      } catch (e: unknown) {
+        setModalMsg({ type: 'error', text: e instanceof Error ? e.message : 'Impossible d\u2019enregistrer le mouvement hors ligne.' });
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
+
     try {
       const { error: upErr } = await supabase
         .from('product_items')
@@ -117,23 +162,25 @@ export default function StockAdvancedPage() {
         stocktotal: nouveauStock,
         date: new Date().toISOString(),
         iduser: user.id,
-        username: user.name || user.email || `Utilisateur #${user.id}`,
-        motif: motif.trim() || (moveType === 'in' ? 'Entrée de stock' : 'Sortie de stock'),
+        username,
+        motif: motifFinal,
       });
       if (moveErr) throw moveErr;
 
-      setProducts((prev) => prev.map((p) => (p.id === stockTarget.id ? { ...p, stock: nouveauStock } : p)));
-      // Met à jour en direct le badge « Ruptures » du menu latéral.
-      window.dispatchEvent(new Event('stock-changed'));
-      // 🔔 Notification PWA précise quand le stock devient faible ou nul
-      // (nom du produit + quantité restante). Le son d'alerte est joué par le
-      // layout marchand dès la réception de la notification.
-      if (nouveauStock < lowStockThreshold) {
-        void notifyLowStockAlert(user.id, [{ name: stockTarget.name, stock: nouveauStock }]);
-      }
-      setModalMsg({ type: 'success', text: `Stock mis à jour : ${stockAvant} → ${nouveauStock}.` });
-      setTimeout(() => { setStockTarget(null); setModalMsg(null); }, 1100);
+      finalizeLocal(`Stock mis à jour : ${stockAvant} → ${nouveauStock}.`);
     } catch (e: unknown) {
+      // Coupure réseau en plein enregistrement : on bascule en file hors-ligne.
+      if (isNetworkError(e)) {
+        try {
+          await enqueueOp('stock_movement', {
+            productId: stockTarget.id, delta, motif: motifFinal, username, userId: user.id,
+          });
+          finalizeLocal(`Mouvement enregistré hors ligne : ${stockAvant} → ${nouveauStock}. Synchronisation automatique au retour d'internet.`);
+          return;
+        } catch {
+          /* on affiche l'erreur initiale ci-dessous */
+        }
+      }
       setModalMsg({ type: 'error', text: e instanceof Error ? e.message : 'Erreur lors du mouvement de stock.' });
     } finally {
       setSaving(false);

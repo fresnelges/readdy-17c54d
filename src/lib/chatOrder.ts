@@ -1,6 +1,7 @@
 import { supabase } from '@/lib/supabase';
 import { emitCoreActivity } from '@/lib/coreEventHooks';
 import { notifyMerchantNewOrder } from '@/lib/orderNotify';
+import { triggerPushForUser } from '@/lib/notifyPush';
 import type { CartItem } from '@/hooks/useCart';
 
 // ─────────────────────────────────────────────────────────────
@@ -186,6 +187,8 @@ export async function placeOrderFromCart(params: {
         total: subtotal,
         currency: orderCurrency,
       });
+      // 📲 Notification PWA (Web Push) au marchand, même app fermée.
+      void triggerPushForUser(ownerId);
 
       // Journalisation Core (Event Bus + Timeline) — best-effort : un échec ne
       // doit jamais faire échouer la commande, déjà créée en base.

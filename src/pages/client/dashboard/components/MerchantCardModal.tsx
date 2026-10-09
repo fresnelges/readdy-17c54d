@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { supabase } from '@/lib/supabase';
+import { pushNotification } from '@/lib/notifications';
 import { extractChatMedia, firstChatImage } from '@/lib/aiChatMedia';
 import { isOutOfStock, effectivePrice, type ChatBoutique, type ChatSearchResult } from '@/lib/chatResult';
 import { DEFAULT_STORE_LOGO, storeLogoOr } from '@/lib/defaultImages';
@@ -209,6 +210,15 @@ export default function MerchantCardModal({
       if (data) setMessages((prev) => [...prev, data as MsgRow]);
       setMsgInput('');
       setMsgFeedback('Message envoyé au commerce ✓');
+
+      // 🔔 Cloche du marchand + badge de l'icône : nouveau message privé reçu.
+      void pushNotification({
+        userId: merchantId,
+        senderId: clientUserId,
+        publicationId: clientUserId,
+        type: 'message',
+        message: `Nouveau message : ${text.slice(0, 120)}`,
+      });
 
       // Notification Core (best-effort) pour que le marchand soit alerté.
       try {

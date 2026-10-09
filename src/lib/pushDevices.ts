@@ -144,21 +144,65 @@ export interface NotifRow {
   created_at: string | null;
 }
 
+export interface CountUnreadOptions {
+  /**
+   * Exclut les notifications de type « message » du comptage.
+   * Les messages privés sont comptés séparément (table `messages`) afin
+   * d'éviter un double comptage dans le badge de l'icône.
+   */
+  excludeMessages?: boolean;
+}
+
 /** Nombre de notifications non lues pour l'utilisateur (badge de l'icône). */
-export async function countUnreadNotifications(userId: number | string): Promise<number> {
+export async function countUnreadNotifications(
+  userId: number | string,
+  options: CountUnreadOptions = {},
+): Promise<number> {
   const userIdNum = Number(userId);
   if (!Number.isFinite(userIdNum) || userIdNum <= 0) return 0;
   try {
-    const { count, error } = await supabase
+    let query = supabase
       .from('notifications')
       .select('id', { count: 'exact', head: true })
       .eq('user_id', userIdNum)
       .eq('is_read', 0);
+    if (options.excludeMessages) query = query.neq('type', 'message');
+    const { count, error } = await query;
     if (error) throw error;
     return count ?? 0;
   } catch {
     return 0;
   }
+}
+
+/** Nombre de messages privés non lus reçus par l'utilisateur (messagerie). */
+export async function countUnreadMessages(userId: number | string): Promise<number> {
+  const userIdNum = Number(userId);
+  if (!Number.isFinite(userIdNum) || userIdNum <= 0) return 0;
+  try {
+    const { count, error } = await supabase
+      .from('messages')
+      .select('id', { count: 'exact', head: true })
+      .eq('receiver_id', userIdNum)
+      .or('is_read.eq.0,is_read.is.null');
+    if (error) throw error;
+    return count ?? 0;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * Nombre total à afficher sur l'icône de l'application (badge façon WhatsApp) :
+ * notifications non lues (hors messages pour éviter le double comptage)
+ * + messages privés non lus.
+ */
+export async function computeAppBadgeCount(userId: number | string): Promise<number> {
+  const [notifCount, msgCount] = await Promise.all([
+    countUnreadNotifications(userId, { excludeMessages: true }),
+    countUnreadMessages(userId),
+  ]);
+  return notifCount + msgCount;
 }
 
 /** Récupère les notifications les plus récentes (pour l'affichage système). */

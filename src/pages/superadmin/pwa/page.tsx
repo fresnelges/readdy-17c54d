@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import { uploadMediaFile } from '@/hooks/useUpload';
 import { fetchPwaInstallStats, platformLabel, type PwaInstallStats } from '@/lib/pwaInstalls';
+import { useAuth } from '@/hooks/useAuth';
+import { logPlatformActivity } from '@/lib/platformActivity';
 
 // ─────────────────────────────────────────────────────────────
 // SuperAdmin — Réglages de l'application PWA.
@@ -38,6 +40,7 @@ const EMPTY_FORM: PwaForm = {
 };
 
 export default function SuperAdminPwaPage() {
+  const { user } = useAuth();
   const [form, setForm] = useState<PwaForm>(EMPTY_FORM);
   const [rowId, setRowId] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
@@ -127,6 +130,12 @@ export default function SuperAdminPwaPage() {
         if (insErr) throw insErr;
       }
       setSaved(true);
+      void logPlatformActivity({
+        actorId: user?.id, actorName: user?.name, actorRole: 'SuperAdmin',
+        action: 'pwa.update',
+        description: `Réglages de l'application PWA mis à jour (nom, logo, couleurs, mode d'affichage)`,
+        targetType: 'pwa', targetId: rowId,
+      });
       setTimeout(() => setSaved(false), 2500);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erreur lors de l\u2019enregistrement.');

@@ -11,6 +11,7 @@ import { isDigitalProduct } from '@/lib/productType';
 import { emitCoreActivity } from '@/lib/coreEventHooks';
 import { dispatchCoreAction, newIdempotencyKey } from '@/lib/coreActionBridge';
 import { notifyMerchantNewOrder } from '@/lib/orderNotify';
+import { triggerPushForUser } from '@/lib/notifyPush';
 
 export default function CommandePublic() {
   const navigate = useNavigate();
@@ -199,6 +200,8 @@ export default function CommandePublic() {
         total: grandTotal,
         currency,
       });
+      // 📲 Notification PWA (Web Push) au marchand, même app fermée.
+      void triggerPushForUser(tenant?.id ?? null);
 
       // Suivi Facebook Pixel : achat réalisé
       trackPurchase({

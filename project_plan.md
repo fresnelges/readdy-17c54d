@@ -3271,3 +3271,54 @@ Avant, seuls le CSS du thème était injecté ; la structure des pages restait d
 
 #### D. Vérifications
 - Build ✅. Non cliqué dans le navigateur : à tester (réglage du seuil depuis `/dashboard/gestion-stock`, page `/superadmin/pwa` avec logo + compteur, création d'un travailleur plateforme dans `/superadmin/team` puis vérification de ses accès limités).
+
+### Phase 126 : Notifications Web Push réelles, PWA toujours en alerte, hors-ligne étendu & journal d'activité plateforme ✅
+- **Objectif** : faire aboutir enfin les notifications sur le téléphone (même application fermée), rendre le PWA « en alerte » en arrière-plan, étendre le mode hors-ligne (stock / caisse / produits) et ajouter un journal d'activité des travailleurs plateforme.
+
+#### A. Notifications Web Push réelles (le vrai correctif) ✅
+- **Cause racine** : les notifications reposaient sur un polling JavaScript de page → dès que le téléphone met l'app en veille/ferme, plus rien ne s'affiche.
+- **Nouvelle Edge Function `send-push`** (`npm:web-push`) : deux actions — `get-key` (renvoie la clé publique VAPID) et `notify` (envoie le push à **tous** les appareils abonnés d'un utilisateur). Les clés VAPID sont générées une seule fois et stockées dans une **table privée `push_config`** (RLS activée, aucune policy → seul le service role y accède ; la clé privée ne quitte jamais le serveur).
+- **Service worker** (`public/sw.js`) : handlers **`push`** (affiche la notification système, avec vibration, app fermée), **`pushsubscriptionchange`** (ré-abonnement) et **`periodicsync`** (réveil périodique).
+- **Client** : `src/lib/webPush.ts` (récupère la clé VAPID, crée/réutilise l'abonnement, l'enregistre dans `push_subscriptions`) ; `src/lib/notifyPush.ts` (`triggerPushForUser`). `PwaProvider` s'abonne automatiquement dès que la permission est accordée, enregistre la **synchro périodique** et réagit aux messages du service worker.
+- **Déclencheurs** : `pushNotification` envoie le push après chaque insertion ; les **commandes** (boutique publique + chat IA) déclenchent aussi le push marchand après la création.
+- **Table** : `push_config` (privée) + policy permissive sur `push_subscriptions`.
+
+#### B. PWA toujours en alerte & hors-ligne étendu ✅
+- **Toujours en alerte** : `registerPeriodicSync()` (Android/Chrome) + vérification au retour au premier plan ; le Web Push couvre l'app fermée.
+- **File d'attente hors-ligne étendue** (`offlineQueue`) : nouveaux types **`stock_movement`** et **`product_update`** (validation stricte + réapplication à la reconnexion), en plus des ventes et opérations de crédit existantes.
+- **Cache catalogue** (`offlineCatalog`, IndexedDB) : la **caisse**, la **liste des produits** et la **gestion de stock** se chargent hors-ligne depuis le dernier catalogue connu, puis se mettent à jour dès le retour d'internet (sens entrant **et** sortant).
+- **Pages câblées** : `dashboard/caisse`, `dashboard/apps/gestion-stock`, `dashboard/products/stock`.
+
+#### C. Journal d'activité des travailleurs plateforme ✅
+- **Nouvelle page `/superadmin/activity`** (+ entrée de nav « Journal d'activité » + permission `activity.read`) : qui a fait quoi dans le back-office, avec horodatage, filtres (type d'action, recherche) et statistiques.
+- **Journalisation** : `src/lib/platformActivity.ts` (réutilise `user_audit_log`, catégorie `platform`) ; actions instrumentées — ajout/modification/suspension/réactivation/retrait de travailleur, réinitialisation de mot de passe, modification des réglages PWA, **connexion** d'un travailleur.
+- **Fichiers clés** : `src/lib/platformActivity.ts`, `src/pages/superadmin/activity/page.tsx`, `src/lib/platformPermissions.ts`, `src/components/feature/SuperAdminLayout.tsx`, `src/pages/superadmin/team/page.tsx`, `src/pages/superadmin/pwa/page.tsx`, `src/router/config.tsx`.
+
+#### D. Fichiers clés (push & hors-ligne)
+- `supabase/functions/send-push/index.ts`, `src/lib/webPush.ts`, `src/lib/notifyPush.ts`, `public/sw.js`, `src/components/feature/PwaProvider.tsx`, `src/lib/notifications.ts`, `src/pages/public/CommandePage.tsx`, `src/lib/chatOrder.ts`, `src/lib/offlineCatalog.ts`, `src/lib/offlineQueue.ts`.
+
+#### E. Vérifications
+- Build ✅ ; Edge Function `send-push` déployée ✅. Non cliqué dans le navigateur : à tester — activer les notifications depuis le PWA installé, fermer l'app puis déclencher un message / une commande / une baisse de stock (le téléphone doit vibrer et afficher la notification), couper le réseau pour vérifier la caisse et la gestion de stock hors-ligne, et consulter `/superadmin/activity`.
+- **Limite honnête** : la livraison « app fermée » dépend du Web Push (supporté sur Android/Chrome et iOS 16.4+ **app ajoutée à l'écran d'accueil**). Sur iOS, la notification ne s'affiche pas dans Safari seul.
+
+### Phase 127 : Badge d'icône « façon WhatsApp » (messagerie incluse) & badge hors-ligne sur la caisse ✅
+- **Objectif** : faire afficher le **nombre réel de nouveautés** (messages, commandes, réservations, formulaires, stock…) sur l'**icône de l'application** (PWA) **et** dans l'espace de notification, comme WhatsApp ; et afficher sur la **caisse** un badge hors-ligne **précis** indiquant le nombre d'opérations en attente de synchronisation.
+
+#### A. Messagerie intégrée au système de notification ✅
+- `MerchantCardModal` (envoi d'un message privé depuis la fiche commerce du chat IA) émet désormais une **notification marchand** (`pushNotification`, type `message`, `publicationId` = id du client) en plus de la notification Core → le message apparaît dans la cloche et déclenche le push + le badge.
+- `ClientPrivateThread` attache le **fil** à la notification (`publicationId: userId`) pour pouvoir la solder à l'ouverture de la conversation.
+- `dashboard/messages` : à l'ouverture d'une conversation, les **notifications « message »** liées au fil sont marquées lues, et les évènements `messages-changed` / `notifications-changed` rafraîchissent cloche + badge instantanément.
+
+#### B. Badge d'icône façon WhatsApp (sans double comptage) ✅
+- `pushDevices` : `countUnreadNotifications(userId, { excludeMessages })`, `countUnreadMessages(userId)` (table `messages`, `receiver_id`, non lus) et `computeAppBadgeCount(userId)` = notifications non lues **hors messages** + messages non lus.
+- `PwaProvider` : `setAppBadge(computeAppBadgeCount)` + `touchPushDevice(badgeCount)` ; nouvelle écoute **temps réel** (`messages` + `notifications`) + évènements `messages-changed` / `notifications-changed` + rafraîchissement au retour au premier plan → le numéro se met à jour aussitôt qu'un message/commande arrive.
+
+#### C. Badge hors-ligne précis sur la caisse ✅
+- `dashboard/caisse` consomme `usePwa()` (`online`, `pending`, `syncing`, `syncNow`) et affiche sous le titre un **badge** :
+  - hors-ligne → fond sombre « **Hors ligne** » + compteur « **N en attente** » ;
+  - en ligne avec file → pastille accent « **N opération(s) à synchroniser** » (cliquable pour synchroniser) ;
+  - synchronisation → état « Synchronisation… ».
+- **Fichiers clés** : `src/lib/pushDevices.ts`, `src/components/feature/PwaProvider.tsx`, `src/pages/client/dashboard/components/{ClientPrivateThread,MerchantCardModal}.tsx`, `src/pages/dashboard/messages/page.tsx`, `src/pages/dashboard/caisse/page.tsx`.
+
+#### D. Vérifications
+- Build ✅. Non cliqué dans le navigateur : à tester — envoyer un message depuis la fiche commerce du chat IA et vérifier le **chiffre sur l'icône** de l'app installée + l'espace de notification ; ouvrir la conversation pour voir le compteur retomber ; couper le réseau et faire une vente en caisse pour voir le **badge hors-ligne** avec le nombre d'opérations en attente, puis rebrancher pour la synchronisation.

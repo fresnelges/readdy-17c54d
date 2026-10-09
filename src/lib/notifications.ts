@@ -1,4 +1,5 @@
 import { supabase } from '@/lib/supabase';
+import { triggerPushForUser } from '@/lib/notifyPush';
 
 // ─────────────────────────────────────────────────────────────
 // Notifications de la cloche d'en-tête (table `notifications`).
@@ -52,6 +53,8 @@ export async function pushNotification(input: PushNotificationInput): Promise<vo
       message: message.slice(0, 240),
       is_read: 0,
     });
+    // 📲 Notification PWA (Web Push) : atteint le téléphone MÊME app fermée.
+    void triggerPushForUser(userId);
   } catch {
     /* best-effort : on ignore les erreurs de notification */
   }
