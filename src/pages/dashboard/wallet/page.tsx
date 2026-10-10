@@ -6,6 +6,7 @@ import {
   listWalletTransactions,
   type WalletTransaction,
 } from '@/lib/wallet';
+import { listCommissionsForParrain, type CommissionParrainage } from '@/lib/parrainage';
 
 const METHOD_META: Record<string, { label: string; icon: string; className: string }> = {
   wallet: { label: 'Portefeuille', icon: 'ri-wallet-3-line', className: 'bg-primary-100 text-primary-700' },
@@ -38,6 +39,7 @@ export default function DashboardWalletPage() {
   const { t } = useTranslation();
   const [balance, setBalance] = useState<number>(user?.solde || 0);
   const [txs, setTxs] = useState<WalletTransaction[]>([]);
+  const [commissions, setCommissions] = useState<CommissionParrainage[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -48,9 +50,14 @@ export default function DashboardWalletPage() {
     setLoading(true);
     setError('');
     try {
-      const [b, t] = await Promise.all([getBalance(user.id), listWalletTransactions(user.id, 100)]);
+      const [b, t, c] = await Promise.all([
+        getBalance(user.id),
+        listWalletTransactions(user.id, 100),
+        listCommissionsForParrain(user.id),
+      ]);
       setBalance(b);
       setTxs(t);
+      setCommissions(c);
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : 'Erreur de chargement');
     } finally {
@@ -183,6 +190,53 @@ export default function DashboardWalletPage() {
                     </tr>
                   );
                 })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* Commissions de parrainage (l'utilisateur est parrain) */}
+      <div className="mt-6 bg-background-50 border border-background-200/70 rounded-lg overflow-hidden">
+        <div className="flex items-center gap-2 px-5 py-4 border-b border-background-200/70">
+          <i className="ri-share-circle-line text-accent-500"></i>
+          <h3 className="text-sm font-semibold text-foreground-900">{t('wallet.referral_commissions', { defaultValue: 'Commissions de parrainage' })}</h3>
+          {commissions.length > 0 && (
+            <span className="ml-auto text-xs font-semibold text-accent-700 whitespace-nowrap">
+              {t('wallet.total', { defaultValue: 'Total' })} : {commissions.reduce((s, c) => s + (Number(c.commission) || 0), 0).toLocaleString('fr-FR')} {monaie}
+            </span>
+          )}
+        </div>
+        {commissions.length === 0 ? (
+          <div className="flex flex-col items-center justify-center py-12 px-4 text-center">
+            <div className="w-14 h-14 rounded-full bg-background-100 flex items-center justify-center mb-3">
+              <i className="ri-share-circle-line text-2xl text-foreground-400"></i>
+            </div>
+            <p className="text-sm text-foreground-500">{t('wallet.referral_empty', { defaultValue: 'Aucune commission de parrainage pour le moment.' })}</p>
+            <p className="text-xs text-foreground-400 mt-1">Partagez votre code de parrainage pour gagner des commissions sur les abonnements.</p>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="text-left text-xs text-foreground-400 border-b border-background-200/70">
+                  <th className="py-2 px-5 font-medium">{t('wallet.col_date', { defaultValue: 'Date' })}</th>
+                  <th className="py-2 px-3 font-medium">{t('wallet.col_referral', { defaultValue: 'Filleul' })}</th>
+                  <th className="py-2 px-3 font-medium">{t('wallet.col_code', { defaultValue: 'Code' })}</th>
+                  <th className="py-2 px-3 font-medium">{t('wallet.col_plan', { defaultValue: 'Abonnement' })}</th>
+                  <th className="py-2 px-5 font-medium">{t('wallet.col_commission', { defaultValue: 'Commission' })}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {commissions.map((c) => (
+                  <tr key={c.id} className="border-b border-background-200/50 last:border-0">
+                    <td className="py-2.5 px-5 text-foreground-500 whitespace-nowrap">{formatDate(c.createdAt || '')}</td>
+                    <td className="py-2.5 px-3 text-foreground-800">{c.filleulName || (c.filleulId ? `#${c.filleulId}` : '—')}</td>
+                    <td className="py-2.5 px-3"><code className="text-xs text-foreground-600">{c.code}</code></td>
+                    <td className="py-2.5 px-3 text-foreground-600">{c.plan || '—'}</td>
+                    <td className="py-2.5 px-5 text-sm font-bold text-accent-700 whitespace-nowrap">+{Number(c.commission).toLocaleString('fr-FR')} {monaie}</td>
+                  </tr>
+                ))}
               </tbody>
             </table>
           </div>

@@ -458,6 +458,41 @@ export async function fetchVendorBookingServices(
   }
 }
 
+export interface VendorMarketplaceRef {
+  id: number;
+  name: string;
+}
+
+/**
+ * Marketplace sur laquelle un vendeur est rattaché (là où il vend).
+ * Utilisé pour mentionner la marketplace sur les fiches et cartes de contenu.
+ */
+export async function fetchVendorMarketplace(vendorId: number): Promise<VendorMarketplaceRef | null> {
+  if (!vendorId || !Number.isFinite(vendorId)) return null;
+  try {
+    const { data: rels } = await supabase
+      .from('userwebsite')
+      .select('idcommerce, validation')
+      .eq('iduser', vendorId)
+      .eq('validation', 'approuve')
+      .limit(1);
+    const rel = (rels || [])[0] as { idcommerce: number } | undefined;
+    if (!rel?.idcommerce) return null;
+    const { data: m } = await supabase
+      .from('users')
+      .select('id, nomcommerce, name')
+      .eq('id', rel.idcommerce)
+      .maybeSingle();
+    const row = m as { id: number; nomcommerce: string; name: string } | null;
+    return {
+      id: Number(rel.idcommerce),
+      name: row ? (row.nomcommerce || row.name || '') : '',
+    };
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Service de réservation par défaut choisi par un vendeur pour sa boutique.
  * Stocké dans `merchant_home_config.default_booking_service_id` (clé = id du vendeur).

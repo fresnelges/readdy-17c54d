@@ -1127,6 +1127,11 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
                                   />
                                 </div>
                                 <span className="text-[10px] text-foreground-600 font-medium truncate group-hover:text-accent-700 group-hover:underline underline-offset-2">{result.boutique.name}</span>
+                                {result.boutique.marketplace?.name && (
+                                  <span className="text-[10px] text-primary-600 bg-primary-50 px-1.5 py-0.5 rounded-full whitespace-nowrap flex-shrink-0 flex items-center gap-0.5">
+                                    <i className="ri-store-3-line text-[9px]"></i>{result.boutique.marketplace.name}
+                                  </span>
+                                )}
                               </button>
                               <span className="text-[10px] text-accent-600 font-semibold whitespace-nowrap flex-shrink-0">{actionLabel(result.type)} →</span>
                             </div>
@@ -1422,7 +1427,11 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
                   </div>
                   <div className="min-w-0 flex-1">
                     <p className="text-sm font-semibold text-foreground-800 truncate">{selected.boutique.name}</p>
-                    <p className="text-[11px] text-foreground-500">Voir la fiche du commerce, ses produits & services</p>
+                    <p className="text-[11px] text-foreground-500">
+                      {selected.boutique.marketplace?.name
+                        ? `Vendeur sur ${selected.boutique.marketplace.name}`
+                        : 'Voir la fiche du commerce, ses produits & services'}
+                    </p>
                   </div>
                   <i className="ri-arrow-right-s-line text-foreground-400 text-lg"></i>
                 </button>

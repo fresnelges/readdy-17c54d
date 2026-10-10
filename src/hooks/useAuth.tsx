@@ -8,6 +8,7 @@ import { validateUsername } from '@/lib/username';
 import { TYPE_COMPTE_VENDEUR } from '@/lib/marketplace';
 import { normalizeCurrency } from '@/lib/currency';
 import { logUserAudit } from '@/lib/userAudit';
+import { findActiveCode, ensureRevendeurCode } from '@/lib/parrainage';
 import type { OpeningHours } from '@/lib/restaurantHours';
 
 export interface ZifekUser {
@@ -51,6 +52,12 @@ export interface ZifekUser {
   lienyoutube: string;
   /** Appartenance au réseau Zifek Commerce (0/1). */
   reseau_zifek: number;
+  /** Code de parrainage utilisé à l'inscription (le cas échéant). */
+  code_parrainage: string;
+  /** Identifiant du parrain (revendeur / commerce / structure). */
+  parrain_id: number | null;
+  /** Mois gratuits offerts par le parrainage. */
+  parrainage_mois_gratuits: number;
 }
 
 export interface AuthContextType {
@@ -75,6 +82,8 @@ export interface RegisterData {
   typecompte: number;
   "Pays": string;
   "Ville": string;
+  /** Code de parrainage facultatif saisi à l'inscription. */
+  code_parrainage?: string;
 }
 
 export interface ClientRegisterData {
@@ -160,6 +169,9 @@ export function mapZifekUser(row: Record<string, unknown>): ZifekUser {
     lienlinkedin: (row.lienlinkedin as string) || '',
     lienyoutube: (row.lienyoutube as string) || '',
     reseau_zifek: (row.reseau_zifek as number) || 0,
+    code_parrainage: (row.code_parrainage as string) || '',
+    parrain_id: row.parrain_id != null ? Number(row.parrain_id) : null,
+    parrainage_mois_gratuits: (row.parrainage_mois_gratuits as number) || 0,
   };
 }
 
@@ -408,6 +420,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           currency: 'MAD',
           language: 'fr',
         });
+
+        // Parrainage : résolution du code saisi et enregistrement du parrain.
+        if (data.code_parrainage && data.code_parrainage.trim()) {
+          const refCode = await findActiveCode(data.code_parrainage);
+          if (refCode) {
+            await supabase
+              .from('users')
+              .update({
+                code_parrainage: refCode.code,
+                parrain_id: refCode.ownerId ?? null,
+                parrainage_mois_gratuits: refCode.moisGratuits,
+              })
+              .eq('id', newUser.id);
+            newUser.code_parrainage = refCode.code;
+            newUser.parrain_id = refCode.ownerId ?? null;
+            newUser.parrainage_mois_gratuits = refCode.moisGratuits;
+          }
+        }
+
+        // Compte revendeur : génération automatique de son code de parrainage.
+        void ensureRevendeurCode(newUser.id, data.type, data.nomcommerce);
       }
 
       // Auto-login: set user in context

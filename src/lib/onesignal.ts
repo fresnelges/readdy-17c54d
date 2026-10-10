@@ -136,3 +136,20 @@ export async function logoutOneSignal(): Promise<void> {
     /* ignore */
   }
 }
+
+/** Demande l'autorisation de notification via OneSignal (moteur actif). */
+export async function requestOneSignalPermission(): Promise<void> {
+  if (typeof window === 'undefined' || !currentAppId) return;
+  try {
+    window.OneSignalDeferred = window.OneSignalDeferred || [];
+    window.OneSignalDeferred.push(async (OneSignal) => {
+      try {
+        await OneSignal.Notifications.requestPermission();
+      } catch {
+        /* ignore */
+      }
+    });
+  } catch {
+    /* ignore */
+  }
+}

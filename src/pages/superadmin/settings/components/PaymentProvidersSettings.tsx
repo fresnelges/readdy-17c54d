@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '@/lib/supabase';
+import FeexPaySettingsPanel from './FeexPaySettingsPanel';
 
 interface PaymentProvider {
   id: number;
@@ -9,7 +10,7 @@ interface PaymentProvider {
   enabled: boolean;
   mode: string;
   public_key: string | null;
-  config: Record<string, string> | null;
+  config: Record<string, unknown> | null;
   secret_configured: boolean;
   sort_order: number;
 }
@@ -45,7 +46,9 @@ const PROVIDER_FIELDS: Record<string, ConfigField[]> = {
   ],
   feexpay: [
     { key: 'public_key', label: 'Shop ID FeexPay', placeholder: 'Votre shop id', primary: true },
-    { key: 'callback_url', label: 'URL de callback', placeholder: 'https://...' },
+    { key: 'api_key', label: 'Clé API FeexPay', placeholder: 'fp_...', help: 'Envoyée en Authorization: Bearer par le serveur. Jamais exposée au navigateur.' },
+    { key: 'api_url', label: 'URL de l’API (v2)', placeholder: 'https://api-v2.feexpay.me', help: 'Laissez vide pour l’URL par défaut selon le mode (Test/Production).' },
+    { key: 'callback_url', label: 'URL de callback (webhook)', placeholder: 'https://.../functions/v1/feexpay-callback', help: 'À recopier dans votre tableau de bord FeexPay.' },
   ],
 };
 
@@ -88,6 +91,10 @@ export default function PaymentProvidersSettings() {
       config[fieldKey] = value;
       return { ...p, config };
     }));
+  };
+
+  const patchConfig = (id: number, patch: Record<string, unknown>) => {
+    setProviders((prev) => prev.map((p) => (p.id === id ? { ...p, config: { ...(p.config || {}), ...patch } } : p)));
   };
 
   const handleSave = async (provider: PaymentProvider) => {
@@ -224,7 +231,7 @@ export default function PaymentProvidersSettings() {
                 {fields.map((field) => {
                   const value = field.primary
                     ? (provider.public_key || '')
-                    : (provider.config?.[field.key] || '');
+                    : String(provider.config?.[field.key] ?? '');
                   return (
                     <div key={field.key}>
                       <label className="block text-[11px] font-semibold text-foreground-600 mb-1">{field.label}</label>
@@ -243,6 +250,13 @@ export default function PaymentProvidersSettings() {
                   );
                 })}
               </div>
+
+              {provider.provider === 'feexpay' && (
+                <FeexPaySettingsPanel
+                  config={provider.config || {}}
+                  onPatch={(patch) => patchConfig(provider.id, patch)}
+                />
+              )}
 
               <div className="flex items-center justify-between gap-3 mt-4 flex-wrap">
                 <p className="text-[10px] text-foreground-400 flex items-center gap-1.5 max-w-md">

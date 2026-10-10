@@ -97,6 +97,7 @@ import ZStudioQrPage from "../pages/dashboard/apps/zstudio/qr/page";
 import ZStudioProjectsPage from "../pages/dashboard/apps/zstudio/projects/page";
 import ZStudioCampaignsPage from "../pages/dashboard/apps/zstudio/campaigns/page";
 import MarketplaceAdminPage from "../pages/dashboard/marketplace/page";
+import RevendeurPage from "../pages/dashboard/revendeur/page";
 import DashboardStoragePage from "../pages/dashboard/storage/page";
 import DynamicAppPage from "../pages/dashboard/app/dynamic/page";
 import SuperAdminLayout from "../components/feature/SuperAdminLayout";
@@ -125,6 +126,7 @@ import SuperAdminAiUsage from "../pages/superadmin/ai-usage/page";
 import SuperAdminDatabase from "../pages/superadmin/database/page";
 import SuperAdminAccountTypes from "../pages/superadmin/account-types/page";
 import SuperAdminReseaux from "../pages/superadmin/reseaux/page";
+import SuperAdminParrainage from "../pages/superadmin/parrainage/page";
 import SuperAdminCore from "../pages/superadmin/core/page";
 import ThemeDevPage from "../pages/developpeur/page";
 import ProduitsPublic from "../pages/public/ProduitsPage";
@@ -363,6 +365,7 @@ const routes: RouteObject[] = [
       },
       { path: "payments", element: <PaymentsPage /> },
       { path: "wallet", element: <WalletPage /> },
+      { path: "revendeur", element: <RevendeurPage /> },
       { path: "store", element: <StorePage /> },
       { path: "site-content", element: <SiteContentPage /> },
       { path: "banners", element: <BannersPage /> },
@@ -455,6 +458,7 @@ const routes: RouteObject[] = [
       { path: "logs", element: <SuperAdminLogs /> },
       { path: "account-types", element: <SuperAdminAccountTypes /> },
       { path: "reseaux", element: <SuperAdminReseaux /> },
+      { path: "parrainage", element: <SuperAdminParrainage /> },
       { path: "core", element: <SuperAdminCore /> },
       { path: "database", element: <SuperAdminDatabase /> },
       { path: "settings", element: <SuperAdminSettings /> },

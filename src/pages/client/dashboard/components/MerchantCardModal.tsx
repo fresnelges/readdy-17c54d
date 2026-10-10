@@ -5,6 +5,7 @@ import { extractChatMedia, firstChatImage } from '@/lib/aiChatMedia';
 import { isOutOfStock, effectivePrice, type ChatBoutique, type ChatSearchResult } from '@/lib/chatResult';
 import { DEFAULT_STORE_LOGO, storeLogoOr } from '@/lib/defaultImages';
 import { normalizeCurrency } from '@/lib/currency';
+import { fetchVendorMarketplace } from '@/lib/marketplaceCatalog';
 import ChatMediaGallery from './ChatMediaGallery';
 
 interface MerchantInfo extends ChatBoutique {
@@ -53,6 +54,8 @@ export default function MerchantCardModal({
   const [added, setAdded] = useState<number | null>(null);
   // Devise du vendeur : sert de référence de prix pour lever toute ambiguïté.
   const [merchantCurrency, setMerchantCurrency] = useState<string>('MAD');
+  // Marketplace sur laquelle le vendeur est rattaché (là où il vend).
+  const [market, setMarket] = useState<{ id: number; name: string } | null>(merchant.marketplace ?? null);
 
   const [messages, setMessages] = useState<MsgRow[]>([]);
   const [msgInput, setMsgInput] = useState('');
@@ -65,7 +68,7 @@ export default function MerchantCardModal({
     setLoading(true);
     setError(null);
     try {
-      const [infoRes, prodRes, svcRes, bookRes] = await Promise.all([
+      const [infoRes, prodRes, svcRes, bookRes, annRes, marketRefRaw] = await Promise.all([
         supabase
           .from('users')
           .select('id, name, nomcommerce, user_name, telephone, Ville, Pays, image, description, monaie')
@@ -90,9 +93,20 @@ export default function MerchantCardModal({
           .eq('owner', merchantId)
           .eq('statut', 1)
           .limit(18),
+        supabase
+          .from('annonce')
+          .select('id, titre, type, description, prix, image, video, ville, pays')
+          .eq('idvendeur', merchantId)
+          .eq('publique', 1)
+          .in('type', ['produits', 'services'])
+          .order('created', { ascending: false })
+          .limit(36),
+        fetchVendorMarketplace(merchantId),
       ]);
 
       const u = infoRes.data as Record<string, unknown> | null;
+      const marketRef = marketRefRaw ?? null;
+      setMarket(marketRef);
       if (u) {
         setMerchantCurrency(normalizeCurrency((u.monaie as string) || 'MAD'));
         setInfo({
@@ -105,6 +119,7 @@ export default function MerchantCardModal({
           image: (u.image as string) || merchant.image,
           url: merchant.url,
           description: (u.description as string) || null,
+          marketplace: marketRef,
         });
       }
 
@@ -117,6 +132,7 @@ export default function MerchantCardModal({
         pays: (u?.Pays as string) || merchant.pays,
         image: (u?.image as string) || merchant.image,
         url: merchant.url,
+        marketplace: marketRef,
       };
 
       const prodList: ChatSearchResult[] = ((prodRes.data || []) as Record<string, unknown>[]).map((p) => {
@@ -168,6 +184,39 @@ export default function MerchantCardModal({
       setProducts(prodList);
       setServices(svcList);
       setBookingServices(bookList);
+
+      // Contenus marketplace (produits/services publiés dans `annonce`).
+      const annRows = (annRes.data || []) as Record<string, unknown>[];
+      const extraProducts: ChatSearchResult[] = [];
+      const extraServices: ChatSearchResult[] = [];
+      annRows.forEach((a) => {
+        const raw = String(a.type || '').toLowerCase();
+        const base = {
+          id: a.id as number,
+          name: (a.titre as string) || 'Contenu',
+          description: (a.description as string) || undefined,
+          price: Number(a.prix) || 0,
+          image: (a.image as string) || undefined,
+          media: a.image as ChatSearchResult['media'],
+          videos: a.video as ChatSearchResult['videos'],
+          ville: (a.ville as string) || undefined,
+          pays: (a.pays as string) || undefined,
+          boutique,
+          source: 'marketplace' as const,
+        };
+        if (raw.startsWith('service')) extraServices.push({ ...base, type: 'service' });
+        else extraProducts.push({ ...base, type: 'produit', product_type: 'physical' });
+      });
+      const mergedProducts = [
+        ...prodList,
+        ...extraProducts.filter((e) => !prodList.some((p) => p.id === e.id)),
+      ];
+      const mergedServices = [
+        ...svcList,
+        ...extraServices.filter((e) => !svcList.some((s) => s.id === e.id)),
+      ];
+      setProducts(mergedProducts);
+      setServices(mergedServices);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Erreur de chargement de la boutique');
     } finally {
@@ -295,6 +344,11 @@ export default function MerchantCardModal({
                 {info.telephone && (
                   <span className="text-xs text-foreground-500 flex items-center gap-1">
                     <i className="ri-phone-line"></i>{info.telephone}
+                  </span>
+                )}
+                {market?.name && (
+                  <span className="text-xs text-primary-700 bg-primary-50 border border-primary-200/60 px-2 py-0.5 rounded-full flex items-center gap-1">
+                    <i className="ri-store-3-line"></i>Vend sur {market.name}
                   </span>
                 )}
                 <span className="text-xs text-secondary-700 bg-secondary-50 border border-secondary-200/60 px-2 py-0.5 rounded-full flex items-center gap-1">

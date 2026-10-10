@@ -5,6 +5,15 @@ import { resolveMediaUrl } from '@/lib/mediaUrl';
 import { getOpenState, hasOpeningHours } from '@/lib/restaurantHours';
 import { fetchMarketplaceSellers, type MarketplaceSeller } from '@/lib/marketplaceCatalog';
 
+const SELLER_SOCIALS: { key: keyof MarketplaceSeller; icon: string; label: string }[] = [
+  { key: 'lienfacebook', icon: 'ri-facebook-circle-line', label: 'Facebook' },
+  { key: 'lieninstagram', icon: 'ri-instagram-line', label: 'Instagram' },
+  { key: 'lientiktok', icon: 'ri-tiktok-line', label: 'TikTok' },
+  { key: 'lientwitter', icon: 'ri-twitter-x-line', label: 'X' },
+  { key: 'lienlinkedin', icon: 'ri-linkedin-box-line', label: 'LinkedIn' },
+  { key: 'lienyoutube', icon: 'ri-youtube-line', label: 'YouTube' },
+];
+
 // ─────────────────────────────────────────────────────────────
 // Liste des vendeurs rattachés à la marketplace (table userwebsite).
 // Utilisable sur le site public d'un marchand de type marketplace,
@@ -70,6 +79,9 @@ export default function MarketplaceSellersTag({ limit }: { limit?: number }) {
       {sellers.map((seller) => {
         const img = resolveMediaUrl(seller.image);
         const open = hasOpeningHours(seller.horairesJson) ? getOpenState(seller.horairesJson) : null;
+        const socials = SELLER_SOCIALS
+          .map((s) => ({ ...s, url: String(seller[s.key] || '').trim() }))
+          .filter((s) => /^https?:\/\//i.test(s.url));
         return (
           <Link
             key={seller.userId}
@@ -129,6 +141,19 @@ export default function MarketplaceSellersTag({ limit }: { limit?: number }) {
                 </span>
               )}
             </div>
+            {socials.length > 0 && (
+              <div className="flex items-center gap-1.5 mt-3 pt-3 border-t border-background-200/60">
+                {socials.map((s) => (
+                  <span
+                    key={s.key as string}
+                    title={s.label}
+                    className="w-7 h-7 flex items-center justify-center rounded-full bg-background-100 text-foreground-500"
+                  >
+                    <i className={`${s.icon} text-xs`}></i>
+                  </span>
+                ))}
+              </div>
+            )}
           </Link>
         );
       })}

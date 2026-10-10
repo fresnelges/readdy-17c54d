@@ -71,6 +71,7 @@ const BASE_NAV_ITEMS: BaseNavItem[] = [
   { icon: 'ri-book-2-line', label: 'Crédit', tkey: 'dash.credit', path: '/dashboard/credit' },
   { icon: 'ri-bank-card-line', label: 'Paiements', tkey: 'dash.payments', path: '/dashboard/payments' },
   { icon: 'ri-wallet-3-line', label: 'Portefeuille', tkey: 'dash.wallet', path: '/dashboard/wallet' },
+  { icon: 'ri-share-circle-line', label: 'Revendeur', path: '/dashboard/revendeur' },
   { icon: 'ri-global-line', label: 'Mon siteweb', tkey: 'dash.my_website', path: '/dashboard/mon-siteweb' },
   { icon: 'ri-organization-chart', label: 'Mon entreprise', path: '/dashboard/core' },
   { icon: 'ri-user-settings-line', label: "Gestion d'utilisateurs", path: '/dashboard/users' },

@@ -2,6 +2,15 @@ import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
+import { recordReferralCommission } from '@/lib/parrainage';
+import {
+  FEEXPAY_CURRENCY,
+  computeFeexPayAmount,
+  getFeexPayActiveCountries,
+  isFeexPayAmountValid,
+  resolveFeexPayNetworks,
+  type FeexPayConfig,
+} from '@/lib/feexpay';
 
 interface PlanRow {
   id: number;
@@ -20,6 +29,8 @@ interface PaymentProvider {
   provider: string;
   label: string;
   enabled: boolean;
+  config?: Record<string, unknown> | null;
+  public_key?: string | null;
 }
 
 const FALLBACK_PLANS: Plan[] = [
@@ -48,10 +59,15 @@ export default function AbonnementPage() {
   const [method, setMethod] = useState<string>('');
   const [email, setEmail] = useState('');
   const [name, setName] = useState('');
+  const [phone, setPhone] = useState('');
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState(false);
+  const [feexConfig, setFeexConfig] = useState<FeexPayConfig | null>(null);
+  const [fxCountry, setFxCountry] = useState('');
+  const [fxNetwork, setFxNetwork] = useState('');
+  const [pending, setPending] = useState<{ reference: string; phone: string; amount: number } | null>(null);
 
   useEffect(() => {
     document.title = 'Abonnement Zifek';
@@ -74,10 +90,24 @@ export default function AbonnementPage() {
         // Moyens de paiement activés par le superadmin
         const { data: prov } = await supabase
           .from('payment_providers')
-          .select('provider, label, enabled')
+          .select('provider, label, enabled, config, public_key')
           .eq('enabled', true)
           .order('sort_order');
-        setProviders((prov || []) as PaymentProvider[]);
+        const list = (prov || []) as PaymentProvider[];
+        setProviders(list);
+
+        // Configuration FeexPay (pays/opérateurs) pour le sélecteur.
+        const feex = list.find((p) => p.provider === 'feexpay');
+        if (feex) {
+          const cfg = (feex.config || {}) as FeexPayConfig;
+          setFeexConfig(cfg);
+          const active = getFeexPayActiveCountries(cfg);
+          const defaultCountry = String(cfg.country || '') || active[0]?.code || '';
+          setFxCountry(defaultCountry);
+          const nets = resolveFeexPayNetworks(cfg).filter((o) => o.enabled && o.country === defaultCountry);
+          const defaultNetwork = String(cfg.network || '');
+          setFxNetwork(nets.some((o) => o.slug === defaultNetwork) ? defaultNetwork : (nets[0]?.slug || ''));
+        }
       } catch { /* garde les valeurs par défaut */ }
       setLoading(false);
     })();
@@ -92,6 +122,10 @@ export default function AbonnementPage() {
 
   const selectedPlan = plans.find((p) => p.key === planKey) || plans[0];
   const price = period === 'monthly' ? selectedPlan.monthly : selectedPlan.monthly * 10; // 2 mois offerts
+
+  const feexCountries = getFeexPayActiveCountries(feexConfig);
+  const feexOperators = resolveFeexPayNetworks(feexConfig).filter((o) => o.enabled && o.country === fxCountry);
+  const xofAmount = computeFeexPayAmount(price, feexConfig?.xof_rate, 'MAD');
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -109,25 +143,115 @@ export default function AbonnementPage() {
     try {
       const today = new Date();
       const nextBilling = new Date(today);
-      if (period === 'monthly') nextBilling.setMonth(nextBilling.getMonth() + 1);
-      else nextBilling.setFullYear(nextBilling.getFullYear() + 1);
+      const freeMonths = user?.parrainage_mois_gratuits || 0;
+      if (period === 'monthly') nextBilling.setMonth(nextBilling.getMonth() + 1 + freeMonths);
+      else nextBilling.setMonth(nextBilling.getMonth() + 12 + freeMonths);
 
       const fmt = (d: Date) => d.toISOString().split('T')[0];
 
-      const { error: insertError } = await supabase.from('package_subscriptions').insert({
-        user_id: user?.id ?? 0,
-        plan: selectedPlan.name,
-        period,
-        prix: price,
-        monaie: 'MAD',
-        start_date: fmt(today),
-        next_billing_date: fmt(nextBilling),
-        status: 'pending',
-        payment_method: method,
-        note: `Demande d'abonnement — ${name || '—'} (${email})`,
-      });
-
+      // On crée d'abord la demande d'abonnement (en attente) afin de pouvoir
+      // l'apparier au retour de paiement FeexPay via une référence unique.
+      const { data: inserted, error: insertError } = await supabase
+        .from('package_subscriptions')
+        .insert({
+          user_id: user?.id ?? 0,
+          plan: selectedPlan.name,
+          period,
+          prix: price,
+          monaie: 'MAD',
+          start_date: fmt(today),
+          next_billing_date: fmt(nextBilling),
+          status: 'pending',
+          payment_method: method,
+          note: `Demande d'abonnement — ${name || '—'} (${email})`,
+        })
+        .select('id')
+        .maybeSingle();
       if (insertError) throw insertError;
+      const subscriptionId = Number(inserted?.id || 0);
+
+      // FeexPay : initiation du paiement réel (si activé et configuré).
+      let feexpayUrl: string | null = null;
+      if (method === 'feexpay') {
+        if (!fxCountry || !fxNetwork) {
+          setError('Merci de choisir un pays et un opérateur Mobile Money.');
+          setSubmitting(false);
+          return;
+        }
+        if (!phone.trim()) {
+          setError('Merci d’indiquer votre numéro Mobile Money.');
+          setSubmitting(false);
+          return;
+        }
+        if (!isFeexPayAmountValid(xofAmount)) {
+          setError(`Le montant à payer (${xofAmount.toLocaleString()} ${FEEXPAY_CURRENCY}) est hors des limites FeexPay. Contactez le support.`);
+          setSubmitting(false);
+          return;
+        }
+        const reference = subscriptionId
+          ? `ZIFSUB-${subscriptionId}-${Date.now()}`
+          : `ZIFSUB-0-${Date.now()}`;
+        if (subscriptionId) {
+          await supabase
+            .from('package_subscriptions')
+            .update({ last_payment_id: reference })
+            .eq('id', subscriptionId);
+        }
+        try {
+          const { data, error: fnError } = await supabase.functions.invoke('feexpay-checkout', {
+            body: {
+              amount: price,
+              currency: 'MAD',
+              country: fxCountry,
+              network: fxNetwork,
+              rate: feexConfig?.xof_rate,
+              plan: selectedPlan.name,
+              period,
+              email,
+              name,
+              phone,
+              subscriptionId,
+              reference,
+            },
+          });
+          if (fnError) {
+            const msg = (data as { error?: string } | null)?.error;
+            throw new Error(msg || 'Impossible d’initier le paiement FeexPay.');
+          }
+          const res = data as { url?: string | null; reference?: string } | null;
+          if (res?.url) {
+            feexpayUrl = res.url;
+          } else {
+            // Push USSD : le client valide sur son téléphone.
+            setPending({ reference: res?.reference || reference, phone, amount: xofAmount });
+            setSubmitting(false);
+            return;
+          }
+        } catch (err) {
+          setError(err instanceof Error ? err.message : 'Impossible d’initier le paiement FeexPay.');
+          setSubmitting(false);
+          return;
+        }
+      }
+
+      // Parrainage : pour un paiement en ligne direct (hors FeexPay, dont la
+      // commission est créditée par le callback de paiement), on enregistre la
+      // commission du parrain immédiatement (best-effort).
+      if (method !== 'feexpay' && user?.id) {
+        void recordReferralCommission({
+          filleulId: user.id,
+          filleulName: name || user.name,
+          plan: selectedPlan.name,
+          montant: price,
+        });
+      }
+
+      // FeexPay : redirection vers la page de paiement sécurisée.
+      if (feexpayUrl) {
+        window.location.assign(feexpayUrl);
+        return;
+      }
+
       setDone(true);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Une erreur est survenue.');
@@ -135,6 +259,36 @@ export default function AbonnementPage() {
       setSubmitting(false);
     }
   };
+
+  if (pending) {
+    return (
+      <div className="min-h-screen bg-background-50 flex items-center justify-center px-4 py-16">
+        <div className="w-full max-w-md text-center">
+          <div className="w-16 h-16 rounded-full bg-accent-100 flex items-center justify-center mx-auto mb-4">
+            <i className="ri-smartphone-line text-3xl text-accent-600"></i>
+          </div>
+          <h1 className="text-2xl font-bold font-heading text-foreground-950 mb-2">Paiement en cours</h1>
+          <p className="text-sm text-foreground-500 mb-5">
+            Une demande de paiement de <strong>{pending.amount.toLocaleString()} {FEEXPAY_CURRENCY}</strong> a été envoyée au{' '}
+            <strong>{pending.phone}</strong>. Validez-la directement sur votre téléphone (message Mobile Money).
+          </p>
+          <div className="px-4 py-3 bg-background-100/70 rounded-lg text-xs text-foreground-600 mb-6 text-left space-y-1">
+            <p className="flex items-center justify-between gap-3"><span>Formule</span><span className="font-medium text-foreground-800">{selectedPlan.name} · {period === 'monthly' ? 'mensuel' : 'annuel'}</span></p>
+            <p className="flex items-center justify-between gap-3"><span>Référence</span><span className="font-mono text-foreground-800 break-all">{pending.reference}</span></p>
+          </div>
+          <p className="text-xs text-foreground-400 mb-6">
+            Votre abonnement sera activé automatiquement dès la confirmation du paiement.
+          </p>
+          <Link
+            to="/"
+            className="px-6 py-2.5 bg-primary-500 text-background-50 rounded-full text-sm font-medium no-underline hover:bg-primary-600 transition-colors whitespace-nowrap"
+          >
+            Retour à l&apos;accueil
+          </Link>
+        </div>
+      </div>
+    );
+  }
 
   if (done) {
     return (
@@ -230,6 +384,23 @@ export default function AbonnementPage() {
             ))}
           </div>
 
+          {/* Parrainage : mois gratuits offerts */}
+          {(user?.parrainage_mois_gratuits || 0) > 0 && (
+            <div className="flex items-start gap-3 px-4 py-3 bg-accent-50 border border-accent-200 rounded-lg mb-6">
+              <div className="w-9 h-9 rounded-full bg-accent-100 text-accent-700 flex items-center justify-center flex-shrink-0">
+                <i className="ri-gift-line"></i>
+              </div>
+              <div>
+                <p className="text-sm font-semibold text-foreground-900">
+                  Vous bénéficiez de {user?.parrainage_mois_gratuits} mois gratuit{(user?.parrainage_mois_gratuits || 0) > 1 ? 's' : ''}
+                </p>
+                <p className="text-xs text-foreground-600 mt-0.5">
+                  Offerts par votre parrainage{user?.code_parrainage ? ` (code ${user.code_parrainage})` : ''}. Ils seront ajoutés à votre première période.
+                </p>
+              </div>
+            </div>
+          )}
+
           <form onSubmit={handleSubmit} className="bg-background-50 border border-background-200/70 rounded-xl p-5 md:p-6 space-y-5">
             {/* Coordonnées */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -294,6 +465,70 @@ export default function AbonnementPage() {
                 </div>
               )}
             </div>
+
+            {/* Mobile Money (FeexPay) : pays + opérateur + numéro */}
+            {method === 'feexpay' && (
+              <div className="rounded-xl border border-background-200/70 bg-background-100/40 p-4 space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label htmlFor="abo-country" className="block text-sm font-medium text-foreground-700 mb-1.5">Pays</label>
+                    <select
+                      id="abo-country"
+                      value={fxCountry}
+                      onChange={(e) => {
+                        const c = e.target.value;
+                        setFxCountry(c);
+                        const first = resolveFeexPayNetworks(feexConfig).find((o) => o.enabled && o.country === c);
+                        setFxNetwork(first?.slug || '');
+                      }}
+                      className="w-full px-4 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 focus:outline-none focus:border-primary-300 cursor-pointer"
+                    >
+                      {feexCountries.length === 0 && <option value="">— Pays à configurer —</option>}
+                      {feexCountries.map((c) => (
+                        <option key={c.code} value={c.code}>{c.label}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="abo-network" className="block text-sm font-medium text-foreground-700 mb-1.5">Opérateur</label>
+                    <select
+                      id="abo-network"
+                      value={fxNetwork}
+                      onChange={(e) => setFxNetwork(e.target.value)}
+                      className="w-full px-4 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 focus:outline-none focus:border-primary-300 cursor-pointer"
+                    >
+                      {feexOperators.length === 0 && <option value="">— Aucun opérateur —</option>}
+                      {feexOperators.map((o) => (
+                        <option key={`${o.country}-${o.slug}`} value={o.slug}>{o.label}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+                <div>
+                  <label htmlFor="abo-phone" className="block text-sm font-medium text-foreground-700 mb-1.5">
+                    Numéro Mobile Money <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    id="abo-phone"
+                    name="phone"
+                    type="tel"
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    placeholder="Ex. 01 XX XX XX XX"
+                    className="w-full px-4 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300"
+                  />
+                </div>
+                <div className="flex items-center justify-between gap-3 flex-wrap text-xs">
+                  <span className="text-foreground-500 flex items-center gap-1">
+                    <i className="ri-smartphone-line"></i>
+                    Vous recevrez une demande de paiement à valider sur votre téléphone.
+                  </span>
+                  <span className="font-semibold text-foreground-800 whitespace-nowrap">
+                    ≈ {xofAmount.toLocaleString()} {FEEXPAY_CURRENCY}
+                  </span>
+                </div>
+              </div>
+            )}
 
             {/* Récapitulatif */}
             <div className="flex items-center justify-between px-4 py-3 bg-background-100/70 rounded-lg">

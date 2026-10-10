@@ -3540,3 +3540,84 @@ Avant, seuls le CSS du thème était injecté ; la structure des pages restait d
 - **Fichiers clés** : `src/lib/marketplaceCatalog.ts`, `src/pages/tenant/vendeur/components/VendorSettings.tsx`.
 - **Base** : aucune nouvelle table (réutilise `merchant_home_config` et `booking_services` ; policies INSERT/SELECT/UPDATE déjà présentes).
 - **Vérifié** : code + **build ✅**. Non cliqué dans le navigateur.
+
+### Phase 136 : Horaires du jour + réseaux sur les cartes vendeurs, parrainage/revendeurs, paiement FeexPay de l'abonnement & bascule OneSignal ✅
+- **Objectif** : afficher en vitrine les horaires du jour et les réseaux sociaux de chaque boutique, mettre en place un système de parrainage (revendeurs / structures / commerces) avec commissions et mois gratuits, permettre le paiement de l'abonnement Zifek par FeexPay, et faire basculer tout le système de notifications sur OneSignal quand il est activé.
+
+#### A. Horaires du jour + réseaux sociaux sur les cartes vendeurs ✅
+- Les cartes de la **liste des vendeurs** (`MarketplaceSellersTag`) et des **vendeurs mis en avant** de l'accueil marketplace affichent désormais le **créneau du jour** (via `getOpenState`) et une rangée d'**icônes de réseaux sociaux** (Facebook, Instagram, TikTok, X, LinkedIn, YouTube), en plus du badge « Ouvert / Fermé » (déjà présent) et de la fiche boutique complète.
+- **Fichiers clés** : `src/components/feature/template-tags/MarketplaceSellersTag.tsx`, `src/pages/tenant/components/MarketplaceHome.tsx`.
+
+#### B. Parrainage, revendeurs & structures partenaires ✅
+- **Base** : colonnes `users.code_parrainage`, `users.parrain_id`, `users.parrainage_mois_gratuits` ; tables `parrainage_codes` (code, type de partenaire, propriétaire, partenaire, pourcentage, mois gratuits, actif) et `parrainage_commissions` (code, parrain, filleul, montant, %, commission, statut) avec policies permissives ; type de compte **« Revendeur »** ajouté à `typecompte`.
+- **Inscription** : champ **« Code de parrainage »** (facultatif) sur `/register` ; le parrain est résolu et enregistré, les mois gratuits offerts sont stockés. Un compte de type **Revendeur** reçoit automatiquement un **code généré**.
+- **SuperAdmin → Codes de parrainage** (`/superadmin/parrainage`) : création / édition / activation / suppression de codes par type de partenaire (revendeur, structure, commerce), rattachement à un compte (recherche utilisateur), **pourcentage de commission** et **nombre de mois gratuits** ; en-tête statistiques (codes, commissions versées, parrains actifs) et **historique des commissions**.
+- **Commissions** : à chaque abonnement réglé par un filleul, la commission du parrain (selon le pourcentage du code) est **créditée dans son portefeuille interne** (`users.solde` via `creditWallet`) et journalisée dans `parrainage_commissions`.
+- **Abonnement** : bandeau **« X mois gratuits »** pour le filleul parrainé, appliqué à la première période.
+- **Fichiers clés** : `src/lib/parrainage.ts`, `src/hooks/useAuth.tsx`, `src/pages/auth/register/page.tsx`, `src/pages/superadmin/parrainage/page.tsx`, `src/router/config.tsx`, `src/components/feature/SuperAdminLayout.tsx`, `src/pages/AbonnementPage.tsx`.
+
+#### C. Paiement de l'abonnement par FeexPay ✅
+- Les identifiants FeexPay (**Shop ID**, **Clé API**, **URL API**, callback) sont **modifiables dans SuperAdmin → Paramètres → Moyens de paiement** (`payment_providers.config`, provider `feexpay`).
+- Edge function **`feexpay-checkout`** : lit les identifiants FeexPay côté serveur (clé de service), initie le paiement (`requesttopay`) et renvoie l'URL de paiement.
+- Page **Abonnement** : quand le moyen choisi est **FeexPay**, un champ **numéro Mobile Money** apparaît ; à la validation, l'abonnement est enregistré puis l'utilisateur est **redirigé vers la page de paiement FeexPay**. Repli automatique sur l'enregistrement de la demande si FeexPay n'est pas configuré.
+- **Fichiers clés** : `supabase/functions/feexpay-checkout/index.ts`, `src/pages/superadmin/settings/components/PaymentProvidersSettings.tsx`, `src/pages/AbonnementPage.tsx`.
+
+#### D. Bascule OneSignal du système de notifications ✅
+- Quand OneSignal est **activé et configuré** dans SuperAdmin → Paramètres, **tout le système de notification bascule dessus** : le push en arrière-plan et la demande d'autorisation passent par OneSignal, et le système interne (Web Push VAPID + notifications locales en double) est mis en veille. Sinon, le système **interne** (Web Push + notifications locales + badge) reste actif.
+- **Fichiers clés** : `src/components/feature/PwaProvider.tsx`, `src/lib/onesignal.ts`.
+- **Vérifié** : code + **build ✅**, edge function `feexpay-checkout` déployée. Non cliqué dans le navigateur (clés FeexPay à renseigner côté SuperAdmin).
+
+### Phase 137 : Chat IA — catalogue marketplace visible, espace Revendeur, callback FeexPay & commissions dans le portefeuille ✅
+- **Objectif** : rendre les produits/services des **vendeurs d'une marketplace** réellement visibles dans l'assistant IA (et dans la fiche commerce), proposer un **espace Revendeur** dédié, valider automatiquement les paiements FeexPay par **callback**, et afficher l'**historique des commissions de parrainage** dans le portefeuille.
+
+#### A. Chat IA — catalogue marketplace (table `annonce`) ✅
+- **Cause du bug** : le chat IA ne cherchait que dans `product_items`, `services` et `booking_services` ; les vendeurs d'une marketplace publient dans `annonce` (`type = 'produits' | 'services'`) → aucune offre trouvée, repli sur la liste des commerces de la ville.
+- **Edge function `zifek-client-chat`** : nouvelle recherche `searchMarketplaceContents` (annonces publiées, produits + services) intégrée à la recherche générale, aux branches produits et aux branches services/réservations. Chaque résultat porte `source: 'marketplace'` et, dans `boutique`, la **marketplace du vendeur** (`marketplace: { id, name }`) résolue via `userwebsite` → `users`.
+- **Fiche commerce (modal) `MerchantCardModal`** : charge désormais aussi les **annonces** du vendeur (produits dans l'onglet Produits, services dans l'onglet Services) en plus du catalogue classique, et affiche un badge **« Vend sur {marketplace} »**.
+- **Cartes de résultats `ClientChatTab`** : badge marketplace sur chaque carte et dans la fiche détail ; la commande est envoyée au **vendeur** (`owner_id` = id du vendeur), reliée à la marketplace.
+- **Fichiers clés** : `supabase/functions/zifek-client-chat/index.ts`, `src/lib/chatResult.ts` (`source`, `marketplace`), `src/lib/marketplaceCatalog.ts` (`fetchVendorMarketplace`), `src/pages/client/dashboard/components/{MerchantCardModal,ClientChatTab}.tsx`.
+
+#### B. Statistiques du chat IA par marchand / marketplace ✅
+- Nouvelle lib **`src/lib/aiChatStats.ts`** : agrège `ai_chat_product_events` (affichages, ouvertures, ajouts au panier, clients uniques, contenus les plus consultés, dernières interactions) pour **un ou plusieurs marchands**.
+- Nouveau composant réutilisable **`AiChatStatsCard`** (`src/components/feature/marketplace/AiChatStatsCard.tsx`).
+- Affiché dans le **dashboard vendeur** (onglet Statistiques → « Assistant IA (chat client) ») **et** dans le **dashboard marketplace** (agrégation de tous les vendeurs).
+
+#### C. Espace « Revendeur » dédié ✅
+- Nouvelle page **`/dashboard/revendeur`** (+ entrée de menu « Revendeur » après Portefeuille) : code(s) de parrainage (copie + partage WhatsApp / email), **filleuls**, et **historique complet des commissions** avec total gagné et statistiques.
+- **Fichiers clés** : `src/pages/dashboard/revendeur/page.tsx`, `src/router/config.tsx`, `src/components/feature/DashboardLayout.tsx`.
+
+#### D. Callback FeexPay (validation automatique) ✅
+- `feexpay-checkout` crée désormais la demande d'abonnement **avant** le paiement et transmet une **référence unique** (`ZIFSUB-<id>-…`) + l'URL de callback vers la fonction.
+- Nouvelle edge function publique **`feexpay-callback`** (`verify_jwt = false`) : retrouve l'abonnement par référence, le passe en **« payé »**, recalcule la prochaine échéance (mois gratuits parrainage inclus) et **crédite la commission du parrain** (portefeuille + journal). Idempotente, robuste aux formats de payload/statuts FeexPay.
+- Page **Abonnement** : enregistre d'abord la souscription, envoie la référence, puis redirige vers la page de paiement.
+- **Fichiers clés** : `supabase/functions/{feexpay-checkout,feexpay-callback}/index.ts`, `src/pages/AbonnementPage.tsx`.
+
+#### E. Historique des commissions dans le portefeuille ✅
+- Nouvelle section **« Commissions de parrainage »** dans `/dashboard/wallet` (liste filleul / code / abonnement / commission + total), alimentée par `listCommissionsForParrain`.
+- **Fichier clé** : `src/pages/dashboard/wallet/page.tsx`.
+-- **Vérifié** : code + **build ✅** ; edge functions `feexpay-callback` (nouvelle), `feexpay-checkout` et `zifek-client-chat` redéployées.
+
+### Phase 138 : FeexPay — API v2 par pays/opérateur, sélection dynamique & webhook ✅
+- **Objectif** : corriger l'intégration FeexPay pour coller à l'**API v2** (URL **par opérateur**), permettre au superadmin de **définir les identifiants d'URL de chaque pays/opérateur**, et adapter le flux de paiement (le « request to pay » v2 est un **push USSD**, pas une redirection).
+
+#### A. Diagnostic
+- L'ancien code appelait `POST {base}/api/transactions/requesttopay` avec l'entête `x-api-key` et une base `api.feexpay.me`/`sandbox-api.feexpay.me` → **incompatible avec la v2**.
+- Doc v2 : `POST https://api-v2.feexpay.me/api/transactions/public/requesttopay/{operateur}` + `Authorization: Bearer <clé API>` ; corps `{ shop, amount, phoneNumber, first_name, last_name, description, callback_info }` ; montants en **XOF** (min 100 / max 2 000 000) ; réponse `{ reference, status: PENDING }`.
+
+#### B. Réglages superadmin — pays & opérateurs ✅
+- Nouveau panneau **`FeexPaySettingsPanel`** dans *Paramètres → Moyens de paiement → FeexPay* : sélection du **pays par défaut** + **opérateur par défaut**, **taux de conversion → XOF**, et **liste éditable des opérateurs par pays** (libellé, **identifiant d'URL** `…/requesttopay/{slug}`, activation/désactivation, ajout/suppression, aperçu de l'URL générée). La liste enregistrée (`config.networks`) fait foi ; sinon le catalogue par défaut s'applique.
+- Champs FeexPay mis à jour : `public_key` = Shop ID, `config.api_key`, `config.api_url` (défaut `https://api-v2.feexpay.me`), `config.callback_url` (à recopier dans le tableau de bord FeexPay).
+
+#### C. Lib `src/lib/feexpay.ts` ✅
+- Catalogue **pays → opérateurs → slug d'URL** (Bénin mtn/moov/celtiis/coris, Togo moov/tmoney, Côte d'Ivoire mtn/moov/orange/wave, Sénégal orange/wave/free, Burkina moov/orange, Congo mtn/airtel), indicatifs téléphoniques, helpers : `resolveFeexPayNetworks`, `getFeexPayActiveCountries`, `buildFeexPayUrl`, `normalizeFeexPayPhone`, `computeFeexPayAmount`, `isFeexPayAmountValid`.
+
+#### D. Edge function `feexpay-checkout` (v2) ✅
+- URL construite sur l'opérateur choisi, entête `Authorization: Bearer`, payload v2, normalisation du numéro par pays, **conversion du montant en XOF** (taux) avec **bornes** 100 → 2 000 000, `callback_info` = référence interne. Renvoie `{ url?, status, reference, internalReference }` (plus de `url` pour un push USSD).
+
+#### E. Edge function `feexpay-callback` ✅
+- Appariement du paiement via `callback_info` **ou** la référence FeexPay (`.in('last_payment_id', candidates)`), repli sur l'id `ZIFSUB-…`, puis passage en « payé » + commission du parrain.
+
+#### F. Page Abonnement ✅
+- Sélecteurs **Pays** + **Opérateur** (chargés depuis le catalogue), champ **numéro Mobile Money**, aperçu du **montant XOF**. Si FeexPay renvoie une URL → redirection ; sinon **écran « Paiement en cours »** (validez sur votre téléphone) avec formule + référence.
+- **Fichiers clés** : `src/lib/feexpay.ts`, `src/pages/superadmin/settings/components/{PaymentProvidersSettings,FeexPaySettingsPanel}.tsx`, `supabase/functions/{feexpay-checkout,feexpay-callback}/index.ts`, `src/pages/AbonnementPage.tsx`.
+- **Vérifié** : code + **build ✅** ; edge functions `feexpay-checkout` et `feexpay-callback` **redéployées**.

@@ -15,6 +15,8 @@ export interface ChatBoutique {
   /** Devise du marchand (monnaie du commerce). */
   currency?: string | null;
   url: string;
+  /** Marketplace sur laquelle le vendeur est rattaché (là où il vend). */
+  marketplace?: { id: number; name: string } | null;
 }
 
 export interface ChatSearchResult {
@@ -37,6 +39,8 @@ export interface ChatSearchResult {
   media?: string | Array<{ url?: string } | string> | null;
   videos?: Array<{ url?: string } | string> | string | null;
   category?: string;
+  /** Origine du contenu : catalogue classique ou marketplace (table annonce). */
+  source?: 'marketplace' | 'classique';
   boutique?: ChatBoutique | null;
 }
 

@@ -27,7 +27,7 @@ import {
   notificationTitle,
   type NotifRow,
 } from '@/lib/pushDevices';
-import { fetchOneSignalConfig, initOneSignal, loginOneSignal, logoutOneSignal } from '@/lib/onesignal';
+import { fetchOneSignalConfig, initOneSignal, loginOneSignal, logoutOneSignal, requestOneSignalPermission } from '@/lib/onesignal';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -69,6 +69,7 @@ export function PwaProvider({ children }: { children: ReactNode }) {
   const [updateReady, setUpdateReady] = useState(false);
   const [badgeCount, setBadgeCount] = useState(0);
   const [deviceRegistered, setDeviceRegistered] = useState(false);
+  const [nsEngine, setNsEngine] = useState(false);
   const lastNotifIdRef = useRef<number | null>(null);
 
   // ── Enregistrement du service worker + détection d'installation ──
@@ -204,7 +205,7 @@ export function PwaProvider({ children }: { children: ReactNode }) {
       const rows: NotifRow[] = await fetchLatestNotifications(user.id, 5);
       if (!active) return;
       const newestId = rows.length ? Math.max(...rows.map((r) => r.id)) : null;
-      if (showSystem && lastNotifIdRef.current != null && newestId != null) {
+      if (showSystem && !nsEngine && lastNotifIdRef.current != null && newestId != null) {
         const fresh = rows
           .filter((r) => r.id > (lastNotifIdRef.current as number))
           .sort((a, b) => a.id - b.id);
@@ -253,7 +254,7 @@ export function PwaProvider({ children }: { children: ReactNode }) {
       document.removeEventListener('visibilitychange', onVisible);
       void supabase.removeChannel(channel);
     };
-  }, [user]);
+  }, [user, nsEngine]);
 
   // ── Badge de l'icône « façon WhatsApp » ──
   // Le numéro affiché sur l'icône de l'application (et dans l'espace de
@@ -307,7 +308,7 @@ export function PwaProvider({ children }: { children: ReactNode }) {
   // Web Push permet au service worker d'être réveillé par le serveur, même quand
   // le téléphone a fermé l'application.
   useEffect(() => {
-    if (!user?.id) return;
+    if (!user?.id || nsEngine) return;
     const sync = () => {
       if (notificationPermission() === 'granted') {
         void ensureWebPushSubscription(user.id);
@@ -318,7 +319,7 @@ export function PwaProvider({ children }: { children: ReactNode }) {
     const onVisible = () => { if (document.visibilityState === 'visible') sync(); };
     document.addEventListener('visibilitychange', onVisible);
     return () => document.removeEventListener('visibilitychange', onVisible);
-  }, [user]);
+  }, [user, nsEngine]);
 
   // Messages du service worker : ré-abonnement push / vérification périodique.
   useEffect(() => {
@@ -333,16 +334,23 @@ export function PwaProvider({ children }: { children: ReactNode }) {
   }, [user]);
 
   // ── OneSignal (si activé côté SuperAdmin) ──
+  // Lorsque OneSignal est activé et configuré, TOUT le système de notification
+  // bascule dessus (push en arrière-plan + autorisation) ; sinon on utilise le
+  // système interne (Web Push VAPID + notifications locales).
   useEffect(() => {
     if (!user?.id) {
+      setNsEngine(false);
       void logoutOneSignal();
       return;
     }
     let active = true;
     void (async () => {
       const cfg = await fetchOneSignalConfig();
-      if (!active || !cfg || !cfg.enabled || !cfg.appId) return;
-      const ok = await initOneSignal(cfg.appId, cfg.safariWebId);
+      const usable = !!cfg && cfg.enabled && !!cfg.appId;
+      if (!active) return;
+      setNsEngine(usable);
+      if (!usable) return;
+      const ok = await initOneSignal(cfg!.appId, cfg!.safariWebId);
       if (ok && active) await loginOneSignal(user.id);
     })();
     return () => { active = false; };
@@ -379,6 +387,16 @@ export function PwaProvider({ children }: { children: ReactNode }) {
   }, [install]);
 
   const enableNotifications = useCallback(async () => {
+    // Moteur OneSignal actif : on demande l'autorisation via OneSignal.
+    if (nsEngine) {
+      await requestOneSignalPermission();
+      if (user?.id) {
+        await registerPushDevice({ userId: user.id, accountType: user.type, notificationsEnabled: true });
+        setDeviceRegistered(true);
+      }
+      void showLocalNotification('Notifications activées', 'Vous recevrez désormais vos alertes ici, même app fermée.', { tag: 'zifek-welcome' });
+      return;
+    }
     const result = await requestNotificationPermission();
     setNotifPerm(result);
     if (result === 'granted') {
@@ -391,7 +409,7 @@ export function PwaProvider({ children }: { children: ReactNode }) {
       // Test visuel immédiat : confirme à l'utilisateur que tout fonctionne.
       void showLocalNotification('Notifications activées', 'Vous recevrez désormais vos alertes ici, même app fermée.', { tag: 'zifek-welcome' });
     }
-  }, [user]);
+  }, [user, nsEngine]);
 
   // Envoie une notification de test immédiate (vérifie l'affichage système).
   const testNotification = useCallback(async () => {

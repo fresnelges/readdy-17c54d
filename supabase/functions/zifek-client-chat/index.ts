@@ -457,6 +457,152 @@ async function searchBoutiques(supabase: any, category?: string, location?: stri
   }));
 }
 
+// ── Catalogue MARKETPLACE (table `annonce`) ──
+// Les vendeurs rattachés à une marketplace publient leurs produits et services
+// dans la table `annonce` (type = 'produits' | 'services'). On les rend
+// visibles dans l'assistant IA comme le catalogue classique, et on rattache la
+// marketplace du vendeur (là où il vend) à sa fiche boutique.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function resolveMarketplaceMap(supabase: any, vendorIds: number[]): Promise<Record<number, { id: number; name: string }>> {
+  const map: Record<number, { id: number; name: string }> = {};
+  const unique = Array.from(new Set(vendorIds.filter((n) => typeof n === "number" && n > 0)));
+  if (unique.length === 0) return map;
+  try {
+    const { data: rels } = await supabase
+      .from("userwebsite")
+      .select("iduser, idcommerce, validation")
+      .in("iduser", unique)
+      .eq("validation", "approuve");
+    const rows = (rels || []) as Array<Record<string, unknown>>;
+    if (rows.length === 0) return map;
+    const marketIds = Array.from(new Set(
+      rows.map((r) => r.idcommerce).filter((v): v is number => typeof v === "number" && v > 0),
+    ));
+    const nameMap: Record<number, string> = {};
+    if (marketIds.length > 0) {
+      const { data: markets } = await supabase
+        .from("users")
+        .select("id, nomcommerce, name")
+        .in("id", marketIds);
+      (markets || []).forEach((m: Record<string, unknown>) => {
+        nameMap[m.id as number] = (m.nomcommerce as string) || (m.name as string) || '';
+      });
+    }
+    rows.forEach((r) => {
+      const uid = r.iduser as number;
+      const mid = r.idcommerce as number;
+      if (!(uid in map) && typeof mid === "number") {
+        map[uid] = { id: mid, name: nameMap[mid] || '' };
+      }
+    });
+  } catch { /* best-effort */ }
+  return map;
+}
+
+/**
+ * Recherche les produits/services publiés par les vendeurs d'une marketplace.
+ * `kind` limite aux produits, aux services, ou aux deux.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function searchMarketplaceContents(
+  supabase: any,
+  terms: string[],
+  location: string | undefined,
+  kind: 'produits' | 'services' | 'both',
+): Promise<Record<string, unknown>[]> {
+  try {
+    const types = kind === 'produits' ? ['produits'] : kind === 'services' ? ['services'] : ['produits', 'services'];
+    let query = supabase
+      .from('annonce')
+      .select('id, titre, type, description, prix, ville, pays, telephone, image, video, idvendeur, created')
+      .eq('publique', 1)
+      .in('type', types);
+    const filter = buildOrFilter(terms, ['titre', 'description']);
+    if (filter) query = query.or(filter);
+    const { data } = await query.order('created', { ascending: false }).limit(12);
+    const rows = (data || []) as Array<Record<string, unknown>>;
+    if (rows.length === 0) return [];
+
+    const vendorIds = Array.from(new Set(
+      rows.map((r) => r.idvendeur).filter((v): v is number => typeof v === 'number' && v > 0),
+    ));
+    const ownerMap: Record<number, Record<string, unknown>> = {};
+    if (vendorIds.length > 0) {
+      const { data: owners } = await supabase
+        .from('users')
+        .select('id, name, nomcommerce, user_name, telephone, Ville, Pays, monaie, image')
+        .in('id', vendorIds);
+      (owners || []).forEach((o: Record<string, unknown>) => { ownerMap[o.id as number] = o; });
+    }
+    const marketMap = await resolveMarketplaceMap(supabase, vendorIds);
+
+    const results: Record<string, unknown>[] = [];
+    for (const a of rows) {
+      const rawType = String(a.type || '').toLowerCase();
+      const isService = rawType.startsWith('service');
+      const vendorId = a.idvendeur as number;
+      // Filtrage par ville (accent-insensible) quand une localisation est demandée.
+      if (location && a.ville && !normLoc(a.ville).includes(normLoc(location))) continue;
+      const ownerData = ownerMap[vendorId] || null;
+      const marche = marketMap[vendorId] || null;
+      const boutique = ownerData ? {
+        id: ownerData.id,
+        name: ownerData.nomcommerce || ownerData.name,
+        user_name: ownerData.user_name,
+        telephone: ownerData.telephone,
+        ville: ownerData.Ville,
+        pays: ownerData.Pays,
+        image: ownerData.image,
+        currency: (ownerData.monaie as string) || null,
+        url: `https://${ownerData.user_name}.zifek.fr`,
+        marketplace: marche ? { id: marche.id, name: marche.name } : null,
+      } : null;
+
+      if (isService) {
+        results.push({
+          type: 'service',
+          id: a.id,
+          name: a.titre,
+          description: a.description,
+          price: Number(a.prix) || 0,
+          image: a.image,
+          media: a.image,
+          videos: a.video,
+          ville: a.ville,
+          pays: a.pays,
+          source: 'marketplace',
+          boutique,
+        });
+      } else {
+        results.push({
+          type: 'produit',
+          id: a.id,
+          name: a.titre,
+          description: a.description,
+          price: Number(a.prix) || 0,
+          discount_price: null,
+          discount_enabled: false,
+          currency: null,
+          stock: null,
+          stock_tracking_enabled: false,
+          product_type: 'physical',
+          image: a.image,
+          media: a.image,
+          videos: a.video,
+          ville: a.ville || null,
+          pays: a.pays || null,
+          category: null,
+          source: 'marketplace',
+          boutique,
+        });
+      }
+    }
+    return results;
+  } catch {
+    return [];
+  }
+}
+
 // ── Parse AI intent from response ──
 function parseAiIntent(aiText: string): {
   intent: "search_services" | "search_products" | "search_boutiques" | "search_bookings" | "general";
@@ -943,14 +1089,16 @@ Deno.serve(async (req: Request) => {
       // ⚠️ On n'inclut PAS la liste des boutiques ici : l'assistant ne doit
       // JAMAIS afficher tous les commerces de sa propre initiative. Les
       // boutiques ne s'affichent que sur demande explicite (voir plus bas).
-      const [bookingResults, serviceResults, productResults] = await Promise.all([
+      const [bookingResults, serviceResults, productResults, marketResults] = await Promise.all([
         searchBookingServices(supabase, searchTerms, location),
         searchServices(supabase, searchTerms, location),
         searchProducts(supabase, searchTerms),
+        searchMarketplaceContents(supabase, searchTerms, location, 'both'),
       ]);
       if (bookingResults.length > 0) { resultType.push("services_réservation"); results.push(...bookingResults); }
       if (serviceResults.length > 0) { resultType.push("services_généraux"); results.push(...serviceResults); }
       if (productResults.length > 0) { resultType.push("produits"); results.push(...productResults); }
+      if (marketResults.length > 0) { resultType.push("marketplace"); results.push(...marketResults); }
     };
 
     // Le client a demandé explicitement des boutiques mais sans ville : on lui
@@ -959,9 +1107,10 @@ Deno.serve(async (req: Request) => {
 
     // ── Recherches en parallèle (booking + service) pour des réponses rapides. ──
     if (searchIntent === "search_bookings" || searchIntent === "search_services") {
-      const [bookingResults, serviceResults] = await Promise.all([
+      const [bookingResults, serviceResults, marketServiceResults] = await Promise.all([
         searchBookingServices(supabase, searchTerms, location),
         searchServices(supabase, searchTerms, location),
+        searchMarketplaceContents(supabase, searchTerms, location, 'services'),
       ]);
       if (bookingResults.length > 0) {
         resultType.push("services_réservation");
@@ -971,13 +1120,24 @@ Deno.serve(async (req: Request) => {
         resultType.push("services_généraux");
         results.push(...serviceResults);
       }
+      if (marketServiceResults.length > 0) {
+        resultType.push("marketplace");
+        results.push(...marketServiceResults);
+      }
     }
 
     if (searchIntent === "search_products") {
-      const productResults = await searchProducts(supabase, searchTerms);
+      const [productResults, marketProductResults] = await Promise.all([
+        searchProducts(supabase, searchTerms),
+        searchMarketplaceContents(supabase, searchTerms, location, 'produits'),
+      ]);
       if (productResults.length > 0) {
         resultType.push("produits");
         results.push(...productResults);
+      }
+      if (marketProductResults.length > 0) {
+        resultType.push("marketplace");
+        results.push(...marketProductResults);
       }
     }
 

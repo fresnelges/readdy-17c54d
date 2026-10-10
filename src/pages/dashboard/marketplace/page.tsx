@@ -21,6 +21,7 @@ import {
 } from '@/lib/marketplaceCatalog';
 import CategoryManager from './components/CategoryManager';
 import ZifekNetworkCard from '@/components/feature/marketplace/ZifekNetworkCard';
+import AiChatStatsCard from '@/components/feature/marketplace/AiChatStatsCard';
 
 // ─────────────────────────────────────────────────────────────
 // Dashboard « Marketplace » — modération & mise en avant.
@@ -313,6 +314,15 @@ export default function MarketplaceAdminPage() {
       {/* Réseau Zifek Commerce */}
       <div className="mb-6">
         <ZifekNetworkCard role="marketplace" />
+      </div>
+
+      {/* Assistant IA : activité générée par les recherches des clients */}
+      <div className="mb-6">
+        <AiChatStatsCard
+          merchantIds={vendors.map((v) => v.userId)}
+          title="Assistant IA de la marketplace"
+          showRecent
+        />
       </div>
 
       {/* Onglets + recherche */}

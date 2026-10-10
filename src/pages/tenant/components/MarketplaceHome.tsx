@@ -37,6 +37,15 @@ const ANNOUNCES_LIMIT = 6; // 3×2 sur PC (2×2 sur mobile)
 const CATALOG_LIMIT = 9; // 3×3
 const SELLERS_LIMIT = 6;
 
+const SELLER_SOCIALS: { key: keyof MarketplaceSeller; icon: string; label: string }[] = [
+  { key: 'lienfacebook', icon: 'ri-facebook-circle-line', label: 'Facebook' },
+  { key: 'lieninstagram', icon: 'ri-instagram-line', label: 'Instagram' },
+  { key: 'lientiktok', icon: 'ri-tiktok-line', label: 'TikTok' },
+  { key: 'lientwitter', icon: 'ri-twitter-x-line', label: 'X' },
+  { key: 'lienlinkedin', icon: 'ri-linkedin-box-line', label: 'LinkedIn' },
+  { key: 'lienyoutube', icon: 'ri-youtube-line', label: 'YouTube' },
+];
+
 function SectionHeading({
   icon,
   title,
@@ -351,6 +360,9 @@ export default function MarketplaceHome() {
             {sellers.map((s) => {
               const img = resolveMediaUrl(s.image);
               const open = hasOpeningHours(s.horairesJson) ? getOpenState(s.horairesJson) : null;
+              const socials = SELLER_SOCIALS
+                .map((net) => ({ ...net, url: String(s[net.key] || '').trim() }))
+                .filter((net) => /^https?:\/\//i.test(net.url));
               return (
                 <Link
                   key={s.userId}
@@ -384,8 +396,23 @@ export default function MarketplaceHome() {
                         {s.ville}{s.pays ? `, ${s.pays}` : ''}
                       </span>
                     )}
+                    {open && open.todayLabel && (
+                      <span className="text-[11px] text-foreground-400 flex items-center gap-1 mt-0.5">
+                        <i className="ri-time-line text-xs"></i>
+                        {open.todayLabel === 'Fermé' ? "Fermé aujourd'hui" : `Aujourd'hui : ${open.todayLabel}`}
+                      </span>
+                    )}
                     {s.description && (
                       <p className="text-xs text-foreground-500 line-clamp-1 mt-1">{s.description}</p>
+                    )}
+                    {socials.length > 0 && (
+                      <div className="flex items-center gap-1.5 mt-2">
+                        {socials.map((net) => (
+                          <span key={net.key as string} title={net.label} className="w-6 h-6 flex items-center justify-center rounded-full bg-background-100 text-foreground-500">
+                            <i className={`${net.icon} text-xs`}></i>
+                          </span>
+                        ))}
+                      </div>
                     )}
                   </div>
                   {s.isFeatured && (

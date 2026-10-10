@@ -65,6 +65,7 @@ export default function RegisterPage() {
     type: 'Boutique',
     "Pays": '',
     "Ville": '',
+    code_parrainage: '',
   });
   const [error, setError] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -207,6 +208,7 @@ export default function RegisterPage() {
       typecompte: formData.typecompte,
       "Pays": formData["Pays"],
       "Ville": formData["Ville"],
+      code_parrainage: formData.code_parrainage,
     };
 
     const result = await register(data);
@@ -576,6 +578,25 @@ export default function RegisterPage() {
                             ))}
                           </select>
                         </div>
+                      </div>
+
+                      <div>
+                        <label htmlFor="code_parrainage" className="block text-sm font-medium text-foreground-700 mb-1.5">
+                          Code de parrainage <span className="text-foreground-400 font-normal">(facultatif)</span>
+                        </label>
+                        <input
+                          id="code_parrainage"
+                          type="text"
+                          name="code_parrainage"
+                          value={formData.code_parrainage}
+                          onChange={(e) => updateField('code_parrainage', e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, ''))}
+                          placeholder="Ex. REVAB12"
+                          className={`${inputClass} uppercase`}
+                        />
+                        <p className="text-xs text-foreground-400 mt-1.5 flex items-center gap-1">
+                          <i className="ri-gift-line"></i>
+                          Vous avez été parrainé ? Saisissez le code pour bénéficier d&apos;avantages.
+                        </p>
                       </div>
 
                       <AntiBotGuard onValidityChange={setHumanOk} />
