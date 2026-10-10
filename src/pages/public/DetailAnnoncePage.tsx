@@ -1,16 +1,20 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useTenant } from '@/hooks/useTenant';
 import { normalizeCurrency } from '@/lib/currency';
 import { resolveStoreName } from '@/lib/display';
 import { resolveMediaUrl } from '@/lib/mediaUrl';
 import { buildWhatsAppUrl, cleanWhatsAppNumber, useStoreWhatsApp } from '@/hooks/useStoreWhatsApp';
+import { useCart } from '@/hooks/useCart';
 import AnnonceCard from '@/components/feature/marketplace/AnnonceCard';
+import DetailProduitPage from '@/pages/public/DetailProduitPage';
+import DetailServicePage from '@/pages/public/DetailServicePage';
 import {
   fetchMarketplaceAnnonceById,
   fetchAnnonceGallery,
   fetchAnnonceSeller,
   fetchSellerOtherAnnonces,
+  fetchVendorBookingServices,
   parseMediaList,
   isProductType,
   isServiceType,
@@ -43,15 +47,23 @@ function typeMeta(type: string | null | undefined): { label: string; icon: strin
 export default function DetailAnnoncePage() {
   const { id } = useParams<{ id: string }>();
   const annonceId = Number(id);
+  const navigate = useNavigate();
+  const location = useLocation();
+  const { addToCart } = useCart();
   const { tenant, theme } = useTenant();
   const storeWhatsApp = useStoreWhatsApp();
   const monaie = normalizeCurrency(tenant?.monaie || 'MAD');
   const storeName = resolveStoreName(tenant, theme);
+  // Nature attendue par la route : /produit, /service ou /annonce.
+  const routeKind = location.pathname.split('/').filter(Boolean)[0] || 'annonce';
 
   const [annonce, setAnnonce] = useState<MarketplaceAnnonce | null>(null);
   const [seller, setSeller] = useState<MarketplaceSeller | null>(null);
   const [gallery, setGallery] = useState<string[]>([]);
   const [others, setOthers] = useState<MarketplaceAnnonce[]>([]);
+  const [bookingServiceId, setBookingServiceId] = useState<number | null>(null);
+  const [quantity, setQuantity] = useState(1);
+  const [added, setAdded] = useState(false);
   const [loading, setLoading] = useState(true);
   const [active, setActive] = useState(0);
 
@@ -88,6 +100,25 @@ export default function DetailAnnoncePage() {
     document.title = annonce ? `${annonce.titre} — ${storeName}` : `Annonce — ${storeName}`;
   }, [annonce, storeName]);
 
+  // Service de réservation lié (pour les contenus de type « service »).
+  useEffect(() => {
+    if (!annonce || !isServiceType(annonce.type) || !annonce.idvendeur) {
+      setBookingServiceId(null);
+      return;
+    }
+    let cancelled = false;
+    fetchVendorBookingServices(annonce.idvendeur)
+      .then((list) => {
+        if (cancelled || list.length === 0) return;
+        const exact = list.find(
+          (b) => b.service_name?.toLowerCase() === annonce.titre?.toLowerCase(),
+        );
+        setBookingServiceId((exact || list[0]).id);
+      })
+      .catch(() => { /* silencieux */ });
+    return () => { cancelled = true; };
+  }, [annonce]);
+
   // Images : visuel principal + galerie additionnelle, dédupliqués.
   const images = useMemo(() => {
     const all = [annonce?.image, ...gallery]
@@ -104,6 +135,40 @@ export default function DetailAnnoncePage() {
     : 'Bonjour, je vous contacte au sujet de votre annonce.';
   const whatsappUrl = buildWhatsAppUrl(whatsappNumber, whatsappMessage);
 
+  // Nature du contenu : pilote les actions proposées.
+  const isProduct = isProductType(annonce?.type);
+  const isService = isServiceType(annonce?.type);
+  const priceValue = Number(annonce?.prix || 0);
+
+  const addProductToCart = () => {
+    if (!annonce) return;
+    addToCart({
+      id: annonce.id,
+      name: annonce.titre,
+      price: priceValue,
+      original_price: null,
+      media: images[0] || resolveMediaUrl(annonce.image) || '',
+      stock: 9999,
+      product_type: 'physical',
+      owner_id: annonce.idvendeur ?? undefined,
+      owner_name: seller?.nomcommerce || undefined,
+      currency: monaie,
+    }, quantity);
+    setAdded(true);
+    window.setTimeout(() => setAdded(false), 2000);
+  };
+
+  const buyNow = () => {
+    addProductToCart();
+    navigate('/checkout');
+  };
+
+  const sectionLink = isProduct
+    ? { to: '/produits', label: 'Produits' }
+    : isService
+      ? { to: '/services', label: 'Services' }
+      : { to: '/annonces', label: 'Annonces' };
+
   const locationLabel = [annonce?.ville || seller?.ville, annonce?.pays || seller?.pays].filter(Boolean).join(', ');
   const mapQuery = locationLabel || storeName;
   const mapSrc = `https://www.google.com/maps?q=${encodeURIComponent(mapQuery)}&output=embed`;
@@ -117,6 +182,11 @@ export default function DetailAnnoncePage() {
   }
 
   if (!annonce) {
+    // Repli : la fiche provient d'une source historique (produits / services
+    // du catalogue marchand). On délègue aux pages dédiées quand aucun contenu
+    // marketplace ne correspond à l'identifiant.
+    if (routeKind === 'produit') return <DetailProduitPage />;
+    if (routeKind === 'service') return <DetailServicePage />;
     return (
       <div className="min-h-[60vh] flex flex-col items-center justify-center px-4 text-center">
         <div className="w-16 h-16 rounded-full bg-background-100 flex items-center justify-center mb-4">
@@ -144,7 +214,7 @@ export default function DetailAnnoncePage() {
         <nav className="flex items-center gap-1.5 text-xs text-foreground-400 mb-6 flex-wrap">
           <Link to="/" className="hover:text-foreground-700 no-underline whitespace-nowrap">Accueil</Link>
           <i className="ri-arrow-right-s-line"></i>
-          <Link to="/annonces" className="hover:text-foreground-700 no-underline whitespace-nowrap">Annonces</Link>
+          <Link to={sectionLink.to} className="hover:text-foreground-700 no-underline whitespace-nowrap">{sectionLink.label}</Link>
           <i className="ri-arrow-right-s-line"></i>
           <span className="text-foreground-600 truncate max-w-[220px]">{annonce.titre}</span>
         </nav>
@@ -243,6 +313,65 @@ export default function DetailAnnoncePage() {
 
             {/* Contact */}
             <div className="space-y-3">
+              {/* Produit : achat direct (panier / commande) */}
+              {isProduct && priceValue > 0 && (
+                <>
+                  <div className="flex items-center justify-between gap-3 px-1">
+                    <span className="text-sm font-medium text-foreground-700">Quantité</span>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setQuantity((q) => Math.max(1, q - 1))}
+                        className="w-9 h-9 rounded-full bg-background-100 border border-background-200/70 flex items-center justify-center text-foreground-500 hover:bg-background-200/70 transition-colors cursor-pointer"
+                        aria-label="Diminuer"
+                      >
+                        <i className="ri-subtract-line text-sm"></i>
+                      </button>
+                      <span className="w-10 text-center text-sm font-semibold text-foreground-900 tabular-nums">{quantity}</span>
+                      <button
+                        type="button"
+                        onClick={() => setQuantity((q) => Math.min(99, q + 1))}
+                        className="w-9 h-9 rounded-full bg-background-100 border border-background-200/70 flex items-center justify-center text-foreground-500 hover:bg-background-200/70 transition-colors cursor-pointer"
+                        aria-label="Augmenter"
+                      >
+                        <i className="ri-add-line text-sm"></i>
+                      </button>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={buyNow}
+                    className="w-full flex items-center justify-center gap-2 py-3 rounded-full text-sm font-bold bg-primary-500 text-background-50 hover:bg-primary-600 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <i className="ri-flashlight-line"></i>
+                    Commander en ligne
+                  </button>
+                  <button
+                    type="button"
+                    onClick={addProductToCart}
+                    className="w-full flex items-center justify-center gap-2 py-3 rounded-full text-sm font-medium bg-background-100 text-foreground-800 hover:bg-background-200/70 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    {added ? (
+                      <><i className="ri-check-line text-accent-600"></i>Ajouté au panier</>
+                    ) : (
+                      <><i className="ri-shopping-cart-line"></i>Ajouter au panier</>
+                    )}
+                  </button>
+                </>
+              )}
+
+              {/* Service : bouton de réservation en ligne */}
+              {isService && bookingServiceId && (
+                <button
+                  type="button"
+                  onClick={() => navigate(`/booking/${bookingServiceId}`)}
+                  className="w-full flex items-center justify-center gap-2 py-3 rounded-full text-sm font-bold bg-accent-500 text-background-50 hover:bg-accent-600 transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <i className="ri-calendar-check-line"></i>
+                  Réserver en ligne
+                </button>
+              )}
+
               {whatsappNumber && (
                 <a
                   href={whatsappUrl}
@@ -264,11 +393,11 @@ export default function DetailAnnoncePage() {
                 </a>
               )}
               <Link
-                to="/annonces"
+                to={sectionLink.to}
                 className="w-full flex items-center justify-center gap-2 py-3 rounded-full text-sm font-medium bg-background-100 text-foreground-800 hover:bg-background-200/70 transition-colors cursor-pointer whitespace-nowrap no-underline"
               >
                 <i className="ri-arrow-left-line"></i>
-                Retour aux annonces
+                Retour aux {sectionLink.label.toLowerCase()}
               </Link>
             </div>
 

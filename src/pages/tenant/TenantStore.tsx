@@ -11,7 +11,7 @@ import ProduitsPublic from '@/pages/public/ProduitsPage';
 import HebergementsPage from '@/pages/public/HebergementsPage';
 import DetailHebergementPage from '@/pages/public/DetailHebergementPage';
 import DetailProduitPage from '@/pages/public/DetailProduitPage';
-import DetailServicePage from '@/pages/public/DetailServicePage';
+import DetailAnnoncePage from '@/pages/public/DetailAnnoncePage';
 import RecherchePublic from '@/pages/public/RecherchePage';
 import ServicesPublic from '@/pages/public/ServicesPage';
 import PartenairesPublic from '@/pages/public/PartenairesPage';
@@ -160,11 +160,13 @@ export default function TenantStore() {
             <Route path="/hebergements" element={<HebergementsPage />} />
             <Route path="/hebergement/:id" element={<DetailHebergementPage />} />
             {caps.products && <Route path="/product/:id" element={<><ProductViewTracker /><DetailProduitPage /></>} />}
-            {caps.products && <Route path="/cart" element={<PanierPublic />} />}
-            {caps.products && <Route path="/checkout" element={<CommandePublic />} />}
+            <Route path="/produit/:id" element={<><ProductViewTracker /><DetailAnnoncePage /></>} />
+            <Route path="/cart" element={<PanierPublic />} />
+            <Route path="/checkout" element={<CommandePublic />} />
             {caps.services && <Route path="/services" element={<ServicesPublic />} />}
             <Route path="/service" element={<ServicesPublic />} />
-            {caps.services && <Route path="/service/:id" element={<DetailServicePage />} />}
+            {caps.services && <Route path="/service/:id" element={<DetailAnnoncePage />} />}
+            <Route path="/annonce/:id" element={<DetailAnnoncePage />} />
             <Route path="/partners" element={<PartenairesPublic />} />
             <Route path="/portfolio" element={<PortfolioPublic />} />
             <Route path="/team" element={<EquipePublic />} />

@@ -1,9 +1,10 @@
 import { useState, useEffect, useCallback } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { getOrganizationByCommerce } from '@/lib/zifekCore';
 import { listCoreStatuses } from '@/lib/coreSystem';
 import { pushNotification } from '@/lib/notifications';
+import { buildWhatsAppUrl, cleanWhatsAppNumber } from '@/hooks/useStoreWhatsApp';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 interface BookingService {
@@ -47,6 +48,7 @@ interface OwnerInfo {
   email: string;
   nomcommerce: string;
   image: string;
+  telephone?: string;
 }
 
 const DAY_KEYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
@@ -71,6 +73,10 @@ function timeOverlap(aStart: string, aEnd: string, bStart: string, bEnd: string)
 export default function BookingPage() {
   const { serviceId } = useParams<{ serviceId: string }>();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const vendeurParam = Number(searchParams.get('vendeur')) || null;
+  const [activeServiceId, setActiveServiceId] = useState<number | null>(serviceId ? Number(serviceId) : null);
+  const [ownerServices, setOwnerServices] = useState<BookingService[]>([]);
 
   const [service, setService] = useState<BookingService | null>(null);
   const [owner, setOwner] = useState<OwnerInfo | null>(null);
@@ -99,60 +105,123 @@ export default function BookingPage() {
 
   // ── Fetch all data
   useEffect(() => {
-    if (!serviceId) { setError('Service non spécifié'); setLoading(false); return; }
-    const fetchData = async () => {
+    let cancelled = false;
+    (async () => {
+      setLoading(true);
+      setError(null);
       try {
-        // Fetch service
-        const { data: svc, error: svcErr } = await supabase.from('booking_services').select('*').eq('id', Number(serviceId)).eq('statut', 1).maybeSingle();
-        if (svcErr || !svc) { setError('Service introuvable ou désactivé'); setLoading(false); return; }
-        setService(svc as BookingService);
+        let svc: BookingService | null = null;
+        let ownerKey: number | null = vendeurParam;
+
+        // Service actif (route /booking/:serviceId)
+        if (activeServiceId) {
+          const { data, error: svcErr } = await supabase
+            .from('booking_services')
+            .select('*')
+            .eq('id', activeServiceId)
+            .eq('statut', 1)
+            .maybeSingle();
+          if (svcErr || !data) {
+            if (!cancelled) { setError('Service introuvable ou désactivé'); setLoading(false); }
+            return;
+          }
+          svc = data as BookingService;
+          ownerKey = Number(svc.owner);
+        }
+
+        if (!ownerKey) {
+          if (!cancelled) { setError('Aucun service à réserver pour le moment'); setLoading(false); }
+          return;
+        }
+        if (cancelled) return;
+        setService(svc);
 
         // Statuts de réservation définis dans le socle central (best-effort).
-        try {
-          const org = await getOrganizationByCommerce(svc.owner);
-          if (org) {
-            const statuses = await listCoreStatuses(org.id);
-            setReservationStatuses(statuses.filter((s) => s.scope === 'reservation').map((s) => ({ code: s.code, label: s.label })));
-          }
-        } catch { /* best-effort : le socle peut être indisponible en public */ }
+        if (svc) {
+          try {
+            const org = await getOrganizationByCommerce(svc.owner);
+            if (org) {
+              const statuses = await listCoreStatuses(org.id);
+              if (!cancelled) {
+                setReservationStatuses(statuses.filter((s) => s.scope === 'reservation').map((s) => ({ code: s.code, label: s.label })));
+              }
+            }
+          } catch { /* best-effort : le socle peut être indisponible en public */ }
+        }
 
-        // Fetch owner
-        const { data: ownerData } = await supabase.from('users').select('name, email, nomcommerce, image').eq('id', svc.owner).maybeSingle();
-        if (ownerData) setOwner(ownerData as OwnerInfo);
+        // Prestataire
+        const { data: ownerData } = await supabase
+          .from('users')
+          .select('name, email, nomcommerce, image, telephone')
+          .eq('id', ownerKey)
+          .maybeSingle();
+        if (!cancelled && ownerData) setOwner(ownerData as OwnerInfo);
 
-        // Fetch availabilities, breaks, holidays, appointments (service-specific + global)
-        const [avRes, brRes, hoRes, apRes, avGlobalRes, brGlobalRes, hoGlobalRes] = await Promise.all([
-          supabase.from('booking_availabilities').select('*').eq('service_id', svc.id),
-          supabase.from('booking_breaks').select('*').eq('service_id', svc.id),
-          supabase.from('booking_holidays').select('*').eq('service_id', svc.id),
-          supabase.from('booking_appointments').select('id, date, time').eq('service_id', svc.id).neq('status', 'cancelled'),
-          supabase.from('booking_availabilities').select('*').eq('service_id', 0),
-          supabase.from('booking_breaks').select('*').eq('service_id', 0),
-          supabase.from('booking_holidays').select('*').eq('service_id', 0),
-        ]);
+        // Services de réservation du prestataire (sélection possible).
+        const { data: svcList } = await supabase
+          .from('booking_services')
+          .select('*')
+          .eq('owner', ownerKey)
+          .eq('statut', 1)
+          .order('service_name', { ascending: true });
+        if (!cancelled) setOwnerServices((svcList as BookingService[] | null) || []);
 
-        // Merge: per-service overrides global (by day_of_week for avail, by key for breaks/holidays)
-        const mergedAvail = new Map<string, Availability>();
-        (avGlobalRes.data || []).forEach((a: any) => mergedAvail.set(a.day_of_week, a));
-        (avRes.data || []).forEach((a: any) => mergedAvail.set(a.day_of_week, a));
+        if (svc) {
+          // Fetch availabilities, breaks, holidays, appointments (service-specific + global)
+          const [avRes, brRes, hoRes, apRes, avGlobalRes, brGlobalRes, hoGlobalRes] = await Promise.all([
+            supabase.from('booking_availabilities').select('*').eq('service_id', svc.id),
+            supabase.from('booking_breaks').select('*').eq('service_id', svc.id),
+            supabase.from('booking_holidays').select('*').eq('service_id', svc.id),
+            supabase.from('booking_appointments').select('id, date, time').eq('service_id', svc.id).neq('status', 'cancelled'),
+            supabase.from('booking_availabilities').select('*').eq('service_id', 0),
+            supabase.from('booking_breaks').select('*').eq('service_id', 0),
+            supabase.from('booking_holidays').select('*').eq('service_id', 0),
+          ]);
+          if (cancelled) return;
 
-        const mergedBr = new Map<string, BreakSlot>();
-        (brGlobalRes.data || []).forEach((b: any) => mergedBr.set(`${b.day_of_week}-${b.start_time}-${b.end_time}`, b));
-        (brRes.data || []).forEach((b: any) => mergedBr.set(`${b.day_of_week}-${b.start_time}-${b.end_time}`, b));
+          // Merge: per-service overrides global (by day_of_week for avail, by key for breaks/holidays)
+          const mergedAvail = new Map<string, Availability>();
+          (avGlobalRes.data || []).forEach((a: any) => mergedAvail.set(a.day_of_week, a));
+          (avRes.data || []).forEach((a: any) => mergedAvail.set(a.day_of_week, a));
 
-        const mergedHol = new Map<string, Holiday>();
-        (hoGlobalRes.data || []).forEach((h: any) => mergedHol.set(`${h.date_from}-${h.date_to}`, h));
-        (hoRes.data || []).forEach((h: any) => mergedHol.set(`${h.date_from}-${h.date_to}`, h));
+          const mergedBr = new Map<string, BreakSlot>();
+          (brGlobalRes.data || []).forEach((b: any) => mergedBr.set(`${b.day_of_week}-${b.start_time}-${b.end_time}`, b));
+          (brRes.data || []).forEach((b: any) => mergedBr.set(`${b.day_of_week}-${b.start_time}-${b.end_time}`, b));
 
-        setAvailabilities(Array.from(mergedAvail.values()) as Availability[]);
-        setBreaks(Array.from(mergedBr.values()) as BreakSlot[]);
-        setHolidays(Array.from(mergedHol.values()) as Holiday[]);
-        setAppointments((apRes.data || []) as Appointment[]);
-      } catch { setError('Erreur de chargement'); }
-      setLoading(false);
-    };
-    fetchData();
-  }, [serviceId]);
+          const mergedHol = new Map<string, Holiday>();
+          (hoGlobalRes.data || []).forEach((h: any) => mergedHol.set(`${h.date_from}-${h.date_to}`, h));
+          (hoRes.data || []).forEach((h: any) => mergedHol.set(`${h.date_from}-${h.date_to}`, h));
+
+          setAvailabilities(Array.from(mergedAvail.values()) as Availability[]);
+          setBreaks(Array.from(mergedBr.values()) as BreakSlot[]);
+          setHolidays(Array.from(mergedHol.values()) as Holiday[]);
+          setAppointments((apRes.data || []) as Appointment[]);
+        } else {
+          setAvailabilities([]);
+          setBreaks([]);
+          setHolidays([]);
+          setAppointments([]);
+        }
+      } catch {
+        if (!cancelled) setError('Erreur de chargement');
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [activeServiceId, vendeurParam]);
+
+  // S'il n'y a qu'un seul service de réservation, on le sélectionne directement.
+  useEffect(() => {
+    if (!activeServiceId && ownerServices.length === 1) setActiveServiceId(ownerServices[0].id);
+  }, [ownerServices, activeServiceId]);
+
+  // Réinitialise la sélection de créneau quand on change de service.
+  useEffect(() => {
+    setSelectedDate(null);
+    setSelectedTime(null);
+    setCurrentStep('pick');
+  }, [activeServiceId]);
 
   // ── Calendar helpers
   const firstOfMonth = new Date(calYear, calMonth, 1);
@@ -217,6 +286,16 @@ export default function BookingPage() {
 
   // ── Available slots for selected date
   const availableSlots = selectedDate ? getAvailableSlots(selectedDate) : [];
+
+  // Contact du prestataire (Appeler / WhatsApp), affiché en permanence.
+  const ownerName = owner?.nomcommerce || owner?.name || 'Réservation';
+  const ownerPhone = (owner?.telephone || '').trim();
+  const ownerWaUrl = ownerPhone
+    ? buildWhatsAppUrl(
+        cleanWhatsAppNumber(ownerPhone),
+        `Bonjour ${ownerName}, je vous contacte au sujet de ${service?.service_name || 'votre service'}.`,
+      )
+    : '';
 
   // ── Submit booking
   const handleSubmit = async () => {
@@ -321,6 +400,98 @@ export default function BookingPage() {
     );
   }
 
+  // ── Sélection du service à réserver (arrivée depuis la boutique du vendeur)
+  if (!service) {
+    return (
+      <div className="min-h-screen bg-background-50">
+        <header className="border-b border-background-200/70 bg-background-50">
+          <div className="w-full max-w-5xl mx-auto px-4 md:px-6 py-4 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-4">
+              <div className="w-11 h-11 rounded-xl bg-background-100 border border-background-200/70 flex items-center justify-center flex-shrink-0 overflow-hidden">
+                {owner?.image ? (
+                  <img
+                    src={`https://seaweedfs-oriq.srv1134875.hstgr.cloud/product-media/${owner.image}`}
+                    alt={ownerName}
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <span className="text-primary-600 font-bold text-base font-heading">{ownerName.charAt(0).toUpperCase()}</span>
+                )}
+              </div>
+              <div>
+                <h1 className="text-base font-bold font-heading text-foreground-950 leading-tight">{ownerName}</h1>
+                <p className="text-xs text-foreground-500">Choisissez un service à réserver</p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              {ownerWaUrl && (
+                <a
+                  href={ownerWaUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex items-center gap-2 px-4 py-2.5 rounded-full bg-green-500 text-white text-sm font-semibold no-underline hover:bg-green-600 transition-colors whitespace-nowrap"
+                >
+                  <i className="ri-whatsapp-line"></i>
+                  <span className="hidden sm:inline">WhatsApp</span>
+                </a>
+              )}
+              {ownerPhone && (
+                <a
+                  href={`tel:${ownerPhone}`}
+                  className="flex items-center gap-2 px-4 py-2.5 rounded-full bg-primary-500 text-background-50 text-sm font-semibold no-underline hover:bg-primary-600 transition-colors whitespace-nowrap"
+                >
+                  <i className="ri-phone-line"></i>
+                  <span className="hidden sm:inline">Appeler</span>
+                </a>
+              )}
+            </div>
+          </div>
+        </header>
+
+        <div className="w-full max-w-3xl mx-auto px-4 md:px-6 py-8 md:py-12">
+          <h2 className="text-2xl md:text-3xl font-bold font-heading text-foreground-950 mb-2 text-center">
+            Réserver un rendez-vous
+          </h2>
+          <p className="text-sm text-foreground-500 text-center mb-8">
+            Sélectionnez le service qui vous intéresse.
+          </p>
+
+          {ownerServices.length === 0 ? (
+            <div className="bg-background-50 border border-background-200/70 rounded-xl p-10 text-center">
+              <i className="ri-calendar-close-line text-3xl text-foreground-300 mb-3 block"></i>
+              <p className="text-sm text-foreground-500">Aucun service de réservation n&apos;est disponible pour le moment.</p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              {ownerServices.map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => setActiveServiceId(s.id)}
+                  className="text-left bg-background-50 border border-background-200/70 rounded-xl p-5 hover:border-primary-300 transition-colors cursor-pointer"
+                >
+                  <div className="flex items-center gap-3 mb-3">
+                    <div className="w-10 h-10 rounded-full bg-accent-50 flex items-center justify-center flex-shrink-0">
+                      <i className="ri-calendar-check-line text-lg text-accent-600"></i>
+                    </div>
+                    <h3 className="text-sm font-semibold text-foreground-900">{s.service_name}</h3>
+                  </div>
+                  <div className="space-y-1.5 text-xs text-foreground-500">
+                    <span className="flex items-center gap-1.5"><i className="ri-time-line"></i>{s.duration} minutes</span>
+                    {s.location && <span className="flex items-center gap-1.5"><i className="ri-map-pin-line"></i>{s.location}</span>}
+                  </div>
+                  <span className="mt-4 inline-flex items-center gap-1.5 text-sm font-semibold text-primary-600">
+                    Choisir ce service <i className="ri-arrow-right-line"></i>
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-background-50">
       {/* Header */}
@@ -357,11 +528,42 @@ export default function BookingPage() {
             </div>
           </div>
           <div className="flex items-center gap-3">
-            <span className="px-3 py-1 bg-accent-50 text-accent-700 rounded-full text-xs font-medium">{service?.duration} min</span>
+            {ownerServices.length > 1 && (
+              <select
+                value={activeServiceId ?? ''}
+                onChange={(e) => setActiveServiceId(Number(e.target.value))}
+                className="hidden md:block px-3 py-1.5 rounded-full text-xs font-medium bg-background-100 text-foreground-800 border border-background-200/70 focus:outline-none focus:border-primary-300 cursor-pointer max-w-[200px]"
+              >
+                {ownerServices.map((s) => (
+                  <option key={s.id} value={s.id}>{s.service_name}</option>
+                ))}
+              </select>
+            )}
+            <span className="px-3 py-1 bg-accent-50 text-accent-700 rounded-full text-xs font-medium whitespace-nowrap">{service?.duration} min</span>
             {service?.location && (
-              <span className="text-xs text-foreground-500 hidden sm:flex items-center gap-1">
+              <span className="text-xs text-foreground-500 hidden lg:flex items-center gap-1">
                 <i className="ri-map-pin-line"></i>{service.location}
               </span>
+            )}
+            {ownerPhone && (
+              <a
+                href={`tel:${ownerPhone}`}
+                className="flex items-center gap-2 px-4 py-2 rounded-full bg-primary-500 text-background-50 text-sm font-semibold no-underline hover:bg-primary-600 transition-colors whitespace-nowrap"
+              >
+                <i className="ri-phone-line"></i>
+                <span className="hidden sm:inline">Appeler</span>
+              </a>
+            )}
+            {ownerWaUrl && (
+              <a
+                href={ownerWaUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center gap-2 px-4 py-2 rounded-full bg-green-500 text-white text-sm font-semibold no-underline hover:bg-green-600 transition-colors whitespace-nowrap"
+              >
+                <i className="ri-whatsapp-line"></i>
+                <span className="hidden sm:inline">WhatsApp</span>
+              </a>
             )}
           </div>
         </div>

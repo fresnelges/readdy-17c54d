@@ -5,6 +5,7 @@ import {
   updateReseau,
   deleteReseau,
   cibleLabel,
+  fetchReseauMemberCounts,
   RESEAU_CIBLES,
   type Reseau,
   type ReseauInput,
@@ -40,6 +41,7 @@ const EMPTY_FORM: ReseauInput = {
 
 export default function SuperAdminReseauxPage() {
   const [reseaux, setReseaux] = useState<Reseau[]>([]);
+  const [counts, setCounts] = useState<Map<number, number>>(new Map());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -54,7 +56,9 @@ export default function SuperAdminReseauxPage() {
     setLoading(true);
     setError('');
     try {
-      setReseaux(await listReseaux());
+      const [list, memberCounts] = await Promise.all([listReseaux(), fetchReseauMemberCounts()]);
+      setReseaux(list);
+      setCounts(memberCounts);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Impossible de charger les réseaux.');
     } finally {
@@ -178,6 +182,10 @@ export default function SuperAdminReseauxPage() {
                     <h3 className="text-sm font-bold text-foreground-950">{r.titre}</h3>
                     <span className={`text-[10px] px-2 py-0.5 rounded-full font-medium whitespace-nowrap ${r.actif ? 'bg-accent-100 text-accent-900' : 'bg-foreground-100 text-foreground-600'}`}>
                       {r.actif ? 'Actif' : 'Inactif'}
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full font-medium whitespace-nowrap bg-secondary-100 text-secondary-900">
+                      <i className="ri-group-line"></i>
+                      {counts.get(r.id) || 0} membre{(counts.get(r.id) || 0) > 1 ? 's' : ''}
                     </span>
                   </div>
                   <p className="text-[11px] text-foreground-400 mt-0.5 flex items-center gap-1">

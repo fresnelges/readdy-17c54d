@@ -235,6 +235,24 @@ export async function fetchNetworkMemberIds(reseauIds: number[], excludeUserId?:
   }
 }
 
+/** Nombre de membres par réseau (carte idreseau → nombre). */
+export async function fetchReseauMemberCounts(): Promise<Map<number, number>> {
+  const map = new Map<number, number>();
+  try {
+    const { data, error } = await supabase
+      .from('reseau_membres')
+      .select('idreseau');
+    if (error || !data) return map;
+    (data as { idreseau: number }[]).forEach((r) => {
+      const key = Number(r.idreseau);
+      if (Number.isFinite(key)) map.set(key, (map.get(key) || 0) + 1);
+    });
+    return map;
+  } catch {
+    return map;
+  }
+}
+
 /** Identifiants des réseaux auxquels un compte appartient. */
 export async function fetchUserReseauIds(userId: number): Promise<number[]> {
   if (!userId) return [];

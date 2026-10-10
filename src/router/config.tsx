@@ -133,7 +133,6 @@ import HebergementsPage from "../pages/public/HebergementsPage";
 import DetailHebergementPage from "../pages/public/DetailHebergementPage";
 import DetailProduitPage from "../pages/public/DetailProduitPage";
 import DetailAnnoncePage from "../pages/public/DetailAnnoncePage";
-import DetailServicePage from "../pages/public/DetailServicePage";
 import ServicesPublic from "../pages/public/ServicesPage";
 import PartenairesPublic from "../pages/public/PartenairesPage";
 import PortfolioPublic from "../pages/public/PortfolioPage";
@@ -260,6 +259,10 @@ const routes: RouteObject[] = [
     element: <DetailProduitPage />,
   },
   {
+    path: "/produit/:id",
+    element: <DetailAnnoncePage />,
+  },
+  {
     path: "/annonce/:id",
     element: <DetailAnnoncePage />,
   },
@@ -273,7 +276,7 @@ const routes: RouteObject[] = [
   },
   {
     path: "/service/:id",
-    element: <DetailServicePage />,
+    element: <DetailAnnoncePage />,
   },
   {
     path: "/partenaires",

@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { useTenant } from '@/hooks/useTenant';
 import { resolveMediaUrl } from '@/lib/mediaUrl';
+import { getOpenState, hasOpeningHours } from '@/lib/restaurantHours';
 import { fetchMarketplaceSellers, type MarketplaceSeller } from '@/lib/marketplaceCatalog';
 
 // ─────────────────────────────────────────────────────────────
@@ -68,6 +69,7 @@ export default function MarketplaceSellersTag({ limit }: { limit?: number }) {
     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
       {sellers.map((seller) => {
         const img = resolveMediaUrl(seller.image);
+        const open = hasOpeningHours(seller.horairesJson) ? getOpenState(seller.horairesJson) : null;
         return (
           <Link
             key={seller.userId}
@@ -84,12 +86,28 @@ export default function MarketplaceSellersTag({ limit }: { limit?: number }) {
                   </span>
                 )}
               </div>
-              <div className="min-w-0">
-                <h3 className="text-sm font-semibold text-foreground-900 truncate">{seller.nomcommerce}</h3>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2">
+                  <h3 className="text-sm font-semibold text-foreground-900 truncate">{seller.nomcommerce}</h3>
+                  {open && (
+                    <span
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold flex-shrink-0 ${open.open ? 'bg-green-100 text-green-700' : 'bg-red-50 text-red-600'}`}
+                    >
+                      <span className={`w-1.5 h-1.5 rounded-full ${open.open ? 'bg-green-500' : 'bg-red-500'}`}></span>
+                      {open.open ? 'Ouvert' : 'Fermé'}
+                    </span>
+                  )}
+                </div>
                 {seller.ville && (
                   <span className="text-[11px] text-foreground-400 flex items-center gap-1">
                     <i className="ri-map-pin-line text-xs"></i>
                     {seller.ville}{seller.pays ? `, ${seller.pays}` : ''}
+                  </span>
+                )}
+                {open && open.todayLabel && (
+                  <span className="text-[11px] text-foreground-400 flex items-center gap-1 mt-0.5">
+                    <i className="ri-time-line text-xs"></i>
+                    {open.todayLabel === 'Fermé' ? 'Fermé aujourd\'hui' : `Aujourd\'hui : ${open.todayLabel}`}
                   </span>
                 )}
               </div>

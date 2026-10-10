@@ -16,6 +16,7 @@ import {
   fetchVendorDeclaredCategory,
   incrementBannerClick,
   fetchSellerNetworks,
+  fetchVendorBookingServices,
   isProductType,
   isServiceType,
   isClassifiedType,
@@ -23,6 +24,7 @@ import {
   type MarketplaceAnnonce,
   type VendorBanner,
   type VendorCategoryRef,
+  type VendorBookingService,
 } from '@/lib/marketplaceCatalog';
 
 // ─────────────────────────────────────────────────────────────
@@ -56,6 +58,7 @@ export default function VendorShopPage() {
   const [declaredCat, setDeclaredCat] = useState<{ id: number | null; nom: string | null }>({ id: null, nom: null });
   const [productCats, setProductCats] = useState<VendorCategoryRef[]>([]);
   const [networks, setNetworks] = useState<Reseau[]>([]);
+  const [bookingServices, setBookingServices] = useState<VendorBookingService[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -73,9 +76,10 @@ export default function VendorShopPage() {
           merchantId ? fetchVendorBanners(merchantId, vendorId) : Promise.resolve([]),
           fetchVendorProductCategories(vendorId),
         ]);
-        const [cat, nets] = await Promise.all([
+        const [cat, nets, book] = await Promise.all([
           merchantId ? fetchVendorDeclaredCategory(merchantId, vendorId) : Promise.resolve({ id: null, nom: null }),
           fetchSellerNetworks(vendorId),
+          fetchVendorBookingServices(vendorId),
         ]);
         if (cancelled) return;
         setSeller(list[0] ?? null);
@@ -83,6 +87,7 @@ export default function VendorShopPage() {
         setBanners(bann);
         setProductCats(prodCats);
         setNetworks(nets);
+        setBookingServices(book);
         setDeclaredCat(cat);
       } finally {
         if (!cancelled) setLoading(false);
@@ -264,6 +269,15 @@ export default function VendorShopPage() {
               )}
             </div>
             <div className="flex flex-wrap gap-2 flex-shrink-0">
+              {bookingServices.length > 0 && (
+                <Link
+                  to={`/booking?vendeur=${vendorId}`}
+                  className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-full bg-accent-500 text-background-50 text-sm font-semibold no-underline hover:bg-accent-600 transition-colors whitespace-nowrap"
+                >
+                  <i className="ri-calendar-check-line"></i>
+                  Réserver
+                </Link>
+              )}
               {whatsappUrl && (
                 <a
                   href={whatsappUrl}

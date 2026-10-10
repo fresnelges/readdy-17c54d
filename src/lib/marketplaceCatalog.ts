@@ -118,6 +118,18 @@ export function isClassifiedType(type?: string | null): boolean {
   return !isProductType(type) && !isServiceType(type);
 }
 
+/**
+ * Chemin public de la fiche détaillée d'un contenu, adapté à sa nature :
+ *   • produit  → /produit/:id
+ *   • service  → /service/:id
+ *   • annonce  → /annonce/:id
+ */
+export function contentDetailPath(annonce: { id: number; type?: string | null }): string {
+  if (isProductType(annonce.type)) return `/produit/${annonce.id}`;
+  if (isServiceType(annonce.type)) return `/service/${annonce.id}`;
+  return `/annonce/${annonce.id}`;
+}
+
 // ── Vendeurs rattachés à la marketplace ────────────────────────
 
 export async function fetchMarketplaceSellerIds(marketplaceId: number): Promise<number[]> {
@@ -411,6 +423,39 @@ export async function fetchAnnonceSeller(sellerId: number | null): Promise<Marke
   if (!sellerId) return null;
   const list = await fetchSellersByIds([sellerId]);
   return list[0] ?? null;
+}
+
+/** Service de réservation (table booking_services) d'un vendeur. */
+export interface VendorBookingService {
+  id: number;
+  service_name: string;
+  duration: number | null;
+}
+
+/**
+ * Services de réservation actifs d'un vendeur.
+ * Sert à afficher le bouton « Réserver » sur la boutique et les fiches service.
+ */
+export async function fetchVendorBookingServices(
+  ownerId: number | null,
+): Promise<VendorBookingService[]> {
+  if (!ownerId || !Number.isFinite(ownerId)) return [];
+  try {
+    const { data, error } = await supabase
+      .from('booking_services')
+      .select('id, service_name, duration')
+      .eq('owner', ownerId)
+      .eq('statut', 1)
+      .order('service_name', { ascending: true });
+    if (error || !data) return [];
+    return (data as Record<string, unknown>[]).map((r) => ({
+      id: Number(r.id),
+      service_name: (r.service_name as string) || 'Service',
+      duration: r.duration == null ? null : Number(r.duration),
+    }));
+  } catch {
+    return [];
+  }
 }
 
 /** Autres annonces publiées par le même vendeur (hors annonce courante). */

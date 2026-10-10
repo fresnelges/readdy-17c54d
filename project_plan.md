@@ -3487,3 +3487,25 @@ Avant, seuls le CSS du thème était injecté ; la structure des pages restait d
 
 #### E. Vérifications
 - Build ✅. Non cliqué dans le navigateur : à tester — créer un produit/service/annonce (plus d'erreur varchar), ouvrir `/boutique/:id` (3 blocs repliables dépliés), régler horaires + réseaux dans Paramètres vendeur et les voir sur la boutique, activer le réseau côté commerce et côté marketplace puis vérifier l'apparition des commerces du réseau dans les listes publiques.
+
+### Phase 134 : Horaires structurés + badge Ouvert/Fermé, réseaux gérés par le SuperAdmin & fiches publiques routées par nature ✅
+- **Objectif** : structurer les horaires par jour (badge « Ouvert / Fermé »), rendre les réseaux gérables par le SuperAdmin, et faire que la fiche publique d'un contenu corresponde à sa nature (produit / service / annonce) avec les bonnes actions.
+
+#### A. Horaires structurés & badge ouvert/fermé ✅
+- **Colonne** `users.horaires_json` (jsonb). Éditeur d'horaires **par jour** (Ouvert/Fermé + créneaux) dans les Paramètres vendeur.
+- **Boutique publique** et **listes de vendeurs** (accueil marketplace + liste des vendeurs) affichent un **badge vert « Ouvert maintenant » / rouge « Fermé maintenant »** (calcul via `getOpenState`, gère les plages passant minuit) + les créneaux du jour.
+
+#### B. SuperAdmin — page « Réseaux » ✅
+- Nouvelle page `/superadmin/reseaux` (+ entrée de menu) : créer / modifier / supprimer un réseau (titre, description, règles, icône, cible « s'affiche chez », activation). Tables `reseaux` + `reseau_membres`, seed « Zifek Commerce » + migration des membres historiques.
+- **Compteur de membres par réseau** affiché dans la page (`fetchReseauMemberCounts`).
+- **Badge « Membre du réseau »** sur les boutiques et marketplaces ayant rejoint un réseau.
+
+#### C. Routage des fiches par nature + actions ✅
+- **Correction** : cliquer un produit ouvrait `/annonce/:id`. Nouveau helper `contentDetailPath()` (dans `marketplaceCatalog`) → `/produit/:id`, `/service/:id`, `/annonce/:id` selon le type ; `AnnonceCard` l'utilise. Routes ajoutées dans `TenantStore.tsx` et `router/config.tsx`.
+- `DetailAnnoncePage` sert désormais de **fiche contenu unifiée** : actions **Ajouter au panier / Commander** pour un produit (panier + `/checkout`), **Réserver en ligne** pour un service, avec repli automatique vers les pages historiques (`DetailProduitPage` / `DetailServicePage`) si aucun contenu marketplace ne correspond.
+
+#### D. Bouton Réserver sur la boutique ✅
+- Si le vendeur a créé un **service de réservation** (`booking_services`), un bouton **« Réserver »** apparaît sur sa boutique → `/booking?vendeur=<id>`.
+- **Page de réservation** : le visiteur peut **choisir le service** (si plusieurs) et dispose des boutons **Appeler / WhatsApp** du prestataire.
+- **Fichiers clés** : `src/lib/marketplaceCatalog.ts` (`contentDetailPath`, `fetchVendorBookingServices`), `src/components/feature/marketplace/AnnonceCard.tsx`, `src/pages/public/DetailAnnoncePage.tsx`, `src/pages/public/VendorShopPage.tsx`, `src/pages/public/BookingPage.tsx`, `src/pages/tenant/TenantStore.tsx`, `src/router/config.tsx`, `src/pages/tenant/components/MarketplaceHome.tsx`, `src/components/feature/template-tags/MarketplaceSellersTag.tsx`, `src/lib/networks.ts`, `src/pages/superadmin/reseaux/page.tsx`.
+- **Vérifié** : code + **build ✅**. Non cliqué dans le navigateur.

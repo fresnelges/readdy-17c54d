@@ -7,6 +7,7 @@ import HeroBannerSlider from '@/components/feature/HeroBannerSlider';
 import { normalizeCurrency } from '@/lib/currency';
 import { htmlToText, resolveStoreName } from '@/lib/display';
 import { resolveMediaUrl } from '@/lib/mediaUrl';
+import { getOpenState, hasOpeningHours } from '@/lib/restaurantHours';
 import AnnonceCard from '@/components/feature/marketplace/AnnonceCard';
 import {
   fetchMarketplaceSellerIds,
@@ -329,6 +330,7 @@ export default function MarketplaceHome() {
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 md:gap-5">
             {sellers.map((s) => {
               const img = resolveMediaUrl(s.image);
+              const open = hasOpeningHours(s.horairesJson) ? getOpenState(s.horairesJson) : null;
               return (
                 <Link
                   key={s.userId}
@@ -345,7 +347,17 @@ export default function MarketplaceHome() {
                     )}
                   </div>
                   <div className="min-w-0">
-                    <h3 className="text-sm font-semibold text-foreground-900 truncate">{s.nomcommerce}</h3>
+                    <div className="flex items-center gap-2">
+                      <h3 className="text-sm font-semibold text-foreground-900 truncate">{s.nomcommerce}</h3>
+                      {open && (
+                        <span
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold flex-shrink-0 ${open.open ? 'bg-green-100 text-green-700' : 'bg-red-50 text-red-600'}`}
+                        >
+                          <span className={`w-1.5 h-1.5 rounded-full ${open.open ? 'bg-green-500' : 'bg-red-500'}`}></span>
+                          {open.open ? 'Ouvert' : 'Fermé'}
+                        </span>
+                      )}
+                    </div>
                     {s.ville && (
                       <span className="text-[11px] text-foreground-400 flex items-center gap-1">
                         <i className="ri-map-pin-line"></i>

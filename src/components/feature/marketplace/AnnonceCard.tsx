@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom';
 import { resolveMediaUrl } from '@/lib/mediaUrl';
-import { isProductType, isServiceType, type MarketplaceAnnonce } from '@/lib/marketplaceCatalog';
+import { contentDetailPath, isProductType, isServiceType, type MarketplaceAnnonce } from '@/lib/marketplaceCatalog';
 
 // ─────────────────────────────────────────────────────────────
 // Carte d'annonce d'un vendeur (marketplace mixte).
@@ -45,7 +45,7 @@ export default function AnnonceCard({ annonce, monaie, className = '' }: Annonce
     >
       {/* Lien plein-carte : rend toute la surface cliquable (href réel). */}
       <Link
-        to={`/annonce/${annonce.id}`}
+        to={contentDetailPath(annonce)}
         className="absolute inset-0 z-0 rounded-lg"
         aria-label={annonce.titre}
       ></Link>
