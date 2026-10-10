@@ -15,11 +15,13 @@ import {
   fetchMarketplaceAdBanners,
   fetchSellersByIds,
   fetchFeaturedSellers,
+  fetchSellerNetworks,
   type MarketplaceAnnonce,
   type MarketplaceCategory,
   type MarketplaceSeller,
   type MarketplaceAdBanner,
 } from '@/lib/marketplaceCatalog';
+import type { Reseau } from '@/lib/networks';
 
 // ─────────────────────────────────────────────────────────────
 // Page d'accueil publique — type de compte « Marketplace mixte
@@ -113,6 +115,7 @@ export default function MarketplaceHome() {
   const [services, setServices] = useState<MarketplaceAnnonce[]>([]);
   const [sellers, setSellers] = useState<MarketplaceSeller[]>([]);
   const [adBanners, setAdBanners] = useState<MarketplaceAdBanner[]>([]);
+  const [networks, setNetworks] = useState<Reseau[]>([]);
   const [loading, setLoading] = useState(true);
 
   const monaie = normalizeCurrency(tenant?.monaie || 'MAD');
@@ -146,6 +149,10 @@ export default function MarketplaceHome() {
         setProduits(produitList);
         setServices(serviceList);
         setAdBanners(ads);
+
+        const nets = await fetchSellerNetworks(merchantId);
+        if (cancelled) return;
+        setNetworks(nets);
 
         // Vendeurs mis en avant par la marketplace ; à défaut, tous les vendeurs.
         const featured = await fetchFeaturedSellers(merchantId);
@@ -194,6 +201,26 @@ export default function MarketplaceHome() {
       </section>
     ),
   );
+
+  // 1b. Badge « membre du réseau » (si la marketplace a rejoint un réseau)
+  if (networks.length > 0) {
+    blocks.push(
+      <section key="network" className="border-b border-background-200/70 bg-accent-50/40">
+        <div className="w-full px-4 md:px-6 max-w-7xl mx-auto py-4 flex flex-wrap items-center justify-center gap-2">
+          {networks.map((n) => (
+            <span
+              key={n.id}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-accent-500 text-background-50"
+              title={n.description || undefined}
+            >
+              <i className="ri-shield-check-line"></i>
+              Membre du réseau {n.titre}
+            </span>
+          ))}
+        </div>
+      </section>,
+    );
+  }
 
   // 2. Catégories populaires
   if (categories.length > 0) {

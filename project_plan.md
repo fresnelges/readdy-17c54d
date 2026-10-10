@@ -3459,3 +3459,31 @@ Avant, seuls le CSS du thème était injecté ; la structure des pages restait d
 
 #### F. Vérifications
 - Build ✅. Non cliqué dans le navigateur : à tester — ajouter un produit / service / annonce (l'enregistrement doit réussir), vérifier que le modal n'affiche plus les autres natures, ajouter plusieurs images + une vidéo (produit), changer le logo dans Paramètres et le voir sur `/boutique/:id`, et vérifier pays/ville + vidéos sur la fiche publique.
+
+### Phase 133 : Correction varchar(255), blocs boutique publique, horaires/réseaux vendeur & Réseau Zifek Commerce ✅
+- **Objectif** : corriger définitivement l'erreur d'enregistrement des contenus (« value too long for type character varying(255) »), structurer la boutique publique d'un vendeur en blocs repliables (produits/services/annonces), enrichir les paramètres vendeur avec les horaires + réseaux sociaux affichés publiquement, et permettre aux commerces comme aux marketplaces de rejoindre le **Réseau Zifek Commerce**.
+
+#### A. Correction du bug varchar(255) ✅
+- **Cause** : colonnes de `annonce` en `varchar(255)` alors que le formulaire envoie une description jusqu'à 500 caractères et des URLs de médias (souvent > 255) ; idem pour `annonces_images.image`, `bannierepublicitaire.imagecouverture` et `users.image`/`users.description`.
+- **Correctif (migration non destructive)** : passage en `text` de `annonce.description/image/video/titre`, `annonces_images.image`, `bannierepublicitaire.imagecouverture`, `users.image`, `users.description` et des liens sociaux `users.lien*`.
+
+#### B. Boutique publique — blocs repliables ✅
+- La page `/boutique/:id` sépare désormais les contenus en **3 blocs** : **Produits**, **Services**, **Annonces** (via `isProductType`/`isServiceType`/`isClassifiedType`).
+- Chaque bloc est **repliable/dépliable** (en-tête cliquable + compteur), **déplié par défaut**. L'annonce « à la une » et les bannières restent en tête.
+- **Fichiers clés** : `src/pages/public/VendorShopPage.tsx`.
+
+#### C. Paramètres vendeur — horaires & réseaux sociaux ✅
+- **Nouvelle colonne** `users.horaires` (texte). L'onglet **Paramètres** du dashboard vendeur ajoute une carte **« Horaires & réseaux sociaux »** : horaires d'ouverture (une plage par ligne) + Facebook / Instagram / TikTok / X / LinkedIn / YouTube (liens vers `users.lien*`).
+- **Affichage public** : la boutique affiche les **horaires d'ouverture** (liste) et les **icônes réseaux sociaux** (uniquement les liens `http(s)` valides).
+- **Fichiers clés** : `src/pages/tenant/vendeur/components/VendorSettings.tsx`, `src/pages/public/VendorShopPage.tsx`, `src/lib/marketplaceCatalog.ts` (`updateVendorShopProfile`, `fetchSellersByIds`), `src/hooks/useAuth.tsx` (`ZifekUser` + `mapZifekUser`).
+
+#### D. Réseau Zifek Commerce ✅
+- **Nouvelle colonne** `users.reseau_zifek` (0/1).
+- **Côté commerce** (compte avec abonnement Zifek, `/dashboard`) : nouvelle entrée **Paramètres → Réseau Zifek** → carte **« Réseau Zifek Commerce »** invitant le commerce à demander l'affichage de sa boutique sur les marketplaces partenaires du réseau.
+- **Côté marketplace** (compte de type marketplace, `/dashboard/marketplace`) : la même carte permet de **rejoindre le réseau**, afin d'accueillir les commerces abonnés Zifek qui y apparaissent.
+- **Effet** : quand une marketplace a rejoint le réseau (`reseau_zifek = 1`), ses listes publiques (vendeurs, produits, services, annonces, catégories) agrègent automatiquement les commerces du réseau (`reseau_zifek = 1`, hors clients), via `fetchNetworkSellerIds` intégré à `fetchMarketplaceSellerIds`.
+- **Fichiers clés** : `src/components/feature/marketplace/ZifekNetworkCard.tsx`, `src/lib/marketplaceCatalog.ts` (`fetchNetworkStatus`, `setNetworkStatus`, `fetchNetworkSellerIds`), `src/pages/dashboard/settings/page.tsx` (onglet Réseau), `src/pages/dashboard/marketplace/page.tsx`.
+- **Migration** : `ALTER TABLE users ADD COLUMN horaires text` ; `ALTER TABLE users ADD COLUMN reseau_zifek integer DEFAULT 0` ; élargissement en `text` des colonnes `varchar(255)` concernées.
+
+#### E. Vérifications
+- Build ✅. Non cliqué dans le navigateur : à tester — créer un produit/service/annonce (plus d'erreur varchar), ouvrir `/boutique/:id` (3 blocs repliables dépliés), régler horaires + réseaux dans Paramètres vendeur et les voir sur la boutique, activer le réseau côté commerce et côté marketplace puis vérifier l'apparition des commerces du réseau dans les listes publiques.

@@ -3,6 +3,7 @@ import { uploadMediaFile } from '@/hooks/useUpload';
 import { resolveMediaUrl } from '@/lib/mediaUrl';
 import { updateVendorShopProfile } from '@/lib/marketplaceCatalog';
 import { useAuth, type ZifekUser } from '@/hooks/useAuth';
+import { WEEKDAYS, normalizeOpeningHours, type OpeningHours } from '@/lib/restaurantHours';
 import VendorBannersTab from './VendorBannersTab';
 import type { AnnonceItem } from './VendorProductForm';
 
@@ -41,6 +42,16 @@ export default function VendorSettings({ user, marketplaceId, annonces }: Vendor
   const [description, setDescription] = useState(user.description || '');
   const [telephone, setTelephone] = useState(user.telephone || '');
   const [savingInfo, setSavingInfo] = useState(false);
+
+  // ── Horaires & réseaux sociaux ──
+  const [hours, setHours] = useState<OpeningHours>(() => normalizeOpeningHours(user.horaires_json));
+  const [facebook, setFacebook] = useState(user.lienfacebook || '');
+  const [instagram, setInstagram] = useState(user.lieninstagram || '');
+  const [tiktok, setTiktok] = useState(user.lientiktok || '');
+  const [twitter, setTwitter] = useState(user.lientwitter || '');
+  const [linkedin, setLinkedin] = useState(user.lienlinkedin || '');
+  const [youtube, setYoutube] = useState(user.lienyoutube || '');
+  const [savingSocial, setSavingSocial] = useState(false);
 
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
@@ -108,7 +119,39 @@ export default function VendorSettings({ user, marketplaceId, annonces }: Vendor
     }
   };
 
+  const saveSocials = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingSocial(true);
+    setError('');
+    try {
+      const patch = {
+        horaires_json: hours,
+        horaires: '',
+        lienfacebook: facebook.trim(),
+        lieninstagram: instagram.trim(),
+        lientiktok: tiktok.trim(),
+        lientwitter: twitter.trim(),
+        lienlinkedin: linkedin.trim(),
+        lienyoutube: youtube.trim(),
+      };
+      await updateVendorShopProfile(user.id, patch);
+      updateUser(patch);
+      flashSaved();
+    } catch (err) {
+      setError(errorMessage(err) || "Erreur lors de l'enregistrement.");
+    } finally {
+      setSavingSocial(false);
+    }
+  };
+
   const logoPreview = resolveMediaUrl(logo);
+
+  const setDay = (key: string, patch: Partial<OpeningHours[string]>) => {
+    setHours((prev) => ({ ...prev, [key]: { ...prev[key], ...patch } }));
+  };
+  const toggleDay = (key: string) => {
+    setHours((prev) => ({ ...prev, [key]: { ...prev[key], closed: !prev[key].closed } }));
+  };
 
   return (
     <div className="space-y-6">
@@ -236,6 +279,95 @@ export default function VendorSettings({ user, marketplaceId, annonces }: Vendor
           </div>
         </form>
       </div>
+
+      {/* Horaires & réseaux sociaux */}
+      <form onSubmit={saveSocials} className="bg-background-50 border border-background-200/70 rounded-lg p-4 md:p-5">
+        <h3 className="text-sm font-semibold text-foreground-900 mb-4 flex items-center gap-2">
+          <i className="ri-time-line text-primary-500"></i>
+          Horaires &amp; réseaux sociaux
+        </h3>
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div>
+            <label className="block text-xs font-semibold text-foreground-600 mb-1.5">Horaires d&apos;ouverture</label>
+            <div className="rounded-lg border border-background-200/70 divide-y divide-background-200/60 overflow-hidden">
+              {WEEKDAYS.map((d) => {
+                const day = hours[d.key];
+                return (
+                  <div key={d.key} className="flex items-center gap-2 px-3 py-2">
+                    <span className="w-20 text-xs font-medium text-foreground-700 flex-shrink-0">{d.label}</span>
+                    <button
+                      type="button"
+                      onClick={() => toggleDay(d.key)}
+                      className={`w-16 px-2 py-1 rounded-full text-[10px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                        day.closed ? 'bg-background-100 text-foreground-500' : 'bg-accent-100 text-accent-800'
+                      }`}
+                    >
+                      {day.closed ? 'Fermé' : 'Ouvert'}
+                    </button>
+                    {day.closed ? (
+                      <span className="text-xs text-foreground-400">Aucun créneau</span>
+                    ) : (
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="time"
+                          value={day.open}
+                          onChange={(e) => setDay(d.key, { open: e.target.value })}
+                          className="px-2 py-1 rounded-md border border-background-200/70 bg-background-50 text-xs text-foreground-900 focus:outline-none focus:border-primary-300 cursor-pointer"
+                        />
+                        <span className="text-foreground-400 text-xs">—</span>
+                        <input
+                          type="time"
+                          value={day.close}
+                          onChange={(e) => setDay(d.key, { close: e.target.value })}
+                          className="px-2 py-1 rounded-md border border-background-200/70 bg-background-50 text-xs text-foreground-900 focus:outline-none focus:border-primary-300 cursor-pointer"
+                        />
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            <p className="mt-1.5 text-[11px] text-foreground-400">
+              Un badge « Ouvert / Fermé maintenant » s&apos;affichera automatiquement sur votre boutique.
+            </p>
+          </div>
+          <div className="space-y-3">
+            {[
+              { icon: 'ri-facebook-circle-line', label: 'Facebook', value: facebook, set: setFacebook, ph: 'https://facebook.com/mapage' },
+              { icon: 'ri-instagram-line', label: 'Instagram', value: instagram, set: setInstagram, ph: 'https://instagram.com/moncompte' },
+              { icon: 'ri-tiktok-line', label: 'TikTok', value: tiktok, set: setTiktok, ph: 'https://tiktok.com/@moncompte' },
+              { icon: 'ri-twitter-x-line', label: 'X / Twitter', value: twitter, set: setTwitter, ph: 'https://x.com/moncompte' },
+              { icon: 'ri-linkedin-box-line', label: 'LinkedIn', value: linkedin, set: setLinkedin, ph: 'https://linkedin.com/company/monentreprise' },
+              { icon: 'ri-youtube-line', label: 'YouTube', value: youtube, set: setYoutube, ph: 'https://youtube.com/@machaine' },
+            ].map((s) => (
+              <div key={s.label} className="flex items-center gap-2">
+                <span className="w-9 h-9 rounded-lg bg-background-100 flex items-center justify-center flex-shrink-0">
+                  <i className={`${s.icon} text-foreground-500`}></i>
+                </span>
+                <input
+                  type="url"
+                  value={s.value}
+                  onChange={(e) => s.set(e.target.value)}
+                  maxLength={200}
+                  placeholder={s.ph}
+                  className="flex-1 min-w-0 px-3 py-2 rounded-lg border border-background-200/70 bg-background-50 text-xs text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300"
+                />
+              </div>
+            ))}
+          </div>
+        </div>
+        <button
+          type="submit"
+          disabled={savingSocial}
+          className="mt-4 w-full py-2.5 rounded-full bg-primary-500 text-background-50 text-sm font-semibold hover:bg-primary-600 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap flex items-center justify-center gap-2"
+        >
+          {savingSocial ? (
+            <><i className="ri-loader-4-line animate-spin"></i>Enregistrement...</>
+          ) : (
+            <><i className="ri-save-line"></i>Enregistrer horaires &amp; réseaux</>
+          )}
+        </button>
+      </form>
 
       {/* Bannières */}
       <div className="bg-background-50 border border-background-200/70 rounded-lg p-4 md:p-5">

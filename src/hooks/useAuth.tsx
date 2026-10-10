@@ -8,6 +8,7 @@ import { validateUsername } from '@/lib/username';
 import { TYPE_COMPTE_VENDEUR } from '@/lib/marketplace';
 import { normalizeCurrency } from '@/lib/currency';
 import { logUserAudit } from '@/lib/userAudit';
+import type { OpeningHours } from '@/lib/restaurantHours';
 
 export interface ZifekUser {
   id: number;
@@ -37,6 +38,19 @@ export interface ZifekUser {
   solde: number;
   datecreation: string;
   tva: string;
+  /** Horaires d'ouverture de la boutique (texte libre historique). */
+  horaires: string;
+  /** Horaires d'ouverture structurés par jour. */
+  horaires_json: OpeningHours | null;
+  /** Réseaux sociaux de la boutique. */
+  lienfacebook: string;
+  lieninstagram: string;
+  lientiktok: string;
+  lientwitter: string;
+  lienlinkedin: string;
+  lienyoutube: string;
+  /** Appartenance au réseau Zifek Commerce (0/1). */
+  reseau_zifek: number;
 }
 
 export interface AuthContextType {
@@ -137,6 +151,15 @@ export function mapZifekUser(row: Record<string, unknown>): ZifekUser {
     solde: (row.solde as number) || 0,
     datecreation: (row.datecreation as string) || '',
     tva: (row.tva as string) || '',
+    horaires: (row.horaires as string) || '',
+    horaires_json: (row.horaires_json as OpeningHours | null) || null,
+    lienfacebook: (row.lienfacebook as string) || '',
+    lieninstagram: (row.lieninstagram as string) || '',
+    lientiktok: (row.lientiktok as string) || '',
+    lientwitter: (row.lientwitter as string) || '',
+    lienlinkedin: (row.lienlinkedin as string) || '',
+    lienyoutube: (row.lienyoutube as string) || '',
+    reseau_zifek: (row.reseau_zifek as number) || 0,
   };
 }
 

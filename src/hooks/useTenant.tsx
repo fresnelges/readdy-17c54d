@@ -3,6 +3,7 @@ import { supabase } from '@/lib/supabase';
 import { parseCharte, generatePalette, type ChartPalette, paletteToCssVars } from '@/lib/palette';
 import { APP_DOMAIN, MAIN_DOMAINS, isMainHostname, isPlatformHostname } from '@/lib/domain';
 import { normalizeCurrency } from '@/lib/currency';
+import type { OpeningHours } from '@/lib/restaurantHours';
 
 // ── Tenant types ──────────────────────────────────────────────
 
@@ -34,6 +35,15 @@ export interface TenantUser {
   datecreation: string;
   /** Numéro d'inscription à la taxe professionnelle (TVA conditionnelle). */
   tva: string;
+  /** Horaires d'ouverture structurés. */
+  horaires_json: OpeningHours | null;
+  /** Réseaux sociaux du commerce. */
+  lienfacebook: string;
+  lieninstagram: string;
+  lientiktok: string;
+  lientwitter: string;
+  lienlinkedin: string;
+  lienyoutube: string;
 }
 
 export interface TenantTheme {
@@ -223,6 +233,13 @@ export function TenantProvider({ children }: { children: ReactNode }) {
             couleurcharte: u.couleurcharte,
             datecreation: u.datecreation,
             tva: u.tva || '',
+            horaires_json: (u.horaires_json as OpeningHours | null) || null,
+            lienfacebook: u.lienfacebook || '',
+            lieninstagram: u.lieninstagram || '',
+            lientiktok: u.lientiktok || '',
+            lientwitter: u.lientwitter || '',
+            lienlinkedin: u.lienlinkedin || '',
+            lienyoutube: u.lienyoutube || '',
           };
         }
       }
@@ -281,6 +298,13 @@ export function TenantProvider({ children }: { children: ReactNode }) {
               couleurcharte: u.couleurcharte,
               datecreation: u.datecreation,
               tva: u.tva || '',
+              horaires_json: (u.horaires_json as OpeningHours | null) || null,
+              lienfacebook: u.lienfacebook || '',
+              lieninstagram: u.lieninstagram || '',
+              lientiktok: u.lientiktok || '',
+              lientwitter: u.lientwitter || '',
+              lienlinkedin: u.lienlinkedin || '',
+              lienyoutube: u.lienyoutube || '',
             };
           }
         }

@@ -20,6 +20,7 @@ import {
   type MarketplaceVendorRow,
 } from '@/lib/marketplaceCatalog';
 import CategoryManager from './components/CategoryManager';
+import ZifekNetworkCard from '@/components/feature/marketplace/ZifekNetworkCard';
 
 // ─────────────────────────────────────────────────────────────
 // Dashboard « Marketplace » — modération & mise en avant.
@@ -307,6 +308,11 @@ export default function MarketplaceAdminPage() {
         <StatCard icon="ri-megaphone-line" label="Annonces" value={annonces.length} tone="bg-primary-100 text-primary-700" />
         <StatCard icon="ri-store-2-line" label="Vendeurs" value={vendors.length} tone="bg-secondary-100 text-secondary-900" />
         <StatCard icon="ri-star-line" label="Vendeurs en avant" value={featuredCount} tone="bg-accent-100 text-accent-700" />
+      </div>
+
+      {/* Réseau Zifek Commerce */}
+      <div className="mb-6">
+        <ZifekNetworkCard role="marketplace" />
       </div>
 
       {/* Onglets + recherche */}

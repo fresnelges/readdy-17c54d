@@ -124,6 +124,7 @@ import SuperAdminFormationDetail from "../pages/superadmin/formations/detail/pag
 import SuperAdminAiUsage from "../pages/superadmin/ai-usage/page";
 import SuperAdminDatabase from "../pages/superadmin/database/page";
 import SuperAdminAccountTypes from "../pages/superadmin/account-types/page";
+import SuperAdminReseaux from "../pages/superadmin/reseaux/page";
 import SuperAdminCore from "../pages/superadmin/core/page";
 import ThemeDevPage from "../pages/developpeur/page";
 import ProduitsPublic from "../pages/public/ProduitsPage";
@@ -450,6 +451,7 @@ const routes: RouteObject[] = [
       { path: "apps/:id", element: <AppBuilderPage /> },
       { path: "logs", element: <SuperAdminLogs /> },
       { path: "account-types", element: <SuperAdminAccountTypes /> },
+      { path: "reseaux", element: <SuperAdminReseaux /> },
       { path: "core", element: <SuperAdminCore /> },
       { path: "database", element: <SuperAdminDatabase /> },
       { path: "settings", element: <SuperAdminSettings /> },

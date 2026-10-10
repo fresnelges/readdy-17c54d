@@ -1,4 +1,6 @@
 import { supabase } from '@/lib/supabase';
+import { fetchUserReseauIds, fetchNetworkMemberIds, fetchUserReseaux, type Reseau } from '@/lib/networks';
+import type { OpeningHours } from '@/lib/restaurantHours';
 
 // ─────────────────────────────────────────────────────────────
 // ZIFEK — Données du site public « Marketplace mixte »
@@ -47,6 +49,17 @@ export interface MarketplaceSeller {
   ville: string;
   pays: string;
   image: string;
+  /** Horaires d'ouverture (texte libre historique). */
+  horaires?: string;
+  /** Horaires d'ouverture structurés par jour. */
+  horairesJson?: OpeningHours | null;
+  /** Réseaux sociaux de la boutique. */
+  lienfacebook?: string;
+  lieninstagram?: string;
+  lientiktok?: string;
+  lientwitter?: string;
+  lienlinkedin?: string;
+  lienyoutube?: string;
   /** Vendeur mis en avant par la marketplace. */
   isFeatured?: boolean;
   /** Nombre d'annonces publiées (renseigné à la demande). */
@@ -115,14 +128,100 @@ export async function fetchMarketplaceSellerIds(marketplaceId: number): Promise<
       .select('iduser, statut, validation')
       .eq('idcommerce', marketplaceId)
       .eq('validation', 'approuve');
-    if (error || !data) return [];
-    return (data as { iduser: number; statut: number | null }[])
-      .filter((r) => r.statut == null || Number(r.statut) === 1)
-      .map((r) => Number(r.iduser))
-      .filter((n) => Number.isFinite(n) && n > 0);
+    const own = (error || !data)
+      ? []
+      : (data as { iduser: number; statut: number | null }[])
+          .filter((r) => r.statut == null || Number(r.statut) === 1)
+          .map((r) => Number(r.iduser))
+          .filter((n) => Number.isFinite(n) && n > 0);
+    // Réseau Zifek Commerce : si cette marketplace a rejoint le réseau,
+    // on agrège aussi les commerces du réseau qui ont choisi d'y apparaître.
+    const network = await fetchNetworkSellerIds(marketplaceId);
+    return [...new Set([...own, ...network])];
   } catch {
     return [];
   }
+}
+
+// ── Réseau Zifek Commerce ──────────────────────────────────────
+
+/**
+ * Commerces du réseau Zifek Commerce à afficher sur une marketplace.
+ * Renvoie [] si la marketplace n'a pas rejoint le réseau. Un commerce
+ * rejoint le réseau en activant `users.reseau_zifek` depuis son dashboard.
+ */
+export async function fetchNetworkSellerIds(marketplaceId: number): Promise<number[]> {
+  if (!marketplaceId) return [];
+  try {
+    const result = new Set<number>();
+
+    // 1) Réseaux rejoints par la marketplace, dont la cible l'inclut.
+    const memberships = await fetchUserReseaux(marketplaceId);
+    const targetIds = memberships
+      .filter((r) => r.cible === 'both' || r.cible === 'marketplace')
+      .map((r) => r.id);
+    if (targetIds.length > 0) {
+      const ids = await fetchNetworkMemberIds(targetIds, marketplaceId);
+      ids.forEach((n) => result.add(n));
+    }
+
+    // 2) Compatibilité historique : drapeau `users.reseau_zifek`.
+    const { data: market } = await supabase
+      .from('users')
+      .select('reseau_zifek')
+      .eq('id', marketplaceId)
+      .maybeSingle();
+    if (Number((market as { reseau_zifek?: number } | null)?.reseau_zifek) === 1) {
+      const { data } = await supabase
+        .from('users')
+        .select('id')
+        .eq('reseau_zifek', 1)
+        .neq('id', marketplaceId)
+        .neq('type', 'Client');
+      (data as { id: number }[] | null)?.forEach((r) => {
+        const n = Number(r.id);
+        if (Number.isFinite(n) && n > 0) result.add(n);
+      });
+    }
+
+    return [...result];
+  } catch {
+    return [];
+  }
+}
+
+/** Réseaux (titres) dont un vendeur / commerce est membre — pour les badges. */
+export async function fetchSellerNetworks(userId: number): Promise<Reseau[]> {
+  return fetchUserReseaux(userId);
+}
+
+/** Identifiants des réseaux d'un compte (lecture rapide). */
+export async function fetchSellerReseauIds(userId: number): Promise<number[]> {
+  return fetchUserReseauIds(userId);
+}
+
+/** État d'appartenance d'un compte au réseau Zifek Commerce. */
+export async function fetchNetworkStatus(userId: number): Promise<boolean> {
+  if (!userId) return false;
+  try {
+    const { data } = await supabase
+      .from('users')
+      .select('reseau_zifek')
+      .eq('id', userId)
+      .maybeSingle();
+    return Number((data as { reseau_zifek?: number } | null)?.reseau_zifek) === 1;
+  } catch {
+    return false;
+  }
+}
+
+/** Active / désactive l'appartenance au réseau Zifek Commerce. */
+export async function setNetworkStatus(userId: number, on: boolean): Promise<void> {
+  const { error } = await supabase
+    .from('users')
+    .update({ reseau_zifek: on ? 1 : 0 })
+    .eq('id', userId);
+  if (error) throw error;
 }
 
 export async function fetchSellersByIds(ids: number[]): Promise<MarketplaceSeller[]> {
@@ -131,7 +230,7 @@ export async function fetchSellersByIds(ids: number[]): Promise<MarketplaceSelle
   try {
     const { data, error } = await supabase
       .from('users')
-      .select('id, nomcommerce, name, description, telephone, Ville, Pays, image')
+      .select('id, nomcommerce, name, description, telephone, Ville, Pays, image, horaires, horaires_json, lienfacebook, lieninstagram, lientiktok, lientwitter, lienlinkedin, lienyoutube')
       .in('id', unique);
     if (error || !data) return [];
     return (data as Record<string, unknown>[]).map((u) => ({
@@ -143,6 +242,14 @@ export async function fetchSellersByIds(ids: number[]): Promise<MarketplaceSelle
       ville: (u.Ville as string) || '',
       pays: (u.Pays as string) || '',
       image: (u.image as string) || '',
+      horaires: (u.horaires as string) || '',
+      horairesJson: (u.horaires_json as OpeningHours | null) || null,
+      lienfacebook: (u.lienfacebook as string) || '',
+      lieninstagram: (u.lieninstagram as string) || '',
+      lientiktok: (u.lientiktok as string) || '',
+      lientwitter: (u.lientwitter as string) || '',
+      lienlinkedin: (u.lienlinkedin as string) || '',
+      lienyoutube: (u.lienyoutube as string) || '',
     }));
   } catch {
     return [];
@@ -797,9 +904,17 @@ export interface VendorShopProfilePatch {
   nomcommerce?: string;
   description?: string;
   telephone?: string;
+  horaires?: string;
+  horaires_json?: OpeningHours | null;
+  lienfacebook?: string;
+  lieninstagram?: string;
+  lientiktok?: string;
+  lientwitter?: string;
+  lienlinkedin?: string;
+  lienyoutube?: string;
 }
 
-/** Met à jour le profil public de la boutique d'un vendeur (logo, infos). */
+/** Met à jour le profil public de la boutique d'un vendeur (logo, infos, horaires, réseaux). */
 export async function updateVendorShopProfile(
   userId: number,
   patch: VendorShopProfilePatch,
@@ -809,6 +924,14 @@ export async function updateVendorShopProfile(
   if (patch.nomcommerce !== undefined) row.nomcommerce = patch.nomcommerce;
   if (patch.description !== undefined) row.description = patch.description;
   if (patch.telephone !== undefined) row.telephone = patch.telephone;
+  if (patch.horaires !== undefined) row.horaires = patch.horaires;
+  if (patch.horaires_json !== undefined) row.horaires_json = patch.horaires_json;
+  if (patch.lienfacebook !== undefined) row.lienfacebook = patch.lienfacebook;
+  if (patch.lieninstagram !== undefined) row.lieninstagram = patch.lieninstagram;
+  if (patch.lientiktok !== undefined) row.lientiktok = patch.lientiktok;
+  if (patch.lientwitter !== undefined) row.lientwitter = patch.lientwitter;
+  if (patch.lienlinkedin !== undefined) row.lienlinkedin = patch.lienlinkedin;
+  if (patch.lienyoutube !== undefined) row.lienyoutube = patch.lienyoutube;
   if (Object.keys(row).length === 0) return;
   const { error } = await supabase.from('users').update(row).eq('id', userId);
   if (error) throw error;

@@ -1,10 +1,12 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useTenant } from '@/hooks/useTenant';
 import { normalizeCurrency } from '@/lib/currency';
 import { resolveStoreName } from '@/lib/display';
 import { resolveMediaUrl } from '@/lib/mediaUrl';
 import { buildWhatsAppUrl, cleanWhatsAppNumber } from '@/hooks/useStoreWhatsApp';
+import { getOpenState, hasOpeningHours, WEEKDAYS, normalizeOpeningHours } from '@/lib/restaurantHours';
+import type { Reseau } from '@/lib/networks';
 import AnnonceCard from '@/components/feature/marketplace/AnnonceCard';
 import {
   fetchSellersByIds,
@@ -13,6 +15,10 @@ import {
   fetchVendorProductCategories,
   fetchVendorDeclaredCategory,
   incrementBannerClick,
+  fetchSellerNetworks,
+  isProductType,
+  isServiceType,
+  isClassifiedType,
   type MarketplaceSeller,
   type MarketplaceAnnonce,
   type VendorBanner,
@@ -21,9 +27,20 @@ import {
 
 // ─────────────────────────────────────────────────────────────
 // Page publique « Boutique d'un vendeur » (marketplace).
-// Affiche le profil du vendeur, ses bannières publicitaires
-// (rattachées à ses annonces) et toutes ses annonces publiées.
+// Affiche le profil du vendeur, ses bannières publicitaires,
+// puis ses contenus séparés en 3 blocs repliables :
+//   • Produits  • Services  • Annonces
+// (tout est déplié par défaut).
 // ─────────────────────────────────────────────────────────────
+
+const SOCIAL_NETWORKS: { key: keyof MarketplaceSeller; icon: string; label: string }[] = [
+  { key: 'lienfacebook', icon: 'ri-facebook-circle-line', label: 'Facebook' },
+  { key: 'lieninstagram', icon: 'ri-instagram-line', label: 'Instagram' },
+  { key: 'lientiktok', icon: 'ri-tiktok-line', label: 'TikTok' },
+  { key: 'lientwitter', icon: 'ri-twitter-x-line', label: 'X' },
+  { key: 'lienlinkedin', icon: 'ri-linkedin-box-line', label: 'LinkedIn' },
+  { key: 'lienyoutube', icon: 'ri-youtube-line', label: 'YouTube' },
+];
 
 export default function VendorShopPage() {
   const { id } = useParams<{ id: string }>();
@@ -38,6 +55,7 @@ export default function VendorShopPage() {
   const [annonces, setAnnonces] = useState<MarketplaceAnnonce[]>([]);
   const [declaredCat, setDeclaredCat] = useState<{ id: number | null; nom: string | null }>({ id: null, nom: null });
   const [productCats, setProductCats] = useState<VendorCategoryRef[]>([]);
+  const [networks, setNetworks] = useState<Reseau[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -55,14 +73,16 @@ export default function VendorShopPage() {
           merchantId ? fetchVendorBanners(merchantId, vendorId) : Promise.resolve([]),
           fetchVendorProductCategories(vendorId),
         ]);
-        const cat = merchantId
-          ? await fetchVendorDeclaredCategory(merchantId, vendorId)
-          : { id: null, nom: null };
+        const [cat, nets] = await Promise.all([
+          merchantId ? fetchVendorDeclaredCategory(merchantId, vendorId) : Promise.resolve({ id: null, nom: null }),
+          fetchSellerNetworks(vendorId),
+        ]);
         if (cancelled) return;
         setSeller(list[0] ?? null);
         setAnnonces(ann);
         setBanners(bann);
         setProductCats(prodCats);
+        setNetworks(nets);
         setDeclaredCat(cat);
       } finally {
         if (!cancelled) setLoading(false);
@@ -76,6 +96,9 @@ export default function VendorShopPage() {
   }, [seller, storeName]);
 
   const sellerImg = resolveMediaUrl(seller?.image);
+  const hasHours = hasOpeningHours(seller?.horairesJson);
+  const openState = hasHours ? getOpenState(seller?.horairesJson) : null;
+  const structuredHours = hasHours && seller?.horairesJson ? normalizeOpeningHours(seller.horairesJson) : null;
   const phoneDigits = cleanWhatsAppNumber(seller?.telephone || '');
   const whatsappUrl = phoneDigits
     ? buildWhatsAppUrl(phoneDigits, `Bonjour ${seller?.nomcommerce || ''}, je vous contacte via ${storeName}.`)
@@ -88,10 +111,22 @@ export default function VendorShopPage() {
     () => annonces.find((a) => a.is_vendor_featured) ?? null,
     [annonces],
   );
-  const otherAnnonces = useMemo(
+
+  // Contenus hors « à la une », répartis par nature (produits / services / annonces).
+  const rest = useMemo(
     () => (featuredAnnonce ? annonces.filter((a) => a.id !== featuredAnnonce.id) : annonces),
     [annonces, featuredAnnonce],
   );
+  const produits = useMemo(() => rest.filter((a) => isProductType(a.type)), [rest]);
+  const services = useMemo(() => rest.filter((a) => isServiceType(a.type)), [rest]);
+  const classified = useMemo(() => rest.filter((a) => isClassifiedType(a.type)), [rest]);
+
+  const socialLinks = useMemo(() => {
+    if (!seller) return [];
+    return SOCIAL_NETWORKS
+      .map((n) => ({ ...n, url: String(seller[n.key] || '').trim() }))
+      .filter((n) => /^https?:\/\//i.test(n.url));
+  }, [seller]);
 
   if (loading) {
     return (
@@ -145,6 +180,22 @@ export default function VendorShopPage() {
             </div>
             <div className="min-w-0 flex-1">
               <h1 className="text-2xl md:text-3xl font-bold font-heading text-foreground-950 mb-1">{seller.nomcommerce}</h1>
+              {(openState || networks.length > 0) && (
+                <div className="flex flex-wrap items-center gap-2 mb-2">
+                  {openState && (
+                    <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold ${openState.open ? 'bg-green-100 text-green-700' : 'bg-red-50 text-red-600'}`}>
+                      <span className={`w-1.5 h-1.5 rounded-full ${openState.open ? 'bg-green-500' : 'bg-red-500'}`}></span>
+                      {openState.open ? 'Ouvert maintenant' : 'Fermé maintenant'}
+                    </span>
+                  )}
+                  {networks.map((n) => (
+                    <span key={n.id} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-accent-100 text-accent-900" title={n.description || undefined}>
+                      <i className="ri-shield-check-line"></i>
+                      Membre du réseau {n.titre}
+                    </span>
+                  ))}
+                </div>
+              )}
               <div className="flex items-center gap-3 flex-wrap text-sm text-foreground-500">
                 <span className="inline-flex items-center gap-1.5">
                   <i className="ri-store-2-line text-primary-500"></i>
@@ -158,7 +209,7 @@ export default function VendorShopPage() {
                 )}
                 <span className="inline-flex items-center gap-1.5">
                   <i className="ri-shopping-bag-3-line text-primary-500"></i>
-                  {annonces.length} annonce{annonces.length > 1 ? 's' : ''}
+                  {annonces.length} contenu{annonces.length > 1 ? 's' : ''}
                 </span>
               </div>
               {seller.description && (
@@ -193,6 +244,24 @@ export default function VendorShopPage() {
                     ))}
                 </div>
               )}
+
+              {/* Réseaux sociaux */}
+              {socialLinks.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2 mt-3">
+                  {socialLinks.map((s) => (
+                    <a
+                      key={s.key}
+                      href={s.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title={s.label}
+                      className="w-8 h-8 flex items-center justify-center rounded-full bg-background-100 text-foreground-600 no-underline hover:bg-primary-100 hover:text-primary-600 transition-colors"
+                    >
+                      <i className={s.icon}></i>
+                    </a>
+                  ))}
+                </div>
+              )}
             </div>
             <div className="flex flex-wrap gap-2 flex-shrink-0">
               {whatsappUrl && (
@@ -217,6 +286,42 @@ export default function VendorShopPage() {
               )}
             </div>
           </div>
+
+          {/* Horaires d'ouverture (créneaux structurés) */}
+          {hasHours && structuredHours && (
+            <div className="mt-5 pt-5 border-t border-background-200/70">
+              <h2 className="text-sm font-semibold text-foreground-900 flex items-center gap-2 mb-3">
+                <i className="ri-time-line text-primary-500"></i>
+                Horaires d&apos;ouverture
+                {openState && (
+                  <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold ${openState.open ? 'bg-green-100 text-green-700' : 'bg-red-50 text-red-600'}`}>
+                    {openState.open ? 'Ouvert' : 'Fermé'}
+                  </span>
+                )}
+              </h2>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-1">
+                {WEEKDAYS.map((d) => {
+                  const day = structuredHours[d.key];
+                  const closed = !day || day.closed;
+                  const isToday = new Date().getDay() === d.jsDay;
+                  return (
+                    <div
+                      key={d.key}
+                      className={`flex items-center justify-between gap-3 text-sm py-0.5 ${isToday ? 'font-semibold text-foreground-900' : 'text-foreground-600'}`}
+                    >
+                      <span className="flex items-center gap-2">
+                        {isToday && <span className="w-1.5 h-1.5 rounded-full bg-primary-500"></span>}
+                        {d.label}
+                      </span>
+                      <span className={closed ? 'text-foreground-400' : ''}>
+                        {closed ? 'Fermé' : `${day.open} – ${day.close}`}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Bannières publicitaires du vendeur */}
@@ -239,7 +344,7 @@ export default function VendorShopPage() {
           <section className="mb-10">
             <h2 className="text-lg font-bold font-heading text-foreground-950 mb-4 flex items-center gap-2">
               <i className="ri-star-fill text-accent-500"></i>
-              Annonce à la une
+              Contenu à la une
             </h2>
             <div className="rounded-xl border border-accent-200 bg-accent-50/50 p-4 md:p-5">
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-5">
@@ -249,35 +354,110 @@ export default function VendorShopPage() {
           </section>
         )}
 
-        {/* Annonces du vendeur */}
+        {/* Contenus séparés par nature, blocs repliables (dépliés par défaut) */}
         {annonces.length === 0 ? (
           <section>
             <h2 className="text-lg font-bold font-heading text-foreground-950 mb-4 flex items-center gap-2">
               <i className="ri-shopping-bag-3-line text-primary-500"></i>
-              Les annonces de {seller.nomcommerce}
+              Les contenus de {seller.nomcommerce}
             </h2>
             <div className="flex flex-col items-center justify-center py-16 text-center">
               <div className="w-14 h-14 rounded-full bg-background-100 flex items-center justify-center mb-3">
                 <i className="ri-shopping-bag-line text-xl text-foreground-400"></i>
               </div>
-              <p className="text-sm text-foreground-500">Ce vendeur n&apos;a pas encore publié d&apos;annonce.</p>
+              <p className="text-sm text-foreground-500">Ce vendeur n&apos;a pas encore publié de contenu.</p>
             </div>
           </section>
-        ) : otherAnnonces.length > 0 ? (
-          <section>
-            <h2 className="text-lg font-bold font-heading text-foreground-950 mb-4 flex items-center gap-2">
-              <i className="ri-shopping-bag-3-line text-primary-500"></i>
-              Les annonces de {seller.nomcommerce}
-            </h2>
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-5">
-              {otherAnnonces.map((a) => (
-                <AnnonceCard key={a.id} annonce={a} monaie={monaie} />
-              ))}
-            </div>
-          </section>
-        ) : null}
+        ) : (
+          <div className="space-y-6">
+            <CollapsibleSection
+              icon="ri-shopping-bag-3-line"
+              title="Produits"
+              count={produits.length}
+              tone="bg-primary-100 text-primary-700"
+            >
+              <AnnonceGrid list={produits} monaie={monaie} emptyText="Aucun produit publié pour le moment." />
+            </CollapsibleSection>
+
+            <CollapsibleSection
+              icon="ri-service-line"
+              title="Services"
+              count={services.length}
+              tone="bg-secondary-100 text-secondary-900"
+            >
+              <AnnonceGrid list={services} monaie={monaie} emptyText="Aucun service publié pour le moment." />
+            </CollapsibleSection>
+
+            <CollapsibleSection
+              icon="ri-megaphone-line"
+              title="Annonces"
+              count={classified.length}
+              tone="bg-accent-100 text-accent-900"
+            >
+              <AnnonceGrid list={classified} monaie={monaie} emptyText="Aucune annonce publiée pour le moment." />
+            </CollapsibleSection>
+          </div>
+        )}
       </div>
     </div>
+  );
+}
+
+function AnnonceGrid({ list, monaie, emptyText }: { list: MarketplaceAnnonce[]; monaie: string; emptyText: string }) {
+  if (list.length === 0) {
+    return (
+      <div className="rounded-lg border border-dashed border-background-200/70 py-10 text-center">
+        <p className="text-sm text-foreground-400">{emptyText}</p>
+      </div>
+    );
+  }
+  return (
+    <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-5">
+      {list.map((a) => (
+        <AnnonceCard key={a.id} annonce={a} monaie={monaie} />
+      ))}
+    </div>
+  );
+}
+
+function CollapsibleSection({
+  icon,
+  title,
+  count,
+  tone,
+  children,
+}: {
+  icon: string;
+  title: string;
+  count: number;
+  tone: string;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(true);
+  return (
+    <section className="border border-background-200/70 rounded-xl overflow-hidden bg-background-50">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className="w-full flex items-center gap-3 px-4 md:px-5 py-4 hover:bg-background-100/60 transition-colors cursor-pointer"
+        aria-expanded={open}
+      >
+        <span className={`w-9 h-9 rounded-lg flex items-center justify-center flex-shrink-0 ${tone}`}>
+          <i className={`${icon} text-lg`}></i>
+        </span>
+        <span className="text-base font-bold font-heading text-foreground-950">{title}</span>
+        <span className="min-w-[22px] h-[22px] px-1.5 flex items-center justify-center rounded-full bg-background-100 text-foreground-500 text-[11px] font-semibold">
+          {count}
+        </span>
+        <span className="flex-1"></span>
+        <i className={`${open ? 'ri-arrow-up-s-line' : 'ri-arrow-down-s-line'} text-foreground-400 text-lg`}></i>
+      </button>
+      {open && (
+        <div className="px-4 md:px-5 pb-5">
+          {children}
+        </div>
+      )}
+    </section>
   );
 }
 

@@ -9,12 +9,13 @@ import { buildSubdomain } from '@/lib/domain';
 import DomainSettings from './components/DomainSettings';
 import MaintenanceSettings from './components/MaintenanceSettings';
 import NotificationSoundSettings from './components/NotificationSoundSettings';
+import ZifekNetworkCard from '@/components/feature/marketplace/ZifekNetworkCard';
 
 // Ancienne UI « Domaine » conservée mais désactivée (remplacée par <DomainSettings />).
 const DOMAIN_LEGACY_DISABLED = false;
 
-type SettingsTab = 'profile' | 'password' | 'domain' | 'apparence' | 'notifications' | 'maintenance' | 'danger';
-const SETTINGS_TABS: SettingsTab[] = ['profile', 'password', 'domain', 'apparence', 'notifications', 'maintenance', 'danger'];
+type SettingsTab = 'profile' | 'password' | 'domain' | 'apparence' | 'notifications' | 'reseau' | 'maintenance' | 'danger';
+const SETTINGS_TABS: SettingsTab[] = ['profile', 'password', 'domain', 'apparence', 'notifications', 'reseau', 'maintenance', 'danger'];
 
 function cleanDisplayUrl(url: string): string {
   return url.replace(/^https?:\/\//, '');
@@ -568,6 +569,7 @@ export default function SettingsPage() {
             { id: 'domain' as const, label: t('settings.tab_domain', { defaultValue: 'Domaine' }), icon: 'ri-global-line' },
             { id: 'apparence' as const, label: t('settings.tab_appearance', { defaultValue: 'Apparence' }), icon: 'ri-palette-line' },
             { id: 'notifications' as const, label: t('settings.tab_notifications', { defaultValue: 'Notifications' }), icon: 'ri-notification-3-line' },
+            { id: 'reseau' as const, label: 'Réseau Zifek', icon: 'ri-share-forward-line' },
             { id: 'maintenance' as const, label: t('settings.tab_maintenance', { defaultValue: 'Réparer' }), icon: 'ri-refresh-line' },
             { id: 'danger' as const, label: t('settings.tab_danger', { defaultValue: 'Zone danger' }), icon: 'ri-error-warning-line' },
           ].map((tab) => (
@@ -1236,6 +1238,18 @@ export default function SettingsPage() {
         {activeTab === 'notifications' && (
           <div className="space-y-5">
             <NotificationSoundSettings />
+          </div>
+        )}
+
+        {activeTab === 'reseau' && (
+          <div className="space-y-4">
+            <div className="mb-2">
+              <h3 className="text-sm font-semibold text-foreground-700">Réseau Zifek Commerce</h3>
+              <p className="text-xs text-foreground-500 mt-1">
+                Partagez votre boutique sur les marketplaces partenaires de Zifek pour toucher plus de clients.
+              </p>
+            </div>
+            <ZifekNetworkCard role="commerce" />
           </div>
         )}
 
