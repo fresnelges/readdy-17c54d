@@ -3621,3 +3621,55 @@ Avant, seuls le CSS du thème était injecté ; la structure des pages restait d
 - Sélecteurs **Pays** + **Opérateur** (chargés depuis le catalogue), champ **numéro Mobile Money**, aperçu du **montant XOF**. Si FeexPay renvoie une URL → redirection ; sinon **écran « Paiement en cours »** (validez sur votre téléphone) avec formule + référence.
 - **Fichiers clés** : `src/lib/feexpay.ts`, `src/pages/superadmin/settings/components/{PaymentProvidersSettings,FeexPaySettingsPanel}.tsx`, `supabase/functions/{feexpay-checkout,feexpay-callback}/index.ts`, `src/pages/AbonnementPage.tsx`.
 - **Vérifié** : code + **build ✅** ; edge functions `feexpay-checkout` et `feexpay-callback` **redéployées**.
+
+### Phase 139 : Chat IA — services dans le modal, avis boutique, commande naturelle, vérif. paiement, historique d'abonnement & carte FeexPay ✅
+- **Objectif** : compléter la fiche commerce du chat IA (services cliquables + avis), fiabiliser la commande/réservation en langage naturel (stock + ouverture), permettre de vérifier un paiement d'abonnement sans attendre, exposer l'historique des paiements au marchand, et ajouter le paiement par carte bancaire FeexPay.
+
+#### A. Services cliquables dans la fiche commerce (modal) ✅
+- Dans `MerchantCardModal`, l'onglet **Services** n'était pas cliquable (contrairement aux produits). Chaque service ouvre désormais un **détail dans le modal** (galerie, prix, description, boutique) avec un bouton **« Demander ce service »** (et « Réserver ce service » si le commerce a un calendrier), **sans lien externe**.
+- Dans `ClientChatTab`, l'action d'un résultat service ouvre la **fiche boutique dans le modal** au lieu de rediriger vers une page externe.
+
+#### B. Onglet « Avis » de la boutique (notes + sentiment) ✅
+- Nouvelle lib `src/lib/vendorReviews.ts` : avis rattachés à la **boutique** (`core_reviews`, `entity_type = 'vendor_shop'`, `entity_id = commerceId`), **colonne `sentiment`** ajoutée à `core_reviews`.
+- Nouvel onglet **Avis** dans `MerchantCardModal` : note moyenne + étoiles, formulaire de dépôt (étoiles **cliquables** 1→5 + sentiment **Positif / Mitigé / Négatif** + commentaire), liste des avis. Les avis sont publiés immédiatement et servent au **classement des meilleurs commerces/vendeurs** (`fetchVendorRating`, `fetchVendorRatings`, `fetchVendorReviews`).
+
+#### C. Commande / réservation en langage naturel ✅
+- La **vérification du stock** (`isOutOfStock`) et de **l'ouverture du commerce** (`src/lib/storeOpenStatus.ts`, à partir de `users.horaires_json` / `merchant_home_config.opening_hours`) est désormais faite **avant** d'ajouter un article au panier (`addProductToCart` renvoie un booléen). Un commerce fermé ou un produit en rupture → message clair, pas d'ajout.
+- Le flux « mettre au panier puis **confirmer** la commande » reste centré sur le chat (récapitulatif + bouton « Confirmer la commande »), l'IA comprenant le langage naturel (réservation, nourriture, service, produit).
+
+#### D. Bouton « Vérifier le statut » (paiement en cours) ✅
+- Nouvelle Edge Function **`feexpay-status`** (publique) : relit l'abonnement (`package_subscriptions`) par référence et renvoie `paid` / `pending` / `failed` / `not_found`.
+- Sur l'écran **« Paiement en cours »** de `/abonnement`, un bouton **« Vérifier le statut »** interroge le backend ; si le paiement est confirmé → activation ; sinon message d'attente. Plus besoin d'attendre le webhook.
+
+#### E. Historique des paiements d'abonnement (dashboard marchand) ✅
+- Nouvelle page **`/dashboard/abonnement`** (+ entrée de menu « Abonnement ») : KPI (total payé, abonnements confirmés, prochaine échéance) et tableau des paiements — **statut, référence, montant (devise + équivalent XOF), méthode, date**.
+
+#### F. Paiement par carte bancaire FeexPay ✅
+- `src/lib/feexpay.ts` : `card_enabled`, `card_url`, `buildFeexPayCardUrl` (URL de collecte carte, éditable ; défaut `…/requesttopay/card`).
+- Panneau **Paramètres → Moyens de paiement → FeexPay** : interrupteur **« Paiement par carte bancaire »** + champ URL de collecte carte.
+- Edge function **`feexpay-checkout`** : supporte `method = 'card'` (payload sans numéro, endpoint carte) en plus du Mobile Money ; renvoie l'URL de paiement si présente.
+- Page `/abonnement` : sous-sélecteur **Mobile Money / Carte bancaire** (affiché si la carte est activée) ; carte → redirection vers la page sécurisée FeexPay.
+- **Fichiers clés** : `src/lib/{vendorReviews,storeOpenStatus,feexpay}.ts`, `src/pages/client/dashboard/components/{MerchantCardModal,ClientChatTab}.tsx`, `src/pages/AbonnementPage.tsx`, `src/pages/dashboard/abonnement/page.tsx`, `src/pages/superadmin/settings/components/FeexPaySettingsPanel.tsx`, `supabase/functions/{feexpay-status,feexpay-checkout}/index.ts`.
+- **Vérifié** : code + **build ✅** ; Edge Functions `feexpay-status` (nouvelle) et `feexpay-checkout` **déployées**. ⚠️ L'endpoint exact de la « Card collection » FeexPay reste **configurable** dans les réglages (doc partiellement opaque).
+
+### Phase 140 : Notes moyennes visibles & classement des meilleurs vendeurs, suivi des abonnements FeexPay (SuperAdmin) ✅
+- **Objectif** : rendre le **classement** des commerces/vendeurs visible partout (reposant sur les avis capitalisés en Phase 139), offrir au propriétaire de marketplace un écran de **classement** exploitable, et donner au SuperAdmin une vue de **tous les paiements d'abonnement FeexPay** (Mobile Money + carte) marchand par marchand.
+
+#### A. Composant d'étoiles réutilisable ✅
+- Nouveau `src/components/feature/marketplace/VendorRatingBadge.tsx` : note moyenne (5 étoiles) + volume d'avis, libellable en « Nouveau » sans avis, tailles `sm`/`md`. Utilisé pour rendre le classement visible sur toutes les cartes.
+
+#### B. Note moyenne sur les cartes du chat IA ✅
+- `ClientChatTab` charge les notes des boutiques présentes dans les résultats (une seule fois par boutique via `ratedIdsRef` + `fetchVendorRatings`) et affiche le badge à côté du nom de la boutique (cartes résultats **et** fiche commerce ouverte).
+
+#### C. Note moyenne sur les cartes de la marketplace ✅
+- `AnnonceCard` : nouvelle prop optionnelle `sellerRating` → badge près du nom du vendeur.
+- Les cartes vendeurs chargent et affichent la note : `MarketplaceSellersTag`, `CategorySellersPage`, `MarketplaceHome` (vendeurs mis en avant), `VendorShopPage`, `DetailAnnoncePage`.
+
+#### D. Onglet « Classement » du dashboard marketplace ✅
+- `src/pages/dashboard/marketplace/page.tsx` : nouvel onglet **Classement** listant les vendeurs triés par **note moyenne** puis **volume d'avis** (médaille pour le top 3), avec badge d'étoiles et nombre d'annonces. Les notes sont chargées via `fetchVendorRatings`.
+
+#### E. SuperAdmin — « Mes abonnements » ✅
+- Nouvelle page **`/superadmin/subscriptions`** (nav « Mes abonnements ») : KPI (encaissé en XOF, abonnements payés, en attente, paiements FeexPay, marchands), filtres **statut / moyen / recherche** (marchand, email, référence) et tableau **Date · Marchand · Formule · Moyen · Montant (devise + XOF) · Référence · Statut**. Le **sous-moyen FeexPay** (Mobile Money / Carte bancaire) est distingué.
+- Tag du sous-moyen enregistré dans la note d'abonnement à la création (`AbonnementPage`), pour un suivi fiable côté SuperAdmin.
+- **Fichiers clés** : `src/components/feature/marketplace/VendorRatingBadge.tsx`, `src/pages/client/dashboard/components/ClientChatTab.tsx`, `src/components/feature/marketplace/AnnonceCard.tsx`, `src/components/feature/template-tags/MarketplaceSellersTag.tsx`, `src/pages/public/{CategorySellersPage,VendorShopPage,DetailAnnoncePage}.tsx`, `src/pages/tenant/components/MarketplaceHome.tsx`, `src/pages/dashboard/marketplace/page.tsx`, `src/pages/superadmin/subscriptions/page.tsx`, `src/pages/AbonnementPage.tsx`, `src/router/config.tsx`, `src/components/feature/SuperAdminLayout.tsx`.
+- **Vérifié** : code + **build ✅**.

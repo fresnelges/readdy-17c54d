@@ -7,6 +7,8 @@ import { resolveMediaUrl } from '@/lib/mediaUrl';
 import { buildWhatsAppUrl, cleanWhatsAppNumber, useStoreWhatsApp } from '@/hooks/useStoreWhatsApp';
 import { useCart } from '@/hooks/useCart';
 import AnnonceCard from '@/components/feature/marketplace/AnnonceCard';
+import VendorRatingBadge from '@/components/feature/marketplace/VendorRatingBadge';
+import { fetchVendorRatings, type VendorRating } from '@/lib/vendorReviews';
 import DetailProduitPage from '@/pages/public/DetailProduitPage';
 import DetailServicePage from '@/pages/public/DetailServicePage';
 import {
@@ -62,6 +64,7 @@ export default function DetailAnnoncePage() {
   const [gallery, setGallery] = useState<string[]>([]);
   const [others, setOthers] = useState<MarketplaceAnnonce[]>([]);
   const [bookingServiceId, setBookingServiceId] = useState<number | null>(null);
+  const [rating, setRating] = useState<VendorRating | null>(null);
   const [quantity, setQuantity] = useState(1);
   const [added, setAdded] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -89,6 +92,10 @@ export default function DetailAnnoncePage() {
         setGallery(gal);
         setSeller(sellerInfo);
         setOthers(otherList);
+        if (found.idvendeur) {
+          const rated = await fetchVendorRatings([found.idvendeur]);
+          if (!cancelled) setRating(rated[found.idvendeur] ?? { average: 0, count: 0 });
+        }
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -422,6 +429,11 @@ export default function DetailAnnoncePage() {
                     <i className="ri-store-2-line"></i>
                     Vendeur sur {storeName}
                   </div>
+                  {rating && (rating.average > 0 || rating.count > 0) && (
+                    <div className="mt-0.5">
+                      <VendorRatingBadge average={rating.average} count={rating.count} />
+                    </div>
+                  )}
                 </div>
                 <i className="ri-arrow-right-s-line text-foreground-400"></i>
               </Link>
@@ -461,7 +473,7 @@ export default function DetailAnnoncePage() {
             </h2>
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-5">
               {others.map((a) => (
-                <AnnonceCard key={a.id} annonce={a} monaie={monaie} sellerName={seller?.nomcommerce} />
+                <AnnonceCard key={a.id} annonce={a} monaie={monaie} sellerName={seller?.nomcommerce} sellerRating={rating} />
               ))}
             </div>
           </section>

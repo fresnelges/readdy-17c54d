@@ -9,6 +9,8 @@ import { htmlToText, resolveStoreName } from '@/lib/display';
 import { resolveMediaUrl } from '@/lib/mediaUrl';
 import { getOpenState, hasOpeningHours } from '@/lib/restaurantHours';
 import AnnonceCard from '@/components/feature/marketplace/AnnonceCard';
+import VendorRatingBadge from '@/components/feature/marketplace/VendorRatingBadge';
+import { fetchVendorRatings, type VendorRating } from '@/lib/vendorReviews';
 import {
   fetchMarketplaceSellerIds,
   fetchMarketplaceCategories,
@@ -127,6 +129,7 @@ export default function MarketplaceHome() {
   const [adBanners, setAdBanners] = useState<MarketplaceAdBanner[]>([]);
   const [networks, setNetworks] = useState<Reseau[]>([]);
   const [sellerNames, setSellerNames] = useState<Record<number, string>>({});
+  const [sellerRatings, setSellerRatings] = useState<Record<number, VendorRating>>({});
   const [loading, setLoading] = useState(true);
 
   const monaie = normalizeCurrency(tenant?.monaie || 'MAD');
@@ -167,6 +170,11 @@ export default function MarketplaceHome() {
         const nameMap: Record<number, string> = {};
         sellerBase.forEach((s) => { nameMap[s.userId] = s.nomcommerce; });
         setSellerNames(nameMap);
+
+        // Notes moyennes des vendeurs (classement visible sur les cartes).
+        const rated = await fetchVendorRatings(sellerIds);
+        if (cancelled) return;
+        setSellerRatings(rated);
 
         const nets = await fetchSellerNetworks(merchantId);
         if (cancelled) return;
@@ -304,6 +312,7 @@ export default function MarketplaceHome() {
                 annonce={a}
                 monaie={monaie}
                 sellerName={a.idvendeur ? sellerNames[a.idvendeur] : undefined}
+                sellerRating={a.idvendeur ? sellerRatings[a.idvendeur] : undefined}
                 className={i >= 4 ? 'hidden lg:flex' : ''}
               />
             ))}
@@ -330,7 +339,7 @@ export default function MarketplaceHome() {
           <SectionHeading icon="ri-shopping-bag-3-line" title="Produits des vendeurs" linkTo="/marketplace/produits" />
           <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 md:gap-5">
             {produits.map((a) => (
-              <AnnonceCard key={a.id} annonce={a} monaie={monaie} sellerName={a.idvendeur ? sellerNames[a.idvendeur] : undefined} />
+              <AnnonceCard key={a.id} annonce={a} monaie={monaie} sellerName={a.idvendeur ? sellerNames[a.idvendeur] : undefined} sellerRating={a.idvendeur ? sellerRatings[a.idvendeur] : undefined} />
             ))}
           </div>
           <div className="mt-8 flex justify-center">
@@ -405,6 +414,12 @@ export default function MarketplaceHome() {
                     {s.description && (
                       <p className="text-xs text-foreground-500 line-clamp-1 mt-1">{s.description}</p>
                     )}
+                    <div className="mt-1">
+                      <VendorRatingBadge
+                        average={sellerRatings[s.userId]?.average ?? 0}
+                        count={sellerRatings[s.userId]?.count ?? 0}
+                      />
+                    </div>
                     {socials.length > 0 && (
                       <div className="flex items-center gap-1.5 mt-2">
                         {socials.map((net) => (
@@ -441,7 +456,7 @@ export default function MarketplaceHome() {
           <SectionHeading icon="ri-service-line" title="Services des vendeurs" linkTo="/marketplace/services" />
           <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 md:gap-5">
             {services.map((a) => (
-              <AnnonceCard key={a.id} annonce={a} monaie={monaie} sellerName={a.idvendeur ? sellerNames[a.idvendeur] : undefined} />
+              <AnnonceCard key={a.id} annonce={a} monaie={monaie} sellerName={a.idvendeur ? sellerNames[a.idvendeur] : undefined} sellerRating={a.idvendeur ? sellerRatings[a.idvendeur] : undefined} />
             ))}
           </div>
           <div className="mt-8 flex justify-center">

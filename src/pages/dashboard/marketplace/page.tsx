@@ -22,6 +22,8 @@ import {
 import CategoryManager from './components/CategoryManager';
 import ZifekNetworkCard from '@/components/feature/marketplace/ZifekNetworkCard';
 import AiChatStatsCard from '@/components/feature/marketplace/AiChatStatsCard';
+import VendorRatingBadge from '@/components/feature/marketplace/VendorRatingBadge';
+import { fetchVendorRatings, type VendorRating } from '@/lib/vendorReviews';
 
 // ─────────────────────────────────────────────────────────────
 // Dashboard « Marketplace » — modération & mise en avant.
@@ -31,7 +33,7 @@ import AiChatStatsCard from '@/components/feature/marketplace/AiChatStatsCard';
 //   • modère (masque / réaffiche) annonces et vendeurs
 // ─────────────────────────────────────────────────────────────
 
-type Tab = 'categories' | 'annonces' | 'demandes' | 'vendeurs';
+type Tab = 'categories' | 'annonces' | 'demandes' | 'vendeurs' | 'classement';
 
 function priceLabel(prix: string | null): string {
   const n = Number(prix);
@@ -80,6 +82,7 @@ export default function MarketplaceAdminPage() {
   const [tab, setTab] = useState<Tab>('categories');
   const [annonces, setAnnonces] = useState<MarketplaceAnnonce[]>([]);
   const [vendors, setVendors] = useState<MarketplaceVendorRow[]>([]);
+  const [ratings, setRatings] = useState<Record<number, VendorRating>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
@@ -96,6 +99,8 @@ export default function MarketplaceAdminPage() {
       ]);
       setAnnonces(a);
       setVendors(v);
+      // Notes moyennes des vendeurs (classement des meilleurs commerces).
+      setRatings(await fetchVendorRatings(v.map((x) => x.userId)));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erreur de chargement');
     } finally {
@@ -147,6 +152,26 @@ export default function MarketplaceAdminPage() {
         (v.ville || '').toLowerCase().includes(q),
     );
   }, [pendingVendors, query]);
+
+  // Classement des meilleurs commerces/vendeurs : note moyenne puis volume d'avis.
+  const ranking = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const base = q
+      ? vendors.filter(
+          (v) =>
+            (v.nomcommerce || '').toLowerCase().includes(q) ||
+            (v.ville || '').toLowerCase().includes(q),
+        )
+      : vendors;
+    return base
+      .map((v) => ({ vendor: v, rating: ratings[v.userId] || { average: 0, count: 0 } }))
+      .sort(
+        (x, y) =>
+          y.rating.average - x.rating.average ||
+          y.rating.count - x.rating.count ||
+          x.vendor.nomcommerce.localeCompare(y.vendor.nomcommerce),
+      );
+  }, [vendors, ratings, query]);
 
   const annoncePager = useProgressiveList(filteredAnnonces, 12);
   const vendorPager = useProgressiveList(filteredVendors, 12);
@@ -332,6 +357,7 @@ export default function MarketplaceAdminPage() {
           {tabButton('annonces', 'ri-megaphone-line', 'Annonces')}
           {tabButton('demandes', 'ri-user-add-line', 'Demandes', pendingVendors.length)}
           {tabButton('vendeurs', 'ri-store-2-line', 'Vendeurs')}
+          {tabButton('classement', 'ri-trophy-line', 'Classement')}
         </div>
 
         <div className="relative w-full sm:w-72">
@@ -486,6 +512,60 @@ export default function MarketplaceAdminPage() {
               sentinelRef={pendingPager.sentinelRef}
               label="demandes"
             />
+          </>
+        )
+      ) : tab === 'classement' ? (
+        ranking.length === 0 ? (
+          <EmptyBlock icon="ri-trophy-line" text="Aucun vendeur à classer pour le moment." />
+        ) : (
+          <>
+            <div className="mb-4 px-4 py-2.5 rounded-lg bg-accent-100/70 border border-accent-200 text-xs text-accent-900 flex items-center gap-2">
+              <i className="ri-information-line"></i>
+              Classement par note moyenne, puis par volume d&apos;avis. Il reflète les avis laissés par les clients (notamment depuis le chat IA).
+            </div>
+            <div className="space-y-2">
+              {ranking.map((row, i) => {
+                const medal =
+                  i === 0
+                    ? 'bg-accent-500 text-background-50'
+                    : i === 1
+                      ? 'bg-secondary-500 text-background-50'
+                      : i === 2
+                        ? 'bg-primary-500 text-background-50'
+                        : 'bg-background-100 text-foreground-600';
+                const img = resolveMediaUrl(row.vendor.image);
+                return (
+                  <div
+                    key={row.vendor.relationId}
+                    className="flex items-center gap-3 bg-background-50 border border-background-200/70 rounded-lg p-3"
+                  >
+                    <span className={`w-8 h-8 rounded-full flex items-center justify-center text-sm font-bold flex-shrink-0 ${medal}`}>
+                      {i + 1}
+                    </span>
+                    <div className="w-11 h-11 rounded-full bg-background-100 overflow-hidden flex items-center justify-center flex-shrink-0">
+                      {img ? (
+                        <img src={img} alt={row.vendor.nomcommerce} className="w-full h-full object-cover" />
+                      ) : (
+                        <span className="font-bold text-foreground-400">{row.vendor.nomcommerce.charAt(0).toUpperCase()}</span>
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <h3 className="text-sm font-semibold text-foreground-900 truncate">{row.vendor.nomcommerce}</h3>
+                      <span className="text-[11px] text-foreground-400 flex items-center gap-1">
+                        <i className="ri-map-pin-line"></i>
+                        {[row.vendor.ville, row.vendor.pays].filter(Boolean).join(', ') || 'Ville non précisée'}
+                      </span>
+                    </div>
+                    <div className="text-right flex-shrink-0">
+                      <VendorRatingBadge average={row.rating.average} count={row.rating.count} size="md" />
+                      <div className="text-[10px] text-foreground-400 mt-0.5">
+                        {row.vendor.annonceCount} annonce{row.vendor.annonceCount > 1 ? 's' : ''}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </>
         )
       ) : vendorPager.total === 0 ? (

@@ -1,6 +1,8 @@
 import { Link } from 'react-router-dom';
 import { resolveMediaUrl } from '@/lib/mediaUrl';
 import { contentDetailPath, isProductType, isServiceType, type MarketplaceAnnonce } from '@/lib/marketplaceCatalog';
+import VendorRatingBadge from '@/components/feature/marketplace/VendorRatingBadge';
+import type { VendorRating } from '@/lib/vendorReviews';
 
 // ─────────────────────────────────────────────────────────────
 // Carte d'annonce d'un vendeur (marketplace mixte).
@@ -15,6 +17,8 @@ interface AnnonceCardProps {
   className?: string;
   /** Nom de la boutique qui a publié le contenu (affiché sous le titre). */
   sellerName?: string;
+  /** Note moyenne de la boutique (rend le classement visible). */
+  sellerRating?: VendorRating | null;
   /** Lien de réservation (services) — affiche un bouton « Réserver ». */
   reserveHref?: string;
 }
@@ -39,7 +43,7 @@ function typeBadge(annonce: MarketplaceAnnonce): { label: string; icon: string; 
   };
 }
 
-export default function AnnonceCard({ annonce, monaie, className = '', sellerName, reserveHref }: AnnonceCardProps) {
+export default function AnnonceCard({ annonce, monaie, className = '', sellerName, sellerRating, reserveHref }: AnnonceCardProps) {
   const img = resolveMediaUrl(annonce.image);
   const badge = typeBadge(annonce);
 
@@ -83,9 +87,12 @@ export default function AnnonceCard({ annonce, monaie, className = '', sellerNam
       <div className="p-3.5 md:p-4 flex flex-col flex-1 pointer-events-none">
         <h3 className="text-sm font-semibold text-foreground-900 mb-1 line-clamp-2">{annonce.titre}</h3>
         {sellerName && (
-          <span className="text-[11px] text-foreground-500 flex items-center gap-1 mb-1.5 min-w-0">
-            <i className="ri-store-2-line text-primary-500"></i>
+          <span className="text-[11px] text-foreground-500 flex items-center gap-1.5 mb-1.5 min-w-0">
+            <i className="ri-store-2-line text-primary-500 flex-shrink-0"></i>
             <span className="truncate">{sellerName}</span>
+            {sellerRating && (sellerRating.average > 0 || sellerRating.count > 0) && (
+              <VendorRatingBadge average={sellerRating.average} count={sellerRating.count} className="flex-shrink-0" />
+            )}
           </span>
         )}
         {annonce.description && (

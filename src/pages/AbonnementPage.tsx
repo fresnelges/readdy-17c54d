@@ -67,7 +67,10 @@ export default function AbonnementPage() {
   const [feexConfig, setFeexConfig] = useState<FeexPayConfig | null>(null);
   const [fxCountry, setFxCountry] = useState('');
   const [fxNetwork, setFxNetwork] = useState('');
-  const [pending, setPending] = useState<{ reference: string; phone: string; amount: number } | null>(null);
+  const [fxMethod, setFxMethod] = useState<'mobile_money' | 'card'>('mobile_money');
+  const [pending, setPending] = useState<{ reference: string; phone: string; amount: number; subscriptionId: number } | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [checkMsg, setCheckMsg] = useState<{ type: 'ok' | 'err' | 'info'; text: string } | null>(null);
 
   useEffect(() => {
     document.title = 'Abonnement Zifek';
@@ -125,6 +128,7 @@ export default function AbonnementPage() {
 
   const feexCountries = getFeexPayActiveCountries(feexConfig);
   const feexOperators = resolveFeexPayNetworks(feexConfig).filter((o) => o.enabled && o.country === fxCountry);
+  const feexCardEnabled = Boolean(feexConfig?.card_enabled);
   const xofAmount = computeFeexPayAmount(price, feexConfig?.xof_rate, 'MAD');
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -151,6 +155,12 @@ export default function AbonnementPage() {
 
       // On crée d'abord la demande d'abonnement (en attente) afin de pouvoir
       // l'apparier au retour de paiement FeexPay via une référence unique.
+      // FeexPay : on note le sous-moyen (Mobile Money / Carte) pour le suivi
+      // côté SuperAdmin (page « Mes abonnements »).
+      const methodLabelForNote = method === 'feexpay'
+        ? `FeexPay ${fxMethod === 'card' ? 'Carte bancaire' : 'Mobile Money'}`
+        : method;
+
       const { data: inserted, error: insertError } = await supabase
         .from('package_subscriptions')
         .insert({
@@ -163,7 +173,7 @@ export default function AbonnementPage() {
           next_billing_date: fmt(nextBilling),
           status: 'pending',
           payment_method: method,
-          note: `Demande d'abonnement — ${name || '—'} (${email})`,
+          note: `Demande d'abonnement — ${name || '—'} (${email}) · ${methodLabelForNote}`,
         })
         .select('id')
         .maybeSingle();
@@ -173,15 +183,17 @@ export default function AbonnementPage() {
       // FeexPay : initiation du paiement réel (si activé et configuré).
       let feexpayUrl: string | null = null;
       if (method === 'feexpay') {
-        if (!fxCountry || !fxNetwork) {
-          setError('Merci de choisir un pays et un opérateur Mobile Money.');
-          setSubmitting(false);
-          return;
-        }
-        if (!phone.trim()) {
-          setError('Merci d’indiquer votre numéro Mobile Money.');
-          setSubmitting(false);
-          return;
+        if (fxMethod === 'mobile_money') {
+          if (!fxCountry || !fxNetwork) {
+            setError('Merci de choisir un pays et un opérateur Mobile Money.');
+            setSubmitting(false);
+            return;
+          }
+          if (!phone.trim()) {
+            setError('Merci d’indiquer votre numéro Mobile Money.');
+            setSubmitting(false);
+            return;
+          }
         }
         if (!isFeexPayAmountValid(xofAmount)) {
           setError(`Le montant à payer (${xofAmount.toLocaleString()} ${FEEXPAY_CURRENCY}) est hors des limites FeexPay. Contactez le support.`);
@@ -204,6 +216,7 @@ export default function AbonnementPage() {
               currency: 'MAD',
               country: fxCountry,
               network: fxNetwork,
+              method: fxMethod,
               rate: feexConfig?.xof_rate,
               plan: selectedPlan.name,
               period,
@@ -223,7 +236,7 @@ export default function AbonnementPage() {
             feexpayUrl = res.url;
           } else {
             // Push USSD : le client valide sur son téléphone.
-            setPending({ reference: res?.reference || reference, phone, amount: xofAmount });
+            setPending({ reference: res?.reference || reference, phone: fxMethod === 'card' ? 'Carte bancaire' : phone, amount: xofAmount, subscriptionId });
             setSubmitting(false);
             return;
           }
@@ -260,6 +273,34 @@ export default function AbonnementPage() {
     }
   };
 
+  /** Vérifie auprès du backend si le paiement est déjà confirmé (sans attendre). */
+  const checkStatus = async () => {
+    if (!pending || checking) return;
+    setChecking(true);
+    setCheckMsg(null);
+    try {
+      const { data, error } = await supabase.functions.invoke('feexpay-status', {
+        body: { subscriptionId: pending.subscriptionId, reference: pending.reference },
+      });
+      if (error) throw error;
+      const status = (data as { status?: string } | null)?.status;
+      if (status === 'paid') {
+        setCheckMsg({ type: 'ok', text: 'Paiement confirmé ! Votre abonnement est activé.' });
+        setTimeout(() => setDone(true), 1200);
+      } else if (status === 'failed') {
+        setCheckMsg({ type: 'err', text: 'Le paiement a été refusé. Vous pouvez réessayer.' });
+      } else if (status === 'not_found') {
+        setCheckMsg({ type: 'info', text: 'Aucune transaction trouvée pour cette référence. Le paiement est peut-être encore en cours.' });
+      } else {
+        setCheckMsg({ type: 'info', text: 'Le paiement n’est pas encore confirmé. Validez la demande sur votre téléphone, puis réessayez.' });
+      }
+    } catch (err) {
+      setCheckMsg({ type: 'err', text: err instanceof Error ? err.message : 'Vérification impossible pour le moment.' });
+    } finally {
+      setChecking(false);
+    }
+  };
+
   if (pending) {
     return (
       <div className="min-h-screen bg-background-50 flex items-center justify-center px-4 py-16">
@@ -276,15 +317,38 @@ export default function AbonnementPage() {
             <p className="flex items-center justify-between gap-3"><span>Formule</span><span className="font-medium text-foreground-800">{selectedPlan.name} · {period === 'monthly' ? 'mensuel' : 'annuel'}</span></p>
             <p className="flex items-center justify-between gap-3"><span>Référence</span><span className="font-mono text-foreground-800 break-all">{pending.reference}</span></p>
           </div>
-          <p className="text-xs text-foreground-400 mb-6">
+          <p className="text-xs text-foreground-400 mb-4">
             Votre abonnement sera activé automatiquement dès la confirmation du paiement.
           </p>
-          <Link
-            to="/"
-            className="px-6 py-2.5 bg-primary-500 text-background-50 rounded-full text-sm font-medium no-underline hover:bg-primary-600 transition-colors whitespace-nowrap"
-          >
-            Retour à l&apos;accueil
-          </Link>
+          {checkMsg && (
+            <div className={`mb-4 px-4 py-3 rounded-lg text-sm text-left flex items-center gap-2 ${
+              checkMsg.type === 'ok'
+                ? 'bg-accent-50 text-accent-700 border border-accent-200'
+                : checkMsg.type === 'err'
+                  ? 'bg-red-50 text-red-600 border border-red-200'
+                  : 'bg-background-100 text-foreground-600 border border-background-200/70'
+            }`}>
+              <i className={checkMsg.type === 'ok' ? 'ri-checkbox-circle-line' : checkMsg.type === 'err' ? 'ri-error-warning-line' : 'ri-information-line'}></i>
+              {checkMsg.text}
+            </div>
+          )}
+          <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
+            <button
+              type="button"
+              onClick={checkStatus}
+              disabled={checking}
+              className="w-full sm:w-auto px-6 py-2.5 bg-primary-500 text-background-50 rounded-full text-sm font-bold hover:bg-primary-600 disabled:opacity-60 transition-colors cursor-pointer flex items-center justify-center gap-2 whitespace-nowrap"
+            >
+              {checking ? <i className="ri-loader-4-line animate-spin"></i> : <i className="ri-refresh-line"></i>}
+              Vérifier le statut
+            </button>
+            <Link
+              to="/"
+              className="w-full sm:w-auto px-6 py-2.5 bg-background-100 text-foreground-700 rounded-full text-sm font-medium no-underline hover:bg-background-200/70 transition-colors whitespace-nowrap"
+            >
+              Retour à l&apos;accueil
+            </Link>
+          </div>
         </div>
       </div>
     );
@@ -466,67 +530,105 @@ export default function AbonnementPage() {
               )}
             </div>
 
-            {/* Mobile Money (FeexPay) : pays + opérateur + numéro */}
+            {/* FeexPay : Mobile Money ou Carte bancaire */}
             {method === 'feexpay' && (
               <div className="rounded-xl border border-background-200/70 bg-background-100/40 p-4 space-y-4">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label htmlFor="abo-country" className="block text-sm font-medium text-foreground-700 mb-1.5">Pays</label>
-                    <select
-                      id="abo-country"
-                      value={fxCountry}
-                      onChange={(e) => {
-                        const c = e.target.value;
-                        setFxCountry(c);
-                        const first = resolveFeexPayNetworks(feexConfig).find((o) => o.enabled && o.country === c);
-                        setFxNetwork(first?.slug || '');
-                      }}
-                      className="w-full px-4 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 focus:outline-none focus:border-primary-300 cursor-pointer"
+                {feexCardEnabled && (
+                  <div className="flex items-center gap-0.5 bg-background-50 border border-background-200/70 rounded-full p-1 w-fit">
+                    <button
+                      type="button"
+                      onClick={() => setFxMethod('mobile_money')}
+                      className={`px-4 py-1.5 rounded-full text-sm font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                        fxMethod === 'mobile_money' ? 'bg-primary-500 text-background-50' : 'text-foreground-600 hover:bg-background-100'
+                      }`}
                     >
-                      {feexCountries.length === 0 && <option value="">— Pays à configurer —</option>}
-                      {feexCountries.map((c) => (
-                        <option key={c.code} value={c.code}>{c.label}</option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label htmlFor="abo-network" className="block text-sm font-medium text-foreground-700 mb-1.5">Opérateur</label>
-                    <select
-                      id="abo-network"
-                      value={fxNetwork}
-                      onChange={(e) => setFxNetwork(e.target.value)}
-                      className="w-full px-4 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 focus:outline-none focus:border-primary-300 cursor-pointer"
+                      <i className="ri-smartphone-line mr-1.5"></i>Mobile Money
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFxMethod('card')}
+                      className={`px-4 py-1.5 rounded-full text-sm font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                        fxMethod === 'card' ? 'bg-primary-500 text-background-50' : 'text-foreground-600 hover:bg-background-100'
+                      }`}
                     >
-                      {feexOperators.length === 0 && <option value="">— Aucun opérateur —</option>}
-                      {feexOperators.map((o) => (
-                        <option key={`${o.country}-${o.slug}`} value={o.slug}>{o.label}</option>
-                      ))}
-                    </select>
+                      <i className="ri-bank-card-line mr-1.5"></i>Carte bancaire
+                    </button>
                   </div>
-                </div>
-                <div>
-                  <label htmlFor="abo-phone" className="block text-sm font-medium text-foreground-700 mb-1.5">
-                    Numéro Mobile Money <span className="text-red-500">*</span>
-                  </label>
-                  <input
-                    id="abo-phone"
-                    name="phone"
-                    type="tel"
-                    value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
-                    placeholder="Ex. 01 XX XX XX XX"
-                    className="w-full px-4 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300"
-                  />
-                </div>
-                <div className="flex items-center justify-between gap-3 flex-wrap text-xs">
-                  <span className="text-foreground-500 flex items-center gap-1">
-                    <i className="ri-smartphone-line"></i>
-                    Vous recevrez une demande de paiement à valider sur votre téléphone.
-                  </span>
-                  <span className="font-semibold text-foreground-800 whitespace-nowrap">
-                    ≈ {xofAmount.toLocaleString()} {FEEXPAY_CURRENCY}
-                  </span>
-                </div>
+                )}
+
+                {fxMethod === 'mobile_money' ? (
+                  <>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label htmlFor="abo-country" className="block text-sm font-medium text-foreground-700 mb-1.5">Pays</label>
+                        <select
+                          id="abo-country"
+                          value={fxCountry}
+                          onChange={(e) => {
+                            const c = e.target.value;
+                            setFxCountry(c);
+                            const first = resolveFeexPayNetworks(feexConfig).find((o) => o.enabled && o.country === c);
+                            setFxNetwork(first?.slug || '');
+                          }}
+                          className="w-full px-4 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 focus:outline-none focus:border-primary-300 cursor-pointer"
+                        >
+                          {feexCountries.length === 0 && <option value="">— Pays à configurer —</option>}
+                          {feexCountries.map((c) => (
+                            <option key={c.code} value={c.code}>{c.label}</option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label htmlFor="abo-network" className="block text-sm font-medium text-foreground-700 mb-1.5">Opérateur</label>
+                        <select
+                          id="abo-network"
+                          value={fxNetwork}
+                          onChange={(e) => setFxNetwork(e.target.value)}
+                          className="w-full px-4 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 focus:outline-none focus:border-primary-300 cursor-pointer"
+                        >
+                          {feexOperators.length === 0 && <option value="">— Aucun opérateur —</option>}
+                          {feexOperators.map((o) => (
+                            <option key={`${o.country}-${o.slug}`} value={o.slug}>{o.label}</option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                    <div>
+                      <label htmlFor="abo-phone" className="block text-sm font-medium text-foreground-700 mb-1.5">
+                        Numéro Mobile Money <span className="text-red-500">*</span>
+                      </label>
+                      <input
+                        id="abo-phone"
+                        name="phone"
+                        type="tel"
+                        value={phone}
+                        onChange={(e) => setPhone(e.target.value)}
+                        placeholder="Ex. 01 XX XX XX XX"
+                        className="w-full px-4 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300"
+                      />
+                    </div>
+                    <div className="flex items-center justify-between gap-3 flex-wrap text-xs">
+                      <span className="text-foreground-500 flex items-center gap-1">
+                        <i className="ri-smartphone-line"></i>
+                        Vous recevrez une demande de paiement à valider sur votre téléphone.
+                      </span>
+                      <span className="font-semibold text-foreground-800 whitespace-nowrap">
+                        ≈ {xofAmount.toLocaleString()} {FEEXPAY_CURRENCY}
+                      </span>
+                    </div>
+                  </>
+                ) : (
+                  <div className="flex items-start gap-3 text-sm text-foreground-600">
+                    <i className="ri-secure-payment-line text-primary-500 text-lg mt-0.5"></i>
+                    <div>
+                      <p className="font-medium text-foreground-800">Paiement sécurisé par carte bancaire</p>
+                      <p className="text-xs text-foreground-500 mt-0.5">
+                        Vous serez redirigé vers la page de paiement sécurisée FeexPay.
+                        Montant : <span className="font-semibold text-foreground-800">≈ {xofAmount.toLocaleString()} {FEEXPAY_CURRENCY}</span>.
+                      </p>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 

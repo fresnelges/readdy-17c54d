@@ -34,6 +34,7 @@ interface CheckoutBody {
   currency?: string;
   country?: string;
   network?: string;
+  method?: string;
   email?: string;
   name?: string;
   phone?: string;
@@ -98,15 +99,19 @@ Deno.serve(async (req: Request) => {
     const body = (await req.json().catch(() => null)) as CheckoutBody | null;
     if (!body) return json({ error: 'Corps de requête invalide.' }, 400);
 
-    // Opérateur : transmis par le client, sinon réglage par défaut.
+    // Moyen : « mobile_money » (push USSD) ou « card » (collection carte).
+    const method = safeString(body.method, 'mobile_money').toLowerCase();
+    const isCard = method === 'card';
+
+    // Opérateur : requis uniquement pour le Mobile Money.
     const network = safeString(body.network) || safeString(config.network);
-    if (!network) {
+    if (!isCard && !network) {
       return json({ error: 'Aucun opérateur Mobile Money sélectionné.' }, 400);
     }
 
     const country = (safeString(body.country) || safeString(config.country)).toUpperCase();
-    const phone = normalizePhone(body.phone, country);
-    if (!phone || phone.length < 8) {
+    const phone = isCard ? '' : normalizePhone(body.phone, country);
+    if (!isCard && (!phone || phone.length < 8)) {
       return json({ error: 'Numéro Mobile Money invalide.' }, 400);
     }
 
@@ -139,15 +144,20 @@ Deno.serve(async (req: Request) => {
     const payload: Record<string, unknown> = {
       shop: shopId,
       amount,
-      phoneNumber: phone,
       first_name: firstName || 'Client',
       last_name: lastName,
       description: `Abonnement Zifek ${safeString(body.plan)} (${safeString(body.period)})`.slice(0, 120),
       callback_info: reference || undefined,
       callback_url: callbackUrl || undefined,
     };
+    // Le numéro n'est requis que pour le Mobile Money.
+    if (!isCard) payload.phoneNumber = phone;
 
-    const endpoint = `${apiUrl.replace(/\/+$/, '')}/api/transactions/public/requesttopay/${network.replace(/^\/+/, '')}`;
+    // URL par opérateur (Mobile Money) ou URL de collecte carte.
+    const cardUrl = safeString(config.card_url);
+    const endpoint = isCard
+      ? (cardUrl || `${apiUrl.replace(/\/+$/, '')}/api/transactions/public/requesttopay/card`)
+      : `${apiUrl.replace(/\/+$/, '')}/api/transactions/public/requesttopay/${network.replace(/^\/+/, '')}`;
     const response = await fetch(endpoint, {
       method: 'POST',
       headers: {

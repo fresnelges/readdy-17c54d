@@ -8,6 +8,7 @@ import { buildWhatsAppUrl, cleanWhatsAppNumber } from '@/hooks/useStoreWhatsApp'
 import { getOpenState, hasOpeningHours, WEEKDAYS, normalizeOpeningHours } from '@/lib/restaurantHours';
 import type { Reseau } from '@/lib/networks';
 import AnnonceCard from '@/components/feature/marketplace/AnnonceCard';
+import { fetchVendorRatings, type VendorRating } from '@/lib/vendorReviews';
 import {
   fetchSellersByIds,
   fetchVendorPublishedAnnonces,
@@ -60,6 +61,7 @@ export default function VendorShopPage() {
   const [declaredCat, setDeclaredCat] = useState<{ id: number | null; nom: string | null }>({ id: null, nom: null });
   const [productCats, setProductCats] = useState<VendorCategoryRef[]>([]);
   const [networks, setNetworks] = useState<Reseau[]>([]);
+  const [rating, setRating] = useState<VendorRating | null>(null);
   const [bookingServices, setBookingServices] = useState<VendorBookingService[]>([]);
   const [defaultBookingId, setDefaultBookingId] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
@@ -94,6 +96,8 @@ export default function VendorShopPage() {
         setBookingServices(book);
         setDefaultBookingId(defaultBook);
         setDeclaredCat(cat);
+        const rated = await fetchVendorRatings([vendorId]);
+        if (!cancelled) setRating(rated[vendorId] ?? { average: 0, count: 0 });
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -371,6 +375,7 @@ export default function VendorShopPage() {
                   annonce={featuredAnnonce}
                   monaie={monaie}
                   sellerName={seller?.nomcommerce}
+                  sellerRating={rating}
                   reserveHref={
                     resolveReserveServiceId(featuredAnnonce, bookingServices, defaultBookingId)
                       ? `/booking/${resolveReserveServiceId(featuredAnnonce, bookingServices, defaultBookingId)}`
@@ -404,7 +409,7 @@ export default function VendorShopPage() {
               count={produits.length}
               tone="bg-primary-100 text-primary-700"
             >
-              <AnnonceGrid list={produits} monaie={monaie} emptyText="Aucun produit publié pour le moment." sellerName={seller.nomcommerce} />
+              <AnnonceGrid list={produits} monaie={monaie} emptyText="Aucun produit publié pour le moment." sellerName={seller.nomcommerce} sellerRating={rating} />
             </CollapsibleSection>
 
             <CollapsibleSection
@@ -418,6 +423,7 @@ export default function VendorShopPage() {
                 monaie={monaie}
                 emptyText="Aucun service publié pour le moment."
                 sellerName={seller.nomcommerce}
+                sellerRating={rating}
                 bookingServices={bookingServices}
                 defaultBookingId={defaultBookingId}
               />
@@ -429,7 +435,7 @@ export default function VendorShopPage() {
               count={classified.length}
               tone="bg-accent-100 text-accent-900"
             >
-              <AnnonceGrid list={classified} monaie={monaie} emptyText="Aucune annonce publiée pour le moment." sellerName={seller.nomcommerce} />
+              <AnnonceGrid list={classified} monaie={monaie} emptyText="Aucune annonce publiée pour le moment." sellerName={seller.nomcommerce} sellerRating={rating} />
             </CollapsibleSection>
           </div>
         )}
@@ -443,6 +449,7 @@ function AnnonceGrid({
   monaie,
   emptyText,
   sellerName,
+  sellerRating,
   bookingServices,
   defaultBookingId,
 }: {
@@ -450,6 +457,7 @@ function AnnonceGrid({
   monaie: string;
   emptyText: string;
   sellerName?: string;
+  sellerRating?: VendorRating | null;
   bookingServices?: VendorBookingService[];
   defaultBookingId?: number | null;
 }) {
@@ -472,6 +480,7 @@ function AnnonceGrid({
             annonce={a}
             monaie={monaie}
             sellerName={sellerName}
+            sellerRating={sellerRating}
             reserveHref={reserveId ? `/booking/${reserveId}` : undefined}
           />
         );

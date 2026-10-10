@@ -4,6 +4,8 @@ import { useTenant } from '@/hooks/useTenant';
 import { resolveMediaUrl } from '@/lib/mediaUrl';
 import { getOpenState, hasOpeningHours } from '@/lib/restaurantHours';
 import { fetchMarketplaceSellers, type MarketplaceSeller } from '@/lib/marketplaceCatalog';
+import { fetchVendorRatings, type VendorRating } from '@/lib/vendorReviews';
+import VendorRatingBadge from '@/components/feature/marketplace/VendorRatingBadge';
 
 const SELLER_SOCIALS: { key: keyof MarketplaceSeller; icon: string; label: string }[] = [
   { key: 'lienfacebook', icon: 'ri-facebook-circle-line', label: 'Facebook' },
@@ -23,6 +25,7 @@ const SELLER_SOCIALS: { key: keyof MarketplaceSeller; icon: string; label: strin
 export default function MarketplaceSellersTag({ limit }: { limit?: number }) {
   const { tenant } = useTenant();
   const [sellers, setSellers] = useState<MarketplaceSeller[]>([]);
+  const [ratings, setRatings] = useState<Record<number, VendorRating>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -37,6 +40,8 @@ export default function MarketplaceSellersTag({ limit }: { limit?: number }) {
         const list = await fetchMarketplaceSellers(Number(tenant.id));
         if (cancelled) return;
         setSellers(limit ? list.slice(0, limit) : list);
+        const rated = await fetchVendorRatings(list.map((s) => s.userId));
+        if (!cancelled) setRatings(rated);
       } catch (err) {
         if (!cancelled) setError(err instanceof Error ? err.message : 'Erreur de chargement');
       } finally {
@@ -116,6 +121,12 @@ export default function MarketplaceSellersTag({ limit }: { limit?: number }) {
                     {seller.ville}{seller.pays ? `, ${seller.pays}` : ''}
                   </span>
                 )}
+                <div className="mt-0.5">
+                  <VendorRatingBadge
+                    average={ratings[seller.userId]?.average ?? 0}
+                    count={ratings[seller.userId]?.count ?? 0}
+                  />
+                </div>
                 {open && open.todayLabel && (
                   <span className="text-[11px] text-foreground-400 flex items-center gap-1 mt-0.5">
                     <i className="ri-time-line text-xs"></i>

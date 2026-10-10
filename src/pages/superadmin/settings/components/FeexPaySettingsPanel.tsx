@@ -3,6 +3,7 @@ import {
   FEEXPAY_COUNTRIES,
   FEEXPAY_CURRENCY,
   buildFeexPayUrl,
+  buildFeexPayCardUrl,
   type FeexPayConfig,
   type FeexPayNetworkOption,
   resolveFeexPayNetworks,
@@ -180,10 +181,44 @@ export default function FeexPaySettingsPanel({ config, onPatch }: FeexPaySetting
         ))}
       </div>
 
+      {/* Paiement par carte bancaire (Card collection) */}
+      <div className="mt-4 rounded-lg border border-background-200/70 bg-background-50 p-3">
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={() => onPatch({ card_enabled: !feexConfig.card_enabled })}
+            className={`relative inline-flex h-6 w-10 items-center rounded-full transition-colors cursor-pointer flex-shrink-0 ${
+              feexConfig.card_enabled ? 'bg-primary-500' : 'bg-background-200'
+            }`}
+            aria-label={feexConfig.card_enabled ? 'Désactiver la carte' : 'Activer la carte'}
+          >
+            <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${feexConfig.card_enabled ? 'translate-x-5' : 'translate-x-1'}`} />
+          </button>
+          <div className="min-w-0">
+            <p className="text-xs font-semibold text-foreground-800">Paiement par carte bancaire</p>
+            <p className="text-[11px] text-foreground-500">En complément du Mobile Money (collection carte FeexPay).</p>
+          </div>
+        </div>
+        {feexConfig.card_enabled && (
+          <div className="mt-3">
+            <label className="block text-[11px] font-semibold text-foreground-600 mb-1">URL de collecte carte (facultatif)</label>
+            <input
+              type="text"
+              value={String(config.card_url || '')}
+              onChange={(e) => onPatch({ card_url: e.target.value })}
+              placeholder={buildFeexPayCardUrl(apiUrl, '')}
+              className={inputClass}
+            />
+            <p className="text-[10px] text-foreground-400 mt-1 truncate" title={buildFeexPayCardUrl(apiUrl, String(config.card_url || ''))}>
+              Endpoint utilisé : {buildFeexPayCardUrl(apiUrl, String(config.card_url || ''))}
+            </p>
+          </div>
+        )}
+      </div>
+
       <p className="text-[10px] text-foreground-400 mt-3 flex items-start gap-1.5">
         <i className="ri-information-line text-accent-500 mt-0.5"></i>
         Renseigne ici l’URL de callback <span className="font-mono">…/functions/v1/feexpay-callback</span> dans votre tableau de bord FeexPay : c’est lui qui valide automatiquement l’abonnement après paiement.
-      </p>
-    </div>
+      </p>    </div>
   );
 }

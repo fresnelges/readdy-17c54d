@@ -27,9 +27,12 @@ import {
 import { trackAiChatEvents, trackAiChatEvent, notifyMerchantOnAiClick } from '@/lib/aiChatTracking';
 import { extractChatMedia, firstChatImage } from '@/lib/aiChatMedia';
 import { isOutOfStock, effectivePrice, type ChatSearchResult, type ChatBoutique } from '@/lib/chatResult';
+import { fetchCommerceOpenState } from '@/lib/storeOpenStatus';
 import { DEFAULT_STORE_LOGO, storeLogoOr } from '@/lib/defaultImages';
 import ChatMediaGallery from './ChatMediaGallery';
 import MerchantCardModal from './MerchantCardModal';
+import VendorRatingBadge from '@/components/feature/marketplace/VendorRatingBadge';
+import { fetchVendorRatings, type VendorRating } from '@/lib/vendorReviews';
 import ChatLocationBadge from './ChatLocationBadge';
 import {
   CURRENCIES,
@@ -277,6 +280,10 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
   // globale du visiteur ('', = monnaie du produit/vendeur par défaut).
   const [chatCurrency, setChatCurrency] = useState<string>(() => getDisplayCurrency());
   const [currencyOpen, setCurrencyOpen] = useState(false);
+  // Notes moyennes des boutiques affichées : rend le classement visible sur
+  // les cartes du chat IA (note + volume d'avis).
+  const [vendorRatings, setVendorRatings] = useState<Record<number, VendorRating>>({});
+  const ratedIdsRef = useRef<Set<number>>(new Set());
   const chatEndRef = useRef<HTMLDivElement>(null);
   // Dernière requête du client (contexte pour les stats du marchand).
   const lastQueryRef = useRef('');
@@ -284,6 +291,22 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
 
   useEffect(() => { chatEndRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages]);
   useEffect(() => { setSelected(null); }, []);
+
+  // Charge la note moyenne des boutiques présentes dans les résultats du chat
+  // (une seule fois par boutique), pour l'afficher sur les cartes.
+  useEffect(() => {
+    const ids = new Set<number>();
+    messages.forEach((m) => m.results?.forEach((r) => { if (r.boutique?.id) ids.add(r.boutique.id); }));
+    const missing = [...ids].filter((id) => !ratedIdsRef.current.has(id));
+    if (missing.length === 0) return;
+    missing.forEach((id) => ratedIdsRef.current.add(id));
+    let cancelled = false;
+    fetchVendorRatings(missing).then((ratings) => {
+      if (cancelled) return;
+      setVendorRatings((prev) => ({ ...prev, ...ratings }));
+    });
+    return () => { cancelled = true; };
+  }, [messages]);
 
   // Taux de change en direct (une seule fois) pour la conversion de devise du chat.
   useEffect(() => { loadExchangeRates(); }, []);
@@ -336,7 +359,21 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
   );
 
   // Ajoute un produit du chat au panier — SANS quitter le chat.
-  const addProductToCart = useCallback((r: SearchResult) => {
+  // Vérifie d'abord que le commerce est OUVERT et que l'article est en stock.
+  const addProductToCart = useCallback(async (r: SearchResult): Promise<boolean> => {
+    // 🔒 Le commerce / vendeur doit être ouvert pour prendre une commande.
+    if (r.boutique?.id) {
+      const openState = await fetchCommerceOpenState(r.boutique.id);
+      if (!openState.open) {
+        pushAssistant(`🔒 ${r.boutique.name} est actuellement fermé${openState.todayLabel ? ` (${openState.todayLabel})` : ''}. Je ne peux pas ajouter cet article au panier pour l'instant — réessayez pendant ses heures d'ouverture.`);
+        return false;
+      }
+    }
+    // 📦 Rupture de stock (suivi activé) : on bloque aussi l'ajout.
+    if (isOutOfStock(r)) {
+      pushAssistant(`📦 « ${r.name} » est en rupture de stock pour le moment.`);
+      return false;
+    }
     const price = effectivePrice(r);
     // Stock réel (si suivi activé) pour brider la quantité dans le panier.
     const tracked = r.stock_tracking_enabled && r.product_type !== 'digital';
@@ -362,7 +399,8 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
       merchantId: r.boutique?.id ?? null,
       query: lastQueryRef.current,
     });
-  }, [addToCart, user]);
+    return true;
+  }, [addToCart, user, pushAssistant]);
 
   // ── Favoris : enregistrer un résultat du chat d'un seul clic (cœur). ──
   const { isFav, toggle: toggleFav } = useFavorites();
@@ -685,16 +723,20 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
       const inStockProducts = productResults.filter((r) => !isOutOfStock(r));
       if (isAddToCartRequest(text) && inStockProducts.length > 0) {
         const target = inStockProducts[0];
-        addProductToCart(target);
-        const shop = target.boutique?.name ? ` de ${target.boutique.name}` : '';
-        const extra = inStockProducts.length > 1
-          ? ` (${inStockProducts.length} produits correspondaient, j'ai pris le plus pertinent)`
-          : '';
-        setMessages((prev) => [...prev, {
-          role: 'assistant',
-          content: `🛒 « ${target.name} »${shop} a bien été ajouté à votre panier${extra}. Vérifiez le panier ci-dessus, puis dites-moi « passe ma commande » quand vous êtes prêt.`,
-          results,
-        }]);
+        const added = await addProductToCart(target);
+        if (added) {
+          const shop = target.boutique?.name ? ` de ${target.boutique.name}` : '';
+          const extra = inStockProducts.length > 1
+            ? ` (${inStockProducts.length} produits correspondaient, j'ai pris le plus pertinent)`
+            : '';
+          setMessages((prev) => [...prev, {
+            role: 'assistant',
+            content: `🛒 « ${target.name} »${shop} a bien été ajouté à votre panier${extra}. Vérifiez le panier ci-dessus, puis dites-moi « passe ma commande » quand vous êtes prêt.`,
+            results,
+          }]);
+        } else {
+          setMessages((prev) => [...prev, { role: 'assistant', content: reply, results }]);
+        }
       } else {
         setMessages((prev) => [...prev, { role: 'assistant', content: reply, results }]);
       }
@@ -824,9 +866,9 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
 
   const handleAction = (r: SearchResult) => {
     if (r.type === 'service_réservation') navigate(`/booking/${r.id}`);
-    else if (r.type === 'produit') addProductToCart(r);
-    else if (r.type === 'service') navigate(`/service/${r.id}`);
-    else if (r.boutique) setMerchant(r.boutique);
+    else if (r.type === 'produit') void addProductToCart(r);
+    else if (r.boutique) setMerchant(r.boutique); // service → fiche boutique DANS le modal
+    else navigate(`/service/${r.id}`);
   };
 
   return (
@@ -1132,6 +1174,13 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
                                     <i className="ri-store-3-line text-[9px]"></i>{result.boutique.marketplace.name}
                                   </span>
                                 )}
+                                {vendorRatings[result.boutique.id] && (
+                                  <VendorRatingBadge
+                                    average={vendorRatings[result.boutique.id].average}
+                                    count={vendorRatings[result.boutique.id].count}
+                                    className="flex-shrink-0"
+                                  />
+                                )}
                               </button>
                               <span className="text-[10px] text-accent-600 font-semibold whitespace-nowrap flex-shrink-0">{actionLabel(result.type)} →</span>
                             </div>
@@ -1432,6 +1481,14 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
                         ? `Vendeur sur ${selected.boutique.marketplace.name}`
                         : 'Voir la fiche du commerce, ses produits & services'}
                     </p>
+                    {vendorRatings[selected.boutique.id] && (
+                      <div className="mt-0.5">
+                        <VendorRatingBadge
+                          average={vendorRatings[selected.boutique.id].average}
+                          count={vendorRatings[selected.boutique.id].count}
+                        />
+                      </div>
+                    )}
                   </div>
                   <i className="ri-arrow-right-s-line text-foreground-400 text-lg"></i>
                 </button>
@@ -1466,9 +1523,9 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
                   </button>
                 ) : (
                   <button
-                    onClick={() => {
-                      addProductToCart(selected);
-                      pushAssistant(`🛒 « ${selected.name} » a été ajouté à votre panier. Dites-moi « passe ma commande » quand vous êtes prêt et je m'occupe de tout.`);
+                    onClick={async () => {
+                      const ok = await addProductToCart(selected);
+                      if (ok) pushAssistant(`🛒 « ${selected.name} » a été ajouté à votre panier. Dites-moi « passe ma commande » quand vous êtes prêt et je m'occupe de tout.`);
                       setSelected(null);
                     }}
                     className="w-full py-3 bg-primary-500 text-background-50 rounded-full text-sm font-bold hover:bg-primary-600 transition-colors cursor-pointer flex items-center justify-center gap-2 whitespace-nowrap"
@@ -1499,9 +1556,10 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
           clientName={user?.name ?? null}
           lastQuery={lastQueryRef.current}
           onClose={() => setMerchant(null)}
-          onAddToCart={(r) => {
-            addProductToCart(r);
-            pushAssistant(`🛒 « ${r.name} » a été ajouté à votre panier depuis la boutique ${merchant.name}. Dites-moi « passe ma commande » quand vous êtes prêt.`);
+          onAddToCart={async (r) => {
+            const ok = await addProductToCart(r);
+            if (ok) pushAssistant(`🛒 « ${r.name} » a été ajouté à votre panier depuis la boutique ${merchant.name}. Dites-moi « passe ma commande » quand vous êtes prêt.`);
+            return ok;
           }}
           onBook={(id, name) => { setMerchant(null); setBooking({ id, name }); }}
         />

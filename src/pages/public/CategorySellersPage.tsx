@@ -13,6 +13,8 @@ import {
   type MarketplaceCategory,
   type MarketplaceSeller,
 } from '@/lib/marketplaceCatalog';
+import { fetchVendorRatings, type VendorRating } from '@/lib/vendorReviews';
+import VendorRatingBadge from '@/components/feature/marketplace/VendorRatingBadge';
 
 // ─────────────────────────────────────────────────────────────
 // Page publique « Vendeurs de la catégorie » (marketplace mixte).
@@ -29,6 +31,7 @@ export default function CategorySellersPage() {
 
   const [annonsInCat, setAnnoncesInCat] = useState<MarketplaceAnnonce[]>([]);
   const [sellers, setSellers] = useState<MarketplaceSeller[]>([]);
+  const [ratings, setRatings] = useState<Record<number, VendorRating>>({});
   const [categories, setCategories] = useState<MarketplaceCategory[]>([]);
   const [loading, setLoading] = useState(true);
   const [city, setCity] = useState('');
@@ -59,6 +62,8 @@ export default function CategorySellersPage() {
         setAnnoncesInCat(inCat);
         setSellers(sellerList);
         setCategories(cats);
+        const rated = await fetchVendorRatings(sellerList.map((s) => s.userId));
+        if (!cancelled) setRatings(rated);
       } catch {
         // silencieux
       } finally {
@@ -171,6 +176,12 @@ export default function CategorySellersPage() {
                             {s.ville}{s.pays ? `, ${s.pays}` : ''}
                           </span>
                         )}
+                        <div className="mt-0.5">
+                          <VendorRatingBadge
+                            average={ratings[s.userId]?.average ?? 0}
+                            count={ratings[s.userId]?.count ?? 0}
+                          />
+                        </div>
                       </div>
                     </div>
                     {s.description && (

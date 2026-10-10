@@ -132,6 +132,10 @@ export interface FeexPayConfig {
   /** Taux de conversion vers le XOF pour les montants dans une autre devise. */
   xof_rate?: number | string;
   networks?: FeexPayNetworkOverride[];
+  /** Le paiement par carte bancaire (Card collection) est-il proposé ? */
+  card_enabled?: boolean;
+  /** URL complète de collecte carte (facultatif : sinon URL par défaut déduite). */
+  card_url?: string;
 }
 
 export interface FeexPayNetworkOption extends FeexPayOperator {
@@ -200,6 +204,18 @@ export function buildFeexPayUrl(apiUrl: string | undefined, slug: string): strin
   const base = (apiUrl || FEEXPAY_DEFAULT_API_URL).replace(/\/+$/, '');
   const safeSlug = (slug || '').replace(/^\/+/, '');
   return `${base}/api/transactions/public/requesttopay/${safeSlug}`;
+}
+
+/**
+ * URL de collecte par CARTE BANCAIRE (FeexPay « Card collection »).
+ * Si le superadmin a renseigné une URL dédiée (`card_url`), elle fait foi ;
+ * sinon on déduit l'endpoint standard v2 (« …/requesttopay/card »).
+ */
+export function buildFeexPayCardUrl(apiUrl: string | undefined, cardUrl?: string): string {
+  const custom = (cardUrl || '').trim();
+  if (custom) return custom;
+  const base = (apiUrl || FEEXPAY_DEFAULT_API_URL).replace(/\/+$/, '');
+  return `${base}/api/transactions/public/requesttopay/card`;
 }
 
 /** URL d'API par défaut selon le mode. */

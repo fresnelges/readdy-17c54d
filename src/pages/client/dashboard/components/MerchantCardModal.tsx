@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, type FormEvent } from 'react';
 import { supabase } from '@/lib/supabase';
 import { pushNotification } from '@/lib/notifications';
 import { extractChatMedia, firstChatImage } from '@/lib/aiChatMedia';
@@ -6,6 +6,16 @@ import { isOutOfStock, effectivePrice, type ChatBoutique, type ChatSearchResult 
 import { DEFAULT_STORE_LOGO, storeLogoOr } from '@/lib/defaultImages';
 import { normalizeCurrency } from '@/lib/currency';
 import { fetchVendorMarketplace } from '@/lib/marketplaceCatalog';
+import {
+  listVendorReviews,
+  createVendorReview,
+  fetchVendorRating,
+  sentimentMeta,
+  formatVendorReviewDate,
+  REVIEW_SENTIMENTS,
+  type VendorReview,
+  type ReviewSentiment,
+} from '@/lib/vendorReviews';
 import ChatMediaGallery from './ChatMediaGallery';
 
 interface MerchantInfo extends ChatBoutique {
@@ -18,11 +28,11 @@ interface Props {
   clientName?: string | null;
   lastQuery?: string;
   onClose: () => void;
-  onAddToCart: (r: ChatSearchResult) => void;
+  onAddToCart: (r: ChatSearchResult) => Promise<boolean> | boolean | void;
   onBook: (serviceId: number, serviceName: string) => void;
 }
 
-type Tab = 'catalogue' | 'services' | 'reserver' | 'message';
+type Tab = 'catalogue' | 'services' | 'reserver' | 'avis' | 'message';
 
 interface MsgRow {
   id: number;
@@ -61,6 +71,18 @@ export default function MerchantCardModal({
   const [msgInput, setMsgInput] = useState('');
   const [sending, setSending] = useState(false);
   const [msgFeedback, setMsgFeedback] = useState<string | null>(null);
+
+  // Avis boutique (onglet « Avis ») : liste, note moyenne et formulaire.
+  const [reviews, setReviews] = useState<VendorReview[]>([]);
+  const [rating, setRating] = useState<{ average: number; count: number }>({ average: 0, count: 0 });
+  const [reviewForm, setReviewForm] = useState<{ name: string; comment: string; rating: number; sentiment: ReviewSentiment }>({
+    name: clientName || '',
+    comment: '',
+    rating: 5,
+    sentiment: 'positif',
+  });
+  const [reviewMsg, setReviewMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [reviewSending, setReviewSending] = useState(false);
 
   const merchantId = merchant.id;
 
@@ -241,8 +263,22 @@ export default function MerchantCardModal({
     }
   }, [clientUserId, merchantId]);
 
+  const loadReviews = useCallback(async () => {
+    try {
+      const [rows, rt] = await Promise.all([
+        listVendorReviews(merchantId),
+        fetchVendorRating(merchantId),
+      ]);
+      setReviews(rows);
+      setRating(rt);
+    } catch {
+      /* best-effort */
+    }
+  }, [merchantId]);
+
   useEffect(() => { loadCatalog(); }, [loadCatalog]);
   useEffect(() => { if (tab === 'message') loadMessages(); }, [tab, loadMessages]);
+  useEffect(() => { if (tab === 'avis') loadReviews(); }, [tab, loadReviews]);
 
   const sendMessage = useCallback(async () => {
     const text = msgInput.trim();
@@ -290,11 +326,42 @@ export default function MerchantCardModal({
     }
   }, [msgInput, clientUserId, merchantId, sending, clientName, lastQuery]);
 
-  const handleAdd = useCallback((r: ChatSearchResult) => {
-    onAddToCart(r);
+  const handleAdd = useCallback(async (r: ChatSearchResult) => {
+    const ok = await onAddToCart(r);
+    if (ok === false) return;
     setAdded(r.id);
     setTimeout(() => setAdded(null), 1800);
   }, [onAddToCart]);
+
+  // Dépôt d'un avis sur la boutique (note + sentiment + commentaire).
+  const submitReview = useCallback(async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!clientUserId) return;
+    const name = reviewForm.name.trim() || clientName || 'Client';
+    if (reviewForm.comment.trim().length < 5) {
+      setReviewMsg({ type: 'err', text: 'Votre commentaire est un peu court.' });
+      return;
+    }
+    setReviewSending(true);
+    setReviewMsg(null);
+    try {
+      await createVendorReview({
+        commerceId: merchantId,
+        authorUserId: clientUserId,
+        authorName: name,
+        rating: reviewForm.rating,
+        sentiment: reviewForm.sentiment,
+        comment: reviewForm.comment.trim(),
+      });
+      setReviewMsg({ type: 'ok', text: 'Merci ! Votre avis est publié et participe au classement des meilleurs commerces.' });
+      setReviewForm((f) => ({ ...f, comment: '' }));
+      await loadReviews();
+    } catch (err) {
+      setReviewMsg({ type: 'err', text: err instanceof Error ? err.message : 'Envoi impossible pour le moment.' });
+    } finally {
+      setReviewSending(false);
+    }
+  }, [clientUserId, clientName, reviewForm, merchantId, loadReviews]);
 
   const gridStyle = 'grid grid-cols-2 sm:grid-cols-3 gap-3';
   const cardStyle = 'bg-background-50 border border-background-200/70 rounded-lg overflow-hidden hover:border-accent-300 transition-colors';
@@ -303,8 +370,9 @@ export default function MerchantCardModal({
     { key: 'catalogue', label: 'Produits', icon: 'ri-shopping-bag-3-line', count: products.length },
     { key: 'services', label: 'Services', icon: 'ri-service-line', count: services.length },
     { key: 'reserver', label: 'Réserver', icon: 'ri-calendar-check-line', count: bookingServices.length },
+    { key: 'avis', label: 'Avis', icon: 'ri-star-smile-line', count: rating.count },
     { key: 'message', label: 'Message', icon: 'ri-chat-3-line' },
-  ]), [products.length, services.length, bookingServices.length]);
+  ]), [products.length, services.length, bookingServices.length, rating.count]);
 
   return (
     <div className="fixed inset-0 z-[75] flex items-center justify-center p-3 sm:p-4" role="dialog" aria-modal="true">
@@ -448,19 +516,42 @@ export default function MerchantCardModal({
                   <p className="text-sm text-foreground-600 leading-relaxed mt-3 whitespace-pre-line">{detail.description}</p>
                 )}
 
-                <button
-                  type="button"
-                  disabled={isOutOfStock(detail)}
-                  onClick={() => handleAdd(detail)}
-                  className={`w-full mt-4 py-3 rounded-full text-sm font-bold flex items-center justify-center gap-2 transition-colors whitespace-nowrap ${
-                    isOutOfStock(detail)
-                      ? 'bg-background-200/70 text-foreground-400 cursor-not-allowed'
-                      : 'bg-primary-500 text-background-50 hover:bg-primary-600 cursor-pointer'
-                  }`}
-                >
-                  <i className={added === detail.id ? 'ri-check-line' : 'ri-shopping-cart-2-line'}></i>
-                  {isOutOfStock(detail) ? 'Produit en rupture de stock' : added === detail.id ? 'Ajouté au panier !' : 'Commander'}
-                </button>
+                {detail.type === 'service' ? (
+                  <div className="mt-4 space-y-2">
+                    <button
+                      type="button"
+                      onClick={() => handleAdd(detail)}
+                      className="w-full py-3 rounded-full bg-primary-500 text-background-50 text-sm font-bold hover:bg-primary-600 transition-colors cursor-pointer flex items-center justify-center gap-2 whitespace-nowrap"
+                    >
+                      <i className={added === detail.id ? 'ri-check-line' : 'ri-shopping-cart-2-line'}></i>
+                      {added === detail.id ? 'Ajouté au panier !' : 'Demander ce service'}
+                    </button>
+                    {bookingServices.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => onBook(bookingServices[0].id, detail.name)}
+                        className="w-full py-3 rounded-full bg-background-100 border border-background-200/70 text-foreground-700 text-sm font-medium hover:bg-background-200/70 transition-colors cursor-pointer flex items-center justify-center gap-2 whitespace-nowrap"
+                      >
+                        <i className="ri-calendar-check-line"></i>
+                        Réserver ce service
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={isOutOfStock(detail)}
+                    onClick={() => handleAdd(detail)}
+                    className={`w-full mt-4 py-3 rounded-full text-sm font-bold flex items-center justify-center gap-2 transition-colors whitespace-nowrap ${
+                      isOutOfStock(detail)
+                        ? 'bg-background-200/70 text-foreground-400 cursor-not-allowed'
+                        : 'bg-primary-500 text-background-50 hover:bg-primary-600 cursor-pointer'
+                    }`}
+                  >
+                    <i className={added === detail.id ? 'ri-check-line' : 'ri-shopping-cart-2-line'}></i>
+                    {isOutOfStock(detail) ? 'Produit en rupture de stock' : added === detail.id ? 'Ajouté au panier !' : 'Commander'}
+                  </button>
+                )}
               </div>
             </div>
           ) : tab === 'catalogue' ? (
@@ -503,7 +594,12 @@ export default function MerchantCardModal({
             ) : (
               <div className="space-y-2">
                 {services.map((s) => (
-                  <div key={s.id} className="flex items-center gap-3 bg-background-50 border border-background-200/70 rounded-lg p-3">
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => setDetail(s)}
+                    className="w-full flex items-center gap-3 bg-background-50 border border-background-200/70 rounded-lg p-3 text-left cursor-pointer hover:border-accent-300 transition-colors"
+                  >
                     <div className="w-14 h-14 rounded-lg bg-background-100 overflow-hidden flex-shrink-0">
                       {s.image ? (
                         <img src={s.image} alt={s.name} className="w-full h-full object-cover" onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }} />
@@ -516,7 +612,10 @@ export default function MerchantCardModal({
                       {s.description && <p className="text-xs text-foreground-500 line-clamp-1">{s.description}</p>}
                       <p className="text-sm font-bold text-primary-600 mt-0.5 whitespace-nowrap">{money(s.price, merchantCurrency)}</p>
                     </div>
-                  </div>
+                    <span className="text-xs text-accent-600 font-semibold whitespace-nowrap flex items-center gap-0.5 flex-shrink-0">
+                      Voir le service<i className="ri-arrow-right-s-line"></i>
+                    </span>
+                  </button>
                 ))}
               </div>
             )
@@ -551,6 +650,106 @@ export default function MerchantCardModal({
                 ))}
               </div>
             )
+          ) : tab === 'avis' ? (
+            <div className="space-y-4">
+              {/* Résumé de la note (classement des meilleurs commerces/vendeurs) */}
+              <div className="flex items-center gap-4 p-4 bg-background-100/60 rounded-lg">
+                <div className="text-center flex-shrink-0">
+                  <div className="text-3xl font-bold font-heading text-foreground-950">{rating.average.toFixed(1)}</div>
+                  <StarsRow rating={rating.average} />
+                  <div className="text-[11px] text-foreground-500 mt-0.5">{rating.count} avis</div>
+                </div>
+                <div className="flex-1 text-xs text-foreground-500 leading-relaxed">
+                  Votre avis aide à classer les meilleurs commerces et vendeurs de la plateforme.
+                </div>
+              </div>
+
+              {/* Formulaire de dépôt d'avis */}
+              {!clientUserId ? (
+                <div className="px-4 py-3 bg-background-100 rounded-lg text-sm text-foreground-500 text-center">
+                  Connectez-vous pour laisser un avis.
+                </div>
+              ) : (
+                <form onSubmit={submitReview} className="p-4 rounded-lg border border-background-200/70 bg-background-50 space-y-3">
+                  <div>
+                    <span className="block text-xs font-medium text-foreground-600 mb-1.5">Votre note</span>
+                    <InteractiveStars value={reviewForm.rating} onChange={(v) => setReviewForm((f) => ({ ...f, rating: v }))} />
+                  </div>
+                  <div>
+                    <span className="block text-xs font-medium text-foreground-600 mb-1.5">Votre ressenti</span>
+                    <div className="flex flex-wrap gap-2">
+                      {REVIEW_SENTIMENTS.map((s) => (
+                        <button
+                          key={s.key}
+                          type="button"
+                          onClick={() => setReviewForm((f) => ({ ...f, sentiment: s.key }))}
+                          className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap ${
+                            reviewForm.sentiment === s.key ? s.className : 'bg-background-50 text-foreground-500 border-background-200/70 hover:bg-background-100'
+                          }`}
+                        >
+                          <i className={`${s.icon}`}></i>{s.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <input
+                    type="text"
+                    value={reviewForm.name}
+                    onChange={(e) => setReviewForm((f) => ({ ...f, name: e.target.value }))}
+                    placeholder="Votre nom"
+                    maxLength={80}
+                    className="w-full px-3 py-2 rounded-md border border-background-200/70 bg-background-50 text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-accent-300"
+                  />
+                  <textarea
+                    value={reviewForm.comment}
+                    onChange={(e) => setReviewForm((f) => ({ ...f, comment: e.target.value }))}
+                    placeholder="Partagez votre expérience…"
+                    maxLength={1000}
+                    className="w-full px-3 py-2 rounded-md border border-background-200/70 bg-background-50 text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-accent-300 min-h-[80px]"
+                  ></textarea>
+                  {reviewMsg && (
+                    <p className={`text-xs ${reviewMsg.type === 'ok' ? 'text-accent-700' : 'text-red-500'}`}>{reviewMsg.text}</p>
+                  )}
+                  <button
+                    type="submit"
+                    disabled={reviewSending}
+                    className="w-full py-2.5 rounded-full bg-primary-500 text-background-50 text-sm font-bold hover:bg-primary-600 disabled:opacity-60 transition-colors cursor-pointer flex items-center justify-center gap-2 whitespace-nowrap"
+                  >
+                    {reviewSending ? <i className="ri-loader-4-line animate-spin"></i> : <i className="ri-send-plane-line"></i>}
+                    Publier mon avis
+                  </button>
+                </form>
+              )}
+
+              {/* Liste des avis */}
+              {reviews.length === 0 ? (
+                <EmptyBlock icon="ri-star-smile-line" text="Aucun avis pour le moment. Soyez le premier !" />
+              ) : (
+                <ul className="space-y-3">
+                  {reviews.map((r) => {
+                    const sm = sentimentMeta(r.sentiment);
+                    return (
+                      <li key={r.id} className="p-3 rounded-lg border border-background-200/70 bg-background-50">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="w-7 h-7 rounded-full bg-secondary-100 text-secondary-800 flex items-center justify-center text-xs font-bold flex-shrink-0">
+                            {r.authorName.charAt(0).toUpperCase()}
+                          </span>
+                          <span className="text-sm font-semibold text-foreground-900">{r.authorName}</span>
+                          {sm && (
+                            <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium border ${sm.className}`}>
+                              <i className={sm.icon}></i>{sm.label}
+                            </span>
+                          )}
+                          <span className="ml-auto text-[11px] text-foreground-400">{formatVendorReviewDate(r.createdAt)}</span>
+                        </div>
+                        <div className="mt-1.5"><StarsRow rating={r.rating} /></div>
+                        {r.comment && <p className="text-sm text-foreground-600 leading-relaxed mt-1.5 whitespace-pre-line">{r.comment}</p>}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
           ) : (
             /* Messagerie privée */
             <div className="flex flex-col h-full">
@@ -610,6 +809,40 @@ function EmptyBlock({ icon, text }: { icon: string; text: string }) {
     <div className="flex flex-col items-center justify-center h-40 text-foreground-400">
       <i className={`${icon} text-3xl mb-2`}></i>
       <p className="text-sm">{text}</p>
+    </div>
+  );
+}
+
+/** Étoiles de notation (lecture seule). */
+function StarsRow({ rating }: { rating: number }) {
+  const full = Math.round(rating);
+  return (
+    <span className="inline-flex items-center gap-0.5" title={`${rating.toFixed(1)} / 5`}>
+      {[1, 2, 3, 4, 5].map((n) => (
+        <i key={n} className={`${n <= full ? 'ri-star-fill text-accent-500' : 'ri-star-line text-foreground-300'} text-sm`}></i>
+      ))}
+    </span>
+  );
+}
+
+/** Étoiles cliquables (saisie de la note). */
+function InteractiveStars({ value, onChange }: { value: number; onChange: (v: number) => void }) {
+  const [hover, setHover] = useState(0);
+  const shown = hover || value;
+  return (
+    <div className="flex items-center gap-1" onMouseLeave={() => setHover(0)}>
+      {[1, 2, 3, 4, 5].map((n) => (
+        <button
+          key={n}
+          type="button"
+          onClick={() => onChange(n)}
+          onMouseEnter={() => setHover(n)}
+          className="cursor-pointer transition-transform hover:scale-110"
+          aria-label={`${n} étoile${n > 1 ? 's' : ''}`}
+        >
+          <i className={`${n <= shown ? 'ri-star-fill text-accent-500' : 'ri-star-line text-foreground-300'} text-2xl`}></i>
+        </button>
+      ))}
     </div>
   );
 }
