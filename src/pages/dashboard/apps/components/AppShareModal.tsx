@@ -36,6 +36,8 @@ export default function AppShareModal({
   const [all, setAll] = useState(true);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [query, setQuery] = useState('');
+  const [limit, setLimit] = useState('0');
+  const [condition, setCondition] = useState('');
 
   useEffect(() => {
     let active = true;
@@ -45,6 +47,8 @@ export default function AppShareModal({
       setShared(state.shared);
       setAll(state.all);
       setSelected(new Set(state.vendorIds));
+      setLimit(String(state.limiteVendeur || 0));
+      setCondition(state.conditionPlus || '');
       setLoading(false);
     })();
     return () => { active = false; };
@@ -69,6 +73,8 @@ export default function AppShareModal({
         shared,
         all,
         vendorIds: [...selected],
+        limiteVendeur: Number(limit) || 0,
+        conditionPlus: condition,
       });
       onSaved();
     } catch (err) {
@@ -231,6 +237,40 @@ export default function AppShareModal({
                     )}
                   </>
                 )}
+              </div>
+            )}
+
+            {shared && (
+              <div className="mt-4 rounded-lg border border-background-200/70 p-4">
+                <div className="flex items-center gap-2 mb-1">
+                  <i className="ri-speed-up-line text-primary-500"></i>
+                  <h4 className="text-sm font-semibold text-foreground-900">Limite par vendeur</h4>
+                </div>
+                <p className="text-[11px] text-foreground-400 mb-3">
+                  Ex. limitez à 1 calendrier (ZCalendar) par vendeur. Laissez 0 pour autoriser sans limite.
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="sm:col-span-1">
+                    <label className="block text-[11px] font-semibold text-foreground-600 mb-1.5">Limite (0 = illimité)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={limit}
+                      onChange={(e) => setLimit(e.target.value)}
+                      className="w-full px-3 py-2 rounded-lg border border-background-200/70 bg-background-50 text-sm text-foreground-900 focus:outline-none focus:border-primary-300"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-[11px] font-semibold text-foreground-600 mb-1.5">Condition pour en avoir plus</label>
+                    <input
+                      type="text"
+                      value={condition}
+                      onChange={(e) => setCondition(e.target.value)}
+                      placeholder="Ex. contacter la marketplace pour une offre Pro"
+                      className="w-full px-3 py-2 rounded-lg border border-background-200/70 bg-background-50 text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300"
+                    />
+                  </div>
+                </div>
               </div>
             )}
 

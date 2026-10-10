@@ -451,6 +451,8 @@ export default function VendeurEspacePage() {
           marketplaceId={tenant?.id}
           editing={editing}
           defaultType={formType}
+          vendorCategoryId={relation?.categorieId ?? null}
+          vendorCategoryNom={relation?.categorieNom ?? null}
           onClose={() => { setShowForm(false); setEditing(null); }}
           onSaved={() => { setShowForm(false); setEditing(null); loadData(); }}
         />
@@ -538,7 +540,7 @@ function ContentSwitch({
 
     case 'annonces':
       return (
-        <SectionBlock icon="ri-megaphone-line" title="Mes annonces" onNew={() => onNew('immobilier')} newLabel="Nouvelle annonce">
+        <SectionBlock icon="ri-megaphone-line" title="Mes annonces" onNew={() => onNew('annonces')} newLabel="Nouvelle annonce">
           {renderGrid(annonces)}
         </SectionBlock>
       );

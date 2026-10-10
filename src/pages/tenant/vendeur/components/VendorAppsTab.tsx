@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { getMainSiteUrl } from '@/lib/domain';
+import { Link } from 'react-router-dom';
 import { fetchVendorSharedApps, type SharedApp } from '@/lib/appSharing';
 
 interface VendorAppsTabProps {
@@ -72,15 +72,33 @@ export default function VendorAppsTab({ marketplaceId, vendorId }: VendorAppsTab
             </div>
           </div>
           {app.description && (
-            <p className="text-xs text-foreground-500 leading-relaxed line-clamp-3 mb-4 flex-1">{app.description}</p>
+            <p className="text-xs text-foreground-500 leading-relaxed line-clamp-3 mb-3 flex-1">{app.description}</p>
           )}
-          <a
-            href={app.nompage ? `${getMainSiteUrl()}/dashboard/${app.nompage}` : getMainSiteUrl()}
+
+          {(app.limiteVendeur > 0 || app.conditionPlus) && (
+            <div className="mb-3 px-3 py-2 rounded-lg bg-background-100 border border-background-200/70">
+              {app.limiteVendeur > 0 && (
+                <p className="text-[11px] text-foreground-700 flex items-center gap-1.5">
+                  <i className="ri-speed-up-line text-primary-500"></i>
+                  Limité à <strong>{app.limiteVendeur}</strong> par vendeur
+                </p>
+              )}
+              {app.conditionPlus && (
+                <p className="text-[11px] text-foreground-500 mt-1 flex items-start gap-1.5">
+                  <i className="ri-information-line mt-0.5"></i>
+                  <span>{app.conditionPlus}</span>
+                </p>
+              )}
+            </div>
+          )}
+
+          <Link
+            to={`/vendor-dashboard/app/${app.nompage}`}
             className="mt-auto flex items-center justify-center gap-2 px-4 py-2.5 rounded-full bg-primary-500 text-background-50 text-sm font-semibold hover:bg-primary-600 transition-colors cursor-pointer no-underline whitespace-nowrap"
           >
-            <i className="ri-external-link-line"></i>
+            <i className="ri-play-circle-line"></i>
             Ouvrir l&apos;application
-          </a>
+          </Link>
         </div>
       ))}
     </div>

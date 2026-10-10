@@ -3403,3 +3403,29 @@ Avant, seuls le CSS du thème était injecté ; la structure des pages restait d
 
 #### D. Vérifications
 - Build ✅. Non cliqué dans le navigateur : à tester — filtrer par catégorie puis sous-catégorie sur `/marketplace/produits` et `/marketplace/services` ; dans `/vendor-dashboard`, basculer la Vue d'ensemble sur 7 puis 30 jours ; étoiler une annonce puis vérifier qu'elle apparaît en « Annonce à la une » sur `/boutique/:id` (et qu'elle ne remonte pas sur la marketplace).
+
+### Phase 131 : Apps vendeur dans le compte, limites par vendeur, modal produit/service/annonce & pays/ville des contenus ✅
+- **Objectif** : ouvrir les applications partagées **dans** le compte vendeur, permettre au propriétaire de fixer des **limites par vendeur** sur les apps partagées, et séparer clairement **produit / service / annonce** dans le modal d'ajout, avec la catégorie de la marketplace et le pays/ville du compte vendeur.
+
+#### A. Ouvrir l'application DANS `/vendor-dashboard` ✅
+- `VendorAppsTab` : le bouton « Ouvrir l'application » pointe désormais vers une route **interne** `/vendor-dashboard/app/:slug` (via `Link`) au lieu de sortir vers `zifek.fr/dashboard/<app>` de la marketplace. L'app tourne donc sur **les données du vendeur connecté**.
+- Nouvelle page **`VendorAppHost`** : mappe le slug de l'app (zcalendar, forms, gestionpro, zcall, file-manager, documents, mon-assistant, customers-manager, ma-fidelite, etc.) vers le composant d'app correspondant, chargé **en lazy** (Suspense), avec un en-tête « retour au tableau de bord ». Repli propre si l'app n'est pas disponible.
+- Route ajoutée dans `TenantStore` : `/vendor-dashboard/app/:slug`.
+- **Fichiers clés** : `src/pages/tenant/vendeur/VendorAppHost.tsx`, `src/pages/tenant/vendeur/components/VendorAppsTab.tsx`, `src/pages/tenant/TenantStore.tsx`.
+
+#### B. Limites d'utilisation par vendeur (paramétrées par la marketplace) ✅
+- **Colonnes ajoutées** à `appvendeur` : `limite_vendeur integer DEFAULT 0` (0 = illimité) et `condition_plus text` (condition à remplir pour obtenir davantage). Non destructif.
+- **Modal de partage** (`AppShareModal`) : nouveau bloc **« Limite par vendeur »** (champ nombre + condition pour en avoir plus), enregistré avec le partage.
+- **Côté vendeur** (`VendorAppsTab`) : la limite et la condition sont affichées sur la carte de l'app (ex. « Limité à 1 par vendeur » + condition).
+- **Fichiers clés** : `src/lib/appSharing.ts` (`AppSharingState`, `fetchAppSharingState`, `setAppSharing`, `fetchVendorSharedApps`, `updateAppLimits`), `src/pages/dashboard/apps/components/AppShareModal.tsx`, `src/pages/tenant/vendeur/components/VendorAppsTab.tsx`.
+
+#### C. Modal d'ajout : produit ≠ service ≠ annonce ✅
+- `VendorProductForm` : titre contextuel (**Nouveau produit / Nouveau service / Nouvelle annonce**) et sélecteur de **nature** (Produit / Service / Annonce) au lieu de la liste hétérogène. Pour les annonces, un **sous-type** (immobilier, véhicules, emploi…). Le type enregistré en découle (`produits` / `services` / sous-type d'annonce).
+- **Catégorie de la marketplace + sous-catégories** : le sélecteur charge **strictement** les catégories du commerce (`fetchCommerceCategories(idcommerce)`) et affiche la hiérarchie **catégorie → sous-catégories** (optgroups). Pour produits, services ET annonces.
+- **Catégorie principale = catégorie du compte vendeur** : pré-remplie depuis `userwebsite.categorie_id` / `categorie_nom` (relation vendeur), rappelée sous le sélecteur et modifiable.
+- **Pays & ville du compte** : enregistrés en silence sur chaque contenu (`annonce.pays` + `annonce.ville` issus de `users.Pays` / `users.Ville`), non saisis dans le formulaire (un rappel discret l'indique). **Champ téléphone retiré** du modal (le téléphone du compte sert de contact).
+- **Fichiers clés** : `src/pages/tenant/vendeur/components/VendorProductForm.tsx`, `src/pages/tenant/vendeur/page.tsx` (passage de la nature + catégorie vendeur), `src/pages/tenant/vendeur/components/VendorOverview.tsx` (nature « annonce »).
+- **Migration** : `ALTER TABLE annonce ADD COLUMN pays character varying` ; `ALTER TABLE appvendeur ADD COLUMN limite_vendeur integer DEFAULT 0` ; `ALTER TABLE appvendeur ADD COLUMN condition_plus text`.
+
+#### D. Vérifications
+- Build ✅. Non cliqué dans le navigateur : à tester — ouvrir une app partagée depuis `/vendor-dashboard` (elle doit s'ouvrir dans `/vendor-dashboard/app/<app>`), régler une limite « 1 » sur ZCalendar puis vérifier son affichage côté vendeur, ajouter un produit (titre « Nouveau produit », catégorie marketplace + sous-catégories, catégorie vendeur par défaut), puis vérifier en base que `pays` et `ville` sont renseignés et qu'aucun champ téléphone n'apparaît.

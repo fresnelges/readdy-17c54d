@@ -32,6 +32,7 @@ import MarketplaceCatalogPage from '@/pages/public/MarketplaceCatalogPage';
 import CategorySellersPage from '@/pages/public/CategorySellersPage';
 import VendorShopPage from '@/pages/public/VendorShopPage';
 import VendeurEspacePage from './vendeur/page';
+import VendorAppHost from './vendeur/VendorAppHost';
 import FacebookPixel from '@/components/feature/FacebookPixel';
 import TenantVisitTracker, { ProductViewTracker } from '@/components/feature/TenantVisitTracker';
 import { getStoreCapabilities } from '@/lib/accountType';
@@ -181,6 +182,7 @@ export default function TenantStore() {
             <Route path="/vendeur/inscription" element={<VendeurRegisterPage />} />
             <Route path="/vendeur/espace" element={<VendeurEspacePage />} />
             <Route path="/vendor-dashboard" element={<VendeurEspacePage />} />
+            <Route path="/vendor-dashboard/app/:slug" element={<VendorAppHost />} />
             <Route path="/vendeurs" element={<VendeursPage />} />
             <Route path="/categories" element={<CategoriesPage />} />
             <Route path="/annonces" element={<AnnoncesPage />} />

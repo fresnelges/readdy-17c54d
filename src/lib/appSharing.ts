@@ -23,12 +23,18 @@ export interface SharedApp {
   icon: string;
   /** true = partagée avec tous les vendeurs. */
   tous: boolean;
+  /** Limite d'utilisation par vendeur (0 = illimité). Ex. 1 calendrier par vendeur. */
+  limiteVendeur: number;
+  /** Condition à remplir pour obtenir davantage (texte libre de la marketplace). */
+  conditionPlus: string;
 }
 
 export interface AppSharingState {
   shared: boolean;
   all: boolean;
   vendorIds: number[];
+  limiteVendeur: number;
+  conditionPlus: string;
 }
 
 /** Icône/label de repli par page d'app (miroir de l'AppStore). */
@@ -71,6 +77,8 @@ interface AppvendeurRow {
   status: number | null;
   partage_vendeurs: number | null;
   partage_tous: number | null;
+  limite_vendeur: number | null;
+  condition_plus: string | null;
 }
 
 interface AppstoreRow {
@@ -94,7 +102,7 @@ export async function fetchSharingApps(marketplaceId: number): Promise<(Appvende
   try {
     const { data: installed, error } = await supabase
       .from('appvendeur')
-      .select('id, idapp, nomapp, nompage, status, partage_vendeurs, partage_tous')
+      .select('id, idapp, nomapp, nompage, status, partage_vendeurs, partage_tous, limite_vendeur, condition_plus')
       .eq('idcommerce', marketplaceId)
       .order('id', { ascending: false });
     if (error || !installed) return [];
@@ -145,20 +153,23 @@ export async function fetchAppSharingState(appvendeurId: number): Promise<AppSha
   try {
     const { data: row } = await supabase
       .from('appvendeur')
-      .select('partage_vendeurs, partage_tous')
+      .select('partage_vendeurs, partage_tous, limite_vendeur, condition_plus')
       .eq('id', appvendeurId)
       .maybeSingle();
     const { data: acces } = await supabase
       .from('appvendeur_acces')
       .select('idvendeur')
       .eq('idappvendeur', appvendeurId);
+    const r = row as { partage_vendeurs?: number; partage_tous?: number; limite_vendeur?: number; condition_plus?: string } | null;
     return {
-      shared: Number((row as { partage_vendeurs?: number } | null)?.partage_vendeurs) === 1,
-      all: Number((row as { partage_tous?: number } | null)?.partage_tous) !== 0,
+      shared: Number(r?.partage_vendeurs) === 1,
+      all: Number(r?.partage_tous) !== 0,
       vendorIds: (acces as { idvendeur: number }[] | null)?.map((a) => Number(a.idvendeur)) || [],
+      limiteVendeur: Number(r?.limite_vendeur || 0),
+      conditionPlus: (r?.condition_plus || '').trim(),
     };
   } catch {
-    return { shared: false, all: true, vendorIds: [] };
+    return { shared: false, all: true, vendorIds: [], limiteVendeur: 0, conditionPlus: '' };
   }
 }
 
@@ -174,11 +185,19 @@ export async function setAppSharing(params: {
   shared: boolean;
   all: boolean;
   vendorIds: number[];
+  limiteVendeur?: number;
+  conditionPlus?: string;
 }): Promise<void> {
   const { appvendeurId, marketplaceId, shared, all, vendorIds } = params;
+  const limite = Number.isFinite(params.limiteVendeur) && (params.limiteVendeur ?? 0) > 0 ? Math.floor(params.limiteVendeur as number) : 0;
   const { error } = await supabase
     .from('appvendeur')
-    .update({ partage_vendeurs: shared ? 1 : 0, partage_tous: all ? 1 : 0 })
+    .update({
+      partage_vendeurs: shared ? 1 : 0,
+      partage_tous: all ? 1 : 0,
+      limite_vendeur: limite,
+      condition_plus: (params.conditionPlus || '').trim() || null,
+    })
     .eq('id', appvendeurId);
   if (error) throw error;
 
@@ -199,6 +218,23 @@ export async function setAppSharing(params: {
   }
 }
 
+/**
+ * Définit la limite d'utilisation par vendeur (0 = illimité) et la condition
+ * à remplir pour obtenir davantage, pour une app partagée aux vendeurs.
+ */
+export async function updateAppLimits(params: {
+  appvendeurId: number;
+  limiteVendeur: number;
+  conditionPlus: string;
+}): Promise<void> {
+  const limite = Number.isFinite(params.limiteVendeur) && params.limiteVendeur > 0 ? Math.floor(params.limiteVendeur) : 0;
+  const { error } = await supabase
+    .from('appvendeur')
+    .update({ limite_vendeur: limite, condition_plus: params.conditionPlus.trim() || null })
+    .eq('id', params.appvendeurId);
+  if (error) throw error;
+}
+
 /** Apps partagées à un vendeur donné (global ou sélection nominative). */
 export async function fetchVendorSharedApps(
   marketplaceId: number,
@@ -208,7 +244,7 @@ export async function fetchVendorSharedApps(
   try {
     const { data: installed, error } = await supabase
       .from('appvendeur')
-      .select('id, idapp, nomapp, nompage, status, partage_vendeurs, partage_tous')
+      .select('id, idapp, nomapp, nompage, status, partage_vendeurs, partage_tous, limite_vendeur, condition_plus')
       .eq('idcommerce', marketplaceId)
       .eq('partage_vendeurs', 1)
       .eq('status', 1);
@@ -245,6 +281,8 @@ export async function fetchVendorSharedApps(
         image: meta?.image || '',
         icon: appIconFor(nompage),
         tous: Number(r.partage_tous) === 1,
+        limiteVendeur: Number(r.limite_vendeur || 0),
+        conditionPlus: (r.condition_plus || '').trim(),
       };
     });
   } catch {

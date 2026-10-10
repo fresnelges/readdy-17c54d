@@ -261,7 +261,7 @@ export default function VendorOverview({
             Ajouter un service
           </button>
           <button
-            onClick={() => onNewAnnonce('immobilier')}
+            onClick={() => onNewAnnonce('annonces')}
             className="flex items-center gap-2 px-4 py-2.5 rounded-full bg-accent-100 text-accent-900 text-sm font-semibold hover:bg-accent-200 transition-colors cursor-pointer whitespace-nowrap"
           >
             <i className="ri-add-line"></i>
