@@ -1,11 +1,12 @@
 import { useTenant } from '@/hooks/useTenant';
 import { Link, useLocation } from 'react-router-dom';
-import { useEffect, useState, useRef } from 'react';
+import { useEffect, useState } from 'react';
 import { useAuth } from '@/hooks/useAuth';
 import { useCart } from '@/hooks/useCart';
 import { supabase } from '@/lib/supabase';
 import { resolveStoreName } from '@/lib/display';
-import { isMarketplaceTheme, isMarketplaceMixedAccount, TYPE_COMPTE_VENDEUR } from '@/lib/marketplace';
+import { getMainSiteUrl } from '@/lib/domain';
+import { isMarketplaceTheme, isMarketplaceMixedAccount, isMarketplaceAccount, TYPE_COMPTE_VENDEUR } from '@/lib/marketplace';
 import LanguageSwitcher from '@/components/feature/LanguageSwitcher';
 import CurrencySwitcher from '@/components/feature/CurrencySwitcher';
 import { getStoreCapabilities } from '@/lib/accountType';
@@ -74,25 +75,10 @@ export default function TenantNavbar() {
   const location = useLocation();
   const { user, logout } = useAuth(); // Get logged-in user (if any)
   const { count: cartCount } = useCart();
-  const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [navCounts, setNavCounts] = useState({ products: 0, services: 0, hebergements: 0 });
   const [hebergementInstalled, setHebergementInstalled] = useState(false);
   const [logoFailedUrl, setLogoFailedUrl] = useState('');
   const [bookingInfo, setBookingInfo] = useState<{ hasBooking: boolean; defaultServiceId: number | null }>({ hasBooking: false, defaultServiceId: null });
-  const userMenuRef = useRef<HTMLDivElement>(null);
-
-  // ── Close user menu on outside click ────────────────────────
-  useEffect(() => {
-    const handleClickOutside = (e: MouseEvent) => {
-      if (userMenuRef.current && !userMenuRef.current.contains(e.target as Node)) {
-        setUserMenuOpen(false);
-      }
-    };
-    if (userMenuOpen) {
-      document.addEventListener('mousedown', handleClickOutside);
-    }
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, [userMenuOpen]);
 
   // ── Dynamic Google Font loading ──────────────────────────────
   useEffect(() => {
@@ -187,6 +173,14 @@ export default function TenantNavbar() {
   // Si l'image du logo est introuvable, on retombe proprement sur l'initiale
   // du nom plutôt que d'afficher un cadre vide.
   const logoBroken = Boolean(storeLogo) && logoFailedUrl === storeLogo;
+
+  // ── Bouton compte : destination selon la session et le type de site ──
+  //  • client connecté                → espace client (/mon-compte, site principal)
+  //  • vendeur connecté sur marketplace → espace vendeur (/vendor-dashboard)
+  const isMarketplaceStore = isMarketplaceAccount(tenant.type, tenant.typecompte) || isMarketplaceTheme(theme);
+  const isSellerSession = Boolean(user) && (user?.typecompte === TYPE_COMPTE_VENDEUR || user?.type === 'Vendeur');
+  const accountExternal = isSellerSession && isMarketplaceStore ? '' : `${getMainSiteUrl()}/mon-compte`;
+  const accountInternal = '/vendor-dashboard';
 
   // Le type de compte du marchand détermine les sections réellement proposées.
   const caps = getStoreCapabilities(tenant.type, tenant.typecompte);
@@ -343,59 +337,48 @@ export default function TenantNavbar() {
               {/* ── Currency switcher (équivalence dans la monnaie du visiteur) ── */}
               <CurrencySwitcher compact nativeCurrency={tenant?.monaie || 'MAD'} className="mr-1" />
 
-              {/* ── User account button (for Zifek client users) ── */}
-              <div className="relative ml-2" ref={userMenuRef}>
+              {/* ── Bouton compte : redirige selon le rôle de la session ── */}
+              <div className="flex items-center gap-1 ml-2">
                 {user ? (
                   <>
-                    <button
-                      onClick={() => setUserMenuOpen(!userMenuOpen)}
-                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium cursor-pointer transition-colors whitespace-nowrap bg-accent-100/70 text-accent-700 hover:bg-accent-200/70"
-                    >
-                      <div className="w-5 h-5 rounded-full bg-accent-300 flex items-center justify-center overflow-hidden flex-shrink-0">
-                        {user.image ? (
-                          <img src={user.image} alt="" className="w-full h-full object-cover" />
-                        ) : (
-                          <i className="ri-user-line text-[10px] text-accent-600"></i>
-                        )}
-                      </div>
-                      <span className="hidden md:inline max-w-[100px] truncate">{user.name}</span>
-                      <i className={`ri-arrow-down-s-line text-xs transition-transform ${userMenuOpen ? 'rotate-180' : ''}`}></i>
-                    </button>
-
-                    {userMenuOpen && (
-                      <div className="absolute right-0 top-full mt-1.5 w-56 bg-background-50 border border-background-200/70 rounded-lg shadow-lg py-1 z-50">
-                        <div className="px-3 py-2 border-b border-background-200/70">
-                          <p className="text-xs font-semibold text-foreground-800 truncate">{user.name}</p>
-                          <p className="text-[10px] text-foreground-500 truncate">{user.email}</p>
-                        </div>
-                        <Link
-                          to="/mon-compte"
-                          className="flex items-center gap-2 px-3 py-2 text-xs text-foreground-700 hover:bg-background-100 cursor-pointer no-underline transition-colors"
-                        >
-                          <i className="ri-dashboard-line text-sm text-accent-500"></i>
-                          Mon espace Zifek
-                        </Link>
-                        <Link
-                          to="/mon-compte"
-                          className="flex items-center gap-2 px-3 py-2 text-xs text-foreground-700 hover:bg-background-100 cursor-pointer no-underline transition-colors"
-                        >
-                          <i className="ri-t-shirt-line text-sm text-accent-500"></i>
-                          Mon Armoire
-                        </Link>
-                        <div className="border-t border-background-200/70 mt-1 pt-1">
-                          <button
-                            onClick={() => {
-                              logout();
-                              setUserMenuOpen(false);
-                            }}
-                            className="flex items-center gap-2 px-3 py-2 text-xs text-foreground-500 hover:bg-background-100 cursor-pointer w-full text-left transition-colors"
-                          >
-                            <i className="ri-logout-box-line text-sm"></i>
-                            Déconnexion
-                          </button>
-                        </div>
-                      </div>
+                    {accountExternal ? (
+                      <a
+                        href={accountExternal}
+                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium cursor-pointer transition-colors whitespace-nowrap no-underline bg-accent-100/70 text-accent-700 hover:bg-accent-200/70"
+                      >
+                        <span className="w-5 h-5 rounded-full bg-accent-300 flex items-center justify-center overflow-hidden flex-shrink-0">
+                          {user.image ? (
+                            <img src={user.image} alt="" className="w-full h-full object-cover" />
+                          ) : (
+                            <i className="ri-user-line text-[10px] text-accent-600"></i>
+                          )}
+                        </span>
+                        <span className="hidden md:inline max-w-[100px] truncate">{user.name}</span>
+                      </a>
+                    ) : (
+                      <Link
+                        to={accountInternal}
+                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium cursor-pointer transition-colors whitespace-nowrap no-underline bg-accent-100/70 text-accent-700 hover:bg-accent-200/70"
+                      >
+                        <span className="w-5 h-5 rounded-full bg-accent-300 flex items-center justify-center overflow-hidden flex-shrink-0">
+                          {user.image ? (
+                            <img src={user.image} alt="" className="w-full h-full object-cover" />
+                          ) : (
+                            <i className="ri-store-2-line text-[10px] text-accent-600"></i>
+                          )}
+                        </span>
+                        <span className="hidden md:inline max-w-[100px] truncate">{user.nomcommerce || user.name}</span>
+                      </Link>
                     )}
+                    <button
+                      type="button"
+                      onClick={logout}
+                      aria-label="Déconnexion"
+                      title="Déconnexion"
+                      className="w-8 h-8 flex items-center justify-center rounded-full text-foreground-500 hover:bg-background-100 hover:text-red-500 transition-colors cursor-pointer"
+                    >
+                      <i className="ri-logout-box-line text-sm"></i>
+                    </button>
                   </>
                 ) : (
                   <Link
@@ -403,7 +386,7 @@ export default function TenantNavbar() {
                     className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium cursor-pointer transition-colors whitespace-nowrap no-underline bg-accent-500 text-background-50 hover:bg-accent-600"
                   >
                     <i className="ri-user-line text-sm"></i>
-                    <span className="hidden md:inline">Mon compte</span>
+                    <span className="hidden md:inline">Connexion</span>
                   </Link>
                 )}
               </div>

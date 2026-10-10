@@ -13,6 +13,10 @@ interface AnnonceCardProps {
   annonce: MarketplaceAnnonce;
   monaie: string;
   className?: string;
+  /** Nom de la boutique qui a publié le contenu (affiché sous le titre). */
+  sellerName?: string;
+  /** Lien de réservation (services) — affiche un bouton « Réserver ». */
+  reserveHref?: string;
 }
 
 function priceLabel(prix: string | null, monaie: string): string {
@@ -35,7 +39,7 @@ function typeBadge(annonce: MarketplaceAnnonce): { label: string; icon: string; 
   };
 }
 
-export default function AnnonceCard({ annonce, monaie, className = '' }: AnnonceCardProps) {
+export default function AnnonceCard({ annonce, monaie, className = '', sellerName, reserveHref }: AnnonceCardProps) {
   const img = resolveMediaUrl(annonce.image);
   const badge = typeBadge(annonce);
 
@@ -78,6 +82,12 @@ export default function AnnonceCard({ annonce, monaie, className = '' }: Annonce
 
       <div className="p-3.5 md:p-4 flex flex-col flex-1 pointer-events-none">
         <h3 className="text-sm font-semibold text-foreground-900 mb-1 line-clamp-2">{annonce.titre}</h3>
+        {sellerName && (
+          <span className="text-[11px] text-foreground-500 flex items-center gap-1 mb-1.5 min-w-0">
+            <i className="ri-store-2-line text-primary-500"></i>
+            <span className="truncate">{sellerName}</span>
+          </span>
+        )}
         {annonce.description && (
           <p className="text-xs text-foreground-500 line-clamp-2 mb-2">{annonce.description}</p>
         )}
@@ -88,15 +98,26 @@ export default function AnnonceCard({ annonce, monaie, className = '' }: Annonce
               <i className="ri-map-pin-line"></i>
               {annonce.ville || 'Ville non précisée'}
             </span>
-            {annonce.telephone && (
-              <a
-                href={`tel:${annonce.telephone}`}
-                className="pointer-events-auto flex-shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium bg-primary-500 text-background-50 hover:bg-primary-600 transition-colors no-underline whitespace-nowrap"
-              >
-                <i className="ri-phone-line"></i>
-                Contacter
-              </a>
-            )}
+            <div className="flex items-center gap-1.5 flex-shrink-0">
+              {reserveHref && (
+                <Link
+                  to={reserveHref}
+                  className="pointer-events-auto flex-shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-accent-500 text-background-50 hover:bg-accent-600 transition-colors no-underline whitespace-nowrap"
+                >
+                  <i className="ri-calendar-check-line"></i>
+                  Réserver
+                </Link>
+              )}
+              {annonce.telephone && (
+                <a
+                  href={`tel:${annonce.telephone}`}
+                  className="pointer-events-auto flex-shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium bg-primary-500 text-background-50 hover:bg-primary-600 transition-colors no-underline whitespace-nowrap"
+                >
+                  <i className="ri-phone-line"></i>
+                  Contacter
+                </a>
+              )}
+            </div>
           </div>
         </div>
       </div>

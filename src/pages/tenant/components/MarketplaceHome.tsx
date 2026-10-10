@@ -117,11 +117,14 @@ export default function MarketplaceHome() {
   const [sellers, setSellers] = useState<MarketplaceSeller[]>([]);
   const [adBanners, setAdBanners] = useState<MarketplaceAdBanner[]>([]);
   const [networks, setNetworks] = useState<Reseau[]>([]);
+  const [sellerNames, setSellerNames] = useState<Record<number, string>>({});
   const [loading, setLoading] = useState(true);
 
   const monaie = normalizeCurrency(tenant?.monaie || 'MAD');
   const storeName = resolveStoreName(tenant, theme);
   const storeDescription = htmlToText(tenant?.description || tenant?.aboutus);
+  // Badge « Ouvert / Fermé » de la marketplace elle-même (ses propres horaires).
+  const marketOpen = hasOpeningHours(tenant?.horaires_json) ? getOpenState(tenant?.horaires_json) : null;
 
   useEffect(() => {
     if (!merchantId) return;
@@ -150,6 +153,11 @@ export default function MarketplaceHome() {
         setProduits(produitList);
         setServices(serviceList);
         setAdBanners(ads);
+
+        // Nom de la boutique pour chaque carte de contenu.
+        const nameMap: Record<number, string> = {};
+        sellerBase.forEach((s) => { nameMap[s.userId] = s.nomcommerce; });
+        setSellerNames(nameMap);
 
         const nets = await fetchSellerNetworks(merchantId);
         if (cancelled) return;
@@ -204,10 +212,21 @@ export default function MarketplaceHome() {
   );
 
   // 1b. Badge « membre du réseau » (si la marketplace a rejoint un réseau)
-  if (networks.length > 0) {
+  if (networks.length > 0 || marketOpen) {
     blocks.push(
       <section key="network" className="border-b border-background-200/70 bg-accent-50/40">
         <div className="w-full px-4 md:px-6 max-w-7xl mx-auto py-4 flex flex-wrap items-center justify-center gap-2">
+          {marketOpen && (
+            <span
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold ${marketOpen.open ? 'bg-green-100 text-green-700' : 'bg-red-50 text-red-600'}`}
+            >
+              <span className={`w-1.5 h-1.5 rounded-full ${marketOpen.open ? 'bg-green-500' : 'bg-red-500'}`}></span>
+              {marketOpen.open ? 'Ouvert maintenant' : 'Fermé maintenant'}
+              {marketOpen.todayLabel && (
+                <span className="font-normal opacity-70">· {marketOpen.todayLabel}</span>
+              )}
+            </span>
+          )}
           {networks.map((n) => (
             <span
               key={n.id}
@@ -275,6 +294,7 @@ export default function MarketplaceHome() {
                 key={a.id}
                 annonce={a}
                 monaie={monaie}
+                sellerName={a.idvendeur ? sellerNames[a.idvendeur] : undefined}
                 className={i >= 4 ? 'hidden lg:flex' : ''}
               />
             ))}
@@ -301,7 +321,7 @@ export default function MarketplaceHome() {
           <SectionHeading icon="ri-shopping-bag-3-line" title="Produits des vendeurs" linkTo="/marketplace/produits" />
           <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 md:gap-5">
             {produits.map((a) => (
-              <AnnonceCard key={a.id} annonce={a} monaie={monaie} />
+              <AnnonceCard key={a.id} annonce={a} monaie={monaie} sellerName={a.idvendeur ? sellerNames[a.idvendeur] : undefined} />
             ))}
           </div>
           <div className="mt-8 flex justify-center">
@@ -394,7 +414,7 @@ export default function MarketplaceHome() {
           <SectionHeading icon="ri-service-line" title="Services des vendeurs" linkTo="/marketplace/services" />
           <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 md:gap-5">
             {services.map((a) => (
-              <AnnonceCard key={a.id} annonce={a} monaie={monaie} />
+              <AnnonceCard key={a.id} annonce={a} monaie={monaie} sellerName={a.idvendeur ? sellerNames[a.idvendeur] : undefined} />
             ))}
           </div>
           <div className="mt-8 flex justify-center">

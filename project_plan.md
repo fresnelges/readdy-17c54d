@@ -3509,3 +3509,34 @@ Avant, seuls le CSS du thème était injecté ; la structure des pages restait d
 - **Page de réservation** : le visiteur peut **choisir le service** (si plusieurs) et dispose des boutons **Appeler / WhatsApp** du prestataire.
 - **Fichiers clés** : `src/lib/marketplaceCatalog.ts` (`contentDetailPath`, `fetchVendorBookingServices`), `src/components/feature/marketplace/AnnonceCard.tsx`, `src/pages/public/DetailAnnoncePage.tsx`, `src/pages/public/VendorShopPage.tsx`, `src/pages/public/BookingPage.tsx`, `src/pages/tenant/TenantStore.tsx`, `src/router/config.tsx`, `src/pages/tenant/components/MarketplaceHome.tsx`, `src/components/feature/template-tags/MarketplaceSellersTag.tsx`, `src/lib/networks.ts`, `src/pages/superadmin/reseaux/page.tsx`.
 - **Vérifié** : code + **build ✅**. Non cliqué dans le navigateur.
+
+### Phase 135 : Badge Ouvert/Fermé marketplace, bouton compte selon le rôle, nom de boutique sur les cartes, Réserver par service & service de réservation par défaut ✅
+- **Objectif** : afficher le badge « Ouvert / Fermé » de la marketplace elle-même, router le bouton compte selon la session, montrer la boutique émettrice sur chaque carte, rendre la réservation accessible depuis chaque carte de service, et laisser le vendeur choisir son service de réservation par défaut.
+
+#### A. Badge « Ouvert / Fermé » du site marketplace ✅
+- L'accueil public d'un compte de type **marketplace** affiche désormais un **badge vert « Ouvert maintenant » / rouge « Fermé maintenant »** calculé sur ses propres horaires (`tenant.horaires_json`, `getOpenState`), avec le créneau du jour, dans la barre d'infos (aux côtés des badges de réseau).
+
+#### B. Bouton compte selon le rôle de la session ✅
+- Le bouton de la navbar publique (`TenantNavbar`) adapte sa destination :
+  - **client connecté** → espace client `/mon-compte` (site principal Zifek) ;
+  - **vendeur connecté sur une marketplace** → espace vendeur `/vendor-dashboard` (route interne du sous-domaine) ;
+  - non connecté → `/login-client` (libellé « Connexion »).
+- Le menu déroulant est remplacé par une navigation directe + un bouton **Déconnexion** dédié.
+- **Fichiers clés** : `src/pages/tenant/TenantNavbar.tsx`.
+
+#### C. Nom de la boutique sur les cartes de contenu ✅
+- `AnnonceCard` accepte une prop `sellerName` : le **nom de la boutique émettrice** s'affiche sous le titre de chaque produit / service / annonce.
+- Affiché sur l'**accueil marketplace** (produits, services, annonces) et sur la **boutique d'un vendeur** (contenus + contenu à la une), ainsi que sur la fiche détaillée (autres contenus du vendeur).
+- **Fichiers clés** : `src/components/feature/marketplace/AnnonceCard.tsx`, `src/pages/tenant/components/MarketplaceHome.tsx`, `src/pages/public/VendorShopPage.tsx`, `src/pages/public/DetailAnnoncePage.tsx`.
+
+#### D. Bouton « Réserver » par carte de service ✅
+- `AnnonceCard` accepte une prop `reserveHref` : les cartes de **service** affichent un bouton **« Réserver »** (destiné au service de réservation correspondant du vendeur).
+- Le service ciblé est résolu par `resolveReserveServiceId` (correspondance exacte par nom → service par défaut → premier service disponible).
+- **Fichiers clés** : `src/lib/marketplaceCatalog.ts` (`resolveReserveServiceId`), `src/pages/public/VendorShopPage.tsx`.
+
+#### E. Service de réservation par défaut du vendeur ✅
+- Nouveau sélecteur **« Service de réservation par défaut »** dans les Paramètres vendeur, stocké dans `merchant_home_config.default_booking_service_id` (clé = id du vendeur), réutilisé par la boutique et les cartes de service.
+- Helpers `fetchVendorDefaultBookingService` / `setVendorDefaultBookingService`.
+- **Fichiers clés** : `src/lib/marketplaceCatalog.ts`, `src/pages/tenant/vendeur/components/VendorSettings.tsx`.
+- **Base** : aucune nouvelle table (réutilise `merchant_home_config` et `booking_services` ; policies INSERT/SELECT/UPDATE déjà présentes).
+- **Vérifié** : code + **build ✅**. Non cliqué dans le navigateur.

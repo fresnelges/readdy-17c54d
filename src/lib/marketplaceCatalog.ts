@@ -458,6 +458,68 @@ export async function fetchVendorBookingServices(
   }
 }
 
+/**
+ * Service de réservation par défaut choisi par un vendeur pour sa boutique.
+ * Stocké dans `merchant_home_config.default_booking_service_id` (clé = id du vendeur).
+ */
+export async function fetchVendorDefaultBookingService(vendorId: number): Promise<number | null> {
+  if (!vendorId || !Number.isFinite(vendorId)) return null;
+  try {
+    const { data } = await supabase
+      .from('merchant_home_config')
+      .select('default_booking_service_id')
+      .eq('idcommerce', vendorId)
+      .maybeSingle();
+    const id = Number((data as { default_booking_service_id?: number | null } | null)?.default_booking_service_id);
+    return Number.isFinite(id) && id > 0 ? id : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Définit (ou retire) le service de réservation par défaut d'un vendeur. */
+export async function setVendorDefaultBookingService(
+  vendorId: number,
+  serviceId: number | null,
+): Promise<void> {
+  if (!vendorId) return;
+  const value = serviceId && serviceId > 0 ? serviceId : null;
+  const { data: existing } = await supabase
+    .from('merchant_home_config')
+    .select('idcommerce')
+    .eq('idcommerce', vendorId)
+    .maybeSingle();
+  if (existing) {
+    const { error } = await supabase
+      .from('merchant_home_config')
+      .update({ default_booking_service_id: value, updated_at: new Date().toISOString() })
+      .eq('idcommerce', vendorId);
+    if (error) throw error;
+  } else {
+    const { error } = await supabase
+      .from('merchant_home_config')
+      .insert({ idcommerce: vendorId, default_booking_service_id: value, blocks: [] });
+    if (error) throw error;
+  }
+}
+
+/**
+ * Choisit le service de réservation à ouvrir pour une annonce « service » :
+ * correspondance exacte par nom, sinon service par défaut, sinon premier service.
+ */
+export function resolveReserveServiceId(
+  annonce: { titre?: string | null; type?: string | null },
+  services: VendorBookingService[],
+  defaultId: number | null,
+): number | null {
+  if (!isServiceType(annonce.type) || services.length === 0) return null;
+  const title = (annonce.titre || '').trim().toLowerCase();
+  const exact = services.find((s) => (s.service_name || '').trim().toLowerCase() === title);
+  if (exact) return exact.id;
+  if (defaultId && services.some((s) => s.id === defaultId)) return defaultId;
+  return services[0].id;
+}
+
 /** Autres annonces publiées par le même vendeur (hors annonce courante). */
 export async function fetchSellerOtherAnnonces(
   sellerId: number | null,

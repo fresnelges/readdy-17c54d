@@ -17,6 +17,8 @@ import {
   incrementBannerClick,
   fetchSellerNetworks,
   fetchVendorBookingServices,
+  fetchVendorDefaultBookingService,
+  resolveReserveServiceId,
   isProductType,
   isServiceType,
   isClassifiedType,
@@ -59,6 +61,7 @@ export default function VendorShopPage() {
   const [productCats, setProductCats] = useState<VendorCategoryRef[]>([]);
   const [networks, setNetworks] = useState<Reseau[]>([]);
   const [bookingServices, setBookingServices] = useState<VendorBookingService[]>([]);
+  const [defaultBookingId, setDefaultBookingId] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -76,10 +79,11 @@ export default function VendorShopPage() {
           merchantId ? fetchVendorBanners(merchantId, vendorId) : Promise.resolve([]),
           fetchVendorProductCategories(vendorId),
         ]);
-        const [cat, nets, book] = await Promise.all([
+        const [cat, nets, book, defaultBook] = await Promise.all([
           merchantId ? fetchVendorDeclaredCategory(merchantId, vendorId) : Promise.resolve({ id: null, nom: null }),
           fetchSellerNetworks(vendorId),
           fetchVendorBookingServices(vendorId),
+          fetchVendorDefaultBookingService(vendorId),
         ]);
         if (cancelled) return;
         setSeller(list[0] ?? null);
@@ -88,6 +92,7 @@ export default function VendorShopPage() {
         setProductCats(prodCats);
         setNetworks(nets);
         setBookingServices(book);
+        setDefaultBookingId(defaultBook);
         setDeclaredCat(cat);
       } finally {
         if (!cancelled) setLoading(false);
@@ -362,7 +367,16 @@ export default function VendorShopPage() {
             </h2>
             <div className="rounded-xl border border-accent-200 bg-accent-50/50 p-4 md:p-5">
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-5">
-                <AnnonceCard annonce={featuredAnnonce} monaie={monaie} />
+                <AnnonceCard
+                  annonce={featuredAnnonce}
+                  monaie={monaie}
+                  sellerName={seller?.nomcommerce}
+                  reserveHref={
+                    resolveReserveServiceId(featuredAnnonce, bookingServices, defaultBookingId)
+                      ? `/booking/${resolveReserveServiceId(featuredAnnonce, bookingServices, defaultBookingId)}`
+                      : undefined
+                  }
+                />
               </div>
             </div>
           </section>
@@ -390,7 +404,7 @@ export default function VendorShopPage() {
               count={produits.length}
               tone="bg-primary-100 text-primary-700"
             >
-              <AnnonceGrid list={produits} monaie={monaie} emptyText="Aucun produit publié pour le moment." />
+              <AnnonceGrid list={produits} monaie={monaie} emptyText="Aucun produit publié pour le moment." sellerName={seller.nomcommerce} />
             </CollapsibleSection>
 
             <CollapsibleSection
@@ -399,7 +413,14 @@ export default function VendorShopPage() {
               count={services.length}
               tone="bg-secondary-100 text-secondary-900"
             >
-              <AnnonceGrid list={services} monaie={monaie} emptyText="Aucun service publié pour le moment." />
+              <AnnonceGrid
+                list={services}
+                monaie={monaie}
+                emptyText="Aucun service publié pour le moment."
+                sellerName={seller.nomcommerce}
+                bookingServices={bookingServices}
+                defaultBookingId={defaultBookingId}
+              />
             </CollapsibleSection>
 
             <CollapsibleSection
@@ -408,7 +429,7 @@ export default function VendorShopPage() {
               count={classified.length}
               tone="bg-accent-100 text-accent-900"
             >
-              <AnnonceGrid list={classified} monaie={monaie} emptyText="Aucune annonce publiée pour le moment." />
+              <AnnonceGrid list={classified} monaie={monaie} emptyText="Aucune annonce publiée pour le moment." sellerName={seller.nomcommerce} />
             </CollapsibleSection>
           </div>
         )}
@@ -417,7 +438,21 @@ export default function VendorShopPage() {
   );
 }
 
-function AnnonceGrid({ list, monaie, emptyText }: { list: MarketplaceAnnonce[]; monaie: string; emptyText: string }) {
+function AnnonceGrid({
+  list,
+  monaie,
+  emptyText,
+  sellerName,
+  bookingServices,
+  defaultBookingId,
+}: {
+  list: MarketplaceAnnonce[];
+  monaie: string;
+  emptyText: string;
+  sellerName?: string;
+  bookingServices?: VendorBookingService[];
+  defaultBookingId?: number | null;
+}) {
   if (list.length === 0) {
     return (
       <div className="rounded-lg border border-dashed border-background-200/70 py-10 text-center">
@@ -427,9 +462,20 @@ function AnnonceGrid({ list, monaie, emptyText }: { list: MarketplaceAnnonce[]; 
   }
   return (
     <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-5">
-      {list.map((a) => (
-        <AnnonceCard key={a.id} annonce={a} monaie={monaie} />
-      ))}
+      {list.map((a) => {
+        const reserveId = bookingServices
+          ? resolveReserveServiceId(a, bookingServices, defaultBookingId ?? null)
+          : null;
+        return (
+          <AnnonceCard
+            key={a.id}
+            annonce={a}
+            monaie={monaie}
+            sellerName={sellerName}
+            reserveHref={reserveId ? `/booking/${reserveId}` : undefined}
+          />
+        );
+      })}
     </div>
   );
 }

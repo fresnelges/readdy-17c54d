@@ -461,7 +461,7 @@ export default function DetailAnnoncePage() {
             </h2>
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-5">
               {others.map((a) => (
-                <AnnonceCard key={a.id} annonce={a} monaie={monaie} />
+                <AnnonceCard key={a.id} annonce={a} monaie={monaie} sellerName={seller?.nomcommerce} />
               ))}
             </div>
           </section>

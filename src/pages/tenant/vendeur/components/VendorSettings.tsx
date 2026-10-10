@@ -1,7 +1,13 @@
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { uploadMediaFile } from '@/hooks/useUpload';
 import { resolveMediaUrl } from '@/lib/mediaUrl';
-import { updateVendorShopProfile } from '@/lib/marketplaceCatalog';
+import {
+  updateVendorShopProfile,
+  fetchVendorBookingServices,
+  fetchVendorDefaultBookingService,
+  setVendorDefaultBookingService,
+  type VendorBookingService,
+} from '@/lib/marketplaceCatalog';
 import { useAuth, type ZifekUser } from '@/hooks/useAuth';
 import { WEEKDAYS, normalizeOpeningHours, type OpeningHours } from '@/lib/restaurantHours';
 import VendorBannersTab from './VendorBannersTab';
@@ -59,6 +65,43 @@ export default function VendorSettings({ user, marketplaceId, annonces }: Vendor
   const flashSaved = () => {
     setSaved(true);
     window.setTimeout(() => setSaved(false), 2200);
+  };
+
+  // ── Service de réservation par défaut ──
+  const [bookingServices, setBookingServices] = useState<VendorBookingService[]>([]);
+  const [defaultBookingId, setDefaultBookingId] = useState<number | null>(null);
+  const [savingBooking, setSavingBooking] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const [services, def] = await Promise.all([
+          fetchVendorBookingServices(user.id),
+          fetchVendorDefaultBookingService(user.id),
+        ]);
+        if (cancelled) return;
+        setBookingServices(services);
+        // Si le service par défaut n'existe plus, on retombe sur le premier.
+        const valid = def && services.some((s) => s.id === def) ? def : (services[0]?.id ?? null);
+        setDefaultBookingId(valid);
+      } catch { /* silencieux */ }
+    })();
+    return () => { cancelled = true; };
+  }, [user.id]);
+
+  const saveBooking = async (id: number | null) => {
+    setSavingBooking(true);
+    setError('');
+    try {
+      await setVendorDefaultBookingService(user.id, id);
+      setDefaultBookingId(id);
+      flashSaved();
+    } catch (err) {
+      setError(errorMessage(err) || "Erreur lors de l'enregistrement.");
+    } finally {
+      setSavingBooking(false);
+    }
   };
 
   const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -368,6 +411,41 @@ export default function VendorSettings({ user, marketplaceId, annonces }: Vendor
           )}
         </button>
       </form>
+
+      {/* Service de réservation par défaut */}
+      <div className="bg-background-50 border border-background-200/70 rounded-lg p-4 md:p-5">
+        <h3 className="text-sm font-semibold text-foreground-900 mb-1 flex items-center gap-2">
+          <i className="ri-calendar-check-line text-primary-500"></i>
+          Service de réservation par défaut
+        </h3>
+        <p className="text-xs text-foreground-500 mb-3">
+          Le service proposé en priorité sur votre boutique et via le bouton « Réserver » de vos cartes de service.
+        </p>
+        {bookingServices.length === 0 ? (
+          <div className="rounded-lg border border-dashed border-background-200/70 py-6 text-center">
+            <p className="text-xs text-foreground-400">
+              Aucun service de réservation. Créez-en un depuis Réservations pour activer la prise de rendez-vous.
+            </p>
+          </div>
+        ) : (
+          <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+            <select
+              value={defaultBookingId ?? ''}
+              onChange={(e) => saveBooking(e.target.value ? Number(e.target.value) : null)}
+              disabled={savingBooking}
+              className="w-full sm:w-auto min-w-[240px] px-3.5 py-2.5 rounded-lg border border-background-200/70 bg-background-50 text-sm text-foreground-900 focus:outline-none focus:border-primary-300 cursor-pointer disabled:opacity-60"
+            >
+              <option value="">Aucun (prendre le premier service)</option>
+              {bookingServices.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.service_name}{s.duration ? ` · ${s.duration} min` : ''}
+                </option>
+              ))}
+            </select>
+            {savingBooking && <i className="ri-loader-4-line animate-spin text-primary-500"></i>}
+          </div>
+        )}
+      </div>
 
       {/* Bannières */}
       <div className="bg-background-50 border border-background-200/70 rounded-lg p-4 md:p-5">
