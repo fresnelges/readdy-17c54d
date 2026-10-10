@@ -3429,3 +3429,33 @@ Avant, seuls le CSS du thème était injecté ; la structure des pages restait d
 
 #### D. Vérifications
 - Build ✅. Non cliqué dans le navigateur : à tester — ouvrir une app partagée depuis `/vendor-dashboard` (elle doit s'ouvrir dans `/vendor-dashboard/app/<app>`), régler une limite « 1 » sur ZCalendar puis vérifier son affichage côté vendeur, ajouter un produit (titre « Nouveau produit », catégorie marketplace + sous-catégories, catégorie vendeur par défaut), puis vérifier en base que `pays` et `ville` sont renseignés et qu'aucun champ téléphone n'apparaît.
+
+### Phase 132 : Paramètres boutique vendeur, correction enregistrement produit/service/annonce, modal contextualisé & médias multiples ✅
+- **Objectif** : offrir au vendeur une page **Paramètres** (logo + infos boutique + bannières), corriger l'échec d'enregistrement des contenus, contextualiser le modal d'ajout selon la page, et permettre plusieurs images + vidéos sur un contenu.
+
+#### A. Correction de l'erreur d'enregistrement ✅
+- **Cause** : la table `annonce` comporte des colonnes `NOT NULL` **sans valeur par défaut** (`date_debut`, `date_fin`, `ip`, `video`, `visibilite`, `sp`, `pourcentage`, `click`). L'insertion ne les fournissait pas → tout enregistrement échouait.
+- **Correctif** : `VendorProductForm` remplit désormais ces colonnes (`date_debut` = aujourd'hui, `date_fin` = +1 an, `video` = vidéos concaténées par `|`, le reste = chaîne vide).
+- **Message d'erreur réel** : les erreurs du backend n'étant pas des `Error`, l'extraction du message est corrigée (`errorMessage()`) → le vrai message s'affiche au lieu du générique « Erreur lors de l'enregistrement ».
+- **Fichiers clés** : `src/pages/tenant/vendeur/components/VendorProductForm.tsx`.
+
+#### B. Modal d'ajout contextualisé (nature figée) ✅
+- Le sélecteur de nature (Produit / Service / Annonce) est **retiré**. La nature est **figée** selon la page d'où l'on ouvre le modal : *Mes produits* → produit, *Mes services* → service, *Mes annonces* → annonce (les boutons de la Vue d'ensemble passent la nature correspondante). Un encart rappelle la nature courante.
+- **Fichiers clés** : `src/pages/tenant/vendeur/components/VendorProductForm.tsx`, `src/pages/tenant/vendeur/page.tsx`.
+
+#### C. Médias multiples (images + vidéos) ✅
+- **Produits & services** : image de couverture + **plusieurs images additionnelles** (table `annonces_images`) + **plusieurs vidéos courtes** (colonne `annonce.video`, séparateur `|`, upload ≤ 15 Mo).
+- **Annonces** : image de couverture + plusieurs images (pas de vidéo).
+- Galerie éditée de façon idempotente (`saveAnnonceGallery` : suppression puis réinsertion). La fiche publique (`DetailAnnoncePage`) affiche la galerie existante **et** un lecteur pour les vidéos.
+- **Fichiers clés** : `src/pages/tenant/vendeur/components/VendorProductForm.tsx`, `src/lib/marketplaceCatalog.ts` (`saveAnnonceGallery`, `parseMediaList`, colonnes `pays`/`video`), `src/pages/public/DetailAnnoncePage.tsx`.
+
+#### D. Page Paramètres vendeur (`/vendor-dashboard` → onglet Paramètres) ✅
+- Nouvel onglet **Paramètres** : **logo de la boutique** (upload → `users.image`, affiché sur la boutique publique), **informations** (nom, téléphone, description → `users`), et **bannières** de la boutique (réutilise `VendorBannersTab`).
+- **Fichiers clés** : `src/pages/tenant/vendeur/components/VendorSettings.tsx`, `src/pages/tenant/vendeur/page.tsx`, `src/lib/marketplaceCatalog.ts` (`updateVendorShopProfile`).
+- **Migration** : aucune (réutilise `users`, `annonces_images`, `bannierepublicitaire`).
+
+#### E. Fiches publiques — pays/ville ✅
+- `DetailAnnoncePage` affiche désormais le **pays** du contenu (en plus de la ville), prioritairement depuis `annonce.ville` / `annonce.pays` (repli sur le profil vendeur).
+
+#### F. Vérifications
+- Build ✅. Non cliqué dans le navigateur : à tester — ajouter un produit / service / annonce (l'enregistrement doit réussir), vérifier que le modal n'affiche plus les autres natures, ajouter plusieurs images + une vidéo (produit), changer le logo dans Paramètres et le voir sur `/boutique/:id`, et vérifier pays/ville + vidéos sur la fiche publique.

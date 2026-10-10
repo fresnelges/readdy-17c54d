@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import { uploadMediaFile } from '@/hooks/useUpload';
+import { resolveMediaUrl } from '@/lib/mediaUrl';
 import { fetchCommerceCategories, type CommerceCategory } from '@/lib/marketplaceCategories';
+import { fetchAnnonceGallery, saveAnnonceGallery, parseMediaList } from '@/lib/marketplaceCatalog';
 import type { ZifekUser } from '@/hooks/useAuth';
 
 export interface AnnonceItem {
@@ -14,6 +16,8 @@ export interface AnnonceItem {
   pays?: string | null;
   telephone: string | null;
   image: string | null;
+  /** Vidéos additionnelles, séparées par « | ». */
+  video?: string | null;
   publique: number;
   idcategorie: number | null;
   /** Annonce mise « à la une » par le vendeur (visible sur sa boutique). */
@@ -44,11 +48,26 @@ function natureOf(type?: string | null): Nature {
   return 'annonces';
 }
 
-const NATURES: { value: Nature; label: string; icon: string }[] = [
-  { value: 'produits', label: 'Produit', icon: 'ri-shopping-bag-3-line' },
-  { value: 'services', label: 'Service', icon: 'ri-service-line' },
-  { value: 'annonces', label: 'Annonce', icon: 'ri-megaphone-line' },
-];
+const NATURES: Record<Nature, { label: string; icon: string; tone: string; hint: string }> = {
+  produits: {
+    label: 'Produit',
+    icon: 'ri-shopping-bag-3-line',
+    tone: 'bg-primary-100 text-primary-700',
+    hint: 'Un produit est un article vendu avec un prix et une image de couverture.',
+  },
+  services: {
+    label: 'Service',
+    icon: 'ri-service-line',
+    tone: 'bg-secondary-100 text-secondary-900',
+    hint: 'Un service est une prestation proposée à vos clients.',
+  },
+  annonces: {
+    label: 'Annonce',
+    icon: 'ri-megaphone-line',
+    tone: 'bg-accent-100 text-accent-900',
+    hint: 'Une annonce est une mise en relation (immobilier, véhicules, emploi…).',
+  },
+};
 
 /** Sous-types d'annonce (annonces classiques). */
 const CLASSIFIED_TYPES: { value: string; label: string }[] = [
@@ -68,6 +87,26 @@ function titleFor(nature: Nature, editing: boolean): string {
   return editing ? 'Modifier l\u2019annonce' : 'Nouvelle annonce';
 }
 
+function todayISO(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function nextYearISO(): string {
+  const d = new Date();
+  d.setFullYear(d.getFullYear() + 1);
+  return d.toISOString().slice(0, 10);
+}
+
+/** Extrait un message lisible depuis une erreur inconnue (les erreurs du backend ne sont pas des Error). */
+function errorMessage(err: unknown): string {
+  if (err instanceof Error && err.message) return err.message;
+  if (err && typeof err === 'object') {
+    const obj = err as { message?: string; details?: string; hint?: string; error_description?: string };
+    return obj.message || obj.details || obj.hint || obj.error_description || '';
+  }
+  return '';
+}
+
 export default function VendorProductForm({
   user,
   marketplaceId,
@@ -78,9 +117,13 @@ export default function VendorProductForm({
   vendorCategoryId,
   vendorCategoryNom,
 }: VendorProductFormProps) {
-  const initialNature = natureOf(editing?.type ?? defaultType);
+  // La nature est figée : elle dépend de la page depuis laquelle on ouvre le
+  // modal (Mes produits → produit, Mes services → service, etc.).
+  const nature: Nature = useMemo(
+    () => natureOf(editing?.type ?? defaultType),
+    [editing?.type, defaultType],
+  );
 
-  const [nature, setNature] = useState<Nature>(initialNature);
   const [classifType, setClassifType] = useState<string>(() => {
     const t = (editing?.type ?? '').trim().toLowerCase();
     return CLASSIFIED_TYPES.some((c) => c.value === t) ? t : 'annonce';
@@ -89,6 +132,8 @@ export default function VendorProductForm({
   const [description, setDescription] = useState(editing?.description ?? '');
   const [prix, setPrix] = useState(editing?.prix ?? '');
   const [image, setImage] = useState(editing?.image ?? '');
+  const [gallery, setGallery] = useState<string[]>([]);
+  const [videos, setVideos] = useState<string[]>(() => parseMediaList(editing?.video));
   const [publique, setPublique] = useState(editing?.publique ?? 1);
   const [idcategorie, setIdcategorie] = useState<string>(() => {
     if (editing?.idcategorie != null) return String(editing.idcategorie);
@@ -99,8 +144,15 @@ export default function VendorProductForm({
   const [categories, setCategories] = useState<CommerceCategory[]>([]);
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [loadingGallery, setLoadingGallery] = useState(false);
   const [error, setError] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
+  const galleryRef = useRef<HTMLInputElement>(null);
+  const videoRef = useRef<HTMLInputElement>(null);
+
+  // Les annonces (classées) n'accueillent que des images, les produits &
+  // services acceptent en plus de courtes vidéos.
+  const allowVideo = nature !== 'annonces';
 
   // Catégories strictement issues de CETTE marketplace (isolées par commerce).
   useEffect(() => {
@@ -117,6 +169,20 @@ export default function VendorProductForm({
     return () => { active = false; };
   }, [marketplaceId]);
 
+  // Charge la galerie photos additionnelle en édition.
+  useEffect(() => {
+    let active = true;
+    if (!editing?.id) {
+      setGallery([]);
+      return;
+    }
+    setLoadingGallery(true);
+    fetchAnnonceGallery(editing.id)
+      .then((urls) => { if (active) setGallery(urls); })
+      .finally(() => { if (active) setLoadingGallery(false); });
+    return () => { active = false; };
+  }, [editing?.id]);
+
   // Répartition racines + sous-catégories pour un affichage hiérarchique.
   const grouped = useMemo(() => {
     const roots = categories.filter((c) => c.parent_id == null);
@@ -124,13 +190,13 @@ export default function VendorProductForm({
     return roots.map((root) => ({ root, children: childrenOf(root.id) }));
   }, [categories]);
 
-  // Un contenu annoncé dans une sous-catégorie orpheline (parent absent) reste visible.
+  // Une sous-catégorie dont la racine n'est pas listée reste visible.
   const orphanChildren = useMemo(() => {
     const rootIds = new Set(grouped.map((g) => g.root.id));
     return categories.filter((c) => c.parent_id != null && !rootIds.has(c.parent_id));
   }, [categories, grouped]);
 
-  const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleCoverUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     setUploading(true);
@@ -139,10 +205,51 @@ export default function VendorProductForm({
       const url = await uploadMediaFile(file, 'annonces');
       setImage(url);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Échec de l'upload de l'image");
+      setError(errorMessage(err) || "Échec de l'upload de l'image");
     } finally {
       setUploading(false);
       if (fileRef.current) fileRef.current.value = '';
+    }
+  };
+
+  const handleGalleryUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
+    setUploading(true);
+    setError('');
+    try {
+      const urls: string[] = [];
+      for (const file of files) {
+        const url = await uploadMediaFile(file, 'annonces');
+        urls.push(url);
+      }
+      setGallery((prev) => [...prev, ...urls]);
+    } catch (err) {
+      setError(errorMessage(err) || "Échec de l'upload des images");
+    } finally {
+      setUploading(false);
+      if (galleryRef.current) galleryRef.current.value = '';
+    }
+  };
+
+  const handleVideoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
+    setUploading(true);
+    setError('');
+    try {
+      const urls: string[] = [];
+      for (const file of files) {
+        if (!file.type.startsWith('video/')) continue;
+        const url = await uploadMediaFile(file, 'annonces-videos');
+        urls.push(url);
+      }
+      setVideos((prev) => [...prev, ...urls]);
+    } catch (err) {
+      setError(errorMessage(err) || "Échec de l'upload de la vidéo");
+    } finally {
+      setUploading(false);
+      if (videoRef.current) videoRef.current.value = '';
     }
   };
 
@@ -155,7 +262,7 @@ export default function VendorProductForm({
     setSaving(true);
     setError('');
     try {
-      // Le type enregistré dépend de la nature choisie.
+      // Le type enregistré dépend de la nature (figée) du contenu.
       const type = nature === 'produits' ? 'produits' : nature === 'services' ? 'services' : (classifType || 'annonce');
 
       // Pays & ville du compte vendeur : enregistrés pour chaque contenu,
@@ -165,6 +272,8 @@ export default function VendorProductForm({
       // Le téléphone du compte sert de contact (champ retiré du formulaire).
       const telephone = editing?.telephone ?? user.telephone ?? '';
 
+      // Colonnes obligatoires historiques du schéma (sans valeur par défaut) :
+      // à fournir explicitement pour éviter l'échec de l'enregistrement.
       const payload = {
         titre: titre.trim(),
         type,
@@ -174,26 +283,47 @@ export default function VendorProductForm({
         pays,
         telephone,
         image: image.trim(),
+        video: videos.join('|'),
+        date_debut: todayISO(),
+        date_fin: nextYearISO(),
+        ip: '',
+        visibilite: '',
+        sp: '',
+        pourcentage: '',
+        click: '',
         publique: Number(publique),
         idcategorie: idcategorie ? Number(idcategorie) : null,
         owner: user.nomcommerce || user.name,
         idvendeur: user.id,
       };
 
+      let annonceId = editing?.id ?? 0;
       if (editing) {
         const { error: upErr } = await supabase.from('annonce').update(payload).eq('id', editing.id);
         if (upErr) throw upErr;
       } else {
-        const { error: insErr } = await supabase.from('annonce').insert(payload);
+        const { data: inserted, error: insErr } = await supabase
+          .from('annonce')
+          .insert(payload)
+          .select('id')
+          .maybeSingle();
         if (insErr) throw insErr;
+        annonceId = Number(inserted?.id || 0);
+      }
+
+      // Galerie photos additionnelle (produits, services et annonces).
+      if (annonceId > 0) {
+        await saveAnnonceGallery(annonceId, gallery);
       }
       onSaved();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erreur lors de l\'enregistrement.');
+      setError(errorMessage(err) || "Erreur lors de l'enregistrement.");
     } finally {
       setSaving(false);
     }
   };
+
+  const natureMeta = NATURES[nature];
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
@@ -217,23 +347,12 @@ export default function VendorProductForm({
         </div>
 
         <div className="space-y-4">
-          {/* Nature : produit / service / annonce (trois choses distinctes) */}
-          <div>
-            <label className="block text-xs font-semibold text-foreground-600 mb-1.5">Nature du contenu</label>
-            <div className="flex items-center gap-1 bg-background-100 rounded-full p-1">
-              {NATURES.map((n) => (
-                <button
-                  key={n.value}
-                  type="button"
-                  onClick={() => setNature(n.value)}
-                  className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-full text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
-                    nature === n.value ? 'bg-background-50 text-foreground-950 shadow-sm' : 'text-foreground-500 hover:text-foreground-800'
-                  }`}
-                >
-                  <i className={n.icon}></i>
-                  {n.label}
-                </button>
-              ))}
+          {/* Nature figée : rappel uniquement (pas de mélange produit/service/annonce) */}
+          <div className={`px-3.5 py-2.5 rounded-lg flex items-center gap-2.5 ${natureMeta.tone}`}>
+            <i className={`${natureMeta.icon} text-base`}></i>
+            <div className="min-w-0">
+              <div className="text-xs font-semibold">{natureMeta.label}</div>
+              <div className="text-[11px] opacity-80 truncate">{natureMeta.hint}</div>
             </div>
           </div>
 
@@ -325,6 +444,7 @@ export default function VendorProductForm({
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               rows={3}
+              maxLength={500}
               placeholder="Décrivez votre produit, service ou annonce..."
               className="w-full px-3.5 py-2.5 rounded-lg border border-background-200/70 bg-background-50 text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300 resize-none"
             />
@@ -338,12 +458,13 @@ export default function VendorProductForm({
             </div>
           )}
 
+          {/* Image de couverture */}
           <div>
-            <label className="block text-xs font-semibold text-foreground-600 mb-1.5">Image</label>
+            <label className="block text-xs font-semibold text-foreground-600 mb-1.5">Image de couverture</label>
             <div className="flex items-center gap-3">
               {image ? (
                 <div className="w-16 h-16 rounded-lg overflow-hidden border border-background-200/70 flex-shrink-0">
-                  <img src={image} alt="" className="w-full h-full object-cover" />
+                  <img src={resolveMediaUrl(image)} alt="" className="w-full h-full object-cover" />
                 </div>
               ) : (
                 <div className="w-16 h-16 rounded-lg bg-background-100 flex items-center justify-center flex-shrink-0">
@@ -351,7 +472,7 @@ export default function VendorProductForm({
                 </div>
               )}
               <div className="flex-1">
-                <input ref={fileRef} type="file" accept="image/*" onChange={handleUpload} className="hidden" />
+                <input ref={fileRef} type="file" accept="image/*" onChange={handleCoverUpload} className="hidden" />
                 <button
                   type="button"
                   onClick={() => fileRef.current?.click()}
@@ -364,6 +485,100 @@ export default function VendorProductForm({
               </div>
             </div>
           </div>
+
+          {/* Galerie : plusieurs images additionnelles */}
+          <div>
+            <div className="flex items-center justify-between mb-1.5">
+              <label className="block text-xs font-semibold text-foreground-600">Images additionnelles</label>
+              <span className="text-[10px] text-foreground-400">{gallery.length} image{gallery.length > 1 ? 's' : ''}</span>
+            </div>
+            {loadingGallery ? (
+              <div className="py-3 text-center">
+                <i className="ri-loader-4-line animate-spin text-foreground-400"></i>
+              </div>
+            ) : (
+              <>
+                {gallery.length > 0 && (
+                  <div className="grid grid-cols-4 gap-2 mb-2">
+                    {gallery.map((url, i) => (
+                      <div key={`${url}-${i}`} className="relative aspect-square rounded-lg overflow-hidden border border-background-200/70 group">
+                        <img src={resolveMediaUrl(url)} alt="" className="w-full h-full object-cover" />
+                        <button
+                          type="button"
+                          onClick={() => setGallery((prev) => prev.filter((_, idx) => idx !== i))}
+                          className="absolute top-1 right-1 w-6 h-6 rounded-full bg-black/55 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
+                          title="Retirer"
+                        >
+                          <i className="ri-close-line text-xs"></i>
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <input
+                  ref={galleryRef}
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  onChange={handleGalleryUpload}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() => galleryRef.current?.click()}
+                  disabled={uploading}
+                  className="w-full px-3.5 py-2.5 rounded-lg border border-dashed border-background-300/70 bg-background-50 text-xs font-medium text-foreground-600 hover:bg-background-100 transition-colors cursor-pointer disabled:opacity-50 flex items-center justify-center gap-2"
+                >
+                  <i className="ri-add-line"></i>
+                  Ajouter des images
+                </button>
+              </>
+            )}
+          </div>
+
+          {/* Vidéos courtes (produits & services uniquement) */}
+          {allowVideo && (
+            <div>
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="block text-xs font-semibold text-foreground-600">Vidéos courtes</label>
+                <span className="text-[10px] text-foreground-400">{videos.length} vidéo{videos.length > 1 ? 's' : ''}</span>
+              </div>
+              {videos.length > 0 && (
+                <div className="grid grid-cols-3 gap-2 mb-2">
+                  {videos.map((url, i) => (
+                    <div key={`${url}-${i}`} className="relative aspect-video rounded-lg overflow-hidden border border-background-200/70 bg-black group">
+                      <video src={resolveMediaUrl(url)} className="w-full h-full object-cover" muted playsInline preload="metadata" />
+                      <button
+                        type="button"
+                        onClick={() => setVideos((prev) => prev.filter((_, idx) => idx !== i))}
+                        className="absolute top-1 right-1 w-6 h-6 rounded-full bg-black/60 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
+                        title="Retirer"
+                      >
+                        <i className="ri-close-line text-xs"></i>
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <input
+                ref={videoRef}
+                type="file"
+                accept="video/mp4,video/webm"
+                multiple
+                onChange={handleVideoUpload}
+                className="hidden"
+              />
+              <button
+                type="button"
+                onClick={() => videoRef.current?.click()}
+                disabled={uploading}
+                className="w-full px-3.5 py-2.5 rounded-lg border border-dashed border-background-300/70 bg-background-50 text-xs font-medium text-foreground-600 hover:bg-background-100 transition-colors cursor-pointer disabled:opacity-50 flex items-center justify-center gap-2"
+              >
+                <i className="ri-video-add-line"></i>
+                Ajouter des vidéos courtes
+              </button>
+            </div>
+          )}
 
           <label className="flex items-center gap-2.5 cursor-pointer">
             <input

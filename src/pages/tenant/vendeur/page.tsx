@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
-import { useAuth } from '@/hooks/useAuth';
+import { useAuth, type ZifekUser } from '@/hooks/useAuth';
 import { useTenant } from '@/hooks/useTenant';
 import { resolveStoreName } from '@/lib/display';
 import {
@@ -14,6 +14,7 @@ import VendorAppsTab from './components/VendorAppsTab';
 import VendorOverview from './components/VendorOverview';
 import VendorReservations from './components/VendorReservations';
 import VendorCategoryCard from './components/VendorCategoryCard';
+import VendorSettings from './components/VendorSettings';
 import {
   fetchVendorRelation,
   setVendorFeaturedAnnonce,
@@ -45,7 +46,8 @@ type Tab =
   | 'statistiques'
   | 'bannieres'
   | 'categorie'
-  | 'applications';
+  | 'applications'
+  | 'parametres';
 
 const NAV: { key: Tab; label: string; icon: string }[] = [
   { key: 'overview', label: "Vue d'ensemble", icon: 'ri-dashboard-line' },
@@ -58,6 +60,7 @@ const NAV: { key: Tab; label: string; icon: string }[] = [
   { key: 'bannieres', label: 'Bannières', icon: 'ri-image-2-line' },
   { key: 'categorie', label: 'Ma catégorie', icon: 'ri-price-tag-3-line' },
   { key: 'applications', label: 'Applications', icon: 'ri-apps-2-line' },
+  { key: 'parametres', label: 'Paramètres', icon: 'ri-settings-3-line' },
 ];
 
 const ORDER_STATUSES = ['En attente', 'Confirmée', 'Livrée'] as const;
@@ -490,7 +493,7 @@ function ContentSwitch({
   onOrderStatus,
 }: {
   tab: Tab;
-  user: { id: number };
+  user: ZifekUser;
   relation: VendorRelation | null;
   currency: string;
   produits: AnnonceItem[];
@@ -569,6 +572,15 @@ function ContentSwitch({
 
     case 'applications':
       return <VendorAppsTab marketplaceId={marketplaceId} vendorId={user.id} />;
+
+    case 'parametres':
+      return (
+        <VendorSettings
+          user={user}
+          marketplaceId={marketplaceId}
+          annonces={[...produits, ...services, ...annonces]}
+        />
+      );
 
     default:
       return null;

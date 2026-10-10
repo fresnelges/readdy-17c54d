@@ -23,8 +23,11 @@ export interface MarketplaceAnnonce {
   description: string | null;
   prix: string | null;
   ville: string | null;
+  pays: string | null;
   telephone: string | null;
   image: string | null;
+  /** Vidéos additionnelles, séparées par « | ». */
+  video: string | null;
   idcategorie: number | null;
   idvendeur: number | null;
   owner: string | null;
@@ -200,7 +203,7 @@ export async function fetchMarketplaceAnnonces(
   try {
     const { data, error } = await supabase
       .from('annonce')
-      .select('id, titre, type, description, prix, ville, telephone, image, idcategorie, idvendeur, owner, is_boost, created')
+      .select('id, titre, type, description, prix, ville, pays, telephone, image, video, idcategorie, idvendeur, owner, is_boost, created')
       .eq('publique', 1)
       .in('idvendeur', sellerIds)
       .order('created', { ascending: false });
@@ -260,7 +263,7 @@ export async function fetchMarketplaceAdBanners(
 // ── Fiche détaillée d'une annonce ──────────────────────────────
 
 const ANNONCE_COLUMNS =
-  'id, titre, type, description, prix, ville, telephone, image, idcategorie, idvendeur, owner, is_boost, is_vendor_featured, publique, created';
+  'id, titre, type, description, prix, ville, pays, telephone, image, video, idcategorie, idvendeur, owner, is_boost, is_vendor_featured, publique, created';
 
 /** Récupère une annonce publiée par son identifiant (fiche détaillée). */
 export async function fetchMarketplaceAnnonceById(id: number): Promise<MarketplaceAnnonce | null> {
@@ -763,4 +766,50 @@ export async function incrementBannerClick(id: number, current: number): Promise
   } catch {
     /* best-effort */
   }
+}
+
+// ── Médias additionnels (galerie + vidéos) des contenus ────────
+
+/** Découpe une liste de médias stockée en base (séparateur « | »). */
+export function parseMediaList(value?: string | null): string[] {
+  return (value || '')
+    .split('|')
+    .map((v) => v.trim())
+    .filter(Boolean);
+}
+
+/** Remplace la galerie photos additionnelle d'une annonce (table annonces_images). */
+export async function saveAnnonceGallery(annonceId: number, urls: string[]): Promise<void> {
+  if (!Number.isFinite(annonceId) || annonceId <= 0) return;
+  const clean = urls.map((u) => u.trim()).filter(Boolean);
+  await supabase.from('annonces_images').delete().eq('idannonce', annonceId);
+  if (clean.length === 0) return;
+  const { error } = await supabase
+    .from('annonces_images')
+    .insert(clean.map((image) => ({ idannonce: annonceId, image })));
+  if (error) throw error;
+}
+
+// ── Profil public de la boutique (logo + infos) ────────────────
+
+export interface VendorShopProfilePatch {
+  image?: string;
+  nomcommerce?: string;
+  description?: string;
+  telephone?: string;
+}
+
+/** Met à jour le profil public de la boutique d'un vendeur (logo, infos). */
+export async function updateVendorShopProfile(
+  userId: number,
+  patch: VendorShopProfilePatch,
+): Promise<void> {
+  const row: Record<string, unknown> = {};
+  if (patch.image !== undefined) row.image = patch.image;
+  if (patch.nomcommerce !== undefined) row.nomcommerce = patch.nomcommerce;
+  if (patch.description !== undefined) row.description = patch.description;
+  if (patch.telephone !== undefined) row.telephone = patch.telephone;
+  if (Object.keys(row).length === 0) return;
+  const { error } = await supabase.from('users').update(row).eq('id', userId);
+  if (error) throw error;
 }

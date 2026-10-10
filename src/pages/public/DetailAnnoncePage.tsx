@@ -11,6 +11,7 @@ import {
   fetchAnnonceGallery,
   fetchAnnonceSeller,
   fetchSellerOtherAnnonces,
+  parseMediaList,
   isProductType,
   isServiceType,
   type MarketplaceAnnonce,
@@ -96,13 +97,14 @@ export default function DetailAnnoncePage() {
   }, [annonce?.image, gallery]);
 
   const contactPhone = (annonce?.telephone || seller?.telephone || '').trim();
+  const videos = useMemo(() => parseMediaList(annonce?.video), [annonce?.video]);
   const whatsappNumber = cleanWhatsAppNumber(contactPhone) || storeWhatsApp.number;
   const whatsappMessage = annonce
     ? `Bonjour, je suis intéressé(e) par votre annonce « ${annonce.titre} »${Number(annonce.prix) > 0 ? ` (${priceLabel(annonce.prix, monaie)})` : ''}. Est-elle toujours disponible ?`
     : 'Bonjour, je vous contacte au sujet de votre annonce.';
   const whatsappUrl = buildWhatsAppUrl(whatsappNumber, whatsappMessage);
 
-  const locationLabel = [annonce?.ville || seller?.ville, seller?.pays].filter(Boolean).join(', ');
+  const locationLabel = [annonce?.ville || seller?.ville, annonce?.pays || seller?.pays].filter(Boolean).join(', ');
   const mapQuery = locationLabel || storeName;
   const mapSrc = `https://www.google.com/maps?q=${encodeURIComponent(mapQuery)}&output=embed`;
 
@@ -183,6 +185,28 @@ export default function DetailAnnoncePage() {
                     <img src={img} alt={`${annonce.titre} ${i + 1}`} className="w-full h-full object-cover object-top" />
                   </button>
                 ))}
+              </div>
+            )}
+
+            {/* Vidéos courtes du contenu (produits & services) */}
+            {videos.length > 0 && (
+              <div className="mt-6">
+                <h2 className="text-sm font-bold text-foreground-900 mb-3 flex items-center gap-2">
+                  <i className="ri-video-line text-primary-500"></i>
+                  Vidéos
+                </h2>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {videos.map((v, i) => (
+                    <video
+                      key={`${v}-${i}`}
+                      src={resolveMediaUrl(v)}
+                      controls
+                      playsInline
+                      preload="metadata"
+                      className="w-full rounded-lg border border-background-200/70 bg-black aspect-video"
+                    />
+                  ))}
+                </div>
               </div>
             )}
           </div>
