@@ -14,7 +14,7 @@ import {
   fetchVendorPublishedAnnonces,
   fetchVendorBanners,
   fetchVendorProductCategories,
-  fetchVendorDeclaredCategory,
+  fetchVendorRelation,
   incrementBannerClick,
   fetchSellerNetworks,
   fetchVendorBookingServices,
@@ -59,6 +59,7 @@ export default function VendorShopPage() {
   const [banners, setBanners] = useState<VendorBanner[]>([]);
   const [annonces, setAnnonces] = useState<MarketplaceAnnonce[]>([]);
   const [declaredCat, setDeclaredCat] = useState<{ id: number | null; nom: string | null }>({ id: null, nom: null });
+  const [declaredSub, setDeclaredSub] = useState<{ id: number | null; nom: string | null }>({ id: null, nom: null });
   const [productCats, setProductCats] = useState<VendorCategoryRef[]>([]);
   const [networks, setNetworks] = useState<Reseau[]>([]);
   const [rating, setRating] = useState<VendorRating | null>(null);
@@ -81,8 +82,8 @@ export default function VendorShopPage() {
           merchantId ? fetchVendorBanners(merchantId, vendorId) : Promise.resolve([]),
           fetchVendorProductCategories(vendorId),
         ]);
-        const [cat, nets, book, defaultBook] = await Promise.all([
-          merchantId ? fetchVendorDeclaredCategory(merchantId, vendorId) : Promise.resolve({ id: null, nom: null }),
+        const [rel, nets, book, defaultBook] = await Promise.all([
+          merchantId ? fetchVendorRelation(merchantId, vendorId) : Promise.resolve(null),
           fetchSellerNetworks(vendorId),
           fetchVendorBookingServices(vendorId),
           fetchVendorDefaultBookingService(vendorId),
@@ -95,7 +96,8 @@ export default function VendorShopPage() {
         setNetworks(nets);
         setBookingServices(book);
         setDefaultBookingId(defaultBook);
-        setDeclaredCat(cat);
+        setDeclaredCat({ id: rel?.categorieId ?? null, nom: rel?.categorieNom ?? null });
+        setDeclaredSub({ id: rel?.souscategorieId ?? null, nom: rel?.souscategorieNom ?? null });
         const rated = await fetchVendorRatings([vendorId]);
         if (!cancelled) setRating(rated[vendorId] ?? { average: 0, count: 0 });
       } finally {
@@ -243,6 +245,15 @@ export default function VendorShopPage() {
                     >
                       <i className="ri-star-fill text-[9px]"></i>
                       {declaredCat.nom}
+                    </Link>
+                  )}
+                  {declaredSub.nom && (
+                    <Link
+                      to={declaredSub.id ? `/marketplace/categorie/${declaredSub.id}` : '/categories'}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-accent-100 text-accent-900 text-[11px] font-medium no-underline hover:bg-accent-200 transition-colors whitespace-nowrap"
+                    >
+                      <i className="ri-price-tag-2-line text-[9px]"></i>
+                      {declaredSub.nom}
                     </Link>
                   )}
                   {productCats

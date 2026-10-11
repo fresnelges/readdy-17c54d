@@ -8,10 +8,12 @@ import {
   fetchMarketplaceCategories,
   fetchMarketplaceAnnonces,
   fetchSellersByIds,
+  fetchVendorCategoryLabels,
   distinctCities,
   type MarketplaceAnnonce,
   type MarketplaceCategory,
   type MarketplaceSeller,
+  type VendorCategoryLabels,
 } from '@/lib/marketplaceCatalog';
 import { fetchVendorRatings, type VendorRating } from '@/lib/vendorReviews';
 import VendorRatingBadge from '@/components/feature/marketplace/VendorRatingBadge';
@@ -36,6 +38,7 @@ export default function CategorySellersPage() {
   const [annoncesInCat, setAnnoncesInCat] = useState<MarketplaceAnnonce[]>([]);
   const [sellers, setSellers] = useState<MarketplaceSeller[]>([]);
   const [ratings, setRatings] = useState<Record<number, VendorRating>>({});
+  const [catLabels, setCatLabels] = useState<Record<number, VendorCategoryLabels>>({});
   const [categories, setCategories] = useState<MarketplaceCategory[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -82,6 +85,8 @@ export default function CategorySellersPage() {
         setCategories(cats);
         const rated = await fetchVendorRatings(sellerList.map((s) => s.userId));
         if (!cancelled) setRatings(rated);
+        const labels = await fetchVendorCategoryLabels(merchantId, sellerList.map((s) => s.userId));
+        if (!cancelled) setCatLabels(labels);
       } catch {
         // silencieux
       } finally {
@@ -277,6 +282,12 @@ export default function CategorySellersPage() {
                               count={ratings[s.userId]?.count ?? 0}
                             />
                           </div>
+                          {catLabels[s.userId]?.souscategorieNom && (
+                            <span className="inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded-full bg-accent-100 text-accent-900 text-[10px] font-semibold">
+                              <i className="ri-price-tag-2-line text-[9px]"></i>
+                              {catLabels[s.userId].souscategorieNom}
+                            </span>
+                          )}
                         </div>
                       </div>
                       {s.description && (

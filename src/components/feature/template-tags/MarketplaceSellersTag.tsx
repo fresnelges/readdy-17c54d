@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { useTenant } from '@/hooks/useTenant';
 import { resolveMediaUrl } from '@/lib/mediaUrl';
 import { getOpenState, hasOpeningHours } from '@/lib/restaurantHours';
-import { fetchMarketplaceSellers, type MarketplaceSeller } from '@/lib/marketplaceCatalog';
+import { fetchMarketplaceSellers, fetchVendorCategoryLabels, type MarketplaceSeller, type VendorCategoryLabels } from '@/lib/marketplaceCatalog';
 import { fetchVendorRatings, type VendorRating } from '@/lib/vendorReviews';
 import VendorRatingBadge from '@/components/feature/marketplace/VendorRatingBadge';
 
@@ -26,6 +26,7 @@ export default function MarketplaceSellersTag({ limit }: { limit?: number }) {
   const { tenant } = useTenant();
   const [sellers, setSellers] = useState<MarketplaceSeller[]>([]);
   const [ratings, setRatings] = useState<Record<number, VendorRating>>({});
+  const [catLabels, setCatLabels] = useState<Record<number, VendorCategoryLabels>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -42,6 +43,8 @@ export default function MarketplaceSellersTag({ limit }: { limit?: number }) {
         setSellers(limit ? list.slice(0, limit) : list);
         const rated = await fetchVendorRatings(list.map((s) => s.userId));
         if (!cancelled) setRatings(rated);
+        const labels = await fetchVendorCategoryLabels(Number(tenant.id), list.map((s) => s.userId));
+        if (!cancelled) setCatLabels(labels);
       } catch (err) {
         if (!cancelled) setError(err instanceof Error ? err.message : 'Erreur de chargement');
       } finally {
@@ -127,6 +130,12 @@ export default function MarketplaceSellersTag({ limit }: { limit?: number }) {
                     count={ratings[seller.userId]?.count ?? 0}
                   />
                 </div>
+                {catLabels[seller.userId]?.souscategorieNom && (
+                  <span className="inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded-full bg-accent-100 text-accent-900 text-[10px] font-semibold">
+                    <i className="ri-price-tag-2-line text-[9px]"></i>
+                    {catLabels[seller.userId].souscategorieNom}
+                  </span>
+                )}
                 {open && open.todayLabel && (
                   <span className="text-[11px] text-foreground-400 flex items-center gap-1 mt-0.5">
                     <i className="ri-time-line text-xs"></i>

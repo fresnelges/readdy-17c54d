@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 import { FEEXPAY_CURRENCY, computeFeexPayAmount, type FeexPayConfig } from '@/lib/feexpay';
+import { fetchSubscriptionPlans } from '@/lib/subscriptionPlans';
 
 // ─────────────────────────────────────────────────────────────
 // ZIFEK — Mon abonnement (tableau de bord marchand).
@@ -56,6 +57,7 @@ export default function DashboardAbonnementPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [xofRate, setXofRate] = useState<number>(1);
+  const [planFreeMonths, setPlanFreeMonths] = useState(0);
 
   const monaie = user?.monaie || 'MAD';
 
@@ -64,7 +66,7 @@ export default function DashboardAbonnementPage() {
     setLoading(true);
     setError('');
     try {
-      const [subsRes, feexRes] = await Promise.all([
+      const [subsRes, feexRes, plans] = await Promise.all([
         supabase
           .from('package_subscriptions')
           .select('id, plan, period, prix, monaie, status, payment_method, last_payment_id, start_date, next_billing_date, note, created_at')
@@ -72,8 +74,14 @@ export default function DashboardAbonnementPage() {
           .order('created_at', { ascending: false })
           .limit(100),
         supabase.from('payment_providers').select('config').eq('provider', 'feexpay').maybeSingle(),
+        fetchSubscriptionPlans(),
       ]);
-      setRows((subsRes.data || []) as SubscriptionRow[]);
+      const subsRows = (subsRes.data || []) as SubscriptionRow[];
+      setRows(subsRows);
+      // Mois gratuits offerts par la formule rattachée au marchand.
+      const currentSub = subsRows.find((r) => (r.status || '').toLowerCase() === 'paid') || subsRows[0];
+      const matchedPlan = currentSub?.plan ? plans.find((p) => p.nom === currentSub.plan) : undefined;
+      setPlanFreeMonths(matchedPlan?.moisGratuits || 0);
       const cfg = (feexRes.data?.config || {}) as FeexPayConfig;
       const rate = Number(cfg.xof_rate);
       setXofRate(Number.isFinite(rate) && rate > 0 ? rate : 1);
@@ -89,6 +97,8 @@ export default function DashboardAbonnementPage() {
   const paidRows = rows.filter((r) => (r.status || '').toLowerCase() === 'paid');
   const totalPaid = paidRows.reduce((s, r) => s + (Number(r.prix) || 0), 0);
   const nextBilling = rows.find((r) => r.next_billing_date && (r.status || '').toLowerCase() === 'paid');
+  const referralFreeMonths = user?.parrainage_mois_gratuits || 0;
+  const totalFreeMonths = planFreeMonths + referralFreeMonths;
 
   return (
     <div className="p-4 md:p-6">
@@ -106,7 +116,7 @@ export default function DashboardAbonnementPage() {
       </div>
 
       {/* Statistiques */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
         <div className="bg-background-50 border border-background-200/70 rounded-lg p-5">
           <div className="flex items-center gap-2 text-foreground-500 text-sm mb-2">
             <i className="ri-wallet-3-line text-accent-500"></i>Total payé
@@ -123,12 +133,38 @@ export default function DashboardAbonnementPage() {
         </div>
         <div className="bg-background-50 border border-background-200/70 rounded-lg p-5">
           <div className="flex items-center gap-2 text-foreground-500 text-sm mb-2">
+            <i className="ri-gift-line text-accent-500"></i>Mois gratuits
+          </div>
+          <div className="text-2xl font-bold font-heading text-foreground-950">{totalFreeMonths}</div>
+          <div className="text-xs text-foreground-400 mt-1">
+            {totalFreeMonths > 0 ? 'Offerts sur votre abonnement' : 'Aucun mois gratuit en cours'}
+          </div>
+        </div>
+        <div className="bg-background-50 border border-background-200/70 rounded-lg p-5">
+          <div className="flex items-center gap-2 text-foreground-500 text-sm mb-2">
             <i className="ri-calendar-check-line text-secondary-500"></i>Prochaine échéance
           </div>
           <div className="text-2xl font-bold font-heading text-foreground-950">{formatDate(nextBilling?.next_billing_date || null)}</div>
           <div className="text-xs text-foreground-400 mt-1">{nextBilling?.plan || 'Aucune échéance planifiée'}</div>
         </div>
       </div>
+
+      {totalFreeMonths > 0 && (
+        <div className="flex items-start gap-3 px-4 py-3 bg-accent-50 border border-accent-200 rounded-lg mb-6">
+          <div className="w-9 h-9 rounded-full bg-accent-100 text-accent-700 flex items-center justify-center flex-shrink-0">
+            <i className="ri-gift-2-line"></i>
+          </div>
+          <div className="text-sm">
+            <p className="font-semibold text-foreground-900">
+              Vous bénéficiez de {totalFreeMonths} mois gratuit{totalFreeMonths > 1 ? 's' : ''}
+            </p>
+            <p className="text-xs text-foreground-600 mt-0.5">
+              {planFreeMonths > 0 && <>Formule : {planFreeMonths} mois offert{planFreeMonths > 1 ? 's' : ''}. </>}
+              {referralFreeMonths > 0 && <>Parrainage : {referralFreeMonths} mois offert{referralFreeMonths > 1 ? 's' : ''}.</>}
+            </p>
+          </div>
+        </div>
+      )}
 
       {error && (
         <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700">{error}</div>

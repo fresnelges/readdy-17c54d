@@ -8,6 +8,7 @@ import {
   setCommerceCategoryVisible,
   deleteCommerceCategory,
   reorderCommerceCategories,
+  migrateVendorsOnReparent,
   COMMERCE_CATEGORY_TYPES,
   type CommerceCategory,
   type CommerceCategoryType,
@@ -150,6 +151,12 @@ export default function CategoryManager({ commerceId }: { commerceId: number }) 
           image_couverture: form.image,
           parentId: form.parentId,
         });
+        // La catégorie devient une sous-catégorie : les vendeurs qui l'avaient
+        // comme catégorie principale héritent du changement (catégorie
+        // principale = nouveau parent, sous-catégorie = cette catégorie).
+        if (form.parentId != null) {
+          await migrateVendorsOnReparent(commerceId, form.id, form.parentId);
+        }
       } else {
         await createCommerceCategory({
           commerceId,

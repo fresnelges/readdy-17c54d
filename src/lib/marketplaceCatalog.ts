@@ -873,6 +873,54 @@ export async function fetchVendorDeclaredCategory(
   return { id: rel?.categorieId ?? null, nom: rel?.categorieNom ?? null };
 }
 
+export interface VendorCategoryLabels {
+  categorieId: number | null;
+  categorieNom: string | null;
+  souscategorieId: number | null;
+  souscategorieNom: string | null;
+}
+
+/**
+ * Catégories (et sous-catégories) déclarées de plusieurs vendeurs d'une
+ * marketplace, en une seule requête. Sert à afficher la sous-catégorie du
+ * vendeur sur sa boutique publique et sur les cartes vendeur des listes.
+ */
+export async function fetchVendorCategoryLabels(
+  marketplaceId: number,
+  userIds: number[],
+): Promise<Record<number, VendorCategoryLabels>> {
+  const ids = [...new Set(userIds.filter((n) => Number.isFinite(n) && n > 0))];
+  if (!marketplaceId || ids.length === 0) return {};
+  try {
+    const { data, error } = await supabase
+      .from('userwebsite')
+      .select('iduser, categorie_id, categorie_nom, souscategorie_id, souscategorie_nom')
+      .eq('idcommerce', marketplaceId)
+      .in('iduser', ids);
+    if (error || !data) return {};
+    const map: Record<number, VendorCategoryLabels> = {};
+    (data as {
+      iduser: number;
+      categorie_id: number | null;
+      categorie_nom: string | null;
+      souscategorie_id: number | null;
+      souscategorie_nom: string | null;
+    }[]).forEach((r) => {
+      const key = Number(r.iduser);
+      if (!Number.isFinite(key) || key <= 0) return;
+      map[key] = {
+        categorieId: r.categorie_id == null ? null : Number(r.categorie_id),
+        categorieNom: r.categorie_nom || null,
+        souscategorieId: r.souscategorie_id == null ? null : Number(r.souscategorie_id),
+        souscategorieNom: r.souscategorie_nom || null,
+      };
+    });
+    return map;
+  } catch {
+    return {};
+  }
+}
+
 export interface VendorCategoryRef {
   id: number;
   nom: string;

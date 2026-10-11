@@ -4,6 +4,7 @@ import { useTenant } from '@/hooks/useTenant';
 import { useAuth } from '@/hooks/useAuth';
 import { supabase } from '@/lib/supabase';
 import { resolveStoreName } from '@/lib/display';
+import { fetchMarketplaceCategories, type MarketplaceCategory } from '@/lib/marketplaceCatalog';
 import AntiBotGuard from '@/components/feature/AntiBotGuard';
 
 export default function VendeurRegisterPage() {
@@ -30,7 +31,7 @@ export default function VendeurRegisterPage() {
   const [paysCode, setPaysCode] = useState<number | null>(null);
   const [categorieId, setCategorieId] = useState<number | null>(null);
   const [sousCategorieId, setSousCategorieId] = useState<number | null>(null);
-  const [categories, setCategories] = useState<Array<{ id: number; nom: string; parent_id: number | null }>>([]);
+  const [categories, setCategories] = useState<MarketplaceCategory[]>([]);
 
   // Pays : chargés depuis la base de données.
   useEffect(() => {
@@ -62,23 +63,13 @@ export default function VendeurRegisterPage() {
     return () => { cancelled = true; };
   }, [paysCode]);
 
-  // Catégories de la marketplace (catégories produits ET services).
+  // Catégories populaires de la marketplace (mêmes que le site public).
   useEffect(() => {
     if (!tenant?.id) return;
     let cancelled = false;
     (async () => {
-      const { data } = await supabase
-        .from('categorie')
-        .select('id, nom, type, afficher, parent_id')
-        .eq('idcommerce', tenant.id)
-        .order('nom', { ascending: true });
-      if (!cancelled && data) {
-        setCategories(
-          (data as Array<{ id: number; nom: string; type: string | null; afficher: number | null; parent_id: number | null }>)
-            .filter((c) => c.nom && (c.afficher == null || Number(c.afficher) === 1))
-            .map((c) => ({ id: c.id, nom: c.nom, parent_id: c.parent_id == null ? null : Number(c.parent_id) })),
-        );
-      }
+      const list = await fetchMarketplaceCategories(Number(tenant.id));
+      if (!cancelled) setCategories(list);
     })();
     return () => { cancelled = true; };
   }, [tenant?.id]);
@@ -103,10 +94,11 @@ export default function VendeurRegisterPage() {
 
   const storeName = resolveStoreName(tenant, theme);
 
-  // Catégories racines à l'inscription + sous-catégories de la catégorie choisie.
-  const rootCategories = categories.filter((c) => c.parent_id == null);
+  // Catégories racines (parent_id = 0 ou null) + sous-catégories de la catégorie choisie.
+  const isRootCategory = (c: MarketplaceCategory) => c.parent_id == null || Number(c.parent_id) === 0;
+  const rootCategories = categories.filter(isRootCategory);
   const subCategoriesFor = categorieId
-    ? categories.filter((c) => c.parent_id === categorieId)
+    ? categories.filter((c) => Number(c.parent_id) === categorieId)
     : [];
 
   const set = (key: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>

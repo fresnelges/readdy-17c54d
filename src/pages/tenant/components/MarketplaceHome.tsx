@@ -19,10 +19,12 @@ import {
   fetchSellersByIds,
   fetchFeaturedSellers,
   fetchSellerNetworks,
+  fetchVendorCategoryLabels,
   type MarketplaceAnnonce,
   type MarketplaceCategory,
   type MarketplaceSeller,
   type MarketplaceAdBanner,
+  type VendorCategoryLabels,
 } from '@/lib/marketplaceCatalog';
 import type { Reseau } from '@/lib/networks';
 
@@ -130,6 +132,7 @@ export default function MarketplaceHome() {
   const [networks, setNetworks] = useState<Reseau[]>([]);
   const [sellerNames, setSellerNames] = useState<Record<number, string>>({});
   const [sellerRatings, setSellerRatings] = useState<Record<number, VendorRating>>({});
+  const [catLabels, setCatLabels] = useState<Record<number, VendorCategoryLabels>>({});
   const [loading, setLoading] = useState(true);
 
   const monaie = normalizeCurrency(tenant?.monaie || 'MAD');
@@ -175,6 +178,9 @@ export default function MarketplaceHome() {
         const rated = await fetchVendorRatings(sellerIds);
         if (cancelled) return;
         setSellerRatings(rated);
+        const labels = await fetchVendorCategoryLabels(merchantId, sellerIds);
+        if (cancelled) return;
+        setCatLabels(labels);
 
         const nets = await fetchSellerNetworks(merchantId);
         if (cancelled) return;
@@ -420,6 +426,12 @@ export default function MarketplaceHome() {
                         count={sellerRatings[s.userId]?.count ?? 0}
                       />
                     </div>
+                    {catLabels[s.userId]?.souscategorieNom && (
+                      <span className="inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded-full bg-accent-100 text-accent-900 text-[10px] font-semibold">
+                        <i className="ri-price-tag-2-line text-[9px]"></i>
+                        {catLabels[s.userId].souscategorieNom}
+                      </span>
+                    )}
                     {socials.length > 0 && (
                       <div className="flex items-center gap-1.5 mt-2">
                         {socials.map((net) => (

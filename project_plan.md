@@ -3727,3 +3727,26 @@ Avant, seuls le CSS du thème était injecté ; la structure des pages restait d
 - SuperAdmin « Types de compte » : champ **Capacité de boutique** (create/update) + edge function `manage-account-types` mise à jour et redéployée.
 - **Fichiers clés** : `src/lib/{subscriptionPlans,accountCapabilities,accountType,marketplace,marketplaceCatalog,accountTypes}.ts`, `src/pages/superadmin/plans/page.tsx`, `src/pages/superadmin/account-types/page.tsx`, `src/pages/AbonnementPage.tsx`, `src/pages/public/CategorySellersPage.tsx`, `src/pages/tenant/VendeurRegisterPage.tsx`, `src/pages/tenant/vendeur/components/{VendorProductForm,VendorSettings}.tsx`, `src/components/feature/SuperAdminLayout.tsx`, `src/router/config.tsx`, `supabase/functions/manage-account-types/index.ts`.
 - **Vérifié** : code + **build ✅** + migrations exécutées. Non testé au clic dans le navigateur.
+
+### Phase 143 : Inscription vendeur (catégories réparées + sous-catégorie), migration des vendeurs au re-parentage, compteur de mois gratuits & sous-catégorie affichée ✅
+- **Objectif** : (1) réparer les catégories disparues à l'inscription vendeur (`/vendeur/inscription`) et y afficher les **catégories populaires** du site public avec sous-catégorie conditionnelle ; (2) quand la marketplace transforme une catégorie **principale** en **sous-catégorie**, faire hériter tous ses vendeurs (nouvelle catégorie principale = le parent, sous-catégorie = l'ancienne principale) ; (3) afficher un **compteur de mois gratuits** sur « Mon abonnement » du marchand ; (4) afficher la **sous-catégorie déclarée** du vendeur sur sa boutique publique et sur les cartes vendeur.
+
+#### A. Inscription vendeur — catégories réparées ✅
+- **Cause** : en base les catégories **racines** ont `parent_id = 0` (pas `null`) ; la page filtrait `parent_id == null` → **toutes** les catégories étaient exclues (liste vide).
+- `VendeurRegisterPage` charge désormais les catégories via `fetchMarketplaceCategories` (mêmes données que le site public → « catégories populaires »), et détecte les racines via `parent_id == null || Number(parent_id) === 0`.
+- Le champ **Sous-catégorie** s'affiche automatiquement si la catégorie choisie en possède ; sinon il reste masqué.
+
+#### B. Re-parentage : migration des vendeurs ✅
+- Nouvelle fonction `migrateVendorsOnReparent(commerceId, categoryId, newParentId)` dans `src/lib/marketplaceCategories.ts` : met à jour `userwebsite` (scopé par `idcommerce`) — `categorie_id` → parent, `categorie_nom` → nom du parent, `souscategorie_id` → catégorie, `souscategorie_nom` → nom de la catégorie. **Idempotent**.
+- `CategoryManager.save()` appelle cette migration dès qu'une catégorie est enregistrée avec une **catégorie parente** → la marketplace peut réorganiser librement, les vendeurs héritent du changement.
+
+#### C. Compteur de mois gratuits (« Mon abonnement ») ✅
+- Nouvelle carte **« Mois gratuits »** sur `/dashboard/abonnement` : total = mois offerts par la **formule** rattachée (`package.mois_gratuits`, matchée au plan de l'abonnement) + mois offerts par **parrainage** (`users.parrainage_mois_gratuits`), avec un encart détaillant la répartition.
+
+#### D. Sous-catégorie déclarée affichée ✅
+- Nouveau helper `fetchVendorCategoryLabels(marketplaceId, userIds)` (une seule requête `userwebsite`).
+- **Boutique publique** (`VendorShopPage`) : badge de **catégorie principale** + badge de **sous-catégorie** (via `fetchVendorRelation`).
+- **Cartes vendeur** : `MarketplaceSellersTag`, `CategorySellersPage` et le bloc « Vendeurs mis en avant » de `MarketplaceHome` affichent une pastille de sous-catégorie.
+
+- **Fichiers clés** : `src/pages/tenant/VendeurRegisterPage.tsx`, `src/lib/marketplaceCategories.ts`, `src/pages/dashboard/marketplace/components/CategoryManager.tsx`, `src/lib/marketplaceCatalog.ts`, `src/pages/public/VendorShopPage.tsx`, `src/components/feature/template-tags/MarketplaceSellersTag.tsx`, `src/pages/public/CategorySellersPage.tsx`, `src/pages/tenant/components/MarketplaceHome.tsx`, `src/pages/dashboard/abonnement/page.tsx`.
+- **Vérifié** : code + **build ✅**. Non testé au clic dans le navigateur.

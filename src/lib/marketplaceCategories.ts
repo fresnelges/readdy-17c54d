@@ -157,6 +157,52 @@ export async function updateCommerceCategory(
   if (error) throw error;
 }
 
+/**
+ * Migration des vendeurs quand une catégorie qui était « principale »
+ * (racine) devient une SOUS-catégorie d'une autre catégorie.
+ *
+ * Tous les vendeurs qui avaient cette catégorie comme catégorie principale
+ * héritent du changement : leur nouvelle catégorie principale devient le
+ * parent, et l'ancienne catégorie principale devient leur sous-catégorie.
+ *
+ * L'opération est idempotente : après migration, plus aucun vendeur ne
+ * pointe sur `categoryId` comme catégorie principale.
+ *
+ * @returns le nombre de vendeurs migrés.
+ */
+export async function migrateVendorsOnReparent(
+  commerceId: number,
+  categoryId: number,
+  newParentId: number,
+): Promise<number> {
+  if (!commerceId || !categoryId || !newParentId || categoryId === newParentId) return 0;
+  try {
+    const { data: cats } = await supabase
+      .from('categorie')
+      .select('id, nom')
+      .in('id', [categoryId, newParentId]);
+    const rows = (cats as { id: number; nom: string }[] | null) || [];
+    const nameOf = (id: number) => rows.find((c) => Number(c.id) === id)?.nom || null;
+    const parentName = nameOf(newParentId);
+    const childName = nameOf(categoryId);
+    const { data: updated, error } = await supabase
+      .from('userwebsite')
+      .update({
+        categorie_id: newParentId,
+        categorie_nom: parentName,
+        souscategorie_id: categoryId,
+        souscategorie_nom: childName,
+      })
+      .eq('idcommerce', commerceId)
+      .eq('categorie_id', categoryId)
+      .select('id');
+    if (error) return 0;
+    return (updated as { id: number }[] | null)?.length || 0;
+  } catch {
+    return 0;
+  }
+}
+
 /** Affiche ou masque une catégorie sur le site public. */
 export async function setCommerceCategoryVisible(
   id: number,
