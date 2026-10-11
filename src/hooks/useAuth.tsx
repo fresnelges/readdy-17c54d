@@ -6,6 +6,7 @@ import { provisionCoreForMerchant, linkUserToOrganization } from '@/lib/zifekCor
 import { setSSOCookie, clearSSOCookie } from '@/hooks/useSSO';
 import { validateUsername } from '@/lib/username';
 import { TYPE_COMPTE_VENDEUR } from '@/lib/marketplace';
+import { fetchMarketplaceSettings } from '@/lib/marketplaceSettings';
 import { normalizeCurrency } from '@/lib/currency';
 import { logUserAudit } from '@/lib/userAudit';
 import { findActiveCode, ensureRevendeurCode } from '@/lib/parrainage';
@@ -628,6 +629,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       // Rattachement du vendeur à la marketplace
       if (data.marketplaceId) {
+        // La marketplace peut approuver ses vendeurs automatiquement ou exiger
+        // une validation manuelle (réglage dans dashboard/marketplace).
+        const settings = await fetchMarketplaceSettings(data.marketplaceId);
+        const validation = settings.autoApproveVendors ? 'approuve' : 'en_attente';
         await supabase.from('userwebsite').insert({
           idcommerce: data.marketplaceId,
           iduser: newUser.id,
@@ -635,7 +640,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           user_name: normalized,
           image: '',
           statut: 1,
-          validation: 'en_attente',
+          validation,
           categorie_id: data.categorieId ?? null,
           categorie_nom: data.categorieNom ?? null,
           souscategorie_id: data.souscategorieId ?? null,

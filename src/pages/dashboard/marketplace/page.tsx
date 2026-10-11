@@ -24,6 +24,7 @@ import ZifekNetworkCard from '@/components/feature/marketplace/ZifekNetworkCard'
 import AiChatStatsCard from '@/components/feature/marketplace/AiChatStatsCard';
 import VendorRatingBadge from '@/components/feature/marketplace/VendorRatingBadge';
 import { fetchVendorRatings, type VendorRating } from '@/lib/vendorReviews';
+import { fetchMarketplaceSettings, setMarketplaceAutoApprove } from '@/lib/marketplaceSettings';
 
 // ─────────────────────────────────────────────────────────────
 // Dashboard « Marketplace » — modération & mise en avant.
@@ -87,6 +88,33 @@ export default function MarketplaceAdminPage() {
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
+  // Réglages de la marketplace : approbation automatique des vendeurs.
+  const [autoApprove, setAutoApprove] = useState(false);
+  const [savingSettings, setSavingSettings] = useState(false);
+
+  useEffect(() => {
+    if (!merchantId) return;
+    let active = true;
+    fetchMarketplaceSettings(merchantId)
+      .then((s) => { if (active) setAutoApprove(s.autoApproveVendors); })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [merchantId]);
+
+  const toggleAutoApprove = async () => {
+    if (!merchantId) return;
+    const next = !autoApprove;
+    setAutoApprove(next);
+    setSavingSettings(true);
+    try {
+      await setMarketplaceAutoApprove(merchantId, next);
+    } catch {
+      setAutoApprove(!next);
+      setError("Impossible d'enregistrer le réglage.");
+    } finally {
+      setSavingSettings(false);
+    }
+  };
 
   const load = useCallback(async () => {
     if (!merchantId) return;
@@ -334,6 +362,36 @@ export default function MarketplaceAdminPage() {
         <StatCard icon="ri-megaphone-line" label="Annonces" value={annonces.length} tone="bg-primary-100 text-primary-700" />
         <StatCard icon="ri-store-2-line" label="Vendeurs" value={vendors.length} tone="bg-secondary-100 text-secondary-900" />
         <StatCard icon="ri-star-line" label="Vendeurs en avant" value={featuredCount} tone="bg-accent-100 text-accent-700" />
+      </div>
+
+      {/* Réglages : approbation des vendeurs */}
+      <div className="mb-6 bg-background-50 border border-background-200/70 rounded-lg p-4 md:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex items-start gap-3 min-w-0">
+          <div className="w-10 h-10 rounded-lg bg-secondary-100 text-secondary-900 flex items-center justify-center flex-shrink-0">
+            <i className="ri-user-follow-line text-lg"></i>
+          </div>
+          <div className="min-w-0">
+            <h3 className="text-sm font-semibold text-foreground-900">Approbation des vendeurs</h3>
+            <p className="text-xs text-foreground-500 max-w-xl mt-0.5">
+              {autoApprove
+                ? 'Activée : les nouveaux vendeurs sont approuvés automatiquement dès leur inscription.'
+                : 'Désactivée : les vendeurs restent « en attente » jusqu\u2019à votre validation manuelle.'}
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={toggleAutoApprove}
+          disabled={savingSettings}
+          className={`flex items-center gap-2 px-4 py-2.5 rounded-full text-sm font-semibold whitespace-nowrap transition-colors cursor-pointer disabled:opacity-50 w-fit flex-shrink-0 ${
+            autoApprove
+              ? 'bg-primary-500 text-background-50 hover:bg-primary-600'
+              : 'bg-background-100 text-foreground-700 hover:bg-background-200/70'
+          }`}
+        >
+          <i className={savingSettings ? 'ri-loader-4-line animate-spin' : autoApprove ? 'ri-toggle-fill' : 'ri-toggle-line'}></i>
+          {autoApprove ? 'Automatique' : 'Manuelle'}
+        </button>
       </div>
 
       {/* Réseau Zifek Commerce */}

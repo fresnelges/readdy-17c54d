@@ -33,6 +33,20 @@ export interface CommerceCategory {
   afficher: number;
 }
 
+/**
+ * Normalise la valeur de `categorie.type` vers l'un des trois buckets de la
+ * marketplace. Les catégories créées depuis « dashboard/products » sont
+ * taguées « produit » (singulier) : on les ramène à « produits » pour
+ * qu'elles soient reconnues automatiquement dans la gestion marketplace.
+ */
+export function normalizeCommerceCategoryType(type?: string | null): CommerceCategoryType {
+  const t = (type || '').trim().toLowerCase();
+  if (t.startsWith('produit')) return 'produits';
+  if (t.startsWith('service')) return 'services';
+  if (t && t !== 'autres') return 'autres';
+  return (t as CommerceCategoryType) || 'autres';
+}
+
 function slugify(value: string): string {
   return value
     .toLowerCase()
@@ -58,10 +72,12 @@ export async function fetchCommerceCategories(commerceId: number): Promise<Comme
       id: Number(c.id),
       nom: (c.nom as string) || '',
       description: (c.description as string) || null,
-      type: (c.type as string) || null,
+      type: normalizeCommerceCategoryType(c.type as string | null),
       icon: (c.icon as string) || null,
       image_couverture: (c.image_couverture as string) || null,
-      parent_id: c.parent_id == null ? null : Number(c.parent_id),
+      // Les catégories racines peuvent avoir parent_id = 0 (dashboard/products)
+      // OU null (gestion marketplace) : on normalise à null pour un repérage fiable.
+      parent_id: c.parent_id == null || Number(c.parent_id) === 0 ? null : Number(c.parent_id),
       sort_order: Number(c.sort_order || 0),
       afficher: c.afficher == null ? 1 : Number(c.afficher),
     }));

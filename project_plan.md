@@ -3774,3 +3774,31 @@ Avant, seuls le CSS du thème était injecté ; la structure des pages restait d
 - **Fichiers clés** : `src/pages/tenant/TenantNavbar.tsx`, `src/pages/tenant/vendeur/page.tsx`, `src/hooks/useAuth.tsx` (déjà en 9), `src/lib/marketplaceCategories.ts`, `src/pages/dashboard/marketplace/components/CategoryManager.tsx`, `src/components/feature/DashboardLayout.tsx`.
 - **Migration de données** : `UPDATE users SET typecompte = 9 WHERE type = 'Vendeur' AND typecompte <> 9` ; `UPDATE userwebsite SET typecompte = 9 WHERE iduser IN (SELECT id FROM users WHERE type = 'Vendeur')`.
 - **Vérifié** : code + **build ✅** + migration exécutée et recontrôlée. Non testé au clic dans le navigateur.
+
+### Phase 145 : Catégorie/sous-catégorie du vendeur dans les paramètres, approbation automatique des vendeurs, catégories produits partagées & sélection catégorie/sous-catégorie des contenus ✅
+- **Objectif** : dans `vendor-dashboard → Paramètres → Informations de la boutique`, permettre au vendeur de changer manuellement sa **catégorie** et sa **sous-catégorie** (même fonctionnement que la page « Devenir vendeur ») ; permettre à la marketplace de choisir si les vendeurs sont **approuvés automatiquement** ou **en attente** ; faire remonter dans `dashboard/marketplace` les catégories créées dans `dashboard/products` ; et enregistrer chaque produit/service/annonce avec **l'id de sa catégorie ET de sa sous-catégorie**, en affichant les sous-catégories dans le formulaire.
+
+#### A. Normalisation des catégories (racines & type) ✅
+- **Cause 1** : les catégories racines créées depuis `dashboard/products` ont `parent_id = 0` (alors que la gestion marketplace utilise `null`) → le repérage des racines échouait (filtre `parent_id == null`) et les catégories s'affichaient comme des sous-catégories orphelines (« — Boutique »).
+- **Cause 2** : les catégories produits sont taguées `type = 'produit'` (singulier), alors que la gestion marketplace compare aux buckets `produits` / `services` / `autres` → aucune catégorie produits n'apparaissait dans `dashboard/marketplace`.
+- `fetchCommerceCategories` (`src/lib/marketplaceCategories.ts`) **normalise** désormais `parent_id` (0 → null) et `type` via le nouveau helper `normalizeCommerceCategoryType` (`produit*` → `produits`, `service*` → `services`, sinon `autres`). Ce correctif répare d'un coup les paramètres vendeur, le formulaire de contenu, la page catégorie et la gestion marketplace.
+
+#### B. Paramètres vendeur — catégorie & sous-catégorie dans « Informations de la boutique » ✅
+- `VendorSettings` charge désormais les catégories via `fetchMarketplaceCategories` (les **mêmes** que le site public / la page « Devenir vendeur ») au lieu de la table commerce. Les champs **Catégorie** et **Sous-catégorie** (affiché seulement si la catégorie en possède) sont intégrés **directement dans le formulaire « Informations de la boutique »** ; l'enregistrement met à jour à la fois le profil (`updateVendorShopProfile`) **et** le rattachement marketplace (`updateVendorCategory`). L'ancienne carte de catégorie séparée a été retirée.
+
+#### C. Approbation automatique des vendeurs (réglage marketplace) ✅
+- **Nouvelle table** `marketplace_settings` (`idcommerce` PK, `auto_approve_vendors` boolean, `updated_at`) + RLS permissive alignée sur le reste de la plateforme.
+- Nouvelle lib `src/lib/marketplaceSettings.ts` (`fetchMarketplaceSettings`, `setMarketplaceAutoApprove`).
+- `dashboard/marketplace` : **carte de réglage** « Approbation des vendeurs » (bascule Autonome / Manuelle) en tête de page, persistée par marketplace.
+- `registerVendeur` (`useAuth`) lit ce réglage : si actif → rattachement créé en `validation = 'approuve'` (vendeur visible immédiatement) ; sinon → `validation = 'en_attente'` (validation manuelle par le propriétaire).
+
+#### D. Catégories produits partagées avec la marketplace ✅
+- Grâce à la normalisation du `type` (A), les catégories créées dans `dashboard/products` (idcommerce du marchand) apparaissent **aussi** dans `dashboard/marketplace → Catégories` comme catégories de la marketplace (bucket « Produits »), racines et sous-catégories correctement hiérarchisées.
+
+#### E. Formulaire de contenu vendeur — catégorie + sous-catégorie ✅
+- `VendorProductForm` (produit / service / annonce) remplace l'ancien sélecteur unique par **deux champs** : **Catégorie** (racines) et **Sous-catégorie** (sous-catégories de la catégorie choisie, affichée seulement s'il y en a) — même fonctionnement que la page « Devenir vendeur ».
+- À l'enregistrement : `annonce.idcategorie` = la sous-catégorie si choisie, sinon la catégorie ; `annonce.idcategorie_parent` = la catégorie parente quand une sous-catégorie est choisie. Le contenu est donc enregistré avec **l'id de sa catégorie ET de sa sous-catégorie**, et apparaît dans les deux.
+
+- **Fichiers clés** : `src/lib/marketplaceCategories.ts`, `src/lib/marketplaceSettings.ts` (nouveau), `src/pages/tenant/vendeur/components/{VendorSettings,VendorProductForm}.tsx`, `src/pages/dashboard/marketplace/page.tsx`, `src/hooks/useAuth.tsx`.
+- **Migration** : `CREATE TABLE marketplace_settings (idcommerce integer PRIMARY KEY, auto_approve_vendors boolean NOT NULL DEFAULT false, updated_at timestamptz DEFAULT now())` (+ RLS).
+- **Vérifié** : code + **build ✅**. Non testé au clic dans le navigateur.

@@ -135,11 +135,8 @@ export default function VendorProductForm({
   const [gallery, setGallery] = useState<string[]>([]);
   const [videos, setVideos] = useState<string[]>(() => parseMediaList(editing?.video));
   const [publique, setPublique] = useState(editing?.publique ?? 1);
-  const [idcategorie, setIdcategorie] = useState<string>(() => {
-    if (editing?.idcategorie != null) return String(editing.idcategorie);
-    if (vendorCategoryId != null) return String(vendorCategoryId);
-    return '';
-  });
+  const [rootCatId, setRootCatId] = useState<string>('');
+  const [subCatId, setSubCatId] = useState<string>('');
 
   const [categories, setCategories] = useState<CommerceCategory[]>([]);
   const [saving, setSaving] = useState(false);
@@ -183,18 +180,35 @@ export default function VendorProductForm({
     return () => { active = false; };
   }, [editing?.id]);
 
-  // Répartition racines + sous-catégories pour un affichage hiérarchique.
-  const grouped = useMemo(() => {
-    const roots = categories.filter((c) => c.parent_id == null);
-    const childrenOf = (parentId: number) => categories.filter((c) => c.parent_id === parentId);
-    return roots.map((root) => ({ root, children: childrenOf(root.id) }));
-  }, [categories]);
+  // Racines (parent_id nul) + sous-catégories de la catégorie choisie.
+  const rootCategories = useMemo(() => categories.filter((c) => c.parent_id == null), [categories]);
+  const subCategories = useMemo(
+    () => (rootCatId ? categories.filter((c) => Number(c.parent_id) === Number(rootCatId)) : []),
+    [categories, rootCatId],
+  );
 
-  // Une sous-catégorie dont la racine n'est pas listée reste visible.
-  const orphanChildren = useMemo(() => {
-    const rootIds = new Set(grouped.map((g) => g.root.id));
-    return categories.filter((c) => c.parent_id != null && !rootIds.has(c.parent_id));
-  }, [categories, grouped]);
+  // Initialise la sélection une fois les catégories chargées : on pré-remplit
+  // avec la catégorie du vendeur ou celle du contenu édité, en séparant la
+  // catégorie parente et la sous-catégorie.
+  useEffect(() => {
+    if (categories.length === 0) return;
+    const initial =
+      editing?.idcategorie != null
+        ? String(editing.idcategorie)
+        : vendorCategoryId != null
+          ? String(vendorCategoryId)
+          : '';
+    if (!initial) return;
+    const cat = categories.find((c) => String(c.id) === initial);
+    if (cat && cat.parent_id != null) {
+      setRootCatId(String(cat.parent_id));
+      setSubCatId(String(cat.id));
+    } else {
+      setRootCatId(initial);
+      setSubCatId('');
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [categories]);
 
   const handleCoverUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -275,8 +289,8 @@ export default function VendorProductForm({
       // Si une sous-catégorie est choisie, on enregistre AUSSI sa catégorie
       // mère : le contenu apparaît alors dans la catégorie parente et dans la
       // sous-catégorie.
-      const selectedCategory = categories.find((c) => c.id === Number(idcategorie));
-      const parentCategoryId = selectedCategory?.parent_id ?? null;
+      const finalCategoryId = subCatId ? Number(subCatId) : rootCatId ? Number(rootCatId) : null;
+      const parentCategoryId = subCatId && rootCatId ? Number(rootCatId) : null;
 
       // Colonnes obligatoires historiques du schéma (sans valeur par défaut) :
       // à fournir explicitement pour éviter l'échec de l'enregistrement.
@@ -298,7 +312,7 @@ export default function VendorProductForm({
         pourcentage: '',
         click: '',
         publique: Number(publique),
-        idcategorie: idcategorie ? Number(idcategorie) : null,
+        idcategorie: finalCategoryId,
         idcategorie_parent: parentCategoryId,
         owner: user.nomcommerce || user.name,
         idvendeur: user.id,
@@ -407,41 +421,46 @@ export default function VendorProductForm({
             />
           </div>
 
-          {/* Catégorie de la marketplace (racines + sous-catégories) */}
-          <div>
-            <label className="block text-xs font-semibold text-foreground-600 mb-1.5">Catégorie</label>
-            <select
-              value={idcategorie}
-              onChange={(e) => setIdcategorie(e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-lg border border-background-200/70 bg-background-50 text-sm text-foreground-900 focus:outline-none focus:border-primary-300 cursor-pointer"
-            >
-              <option value="">Sélectionner une catégorie…</option>
-              {grouped.map(({ root, children }) => (
-                <optgroup key={root.id} label={root.nom}>
-                  <option value={root.id}>{root.nom}</option>
-                  {children.map((ch) => (
-                    <option key={ch.id} value={ch.id}>&nbsp;&nbsp;— {ch.nom}</option>
-                  ))}
-                </optgroup>
-              ))}
-              {orphanChildren.length > 0 && (
-                <optgroup label="Autres sous-catégories">
-                  {orphanChildren.map((ch) => (
-                    <option key={ch.id} value={ch.id}>&nbsp;&nbsp;— {ch.nom}</option>
-                  ))}
-                </optgroup>
+          {/* Catégorie (racines) + sous-catégorie de la catégorie choisie */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-semibold text-foreground-600 mb-1.5">Catégorie</label>
+              <select
+                value={rootCatId}
+                onChange={(e) => { setRootCatId(e.target.value); setSubCatId(''); }}
+                className="w-full px-3.5 py-2.5 rounded-lg border border-background-200/70 bg-background-50 text-sm text-foreground-900 focus:outline-none focus:border-primary-300 cursor-pointer"
+              >
+                <option value="">Sélectionner une catégorie…</option>
+                {rootCategories.map((c) => (
+                  <option key={c.id} value={c.id}>{c.nom}</option>
+                ))}
+              </select>
+              {vendorCategoryNom && (
+                <p className="mt-1.5 text-[11px] text-foreground-400 flex items-center gap-1.5">
+                  <i className="ri-price-tag-3-line"></i>
+                  Votre catégorie de vendeur : <strong>{vendorCategoryNom}</strong>
+                </p>
               )}
-            </select>
-            {vendorCategoryNom && (
-              <p className="mt-1.5 text-[11px] text-foreground-400 flex items-center gap-1.5">
-                <i className="ri-price-tag-3-line"></i>
-                Votre catégorie de vendeur : <strong>{vendorCategoryNom}</strong>
-              </p>
-            )}
-            {categories.length === 0 && (
-              <p className="mt-1.5 text-[11px] text-foreground-400">
-                La marketplace n&apos;a pas encore créé de catégories.
-              </p>
+              {categories.length === 0 && (
+                <p className="mt-1.5 text-[11px] text-foreground-400">
+                  La marketplace n&apos;a pas encore créé de catégories.
+                </p>
+              )}
+            </div>
+            {subCategories.length > 0 && (
+              <div>
+                <label className="block text-xs font-semibold text-foreground-600 mb-1.5">Sous-catégorie</label>
+                <select
+                  value={subCatId}
+                  onChange={(e) => setSubCatId(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-lg border border-background-200/70 bg-background-50 text-sm text-foreground-900 focus:outline-none focus:border-primary-300 cursor-pointer"
+                >
+                  <option value="">Aucune</option>
+                  {subCategories.map((c) => (
+                    <option key={c.id} value={c.id}>{c.nom}</option>
+                  ))}
+                </select>
+              </div>
             )}
           </div>
 
