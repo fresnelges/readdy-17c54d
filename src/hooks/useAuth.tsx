@@ -108,6 +108,9 @@ export interface VendeurRegisterData {
   /** Catégorie choisie par le vendeur (catégories produits/services de la marketplace). */
   categorieId?: number | null;
   categorieNom?: string | null;
+  /** Sous-catégorie choisie (si la catégorie en possède). */
+  souscategorieId?: number | null;
+  souscategorieNom?: string | null;
 }
 
 export const AuthContext = createContext<AuthContextType | null>(null);
@@ -635,6 +638,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           validation: 'en_attente',
           categorie_id: data.categorieId ?? null,
           categorie_nom: data.categorieNom ?? null,
+          souscategorie_id: data.souscategorieId ?? null,
+          souscategorie_nom: data.souscategorieNom ?? null,
         });
 
         // Zifek Core — rattache le vendeur à l'organisation de la marketplace.

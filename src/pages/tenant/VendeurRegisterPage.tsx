@@ -29,7 +29,8 @@ export default function VendeurRegisterPage() {
   const [villeList, setVilleList] = useState<Array<{ id: number; nom_ville: string }>>([]);
   const [paysCode, setPaysCode] = useState<number | null>(null);
   const [categorieId, setCategorieId] = useState<number | null>(null);
-  const [categories, setCategories] = useState<Array<{ id: number; nom: string }>>([]);
+  const [sousCategorieId, setSousCategorieId] = useState<number | null>(null);
+  const [categories, setCategories] = useState<Array<{ id: number; nom: string; parent_id: number | null }>>([]);
 
   // Pays : chargés depuis la base de données.
   useEffect(() => {
@@ -68,14 +69,14 @@ export default function VendeurRegisterPage() {
     (async () => {
       const { data } = await supabase
         .from('categorie')
-        .select('id, nom, type, afficher')
+        .select('id, nom, type, afficher, parent_id')
         .eq('idcommerce', tenant.id)
         .order('nom', { ascending: true });
       if (!cancelled && data) {
         setCategories(
-          (data as Array<{ id: number; nom: string; type: string | null; afficher: number | null }>)
+          (data as Array<{ id: number; nom: string; type: string | null; afficher: number | null; parent_id: number | null }>)
             .filter((c) => c.nom && (c.afficher == null || Number(c.afficher) === 1))
-            .map((c) => ({ id: c.id, nom: c.nom })),
+            .map((c) => ({ id: c.id, nom: c.nom, parent_id: c.parent_id == null ? null : Number(c.parent_id) })),
         );
       }
     })();
@@ -101,6 +102,12 @@ export default function VendeurRegisterPage() {
   }, [done, navigate]);
 
   const storeName = resolveStoreName(tenant, theme);
+
+  // Catégories racines à l'inscription + sous-catégories de la catégorie choisie.
+  const rootCategories = categories.filter((c) => c.parent_id == null);
+  const subCategoriesFor = categorieId
+    ? categories.filter((c) => c.parent_id === categorieId)
+    : [];
 
   const set = (key: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
     setForm((f) => ({ ...f, [key]: e.target.value }));
@@ -129,6 +136,10 @@ export default function VendeurRegisterPage() {
       setError('Veuillez sélectionner une catégorie pour votre boutique.');
       return;
     }
+    if (subCategoriesFor.length > 0 && !sousCategorieId) {
+      setError('Veuillez sélectionner une sous-catégorie.');
+      return;
+    }
 
     setSubmitting(true);
     const result = await registerVendeur({
@@ -143,6 +154,8 @@ export default function VendeurRegisterPage() {
       marketplaceId: tenant.id,
       categorieId,
       categorieNom: categories.find((c) => c.id === categorieId)?.nom || null,
+      souscategorieId: sousCategorieId,
+      souscategorieNom: categories.find((c) => c.id === sousCategorieId)?.nom || null,
     });
     setSubmitting(false);
 
@@ -356,12 +369,15 @@ export default function VendeurRegisterPage() {
                 id="vd-category"
                 name="categorie"
                 value={categorieId ?? ''}
-                onChange={(e) => setCategorieId(e.target.value ? Number(e.target.value) : null)}
+                onChange={(e) => {
+                  setCategorieId(e.target.value ? Number(e.target.value) : null);
+                  setSousCategorieId(null);
+                }}
                 className="w-full px-4 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 focus:outline-none focus:border-primary-300 cursor-pointer"
                 required
               >
                 <option value="">Sélectionnez une catégorie</option>
-                {categories.map((c) => (
+                {rootCategories.map((c) => (
                   <option key={c.id} value={c.id}>{c.nom}</option>
                 ))}
               </select>
@@ -369,6 +385,31 @@ export default function VendeurRegisterPage() {
                 Choisissez la catégorie (produits ou services) qui décrit le mieux votre activité.
               </p>
             </div>
+
+            {/* Sous-catégorie : affichée uniquement si la catégorie en possède. */}
+            {subCategoriesFor.length > 0 && (
+              <div>
+                <label htmlFor="vd-subcategory" className="block text-sm font-medium text-foreground-700 mb-1.5">
+                  Sous-catégorie <span className="text-red-500">*</span>
+                </label>
+                <select
+                  id="vd-subcategory"
+                  name="souscategorie"
+                  value={sousCategorieId ?? ''}
+                  onChange={(e) => setSousCategorieId(e.target.value ? Number(e.target.value) : null)}
+                  className="w-full px-4 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 focus:outline-none focus:border-primary-300 cursor-pointer"
+                  required
+                >
+                  <option value="">Sélectionnez une sous-catégorie</option>
+                  {subCategoriesFor.map((c) => (
+                    <option key={c.id} value={c.id}>{c.nom}</option>
+                  ))}
+                </select>
+                <p className="mt-1 text-xs text-foreground-400">
+                  Précisez la sous-catégorie pour que les clients vous trouvent plus facilement.
+                </p>
+              </div>
+            )}
 
             {error && (
               <div className="px-4 py-3 bg-red-50 text-red-600 rounded-lg text-sm flex items-center gap-2">

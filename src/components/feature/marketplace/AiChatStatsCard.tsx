@@ -16,6 +16,7 @@ const EVENT_META: Record<string, { label: string; icon: string; className: strin
   display: { label: 'Affichage', icon: 'ri-eye-line', className: 'text-secondary-700 bg-secondary-100' },
   click: { label: 'Ouverture', icon: 'ri-cursor-line', className: 'text-accent-700 bg-accent-100' },
   cart: { label: 'Panier', icon: 'ri-shopping-cart-2-line', className: 'text-primary-700 bg-primary-100' },
+  boutique: { label: 'Boutique vue', icon: 'ri-store-2-line', className: 'text-primary-700 bg-primary-100' },
 };
 
 function eventMeta(type: string) {
@@ -96,6 +97,20 @@ export default function AiChatStatsCard({ merchantIds, title = 'Assistant IA', s
               <div className="text-[11px] text-foreground-500 mt-0.5">Clients uniques</div>
             </div>
           </div>
+
+          {stats.boutiqueViews > 0 && (
+            <div className="mb-4 flex items-center gap-3 px-3.5 py-3 rounded-lg bg-primary-50 border border-primary-100">
+              <span className="w-9 h-9 rounded-lg bg-primary-100 text-primary-700 flex items-center justify-center flex-shrink-0">
+                <i className="ri-store-2-line"></i>
+              </span>
+              <div className="min-w-0">
+                <div className="text-sm font-semibold text-foreground-900">
+                  Votre fiche boutique a été ouverte <span className="text-primary-700 tabular-nums">{stats.boutiqueViews.toLocaleString()}</span> fois via l&apos;IA
+                </div>
+                <div className="text-[11px] text-foreground-500">Clients ayant consulté votre boutique depuis l&apos;assistant IA.</div>
+              </div>
+            </div>
+          )}
 
           {stats.topItems.length > 0 && (
             <div className="mb-4">

@@ -9,6 +9,11 @@ import {
   type AccountType,
   type AccountTypeInput,
 } from '@/lib/accountTypes';
+import {
+  CAPACITY_OPTIONS,
+  loadAccountCapabilities,
+  refreshAccountCapabilities,
+} from '@/lib/accountCapabilities';
 
 const EMPTY_FORM: AccountTypeInput = {
   nom: '',
@@ -17,6 +22,7 @@ const EMPTY_FORM: AccountTypeInput = {
   image: '',
   ordre: 0,
   actif: true,
+  capacites: '',
 };
 
 const PAGE_OPTIONS = [
@@ -27,6 +33,10 @@ const PAGE_OPTIONS = [
 
 function pageLabel(page: string): string {
   return PAGE_OPTIONS.find((p) => p.value === page)?.label || page || '—';
+}
+
+function capacityLabel(value: string | null | undefined): string {
+  return CAPACITY_OPTIONS.find((c) => c.value === value)?.label || 'Adaptatif';
 }
 
 export default function SuperAdminAccountTypesPage() {
@@ -54,6 +64,9 @@ export default function SuperAdminAccountTypesPage() {
     try {
       const list = await listAccountTypes(identity);
       setTypes(list);
+      // Rafraîchit le cache des capacités pour reconnaître tout nouveau type.
+      refreshAccountCapabilities();
+      void loadAccountCapabilities();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Impossible de charger les types de compte.');
     } finally {
@@ -80,6 +93,7 @@ export default function SuperAdminAccountTypesPage() {
       image: t.image || '',
       ordre: t.ordre || 0,
       actif: t.actif !== false,
+      capacites: t.capacites || '',
     });
     setFormError('');
     setFormOpen(true);
@@ -132,6 +146,7 @@ export default function SuperAdminAccountTypesPage() {
         image: form.image.trim(),
         ordre: Number(form.ordre) || 0,
         actif: form.actif !== false,
+        capacites: form.capacites || '',
       };
       if (editing) await updateAccountType(identity, editing.id, payload);
       else await createAccountType(identity, payload);
@@ -221,6 +236,10 @@ export default function SuperAdminAccountTypesPage() {
                     }`}>
                       <i className={isActive ? 'ri-eye-line' : 'ri-eye-off-line'}></i>
                       {isActive ? 'Visible à l\u2019inscription' : 'Masqué à l\u2019inscription'}
+                    </span>
+                    <span className="text-[10px] px-2 py-0.5 rounded-full font-medium whitespace-nowrap inline-flex items-center gap-1 bg-background-100 text-foreground-600">
+                      <i className="ri-stack-line"></i>
+                      {capacityLabel(t.capacites)}
                     </span>
                   </div>
                 </div>
@@ -328,6 +347,24 @@ export default function SuperAdminAccountTypesPage() {
                     <option key={p.value} value={p.value}>{p.label}</option>
                   ))}
                 </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-foreground-500 mb-1.5">Capacité de boutique</label>
+                <select
+                  value={form.capacites}
+                  onChange={(e) => setForm({ ...form, capacites: e.target.value })}
+                  className="w-full px-3 py-2.5 bg-background-100 border border-background-200/70 rounded-lg text-sm text-foreground-900 focus:outline-none focus:border-primary-300 cursor-pointer"
+                >
+                  <option value="">Adaptatif (selon le contenu)</option>
+                  {CAPACITY_OPTIONS.map((c) => (
+                    <option key={c.value} value={c.value}>{c.label} — {c.hint}</option>
+                  ))}
+                </select>
+                <p className="mt-1 text-[11px] text-foreground-400">
+                  Détermine ce que le site public affiche (produits, services, marketplace…).
+                  Un type sans capacité reste adaptatif.
+                </p>
               </div>
 
               <div>

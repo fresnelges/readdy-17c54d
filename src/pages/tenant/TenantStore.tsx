@@ -25,6 +25,7 @@ import ZCallRoomPage from '@/pages/public/ZCallRoomPage';
 import NotFound from '@/pages/NotFound';
 import TenantThemePage from './TenantThemePage';
 import VendeurRegisterPage from './VendeurRegisterPage';
+import { TenantLoginClientPage, TenantRegisterClientPage } from './TenantClientAuth';
 import VendeursPage from '@/pages/public/VendeursPage';
 import CategoriesPage from '@/pages/public/CategoriesPage';
 import AnnoncesPage from '@/pages/public/AnnoncesPage';
@@ -182,6 +183,10 @@ export default function TenantStore() {
               <Route key={alias.path} path={alias.path} element={<TenantThemePage pageKey={alias.key} />} />
             ))}
             <Route path="/vendeur/inscription" element={<VendeurRegisterPage />} />
+            {/* Connexion & inscription client : restent SUR la marketplace */}
+            <Route path="/connexion" element={<TenantLoginClientPage />} />
+            <Route path="/login-client" element={<TenantLoginClientPage />} />
+            <Route path="/register-client" element={<TenantRegisterClientPage />} />
             <Route path="/vendeur/espace" element={<VendeurEspacePage />} />
             <Route path="/vendor-dashboard" element={<VendeurEspacePage />} />
             <Route path="/vendor-dashboard/app/:slug" element={<VendorAppHost />} />

@@ -6,6 +6,7 @@ import { isOutOfStock, effectivePrice, type ChatBoutique, type ChatSearchResult 
 import { DEFAULT_STORE_LOGO, storeLogoOr } from '@/lib/defaultImages';
 import { normalizeCurrency } from '@/lib/currency';
 import { fetchVendorMarketplace } from '@/lib/marketplaceCatalog';
+import { trackBoutiqueView } from '@/lib/aiChatTracking';
 import {
   listVendorReviews,
   createVendorReview,
@@ -279,6 +280,19 @@ export default function MerchantCardModal({
   useEffect(() => { loadCatalog(); }, [loadCatalog]);
   useEffect(() => { if (tab === 'message') loadMessages(); }, [tab, loadMessages]);
   useEffect(() => { if (tab === 'avis') loadReviews(); }, [tab, loadReviews]);
+
+  // 📊 Statistiques marchand : le client a OUVERT la fiche de cette boutique
+  // depuis le chat IA. Le vendeur voit cette « boutique vue » dans son dashboard.
+  useEffect(() => {
+    if (!merchantId) return;
+    trackBoutiqueView({
+      merchantId,
+      clientUserId: clientUserId ?? null,
+      clientName: clientName || null,
+      boutiqueName: merchant.name,
+      query: lastQuery || null,
+    });
+  }, [merchantId, clientUserId, clientName, merchant.name, lastQuery]);
 
   const sendMessage = useCallback(async () => {
     const text = msgInput.trim();

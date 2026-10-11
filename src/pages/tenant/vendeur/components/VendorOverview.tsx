@@ -5,6 +5,7 @@
 // ─────────────────────────────────────────────────────────────
 
 import { useMemo, useState } from 'react';
+import VendorNotificationsFeed from './VendorNotificationsFeed';
 
 export interface OverviewCommande {
   id: number;
@@ -18,6 +19,8 @@ interface VendorOverviewProps {
   commandes: OverviewCommande[];
   currency: string;
   pendingCount: number;
+  /** Id du vendeur (pour le fil de notifications / activité IA). */
+  vendorId?: number;
   onGoto: (tab: 'produits' | 'services' | 'annonces' | 'reservations' | 'categorie') => void;
   onNewAnnonce: (type: string) => void;
 }
@@ -183,6 +186,7 @@ export default function VendorOverview({
   commandes,
   currency,
   pendingCount,
+  vendorId,
   onGoto,
   onNewAnnonce,
 }: VendorOverviewProps) {
@@ -238,6 +242,9 @@ export default function VendorOverview({
 
       {/* Mini-graphique de ventes */}
       <SalesChart commandes={commandes} currency={currency} />
+
+      {/* Notifications : commandes (dont IA), réservations et consultations IA */}
+      {vendorId ? <VendorNotificationsFeed vendorId={vendorId} title="Notifications & activité" /> : null}
 
       {/* Actions rapides */}
       <div className="bg-background-50 border border-background-200/70 rounded-lg p-4 md:p-5">

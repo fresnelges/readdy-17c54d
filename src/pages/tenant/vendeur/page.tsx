@@ -24,6 +24,7 @@ import {
   isClassifiedType,
   type VendorRelation,
 } from '@/lib/marketplaceCatalog';
+import { fetchVendorReservationCount } from '@/lib/vendorNotifications';
 
 interface CommandeItem {
   id: number;
@@ -93,9 +94,13 @@ export default function VendeurEspacePage() {
   const [formType, setFormType] = useState<string>('produits');
   const [deleting, setDeleting] = useState<AnnonceItem | null>(null);
   const [copied, setCopied] = useState(false);
+  // Nombre de réservations reçues (badge du menu « Réservations »).
+  const [reservationCount, setReservationCount] = useState(0);
 
   const storeName = resolveStoreName(tenant, null);
-  const isVendor = !!user && (user.typecompte === TYPE_COMPTE_VENDEUR || user.type === 'Vendeur');
+  // Décision basée sur l'ID du type de compte (jamais sur son nom : un
+  // typecompte peut être renommé sans que son ID ne change).
+  const isVendor = !!user && user.typecompte === TYPE_COMPTE_VENDEUR;
   const currency = tenant?.monaie || 'MAD';
 
   const copyShopLink = async () => {
@@ -141,6 +146,16 @@ export default function VendeurEspacePage() {
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  // Badge « Réservations » : compte les réservations prises sur les services du vendeur.
+  useEffect(() => {
+    if (!user?.id) return;
+    let active = true;
+    fetchVendorReservationCount(user.id)
+      .then((n) => { if (active) setReservationCount(n); })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [user?.id, tab]);
 
   useEffect(() => {
     if (!user || !tenant?.id) return;
@@ -413,6 +428,15 @@ export default function VendeurEspacePage() {
                 >
                   <i className={`${item.icon} text-base`}></i>
                   {item.label}
+                  {item.key === 'reservations' && reservationCount > 0 && (
+                    <span
+                      className={`ml-auto min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-bold flex items-center justify-center ${
+                        tab === item.key ? 'bg-background-50 text-primary-600' : 'bg-primary-500 text-background-50'
+                      }`}
+                    >
+                      {reservationCount > 99 ? '99+' : reservationCount}
+                    </span>
+                  )}
                 </button>
               ))}
             </nav>
@@ -519,6 +543,7 @@ function ContentSwitch({
             annonces: annonces.length,
             publies: publishedCount,
           }}
+          vendorId={user.id}
           commandes={commandes}
           currency={currency}
           pendingCount={commandes.filter((c) => orderStatusOf(c) === 'En attente').length}

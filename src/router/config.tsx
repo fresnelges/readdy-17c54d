@@ -129,6 +129,7 @@ import SuperAdminAccountTypes from "../pages/superadmin/account-types/page";
 import SuperAdminReseaux from "../pages/superadmin/reseaux/page";
 import SuperAdminParrainage from "../pages/superadmin/parrainage/page";
 import SuperAdminSubscriptions from "../pages/superadmin/subscriptions/page";
+import SuperAdminPlans from "../pages/superadmin/plans/page";
 import SuperAdminCore from "../pages/superadmin/core/page";
 import ThemeDevPage from "../pages/developpeur/page";
 import ProduitsPublic from "../pages/public/ProduitsPage";
@@ -462,6 +463,7 @@ const routes: RouteObject[] = [
       { path: "account-types", element: <SuperAdminAccountTypes /> },
       { path: "reseaux", element: <SuperAdminReseaux /> },
       { path: "parrainage", element: <SuperAdminParrainage /> },
+      { path: "plans", element: <SuperAdminPlans /> },
       { path: "subscriptions", element: <SuperAdminSubscriptions /> },
       { path: "core", element: <SuperAdminCore /> },
       { path: "database", element: <SuperAdminDatabase /> },

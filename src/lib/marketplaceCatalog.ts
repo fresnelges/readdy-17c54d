@@ -31,6 +31,8 @@ export interface MarketplaceAnnonce {
   /** Vidéos additionnelles, séparées par « | ». */
   video: string | null;
   idcategorie: number | null;
+  /** Catégorie mère (renseignée quand le contenu est rangé dans une sous-catégorie). */
+  idcategorie_parent: number | null;
   idvendeur: number | null;
   owner: string | null;
   is_boost: boolean;
@@ -95,6 +97,9 @@ export interface VendorRelation {
   /** Catégorie principale déclarée par le vendeur. */
   categorieId: number | null;
   categorieNom: string | null;
+  /** Sous-catégorie déclarée (si la catégorie en possède). */
+  souscategorieId: number | null;
+  souscategorieNom: string | null;
 }
 
 export const VENDOR_VALIDATIONS: VendorValidation[] = ['en_attente', 'approuve', 'refuse'];
@@ -322,7 +327,7 @@ export async function fetchMarketplaceAnnonces(
   try {
     const { data, error } = await supabase
       .from('annonce')
-      .select('id, titre, type, description, prix, ville, pays, telephone, image, video, idcategorie, idvendeur, owner, is_boost, created')
+      .select('id, titre, type, description, prix, ville, pays, telephone, image, video, idcategorie, idcategorie_parent, idvendeur, owner, is_boost, created')
       .eq('publique', 1)
       .in('idvendeur', sellerIds)
       .order('created', { ascending: false });
@@ -382,7 +387,7 @@ export async function fetchMarketplaceAdBanners(
 // ── Fiche détaillée d'une annonce ──────────────────────────────
 
 const ANNONCE_COLUMNS =
-  'id, titre, type, description, prix, ville, pays, telephone, image, video, idcategorie, idvendeur, owner, is_boost, is_vendor_featured, publique, created';
+  'id, titre, type, description, prix, ville, pays, telephone, image, video, idcategorie, idcategorie_parent, idvendeur, owner, is_boost, is_vendor_featured, publique, created';
 
 /** Récupère une annonce publiée par son identifiant (fiche détaillée). */
 export async function fetchMarketplaceAnnonceById(id: number): Promise<MarketplaceAnnonce | null> {
@@ -807,7 +812,7 @@ export async function fetchVendorRelation(
   try {
     const { data, error } = await supabase
       .from('userwebsite')
-      .select('id, validation, statut, categorie_id, categorie_nom')
+      .select('id, validation, statut, categorie_id, categorie_nom, souscategorie_id, souscategorie_nom')
       .eq('idcommerce', marketplaceId)
       .eq('iduser', userId)
       .maybeSingle();
@@ -818,6 +823,8 @@ export async function fetchVendorRelation(
       statut: number | null;
       categorie_id: number | null;
       categorie_nom: string | null;
+      souscategorie_id: number | null;
+      souscategorie_nom: string | null;
     };
     return {
       relationId: Number(row.id),
@@ -825,6 +832,8 @@ export async function fetchVendorRelation(
       statut: row.statut == null ? null : Number(row.statut),
       categorieId: row.categorie_id == null ? null : Number(row.categorie_id),
       categorieNom: row.categorie_nom || null,
+      souscategorieId: row.souscategorie_id == null ? null : Number(row.souscategorie_id),
+      souscategorieNom: row.souscategorie_nom || null,
     };
   } catch {
     return null;
@@ -840,10 +849,17 @@ export async function updateVendorCategory(
   relationId: number,
   categorieId: number | null,
   categorieNom: string | null,
+  souscategorieId: number | null = null,
+  souscategorieNom: string | null = null,
 ): Promise<void> {
   const { error } = await supabase
     .from('userwebsite')
-    .update({ categorie_id: categorieId, categorie_nom: categorieNom })
+    .update({
+      categorie_id: categorieId,
+      categorie_nom: categorieNom,
+      souscategorie_id: souscategorieId,
+      souscategorie_nom: souscategorieNom,
+    })
     .eq('id', relationId);
   if (error) throw error;
 }

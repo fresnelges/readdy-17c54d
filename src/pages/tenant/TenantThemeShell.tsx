@@ -3,7 +3,6 @@ import { useNavigate, Link } from 'react-router-dom';
 import { useTenant } from '@/hooks/useTenant';
 import { useCart } from '@/hooks/useCart';
 import { useThemePages } from '@/hooks/useThemePages';
-import { getMainSiteUrl } from '@/lib/domain';
 import { getStoreCapabilities } from '@/lib/accountType';
 import TemplateRenderer from '@/components/feature/TemplateRenderer';
 import TenantNavbar from './TenantNavbar';
@@ -57,13 +56,15 @@ function resolveThemedHref(href: string): { path: string } | { external: string 
     return null;
   }
 
-  const main = getMainSiteUrl();
   const path = href.split(/[?#]/)[0];
   const suffix = href.slice(path.length);
 
-  // Pages d'authentification → site principal Zifek
-  if (['/connexion', '/login', '/login-client'].includes(path)) return { external: `${main}/login-client` };
-  if (['/creationcompte', '/register', '/register-client', '/inscription'].includes(path)) return { external: `${main}/register-client` };
+  // Pages d'authentification → elles RESTENT sur la boutique / marketplace.
+  // Le client n'est plus renvoyé vers le site principal zifek.fr : la
+  // connexion et l'inscription client s'ouvrent sur le sous-domaine courant.
+  if (['/connexion', '/login', '/login-client'].includes(path)) return { path: '/login-client' };
+  if (['/register-client', '/creationcompte', '/register'].includes(path)) return { path: '/register-client' };
+  if (['/inscription', '/vendeur/inscription'].includes(path)) return { path: '/vendeur/inscription' };
 
   const mapped = THEME_PATH_MAP[path] ?? path;
   return { path: `${mapped}${suffix}` };

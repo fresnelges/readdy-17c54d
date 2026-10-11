@@ -86,6 +86,7 @@ Deno.serve(async (req: Request) => {
       image: String(body.image || ''),
       ordre: Number.isFinite(Number(body.ordre)) ? Number(body.ordre) : 0,
       actif: body.actif === undefined ? true : (body.actif === true || body.actif === 1 || body.actif === '1'),
+      capacites: body.capacites === undefined || body.capacites === null ? null : String(body.capacites || ''),
     };
 
     if (action === 'create') {

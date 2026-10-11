@@ -1,3 +1,5 @@
+import { getCachedCapacity } from '@/lib/accountCapabilities';
+
 // ─────────────────────────────────────────────────────────────
 // ZIFEK — Capacités du site public selon le type de compte
 // Règle métier :
@@ -11,6 +13,13 @@
 
 /** Id de la ligne « Restauration » dans la table typecompte. */
 export const RESTAURANT_TYPE_COMPTE = 2;
+
+/**
+ * Id de la ligne « Client » dans la table typecompte.
+ * Sert à décider (QR, réseaux, filtres) sans jamais se baser sur le libellé,
+ * car un libellé peut être renommé sans que l'ID ne change.
+ */
+export const TYPE_COMPTE_CLIENT = 6;
 
 export interface StoreCapabilities {
   /** Le site public peut-il montrer des produits ? */
@@ -41,12 +50,35 @@ export function getStoreCapabilities(
   const numericType = /^\d+$/.test(t) ? Number(t) : null;
   const effectiveId = Number.isFinite(id) && id > 0 ? id : numericType;
 
-  // Marketplace : identifié par l'id de type de compte OU par le libellé.
+  // Capacité officielle du type de compte (table `typecompte`) : source de vérité.
+  const cap = effectiveId != null ? getCachedCapacity(effectiveId) : null;
+
+  // Marketplace : identifié par l'id de type de compte, les capacités OU le libellé.
   const marketplace =
     t.includes('marketplace') ||
     t.includes('market place') ||
+    cap === 'marketplace' ||
     (effectiveId != null && MARKETPLACE_TYPE_IDS.includes(effectiveId));
 
+  // 1) Capacités pilotées par la table `typecompte` (aucune liste d'ID en dur).
+  if (cap && cap !== 'autre' && cap !== 'client') {
+    switch (cap) {
+      case 'restauration':
+        return { products: true, services: false, restaurant: true, marketplace };
+      case 'produits':
+        return { products: true, services: false, restaurant: false, marketplace };
+      case 'services':
+        return { products: false, services: true, restaurant: false, marketplace };
+      case 'mixte':
+        return { products: true, services: true, restaurant: false, marketplace };
+      case 'marketplace':
+        return { products: true, services: true, restaurant: false, marketplace: true };
+      default:
+        break;
+    }
+  }
+
+  // 2) Repli historique (libellés / identifiants) tant que le cache n'est pas chargé.
   // Restauration : identifié par l'id de type de compte OU par le libellé.
   const isRestaurant =
     id === RESTAURANT_TYPE_COMPTE ||

@@ -31,6 +31,8 @@ export interface AiChatStats {
   display: number;
   click: number;
   cart: number;
+  /** Nombre d'ouvertures de la fiche BOUTIQUE via l'IA. */
+  boutiqueViews: number;
   total: number;
   uniqueClients: number;
   topItems: AiChatStatItem[];
@@ -41,6 +43,7 @@ export const EMPTY_AI_CHAT_STATS: AiChatStats = {
   display: 0,
   click: 0,
   cart: 0,
+  boutiqueViews: 0,
   total: 0,
   uniqueClients: 0,
   topItems: [],
@@ -59,8 +62,8 @@ interface RawEvent {
   created_at: string | null;
 }
 
-function eventLabel(type: string): 'display' | 'click' | 'cart' | 'other' {
-  if (type === 'display' || type === 'click' || type === 'cart') return type;
+function eventLabel(type: string): 'display' | 'click' | 'cart' | 'boutique' | 'other' {
+  if (type === 'display' || type === 'click' || type === 'cart' || type === 'boutique') return type;
   return 'other';
 }
 
@@ -95,6 +98,7 @@ export async function fetchAiChatStats(
     let display = 0;
     let click = 0;
     let cart = 0;
+    let boutiqueViews = 0;
     const clients = new Set<number>();
     const byItem = new Map<string, AiChatStatItem>();
 
@@ -103,6 +107,7 @@ export async function fetchAiChatStats(
       if (kind === 'display') display += 1;
       else if (kind === 'click') click += 1;
       else if (kind === 'cart') cart += 1;
+      else if (kind === 'boutique') boutiqueViews += 1;
       if (r.client_user_id != null) clients.add(Number(r.client_user_id));
 
       const key = r.product_name || (r.product_id != null ? `#${r.product_id}` : 'Contenu');
@@ -132,6 +137,7 @@ export async function fetchAiChatStats(
       display,
       click,
       cart,
+      boutiqueViews,
       total: rows.length,
       uniqueClients: clients.size,
       topItems,

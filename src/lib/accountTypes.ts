@@ -12,6 +12,8 @@ export interface AccountType {
   image: string;
   ordre: number;
   actif: boolean;
+  /** Capacité de boutique (produits / services / mixte / marketplace / …). */
+  capacites: string | null;
 }
 
 export interface AccountTypeInput {
@@ -21,6 +23,7 @@ export interface AccountTypeInput {
   image: string;
   ordre: number;
   actif: boolean;
+  capacites: string;
 }
 
 interface CallerIdentity {

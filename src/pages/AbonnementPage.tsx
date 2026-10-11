@@ -11,18 +11,16 @@ import {
   resolveFeexPayNetworks,
   type FeexPayConfig,
 } from '@/lib/feexpay';
-
-interface PlanRow {
-  id: number;
-  nom: string;
-  prix: number;
-}
+import { fetchSubscriptionPlans } from '@/lib/subscriptionPlans';
 
 interface Plan {
   key: string;
   name: string;
   monthly: number;
   features: string[];
+  description: string;
+  moisGratuits: number;
+  personnalise: boolean;
 }
 
 interface PaymentProvider {
@@ -34,9 +32,10 @@ interface PaymentProvider {
 }
 
 const FALLBACK_PLANS: Plan[] = [
-  { key: 'starter', name: 'Starter', monthly: 99, features: ['1 site boutique', 'Produits illimités', 'Paiement en ligne', 'Support par email'] },
-  { key: 'pro', name: 'Pro', monthly: 249, features: ['3 sites boutique', 'Marketplace', 'Apps avancées', 'Support prioritaire'] },
-  { key: 'business', name: 'Business', monthly: 499, features: ['Sites illimités', 'Nom de domaine personnalisé', 'API & intégrations', 'Accompagnement dédié'] },
+  { key: 'starter', name: 'Starter', monthly: 35, features: ['1 boutique en ligne', 'Produits illimités', 'Paiement en ligne', 'Support par email'], description: 'Pour démarrer votre activité en ligne', moisGratuits: 0, personnalise: false },
+  { key: 'pro', name: 'Pro', monthly: 50, features: ['3 boutiques', 'Marketplace', 'Applications avancées', 'Support prioritaire'], description: 'Pour les commerces qui grandissent', moisGratuits: 0, personnalise: false },
+  { key: 'business', name: 'Business', monthly: 100, features: ['Boutiques illimitées', 'Nom de domaine personnalisé', 'API & intégrations', 'Accompagnement dédié'], description: 'Pour les entreprises ambitieuses', moisGratuits: 0, personnalise: false },
+  { key: 'personnalise', name: 'Personnalisé', monthly: 0, features: [], description: 'Sur devis — contactez le service client Zifek', moisGratuits: 0, personnalise: true },
 ];
 
 const PROVIDER_ICONS: Record<string, string> = {
@@ -79,15 +78,20 @@ export default function AbonnementPage() {
   useEffect(() => {
     (async () => {
       try {
-        // Plans (table package) avec repli sur les valeurs par défaut
-        const { data: planRows } = await supabase.from('package').select('id, nom, prix').order('prix');
-        if (planRows && planRows.length > 0) {
-          setPlans((planRows as PlanRow[]).map((p) => ({
+        // Formules (table package) — pilotées par le SuperAdmin.
+        const dbPlans = await fetchSubscriptionPlans({ activeOnly: true });
+        if (dbPlans.length > 0) {
+          const mapped: Plan[] = dbPlans.map((p) => ({
             key: String(p.id),
             name: p.nom,
-            monthly: Number(p.prix) || 0,
-            features: FALLBACK_PLANS[0].features,
-          })));
+            monthly: p.prix,
+            features: p.features,
+            description: p.description,
+            moisGratuits: p.moisGratuits,
+            personnalise: p.personnalise,
+          }));
+          setPlans(mapped);
+          setPlanKey(mapped[1]?.key || mapped[0].key);
         }
 
         // Moyens de paiement activés par le superadmin
@@ -147,7 +151,7 @@ export default function AbonnementPage() {
     try {
       const today = new Date();
       const nextBilling = new Date(today);
-      const freeMonths = user?.parrainage_mois_gratuits || 0;
+      const freeMonths = (selectedPlan.moisGratuits || 0) + (user?.parrainage_mois_gratuits || 0);
       if (period === 'monthly') nextBilling.setMonth(nextBilling.getMonth() + 1 + freeMonths);
       else nextBilling.setMonth(nextBilling.getMonth() + 12 + freeMonths);
 
@@ -433,9 +437,22 @@ export default function AbonnementPage() {
                   <span className="text-sm font-semibold text-foreground-900">{plan.name}</span>
                   {planKey === plan.key && <i className="ri-checkbox-circle-fill text-primary-500"></i>}
                 </div>
-                <div className="text-2xl font-bold text-foreground-950 mb-3">
-                  {plan.monthly.toLocaleString()} <span className="text-sm font-medium text-foreground-500">MAD/mois</span>
+                <div className="text-2xl font-bold text-foreground-950 mb-1">
+                  {plan.personnalise ? (
+                    <span className="text-lg">Sur devis</span>
+                  ) : (
+                    <>{plan.monthly.toLocaleString()} <span className="text-sm font-medium text-foreground-500">MAD/mois</span></>
+                  )}
                 </div>
+                {plan.moisGratuits > 0 && (
+                  <div className="text-xs text-accent-600 font-medium mb-1.5 flex items-center gap-1">
+                    <i className="ri-gift-line"></i>
+                    {plan.moisGratuits} mois offert{plan.moisGratuits > 1 ? 's' : ''}
+                  </div>
+                )}
+                {plan.description && (
+                  <p className="text-xs text-foreground-500 mb-3 line-clamp-2">{plan.description}</p>
+                )}
                 <ul className="space-y-1.5">
                   {plan.features.map((f) => (
                     <li key={f} className="flex items-start gap-1.5 text-xs text-foreground-600">
@@ -465,6 +482,33 @@ export default function AbonnementPage() {
             </div>
           )}
 
+          {selectedPlan?.personnalise ? (
+            <div className="bg-background-50 border border-background-200/70 rounded-xl p-6 md:p-8 text-center">
+              <div className="w-14 h-14 rounded-2xl bg-accent-100 flex items-center justify-center mx-auto mb-4">
+                <i className="ri-customer-service-2-line text-2xl text-accent-700"></i>
+              </div>
+              <h2 className="text-lg font-bold font-heading text-foreground-950 mb-2">Formule personnalisée</h2>
+              <p className="text-sm text-foreground-500 max-w-md mx-auto mb-6">
+                Cette formule est établie sur devis. Contactez le service client Zifek pour construire une
+                offre adaptée à votre activité.
+              </p>
+              <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
+                <Link
+                  to="/dashboard/messages"
+                  className="px-6 py-2.5 rounded-full bg-primary-500 text-background-50 text-sm font-semibold no-underline whitespace-nowrap hover:bg-primary-600 transition-colors flex items-center gap-2"
+                >
+                  <i className="ri-chat-3-line"></i>
+                  Contacter le service client
+                </Link>
+                <Link
+                  to="/"
+                  className="px-6 py-2.5 rounded-full bg-background-100 text-foreground-700 text-sm font-medium no-underline whitespace-nowrap hover:bg-background-200/70 transition-colors"
+                >
+                  Retour à l&apos;accueil
+                </Link>
+              </div>
+            </div>
+          ) : (
           <form onSubmit={handleSubmit} className="bg-background-50 border border-background-200/70 rounded-xl p-5 md:p-6 space-y-5">
             {/* Coordonnées */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -659,6 +703,7 @@ export default function AbonnementPage() {
               )}
             </button>
           </form>
+          )}
         </div>
       </section>
     </div>

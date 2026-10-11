@@ -272,6 +272,12 @@ export default function VendorProductForm({
       // Le téléphone du compte sert de contact (champ retiré du formulaire).
       const telephone = editing?.telephone ?? user.telephone ?? '';
 
+      // Si une sous-catégorie est choisie, on enregistre AUSSI sa catégorie
+      // mère : le contenu apparaît alors dans la catégorie parente et dans la
+      // sous-catégorie.
+      const selectedCategory = categories.find((c) => c.id === Number(idcategorie));
+      const parentCategoryId = selectedCategory?.parent_id ?? null;
+
       // Colonnes obligatoires historiques du schéma (sans valeur par défaut) :
       // à fournir explicitement pour éviter l'échec de l'enregistrement.
       const payload = {
@@ -293,6 +299,7 @@ export default function VendorProductForm({
         click: '',
         publique: Number(publique),
         idcategorie: idcategorie ? Number(idcategorie) : null,
+        idcategorie_parent: parentCategoryId,
         owner: user.nomcommerce || user.name,
         idvendeur: user.id,
       };

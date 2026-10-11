@@ -6,8 +6,11 @@ import {
   fetchVendorBookingServices,
   fetchVendorDefaultBookingService,
   setVendorDefaultBookingService,
+  fetchVendorRelation,
+  updateVendorCategory,
   type VendorBookingService,
 } from '@/lib/marketplaceCatalog';
+import { fetchCommerceCategories, type CommerceCategory } from '@/lib/marketplaceCategories';
 import { useAuth, type ZifekUser } from '@/hooks/useAuth';
 import { WEEKDAYS, normalizeOpeningHours, type OpeningHours } from '@/lib/restaurantHours';
 import VendorBannersTab from './VendorBannersTab';
@@ -89,6 +92,55 @@ export default function VendorSettings({ user, marketplaceId, annonces }: Vendor
     })();
     return () => { cancelled = true; };
   }, [user.id]);
+
+  // ── Catégorie & sous-catégorie de la boutique ──
+  const [relationId, setRelationId] = useState<number | null>(null);
+  const [commerceCategories, setCommerceCategories] = useState<CommerceCategory[]>([]);
+  const [catId, setCatId] = useState<number | null>(null);
+  const [subCatId, setSubCatId] = useState<number | null>(null);
+  const [savingCat, setSavingCat] = useState(false);
+
+  useEffect(() => {
+    if (!marketplaceId) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const [cats, rel] = await Promise.all([
+          fetchCommerceCategories(marketplaceId),
+          fetchVendorRelation(marketplaceId, user.id),
+        ]);
+        if (cancelled) return;
+        setCommerceCategories(cats);
+        if (rel) {
+          setRelationId(rel.relationId);
+          setCatId(rel.categorieId);
+          setSubCatId(rel.souscategorieId);
+        }
+      } catch { /* silencieux */ }
+    })();
+    return () => { cancelled = true; };
+  }, [marketplaceId, user.id]);
+
+  const rootCommerceCats = commerceCategories.filter((c) => c.parent_id == null);
+  const subCommerceCats = catId ? commerceCategories.filter((c) => c.parent_id === catId) : [];
+
+  const saveCategory = async (nextCat: number | null, nextSub: number | null) => {
+    if (!relationId) return;
+    setSavingCat(true);
+    setError('');
+    try {
+      const catNom = commerceCategories.find((c) => c.id === nextCat)?.nom || null;
+      const subNom = commerceCategories.find((c) => c.id === nextSub)?.nom || null;
+      await updateVendorCategory(relationId, nextCat, catNom, nextSub, subNom);
+      setCatId(nextCat);
+      setSubCatId(nextSub);
+      flashSaved();
+    } catch (err) {
+      setError(errorMessage(err) || "Erreur lors de l'enregistrement.");
+    } finally {
+      setSavingCat(false);
+    }
+  };
 
   const saveBooking = async (id: number | null) => {
     setSavingBooking(true);
@@ -411,6 +463,68 @@ export default function VendorSettings({ user, marketplaceId, annonces }: Vendor
           )}
         </button>
       </form>
+
+      {/* Catégorie & sous-catégorie de la boutique */}
+      {marketplaceId ? (
+        <div className="bg-background-50 border border-background-200/70 rounded-lg p-4 md:p-5">
+          <h3 className="text-sm font-semibold text-foreground-900 mb-1 flex items-center gap-2">
+            <i className="ri-price-tag-3-line text-primary-500"></i>
+            Catégorie de la boutique
+          </h3>
+          <p className="text-xs text-foreground-500 mb-3">
+            Votre catégorie principale sur la marketplace. Elle aide les clients à vous trouver.
+          </p>
+          {rootCommerceCats.length === 0 ? (
+            <div className="rounded-lg border border-dashed border-background-200/70 py-6 text-center">
+              <p className="text-xs text-foreground-400">La marketplace n&apos;a pas encore créé de catégories.</p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-foreground-600 mb-1.5">Catégorie</label>
+                <select
+                  value={catId ?? ''}
+                  onChange={(e) => {
+                    const next = e.target.value ? Number(e.target.value) : null;
+                    void saveCategory(next, null);
+                  }}
+                  disabled={savingCat}
+                  className="w-full px-3.5 py-2.5 rounded-lg border border-background-200/70 bg-background-50 text-sm text-foreground-900 focus:outline-none focus:border-primary-300 cursor-pointer disabled:opacity-60"
+                >
+                  <option value="">Aucune</option>
+                  {rootCommerceCats.map((c) => (
+                    <option key={c.id} value={c.id}>{c.nom}</option>
+                  ))}
+                </select>
+              </div>
+              {subCommerceCats.length > 0 && (
+                <div>
+                  <label className="block text-xs font-semibold text-foreground-600 mb-1.5">Sous-catégorie</label>
+                  <select
+                    value={subCatId ?? ''}
+                    onChange={(e) => {
+                      const next = e.target.value ? Number(e.target.value) : null;
+                      void saveCategory(catId, next);
+                    }}
+                    disabled={savingCat}
+                    className="w-full px-3.5 py-2.5 rounded-lg border border-background-200/70 bg-background-50 text-sm text-foreground-900 focus:outline-none focus:border-primary-300 cursor-pointer disabled:opacity-60"
+                  >
+                    <option value="">Aucune</option>
+                    {subCommerceCats.map((c) => (
+                      <option key={c.id} value={c.id}>{c.nom}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
+            </div>
+          )}
+          {savingCat && (
+            <p className="mt-2 text-[11px] text-foreground-400 flex items-center gap-1.5">
+              <i className="ri-loader-4-line animate-spin"></i>Enregistrement…
+            </p>
+          )}
+        </div>
+      ) : null}
 
       {/* Service de réservation par défaut */}
       <div className="bg-background-50 border border-background-200/70 rounded-lg p-4 md:p-5">

@@ -3673,3 +3673,57 @@ Avant, seuls le CSS du thème était injecté ; la structure des pages restait d
 - Tag du sous-moyen enregistré dans la note d'abonnement à la création (`AbonnementPage`), pour un suivi fiable côté SuperAdmin.
 - **Fichiers clés** : `src/components/feature/marketplace/VendorRatingBadge.tsx`, `src/pages/client/dashboard/components/ClientChatTab.tsx`, `src/components/feature/marketplace/AnnonceCard.tsx`, `src/components/feature/template-tags/MarketplaceSellersTag.tsx`, `src/pages/public/{CategorySellersPage,VendorShopPage,DetailAnnoncePage}.tsx`, `src/pages/tenant/components/MarketplaceHome.tsx`, `src/pages/dashboard/marketplace/page.tsx`, `src/pages/superadmin/subscriptions/page.tsx`, `src/pages/AbonnementPage.tsx`, `src/router/config.tsx`, `src/components/feature/SuperAdminLayout.tsx`.
 - **Vérifié** : code + **build ✅**.
+
+### Phase 141 : Nettoyage de la collision d'ID « Vendeur » (7 vs 9) & décisions 100 % par ID ✅
+- **Objectif** : supprimer la collision d'ID du type « Vendeur » (l'ID 7 servait à la fois de « vendeur » et de « Mixte ») en prenant la table `typecompte` comme **source de vérité**, sécuriser les comptes existants sans en casser aucun, et garantir que plus aucune décision ne se base sur le **libellé** d'un type de compte.
+
+#### A. Constat (vérifié en base) ✅
+- Table `typecompte` : `2`=Restauration, `3`=Boutique, `4`=Services, `5`=Mode et couture, `6`=Client, **`7`=Mixte (Produit + Service)**, `8`=Developers, **`9`=vendeur** (page `becomeseller`), `10`=Salon, `11`=Beauté, `12`=Expédition, `13/14/15`=Marketplace, `47`=Revendeur.
+- `users` en `typecompte=7` : 2 en « Mixte ( Produit + Service) » (vrais mixtes) + 2 en « Vendeur » (vendeurs mal typés). Aucun compte en `typecompte=9`.
+- Le code utilisait `TYPE_COMPTE_VENDEUR = 7` (inscription + détection) → collision avec « Mixte ».
+
+#### B. Migration (sécurisation de l'existant) ✅
+- `UPDATE users SET typecompte = 9 WHERE typecompte = 7 AND type = 'Vendeur'` → les 2 vendeurs passent sur l'ID 9 ; les 2 vrais « Mixte » restent sur 7.
+- `UPDATE userwebsite SET typecompte = 9 ...` → l'appartenance marketplace du vendeur suit le même ID.
+- Vérifié après migration : `7` ne contient plus que du « Mixte », `9` contient les vendeurs.
+
+#### C. Code aligné sur la table ✅
+- `src/lib/marketplace.ts` : `TYPE_COMPTE_VENDEUR = 9` (+ nouveau `TYPE_COMPTE_MIXTE = 7` documenté). Détection vendeur (`TenantNavbar`, `vendeur/page.tsx`) et inscription (`useAuth.registerVendeur`) sur l'ID 9.
+- `getStoreCapabilities` : `7` reste « Mixte » ; un vendeur (9) garde le comportement adaptatif (produits + services), résultat inchangé.
+
+#### D. Fin des décisions par libellé ✅
+- `src/lib/accountType.ts` : nouveau `TYPE_COMPTE_CLIENT = 6` (ID stable).
+- `DashboardLayout` : QR de compte basé sur `typecompte === TYPE_COMPTE_CLIENT` (au lieu de `type === 'Client'`).
+- `src/lib/networks.ts` : exclusion des clients basée sur `typecompte !== 6` (libellé seulement en repli si l'ID est absent).
+- Audit complet : plus aucune comparaison `type === 'Vendeur' / 'Boutique' / 'Mixte'…` ; les replis par mot-clé restants sont secondaires (l'ID est prioritaire) → renommer un type ne casse rien.
+- **Vérifié** : code + **build ✅**.
+
+### Phase 142 : Formules d'abonnement éditables, catégorie mère des contenus, sous-catégorie vendeur & capacités pilotées par `typecompte` ✅
+- **Objectif** : (1) rendre les formules d'abonnement Zifek pilotables par le SuperAdmin (prix, mois gratuits, formule sur devis) ; (2) afficher et filtrer les vendeurs d'une catégorie par sous-catégorie / ville / recherche ; (3) stocker la catégorie **mère** d'un contenu rangé en sous-catégorie ; (4) afficher une sous-catégorie à l'inscription vendeur (et la rendre modifiable dans les paramètres) ; (5) piloter les capacités de boutique par la table `typecompte` au lieu de listes d'ID en dur.
+
+#### A. Formules d'abonnement (SuperAdmin) ✅
+- Colonnes ajoutées à `package` : `description`, `mois_gratuits`, `actif`, `ordre`, `features` (jsonb), `personnalise`.
+- Formules seedées : **Starter 35 DHS**, **Pro 50 DHS**, **Business 100 DHS**, **Personnalisé** (sur devis → contacter le service client Zifek).
+- Nouvelle lib `src/lib/subscriptionPlans.ts` (fetch/create/update/delete).
+- Nouvelle page **/superadmin/plans** (`Formules d'abonnement`) : édition des prix, mois gratuits, avantages, ordre, activation et formule « sur devis ». Entrée de menu + route ajoutées.
+- `src/pages/AbonnementPage.tsx` lit désormais les formules de la base (au lieu d'un repli en dur) : prix, mois offerts, description, et écran « Contacter le service client » pour la formule personnalisée.
+
+#### B. Catégorie mère des contenus ✅
+- Colonne `annonce.idcategorie_parent` (renseignée automatiquement quand une sous-catégorie est choisie dans `VendorProductForm`).
+- La page catégorie et le catalogue marketplace incluent les contenus dont la catégorie **mère** correspond (un produit en sous-catégorie remonte dans la catégorie parente).
+
+#### C. Page catégorie + filtres ✅
+- `src/pages/public/CategorySellersPage.tsx` : recherche par nom, filtre par **sous-catégorie** (puces) et par **ville**, vendeurs dérivés des contenus filtrés.
+
+#### D. Sous-catégorie vendeur ✅
+- Colonnes `userwebsite.souscategorie_id` / `souscategorie_nom`.
+- `VendeurRegisterPage` : catégorie racine + **sous-catégorie conditionnelle** (affichée uniquement si la catégorie en possède). `useAuth.registerVendeur` enregistre la sous-catégorie.
+- `VendorSettings` : nouvelle carte **Catégorie de la boutique** (catégorie + sous-catégorie modifiables).
+
+#### E. Capacités pilotées par `typecompte` ✅
+- Colonne `typecompte.capacites` (produits / services / mixte / marketplace / restauration / client / autre), renseignée pour chaque type existant.
+- Nouvelle lib `src/lib/accountCapabilities.ts` (cache hydraté au démarrage dans `App.tsx`).
+- `getStoreCapabilities` et `isMarketplaceAccount` lisent d'abord les capacités officielles, avec repli libellé tant que le cache n'est pas chargé → **tout nouveau type créé est reconnu automatiquement**.
+- SuperAdmin « Types de compte » : champ **Capacité de boutique** (create/update) + edge function `manage-account-types` mise à jour et redéployée.
+- **Fichiers clés** : `src/lib/{subscriptionPlans,accountCapabilities,accountType,marketplace,marketplaceCatalog,accountTypes}.ts`, `src/pages/superadmin/plans/page.tsx`, `src/pages/superadmin/account-types/page.tsx`, `src/pages/AbonnementPage.tsx`, `src/pages/public/CategorySellersPage.tsx`, `src/pages/tenant/VendeurRegisterPage.tsx`, `src/pages/tenant/vendeur/components/{VendorProductForm,VendorSettings}.tsx`, `src/components/feature/SuperAdminLayout.tsx`, `src/router/config.tsx`, `supabase/functions/manage-account-types/index.ts`.
+- **Vérifié** : code + **build ✅** + migrations exécutées. Non testé au clic dans le navigateur.

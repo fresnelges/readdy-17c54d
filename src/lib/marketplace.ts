@@ -1,7 +1,11 @@
 import type { TenantTheme } from '@/hooks/useTenant';
+import { getCachedCapacity } from '@/lib/accountCapabilities';
 
 /** typecompte réservé aux comptes vendeurs de marketplace. */
-export const TYPE_COMPTE_VENDEUR = 7;
+export const TYPE_COMPTE_VENDEUR = 9;
+
+/** typecompte « Mixte ( Produit + Service) » — à ne pas confondre avec vendeur. */
+export const TYPE_COMPTE_MIXTE = 7;
 
 /** typecompte « Marketplace mixte produits et services » (cas 5). */
 export const MARKETPLACE_MIXTE_TYPE_COMPTE = 15;
@@ -21,6 +25,7 @@ export function isMarketplaceAccount(
   const t = (type || '').toLowerCase();
   if (t.includes('marketplace') || t.includes('market place')) return true;
   const id = Number(typecompte);
+  if (getCachedCapacity(id) === 'marketplace') return true;
   return (
     id === MARKETPLACE_MIXTE_TYPE_COMPTE ||
     id === MARKETPLACE_PRODUITS_TYPE_COMPTE ||

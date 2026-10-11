@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { BrowserRouter } from "react-router-dom";
 import { AppRoutes } from "./router";
 import { I18nextProvider } from "react-i18next";
@@ -17,13 +18,15 @@ import ErrorBoundary from "./components/feature/ErrorBoundary";
 import GoogleAnalytics, { RouteChangeTracker } from "./components/feature/GoogleAnalytics";
 import TenantStore from "./pages/tenant/TenantStore";
 import TenantNotFound from "./pages/tenant/TenantNotFound";
+import { loadAccountCapabilities } from "@/lib/accountCapabilities";
 
 // Chemins qui doivent toujours ouvrir l'application (dashboard marchand /
 // espace client), même lorsqu'on est sur le domaine personnalisé d'un marchand
 // (ex: https://nomdedomaine.com/admin ou https://nomdedomaine.com/client).
-// On inclut aussi les routes d'authentification client afin qu'un visiteur
-// puisse se connecter à son compte Zifek SANS quitter le domaine du marchand.
-const APP_PATH_RE = /^\/(admin|client|dashboard|superadmin|developpeur|mon-compte|mon-planning|abonnement|credit|login-client|register-client|mot-de-passe-oublie|reinitialiser-mot-de-passe)(\/|$)/;
+// ⚠️ Les routes `/login-client` et `/register-client` sont VOLONTAIREMENT
+// exclues : sur un sous-domaine / domaine de boutique, elles sont servies par
+// le site public du tenant afin que le client reste SUR la marketplace.
+const APP_PATH_RE = /^\/(admin|client|dashboard|superadmin|developpeur|mon-compte|mon-planning|abonnement|credit|mot-de-passe-oublie|reinitialiser-mot-de-passe)(\/|$)/;
 
 function AppShell() {
   const { isTenant, loading, unknownDomain } = useTenant();
@@ -74,6 +77,10 @@ function AppShell() {
 
 function App() {
   useTranslationSync();
+  // Charge les capacités des types de compte (table `typecompte`) une fois.
+  useEffect(() => {
+    void loadAccountCapabilities();
+  }, []);
   return (
     <I18nextProvider i18n={i18n}>
       <GoogleAnalytics />

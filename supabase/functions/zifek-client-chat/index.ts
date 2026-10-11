@@ -5,6 +5,59 @@ const corsHeaders = {
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
 };
 
+// ─────────────────────────────────────────────────────────────
+// ⚡ ACCÉLÉRATION DES RÉPONSES IA
+//
+// Système de mise en cache d'intention en mémoire (par instance d'Edge
+// Function). Les questions déjà posées (au 1er tour d'une conversation)
+// reçoivent leur réponse INSTANTANÉMENT, sans re-solliciter le fournisseur
+// IA — le principal coût de latence. Le cache est court (5 min) et borné.
+// ─────────────────────────────────────────────────────────────
+type ChatIntent =
+  | "search_services"
+  | "search_products"
+  | "search_boutiques"
+  | "search_bookings"
+  | "general";
+
+interface CachedIntent {
+  intent: ChatIntent;
+  category?: string;
+  location?: string;
+  reply: string;
+  ts: number;
+}
+
+const INTENT_CACHE_TTL_MS = 5 * 60 * 1000;
+const INTENT_CACHE_MAX = 400;
+const intentCache = new Map<string, CachedIntent>();
+
+/** Clé de cache normalisée : message en minuscules + ville du profil. */
+function normalizeCacheKey(message: string, city?: string): string {
+  const m = (message || "").toLowerCase().trim().replace(/\s+/g, " ");
+  const c = (city || "").toLowerCase().trim();
+  return `${m}|${c}`;
+}
+
+function getCachedIntent(key: string): CachedIntent | null {
+  const entry = intentCache.get(key);
+  if (!entry) return null;
+  if (Date.now() - entry.ts > INTENT_CACHE_TTL_MS) {
+    intentCache.delete(key);
+    return null;
+  }
+  return entry;
+}
+
+function setCachedIntent(key: string, value: Omit<CachedIntent, "ts">): void {
+  if (intentCache.size >= INTENT_CACHE_MAX) {
+    // Éviction simple du plus ancien (FIFO) pour borner la mémoire.
+    const oldest = intentCache.keys().next().value;
+    if (oldest !== undefined) intentCache.delete(oldest);
+  }
+  intentCache.set(key, { ...value, ts: Date.now() });
+}
+
 // ── AI Provider configurations ──
 interface AiProvider {
   name: string;
@@ -33,7 +86,7 @@ function getProviders(): AiProvider[] {
           { role: "user", content: user },
         ],
         temperature: 0.7,
-        max_tokens: 450,
+        max_tokens: 320,
       }),
     },
     {
@@ -54,7 +107,7 @@ function getProviders(): AiProvider[] {
           { role: "user", content: user },
         ],
         temperature: 0.7,
-        max_tokens: 450,
+        max_tokens: 320,
       }),
     },
     {
@@ -73,7 +126,7 @@ function getProviders(): AiProvider[] {
           { role: "user", content: user },
         ],
         temperature: 0.7,
-        max_tokens: 450,
+        max_tokens: 320,
       }),
     },
     {
@@ -949,7 +1002,7 @@ Deno.serve(async (req: Request) => {
 
 
     const priorHistory: { role: string; content: string }[] = Array.isArray(history)
-      ? (history as { role: string; content: string }[]).slice(-8)
+      ? (history as { role: string; content: string }[]).slice(-6)
       : [];
     const transcript = priorHistory
       .filter((h) => h && h.content)
@@ -1011,7 +1064,18 @@ Deno.serve(async (req: Request) => {
     let category: string | undefined;
     let location: string | undefined;
 
-    if (activeProvider && activeProvider.apiKey !== null && activeProvider.apiKey !== "") {
+    // ⚡ Cache d'intention : un message identique déjà traité (au 1er tour)
+    // reçoit la même réponse instantanément, sans appel au fournisseur IA.
+    const cacheKey = priorHistory.length === 0 ? normalizeCacheKey(message, userCity) : null;
+    const cachedIntent = cacheKey ? getCachedIntent(cacheKey) : null;
+
+    if (cachedIntent && activeProvider) {
+      replyText = cachedIntent.reply;
+      searchIntent = cachedIntent.intent;
+      category = cachedIntent.category;
+      location = cachedIntent.location;
+      console.log(`[AI] cache hit → ${searchIntent}`);
+    } else if (activeProvider && activeProvider.apiKey !== null && activeProvider.apiKey !== "") {
       try {
         const body = activeProvider.bodyBuilder(activeProvider.model, buildSystemPrompt(userCity, userCountry), effectiveMessage);
         const headers = activeProvider.headers(activeProvider.apiKey);
@@ -1019,7 +1083,7 @@ Deno.serve(async (req: Request) => {
         // ⚡ Timeout : si le fournisseur IA traîne, on bascule vite sur le repli
         // mots-clés au lieu de laisser le client attendre indéfiniment.
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 15000);
+        const timeoutId = setTimeout(() => controller.abort(), 8000);
         let aiResponse: Response;
         try {
           aiResponse = await fetch(activeProvider.endpoint, {
@@ -1042,6 +1106,11 @@ Deno.serve(async (req: Request) => {
             searchIntent = parsed.intent;
             category = parsed.category;
             location = parsed.location;
+
+            // Mise en cache (1er tour uniquement) pour accélérer les recherches suivantes.
+            if (cacheKey) {
+              setCachedIntent(cacheKey, { intent: searchIntent, category, location, reply: replyText });
+            }
 
             console.log(`[AI] Provider: ${activeProvider.name}, Intent: ${searchIntent}, Category: ${category}, Location: ${location}`);
           } else {

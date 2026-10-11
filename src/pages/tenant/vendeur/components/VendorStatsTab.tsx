@@ -10,6 +10,7 @@ import {
   type StatBlock,
 } from '@/lib/vendorStats';
 import AiChatStatsCard from '@/components/feature/marketplace/AiChatStatsCard';
+import VendorNotificationsFeed from './VendorNotificationsFeed';
 
 interface VendorStatsTabProps {
   vendorId: number;
@@ -192,6 +193,11 @@ export default function VendorStatsTab({ vendorId, annonceIds, currency }: Vendo
             <i className="ri-information-line mt-0.5 flex-shrink-0"></i>
             <span>Les statistiques se remplissent au fur et à mesure des visites de votre vitrine et de vos annonces sur la marketplace. Chaque période est comparée à la période précédente équivalente.</span>
           </p>
+
+          {/* Notifications : commandes (dont IA), réservations et vues de la boutique */}
+          <div className="mt-6">
+            <VendorNotificationsFeed vendorId={vendorId} title="Notifications & activité" />
+          </div>
 
           {/* Assistant IA : recherche, consultation et ajout au panier des clients */}
           <div className="mt-6">

@@ -19,7 +19,7 @@ import { buildAccountQrData, parseAccountQrData } from '@/lib/accountQr';
 import { usePwa } from '@/components/feature/PwaProvider';
 import ErrorBoundary from '@/components/feature/ErrorBoundary';
 import SortableNavApp from '@/components/feature/SortableNavApp';
-import { RESTAURANT_TYPE_COMPTE } from '@/lib/accountType';
+import { RESTAURANT_TYPE_COMPTE, TYPE_COMPTE_CLIENT } from '@/lib/accountType';
 import { isMarketplaceAccount } from '@/lib/marketplace';
 import PlatformVersionBadge from '@/components/feature/PlatformVersionBadge';
 import PermissionGuard from '@/components/feature/PermissionGuard';
@@ -1461,7 +1461,7 @@ export default function DashboardLayout() {
         <AccountQrModal
           title="Mon QR Zifek"
           subtitle={`${user.nomcommerce || user.name} · ${user.email}`}
-          data={buildAccountQrData(user.type === 'Client' ? 'client' : 'merchant', user.id)}
+          data={buildAccountQrData(Number(user.typecompte) === TYPE_COMPTE_CLIENT ? 'client' : 'merchant', user.id)}
           onScan={() => { setAccountQrOpen(false); setScanOpen(true); }}
           onClose={() => setAccountQrOpen(false)}
         />

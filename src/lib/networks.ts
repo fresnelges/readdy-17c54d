@@ -1,4 +1,5 @@
 import { supabase } from '@/lib/supabase';
+import { TYPE_COMPTE_CLIENT } from '@/lib/accountType';
 
 // ─────────────────────────────────────────────────────────────
 // ZIFEK — Réseaux internes (ex. « Zifek Commerce »).
@@ -225,10 +226,16 @@ export async function fetchNetworkMemberIds(reseauIds: number[], excludeUserId?:
     if (userIds.length === 0) return [];
     const { data: users } = await supabase
       .from('users')
-      .select('id, type')
+      .select('id, type, typecompte')
       .in('id', userIds);
-    return ((users as { id: number; type: string | null }[] | null) || [])
-      .filter((u) => (u.type || '').toLowerCase() !== 'client')
+    return ((users as { id: number; type: string | null; typecompte: number | null }[] | null) || [])
+      .filter((u) => {
+        // Exclut les comptes clients : on décide par l'ID du type de compte
+        // (6 = Client). Le libellé ne sert que de repli si l'ID est absent.
+        const id = Number(u.typecompte);
+        if (Number.isFinite(id) && id > 0) return id !== TYPE_COMPTE_CLIENT;
+        return (u.type || '').toLowerCase() !== 'client';
+      })
       .map((u) => Number(u.id));
   } catch {
     return [];
