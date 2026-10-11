@@ -6,7 +6,8 @@ import { useCart } from '@/hooks/useCart';
 import { supabase } from '@/lib/supabase';
 import { resolveStoreName } from '@/lib/display';
 import { getMainSiteUrl } from '@/lib/domain';
-import { isMarketplaceTheme, isMarketplaceMixedAccount, isMarketplaceAccount, TYPE_COMPTE_VENDEUR } from '@/lib/marketplace';
+import { isMarketplaceTheme, isMarketplaceMixedAccount, isMarketplaceAccount } from '@/lib/marketplace';
+import { fetchVendorRelation } from '@/lib/marketplaceCatalog';
 import LanguageSwitcher from '@/components/feature/LanguageSwitcher';
 import CurrencySwitcher from '@/components/feature/CurrencySwitcher';
 import { getStoreCapabilities } from '@/lib/accountType';
@@ -79,6 +80,8 @@ export default function TenantNavbar() {
   const [hebergementInstalled, setHebergementInstalled] = useState(false);
   const [logoFailedUrl, setLogoFailedUrl] = useState('');
   const [bookingInfo, setBookingInfo] = useState<{ hasBooking: boolean; defaultServiceId: number | null }>({ hasBooking: false, defaultServiceId: null });
+  // Vrai si le compte connecté est vendeur de CETTE marketplace (rattachement userwebsite).
+  const [isVendorHere, setIsVendorHere] = useState(false);
 
   // ── Dynamic Google Font loading ──────────────────────────────
   useEffect(() => {
@@ -163,6 +166,22 @@ export default function TenantNavbar() {
     return () => { cancelled = true; };
   }, [tenant]);
 
+  // Reconnaissance « vendeur de cette marketplace » : un compte n'est vendeur
+  // ICI que s'il possède un rattachement (userwebsite) avec ce commerce. Le
+  // typecompte vendeur est global, mais l'espace vendeur n'apparaît que sur ce site.
+  useEffect(() => {
+    const anyUser = user as { id?: number } | null;
+    if (!anyUser?.id || !tenant?.id) {
+      setIsVendorHere(false);
+      return;
+    }
+    let active = true;
+    fetchVendorRelation(tenant.id, anyUser.id)
+      .then((rel) => { if (active) setIsVendorHere(Boolean(rel)); })
+      .catch(() => { if (active) setIsVendorHere(false); });
+    return () => { active = false; };
+  }, [user, tenant?.id]);
+
   if (!tenant) return null;
 
   const storeName = resolveStoreName(tenant, theme);
@@ -178,7 +197,7 @@ export default function TenantNavbar() {
   //  • client connecté                → espace client (/mon-compte, site principal)
   //  • vendeur connecté sur marketplace → espace vendeur (/vendor-dashboard)
   const isMarketplaceStore = isMarketplaceAccount(tenant.type, tenant.typecompte) || isMarketplaceTheme(theme);
-  const isSellerSession = Boolean(user) && (user?.typecompte === TYPE_COMPTE_VENDEUR);
+  const isSellerSession = isVendorHere;
   const accountExternal = isSellerSession && isMarketplaceStore ? '' : `${getMainSiteUrl()}/mon-compte`;
   const accountInternal = '/vendor-dashboard';
 
@@ -228,7 +247,7 @@ export default function TenantNavbar() {
   if (isMarketplaceTheme(theme) && !isMarketplaceMixedAccount(tenant.type, tenant.typecompte)) {
     allLinks.push({ key: 'categories', path: '/categories', label: 'Catégories', icon: 'ri-apps-2-line', isExternal: false });
     allLinks.push({ key: 'vendeurs', path: '/vendeurs', label: 'Nos vendeurs', icon: 'ri-store-2-line', isExternal: false });
-    if (user && (user.typecompte === TYPE_COMPTE_VENDEUR)) {
+    if (user && isVendorHere) {
       allLinks.push({ key: 'espace', path: '/vendor-dashboard', label: 'Mon tableau de bord', icon: 'ri-dashboard-line', isExternal: false });
     } else {
       allLinks.push({ key: 'vendeur', path: '/vendeur/inscription', label: 'Vendre', icon: 'ri-star-line', isExternal: false });

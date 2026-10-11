@@ -9,9 +9,11 @@ import {
   deleteCommerceCategory,
   reorderCommerceCategories,
   migrateVendorsOnReparent,
+  fetchCommerceCategoryVendorCounts,
   COMMERCE_CATEGORY_TYPES,
   type CommerceCategory,
   type CommerceCategoryType,
+  type CategoryVendorCounts,
 } from '@/lib/marketplaceCategories';
 
 // ─────────────────────────────────────────────────────────────
@@ -60,6 +62,7 @@ const ICON_SUGGESTIONS = [
 export default function CategoryManager({ commerceId }: { commerceId: number }) {
   const [type, setType] = useState<CommerceCategoryType>('produits');
   const [categories, setCategories] = useState<CommerceCategory[]>([]);
+  const [vendorCounts, setVendorCounts] = useState<CategoryVendorCounts>({ byCategory: {}, bySubcategory: {} });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState<number | null>(null);
@@ -77,7 +80,12 @@ export default function CategoryManager({ commerceId }: { commerceId: number }) 
     }
     setLoading(true);
     try {
-      setCategories(await fetchCommerceCategories(commerceId));
+      const [cats, counts] = await Promise.all([
+        fetchCommerceCategories(commerceId),
+        fetchCommerceCategoryVendorCounts(commerceId),
+      ]);
+      setCategories(cats);
+      setVendorCounts(counts);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Chargement impossible.');
     } finally {
@@ -227,6 +235,10 @@ export default function CategoryManager({ commerceId }: { commerceId: number }) 
     const img = resolveMediaUrl(c.image_couverture);
     const hidden = Number(c.afficher) !== 1;
     const kids = childrenOf(c.id);
+    // Vendeurs rattachés à cette catégorie (comme catégorie principale ou
+    // comme sous-catégorie) : aide à repérer celles à réorganiser.
+    const vendorCount =
+      (vendorCounts.byCategory[c.id] || 0) + (vendorCounts.bySubcategory[c.id] || 0);
     return (
       <div key={c.id} className={isChild ? 'ml-6 border-l border-background-200/70 pl-3' : ''}>
         <div className={`group bg-background-50 border border-background-200/70 rounded-lg p-3 flex items-center gap-3 ${hidden ? 'opacity-60' : ''}`}>
@@ -273,6 +285,15 @@ export default function CategoryManager({ commerceId }: { commerceId: number }) 
               {childrenOf(c.id).length > 0 && (
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-secondary-100 text-secondary-900 whitespace-nowrap">
                   {childrenOf(c.id).length} sous-cat.
+                </span>
+              )}
+              {vendorCount > 0 && (
+                <span
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-accent-100 text-accent-800 whitespace-nowrap"
+                  title={`${vendorCount} vendeur${vendorCount > 1 ? 's' : ''} rattaché${vendorCount > 1 ? 's' : ''} à cette catégorie`}
+                >
+                  <i className="ri-store-2-line text-[10px]"></i>
+                  {vendorCount} vendeur{vendorCount > 1 ? 's' : ''}
                 </span>
               )}
             </div>

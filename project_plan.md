@@ -3750,3 +3750,27 @@ Avant, seuls le CSS du thème était injecté ; la structure des pages restait d
 
 - **Fichiers clés** : `src/pages/tenant/VendeurRegisterPage.tsx`, `src/lib/marketplaceCategories.ts`, `src/pages/dashboard/marketplace/components/CategoryManager.tsx`, `src/lib/marketplaceCatalog.ts`, `src/pages/public/VendorShopPage.tsx`, `src/components/feature/template-tags/MarketplaceSellersTag.tsx`, `src/pages/public/CategorySellersPage.tsx`, `src/pages/tenant/components/MarketplaceHome.tsx`, `src/pages/dashboard/abonnement/page.tsx`.
 - **Vérifié** : code + **build ✅**. Non testé au clic dans le navigateur.
+
+### Phase 144 : Reconnaissance vendeur par marketplace, migration typecompte 9, badge mois gratuits d'en-tête & compteur vendeurs par catégorie ✅
+- **Objectif** : (1) réparer la reconnaissance des vendeurs créés sur une marketplace (ils n'étaient plus reconnus comme vendeurs **sur ce site**) ; (2) garantir qu'un compte vendeur créé sur une marketplace a le `typecompte = 9` (vendeur) **globalement**, tout en n'ayant l'accès au tableau de bord vendeur **que sur le site où il s'est inscrit** ; (3) afficher un badge **« X mois gratuits »** directement dans l'en-tête du dashboard marchand ; (4) afficher un **compteur de vendeurs par catégorie/sous-catégorie** dans la gestion des catégories.
+
+#### A. Reconnaissance vendeur — basée sur le rattachement à la marketplace ✅
+- **Cause** : la navbar publique (`TenantNavbar`) et la page `/vendor-dashboard` (`VendeurEspacePage`) décidaient la qualité de « vendeur » uniquement via `user.typecompte === TYPE_COMPTE_VENDEUR` (9) **au niveau global** → les vendeurs dont le compte était resté en `typecompte = 7` (ou d'anciens comptes) n'étaient plus reconnus, et un vendeur d'une autre marketplace l'aurait été à tort partout.
+- `TenantNavbar` : nouveau state `isVendorHere`, résolu par `fetchVendorRelation(tenant.id, user.id)` → le lien **« Mon tableau de bord »** (et le routage du bouton compte vers `/vendor-dashboard`) n'apparaissent que si le compte possède un **rattachement `userwebsite` avec CETTE marketplace**. Sinon, c'est **« Vendre »** (`/vendeur/inscription`) qui s'affiche.
+- `VendeurEspacePage` : `isVendorOnThisSite = !!relation` (relation de la marketplace courante) ; nouvel état `relationLoading` pour éviter le clignotement du garde. Un compte vendeur d'**une autre** marketplace voit désormais un message explicite (« Votre espace vendeur est rattaché à la marketplace où vous avez créé votre compte ») et **pas** le tableau de bord — l'accès est donc **strictement limité au site d'inscription**.
+
+#### B. Typecompte 9 pour tout vendeur de marketplace ✅
+- L'inscription vendeur (`registerVendeur`) attribue déjà `typecompte = TYPE_COMPTE_VENDEUR` (= 9) et crée le rattachement `userwebsite` en 9.
+- **Migration de données** : les comptes vendeurs mal typés ont été passés en `typecompte = 9` (`UPDATE users SET typecompte = 9 WHERE type = 'Vendeur' AND typecompte <> 9`, sans toucher aux vrais « Mixte » en 7). Les rattachements `userwebsite` correspondants ont été alignés sur 9. Vérifié : les 3 comptes vendeurs sont en 9.
+
+#### C. Badge « X mois gratuits » dans l'en-tête du dashboard ✅
+- `DashboardLayout` calcule désormais `freeMonths` = mois offerts par la **formule** (match du plan d'abonnement sur `package.mois_gratuits`) + mois offerts par **parrainage** (`users.parrainage_mois_gratuits`).
+- Nouveau badge **« N mois gratuit(s) »** affiché dans l'en-tête (à côté du badge de rôle), cliquable → `/dashboard/abonnement`, visible **sans ouvrir** la page « Mon abonnement ».
+
+#### D. Compteur de vendeurs par catégorie / sous-catégorie ✅
+- Nouvelle fonction `fetchCommerceCategoryVendorCounts(commerceId)` (`src/lib/marketplaceCategories.ts`) : compte, depuis `userwebsite` (scopé `idcommerce`), les vendeurs par **catégorie principale** (`categorie_id`) et par **sous-catégorie** (`souscategorie_id`).
+- La page **Gestion des catégories** (`CategoryManager`) charge ces compteurs et affiche une **pastille « N vendeur(s) »** sur chaque catégorie (principale **ou** sous-catégorie) → permet de repérer en un coup d'œil les catégories à réorganiser.
+
+- **Fichiers clés** : `src/pages/tenant/TenantNavbar.tsx`, `src/pages/tenant/vendeur/page.tsx`, `src/hooks/useAuth.tsx` (déjà en 9), `src/lib/marketplaceCategories.ts`, `src/pages/dashboard/marketplace/components/CategoryManager.tsx`, `src/components/feature/DashboardLayout.tsx`.
+- **Migration de données** : `UPDATE users SET typecompte = 9 WHERE type = 'Vendeur' AND typecompte <> 9` ; `UPDATE userwebsite SET typecompte = 9 WHERE iduser IN (SELECT id FROM users WHERE type = 'Vendeur')`.
+- **Vérifié** : code + **build ✅** + migration exécutée et recontrôlée. Non testé au clic dans le navigateur.

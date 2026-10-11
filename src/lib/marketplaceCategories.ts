@@ -243,3 +243,42 @@ export async function reorderCommerceCategories(
     ),
   );
 }
+
+// ── Compteur de vendeurs par catégorie / sous-catégorie ────────
+
+export interface CategoryVendorCounts {
+  /** Nombre de vendeurs ayant déclaré la catégorie comme catégorie PRINCIPALE. */
+  byCategory: Record<number, number>;
+  /** Nombre de vendeurs ayant déclaré la catégorie comme SOUS-catégorie. */
+  bySubcategory: Record<number, number>;
+}
+
+/**
+ * Compteur de vendeurs par catégorie / sous-catégorie d'un commerce.
+ * Le propriétaire de la marketplace repère ainsi les catégories qui
+ * concentrent le plus de vendeurs (celles à réorganiser en priorité).
+ */
+export async function fetchCommerceCategoryVendorCounts(
+  commerceId: number,
+): Promise<CategoryVendorCounts> {
+  const empty: CategoryVendorCounts = { byCategory: {}, bySubcategory: {} };
+  if (!Number.isFinite(commerceId) || commerceId <= 0) return empty;
+  try {
+    const { data, error } = await supabase
+      .from('userwebsite')
+      .select('categorie_id, souscategorie_id')
+      .eq('idcommerce', commerceId);
+    if (error || !data) return empty;
+    const byCategory: Record<number, number> = {};
+    const bySubcategory: Record<number, number> = {};
+    (data as { categorie_id: number | null; souscategorie_id: number | null }[]).forEach((r) => {
+      const main = Number(r.categorie_id);
+      if (Number.isFinite(main) && main > 0) byCategory[main] = (byCategory[main] || 0) + 1;
+      const sub = Number(r.souscategorie_id);
+      if (Number.isFinite(sub) && sub > 0) bySubcategory[sub] = (bySubcategory[sub] || 0) + 1;
+    });
+    return { byCategory, bySubcategory };
+  } catch {
+    return empty;
+  }
+}

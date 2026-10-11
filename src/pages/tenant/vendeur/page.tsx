@@ -85,6 +85,7 @@ export default function VendeurEspacePage() {
 
   const [tab, setTab] = useState<Tab>('overview');
   const [relation, setRelation] = useState<VendorRelation | null>(null);
+  const [relationLoading, setRelationLoading] = useState(true);
   const [produits, setProduits] = useState<AnnonceItem[]>([]);
   const [commandes, setCommandes] = useState<CommandeItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -98,9 +99,12 @@ export default function VendeurEspacePage() {
   const [reservationCount, setReservationCount] = useState(0);
 
   const storeName = resolveStoreName(tenant, null);
-  // Décision basée sur l'ID du type de compte (jamais sur son nom : un
-  // typecompte peut être renommé sans que son ID ne change).
-  const isVendor = !!user && user.typecompte === TYPE_COMPTE_VENDEUR;
+  // Reconnaissance vendeur : un compte n'est vendeur QUE sur la marketplace
+  // où il a créé son compte vendeur (rattachement `userwebsite`). Le typecompte
+  // vendeur (9) est global, mais le tableau de bord vendeur n'est accessible
+  // que sur ce site-là.
+  const isVendorOnThisSite = !!relation;
+  const isGlobalVendor = !!user && user.typecompte === TYPE_COMPTE_VENDEUR;
   const currency = tenant?.monaie || 'MAD';
 
   const copyShopLink = async () => {
@@ -158,11 +162,16 @@ export default function VendeurEspacePage() {
   }, [user?.id, tab]);
 
   useEffect(() => {
-    if (!user || !tenant?.id) return;
+    if (!user || !tenant?.id) {
+      setRelationLoading(false);
+      return;
+    }
     let active = true;
+    setRelationLoading(true);
     fetchVendorRelation(Number(tenant.id), user.id)
       .then((rel) => { if (active) setRelation(rel); })
-      .catch(() => {});
+      .catch(() => { if (active) setRelation(null); })
+      .finally(() => { if (active) setRelationLoading(false); });
     return () => { active = false; };
   }, [user, tenant?.id]);
 
@@ -220,8 +229,25 @@ export default function VendeurEspacePage() {
     );
   }
 
-  if (!isVendor) {
+  if (relationLoading) {
     return (
+      <div className="min-h-[70vh] flex items-center justify-center">
+        <i className="ri-loader-4-line animate-spin text-3xl text-primary-500"></i>
+      </div>
+    );
+  }
+
+  // Pas vendeur sur CE site : soit simple client, soit vendeur d'une autre
+  // marketplace (son espace vendeur reste sur le site où il s'est inscrit).
+  if (!isVendorOnThisSite) {
+    return isGlobalVendor ? (
+      <GuardBlock
+        icon="ri-store-2-line"
+        title="Espace vendeur"
+        text={`Votre espace vendeur est rattaché à la marketplace où vous avez créé votre compte. Vous n'êtes pas vendeur sur ${storeName}.`}
+        cta={{ to: '/', label: 'Retour à la boutique', icon: 'ri-arrow-left-line' }}
+      />
+    ) : (
       <GuardBlock
         icon="ri-store-2-line"
         title="Espace vendeur"

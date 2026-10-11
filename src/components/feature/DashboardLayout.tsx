@@ -248,6 +248,8 @@ export default function DashboardLayout() {
   const [scanMsg, setScanMsg] = useState('');
   const [installInfoOpen, setInstallInfoOpen] = useState(false);
   const { installed: pwaInstalled, canInstall: pwaCanInstall, install: pwaInstall } = usePwa();
+  /** Total de mois gratuits (formule + parrainage) — badge d'en-tête. */
+  const [freeMonths, setFreeMonths] = useState(0);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [notificationsLoading, setNotificationsLoading] = useState(false);
@@ -536,6 +538,41 @@ export default function DashboardLayout() {
   useEffect(() => {
     if (user) fetchAiNotifications();
   }, [user, fetchAiNotifications]);
+
+  // Compteur « mois gratuits » (offerts par la formule + parrainage), visible
+  // directement dans l'en-tête sans ouvrir « Mon abonnement ».
+  useEffect(() => {
+    if (!user) {
+      setFreeMonths(0);
+      return;
+    }
+    let active = true;
+    (async () => {
+      let planMonths = 0;
+      try {
+        const { data: subs } = await supabase
+          .from('package_subscriptions')
+          .select('plan, status, created_at')
+          .eq('user_id', user.id)
+          .order('created_at', { ascending: false });
+        const rows = (subs || []) as { plan: string | null; status: string | null }[];
+        const current = rows.find((r) => (r.status || '').toLowerCase() === 'paid') || rows[0];
+        if (current?.plan) {
+          const { data: pkg } = await supabase
+            .from('package')
+            .select('mois_gratuits')
+            .eq('nom', current.plan)
+            .maybeSingle();
+          planMonths = Number((pkg as { mois_gratuits?: number } | null)?.mois_gratuits) || 0;
+        }
+      } catch {
+        planMonths = 0;
+      }
+      const referral = Number(user.parrainage_mois_gratuits) || 0;
+      if (active) setFreeMonths(planMonths + referral);
+    })();
+    return () => { active = false; };
+  }, [user]);
 
   // Rafraîchit le badge « messages de contact » à l'ouverture / navigation
   useEffect(() => {
@@ -978,6 +1015,16 @@ export default function DashboardLayout() {
                   <i className={roleInfo.icon}></i>
                   Accès : {roleInfo.label}
                 </span>
+              )}
+              {freeMonths > 0 && (
+                <Link
+                  to="/dashboard/abonnement"
+                  className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold whitespace-nowrap flex-shrink-0 bg-accent-100 text-accent-800 hover:bg-accent-200/70 transition-colors cursor-pointer"
+                  title="Mois gratuits offerts sur votre abonnement"
+                >
+                  <i className="ri-gift-2-line"></i>
+                  {freeMonths} mois gratuit{freeMonths > 1 ? 's' : ''}
+                </Link>
               )}
             </div>
 
