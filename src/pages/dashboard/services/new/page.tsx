@@ -15,6 +15,7 @@ import { normalizeCurrency } from '@/lib/currency';
 interface ServiceCategory {
   id: number;
   nom: string;
+  parent_id?: number | null;
 }
 
 interface MediaFile {
@@ -84,41 +85,36 @@ export default function NewServicePage() {
 
   useEffect(() => {
     if (!user) return;
-    
-    // Fetch idcommerce first, then categories
-    supabase
-      .from('users')
-      .select('idcommerce')
-      .eq('id', user.id)
-      .maybeSingle()
-      .then(({ data: userData }) => {
-        const commerceId = userData?.idcommerce;
-        if (!commerceId) return;
-        
-        supabase
-          .from('categorieservices')
-          .select('id, nom')
-          .eq('idcommerce', commerceId)
-          .order('nom')
-          .then(({ data }) => setCategories(data || []));
-        
-        supabase
-          .from('categorieservices')
-          .select('type')
-          .eq('idcommerce', commerceId)
-          .then(({ data }) => {
-            const types = [...new Set((data || []).map((d: { type: string }) => d.type).filter(Boolean))];
-            setServiceTypes(types);
-          });
+    // Isolation par commerce : on utilise getCommerceId(user) — le MÊME
+    // identifiant que la page « Gérer les catégories » (dashboard/services).
+    // Sinon les catégories créées n'apparaissaient pas ici.
+    const commerceId = getCommerceId(user);
+    if (!commerceId) return;
 
-        // Formulaires du marchand (pour relier un service à un formulaire).
-        supabase
-          .from('forms')
-          .select('id, title')
-          .eq('commerceid', commerceId)
-          .order('created_at', { ascending: false })
-          .then(({ data }) => setForms((data as { id: number; title: string }[]) || []));
+    supabase
+      .from('categorieservices')
+      .select('id, nom, parent_id, sort_order')
+      .eq('idcommerce', commerceId)
+      .order('sort_order', { ascending: true })
+      .order('nom', { ascending: true })
+      .then(({ data }) => setCategories((data as ServiceCategory[]) || []));
+
+    supabase
+      .from('categorieservices')
+      .select('type')
+      .eq('idcommerce', commerceId)
+      .then(({ data }) => {
+        const types = [...new Set((data || []).map((d: { type: string }) => d.type).filter(Boolean))];
+        setServiceTypes(types);
       });
+
+    // Formulaires du marchand (pour relier un service à un formulaire).
+    supabase
+      .from('forms')
+      .select('id, title')
+      .eq('commerceid', commerceId)
+      .order('created_at', { ascending: false })
+      .then(({ data }) => setForms((data as { id: number; title: string }[]) || []));
   }, [user]);
 
   useEffect(() => {
@@ -247,10 +243,28 @@ export default function NewServicePage() {
     const errs: Record<string, string> = {};
     if (!form.titre.trim()) errs.titre = 'Le titre est requis';
     if (!form.description.trim()) errs.description = 'La description est requise';
-    if (!form.prix.trim() || isNaN(Number(form.prix)) || Number(form.prix) < 0) errs.prix = 'Prix invalide';
+    // Le prix est FACULTATIF : un service peut être « sur devis » / gratuit.
+    if (form.prix.trim() && (isNaN(Number(form.prix)) || Number(form.prix) < 0)) errs.prix = 'Prix invalide';
     setErrors(errs);
     return Object.keys(errs).length === 0;
   };
+
+  // Options de catégorie hiérarchiques (Catégorie → Sous-catégorie → Sous-sous),
+  // indentées pour rester lisibles dans le menu déroulant.
+  const orderedCategoryOptions = (() => {
+    const roots = categories.filter((c) => !c.parent_id);
+    const opts: { id: number; label: string }[] = [];
+    roots.forEach((r) => {
+      opts.push({ id: r.id, label: r.nom });
+      categories.filter((c) => c.parent_id === r.id).forEach((sub) => {
+        opts.push({ id: sub.id, label: `— ${sub.nom}` });
+        categories.filter((c) => c.parent_id === sub.id).forEach((ss) => {
+          opts.push({ id: ss.id, label: `— — ${ss.nom}` });
+        });
+      });
+    });
+    return opts;
+  })();
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -402,7 +416,7 @@ export default function NewServicePage() {
           {/* Prix + Type */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-sm font-semibold text-foreground-800 mb-1.5">Prix (MAD) <span className="text-red-500">*</span></label>
+              <label className="block text-sm font-semibold text-foreground-800 mb-1.5">Prix (MAD) <span className="text-foreground-400 font-normal">(facultatif)</span></label>
               <input
                 type="number"
                 step="0.01"
@@ -456,8 +470,8 @@ export default function NewServicePage() {
                 className="w-full px-3 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 focus:outline-none focus:border-primary-300 cursor-pointer"
               >
                 <option value="">Aucune catégorie</option>
-                {categories.map((cat) => (
-                  <option key={cat.id} value={String(cat.id)}>{cat.nom}</option>
+                {orderedCategoryOptions.map((cat) => (
+                  <option key={cat.id} value={String(cat.id)}>{cat.label}</option>
                 ))}
               </select>
             </div>

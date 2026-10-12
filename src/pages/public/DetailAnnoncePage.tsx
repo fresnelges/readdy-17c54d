@@ -17,6 +17,7 @@ import {
   fetchAnnonceSeller,
   fetchSellerOtherAnnonces,
   fetchVendorBookingServices,
+  fetchCategoryNames,
   parseMediaList,
   isProductType,
   isServiceType,
@@ -66,6 +67,7 @@ export default function DetailAnnoncePage() {
   const [others, setOthers] = useState<MarketplaceAnnonce[]>([]);
   const [bookingServiceId, setBookingServiceId] = useState<number | null>(null);
   const [rating, setRating] = useState<VendorRating | null>(null);
+  const [categoryChain, setCategoryChain] = useState<{ id: number; nom: string }[]>([]);
   const [quantity, setQuantity] = useState(1);
   const [added, setAdded] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -107,6 +109,28 @@ export default function DetailAnnoncePage() {
   useEffect(() => {
     document.title = annonce ? `${annonce.titre} — ${storeName}` : `Annonce — ${storeName}`;
   }, [annonce, storeName]);
+
+  // Chaîne de catégories complète : Catégorie › Sous-catégorie › Sous-sous-catégorie.
+  // L'ordre du plus général (grand-parent) au plus précis (catégorie sélectionnée).
+  useEffect(() => {
+    if (!annonce) {
+      setCategoryChain([]);
+      return;
+    }
+    const ordered = [annonce.idcategorie_grandparent, annonce.idcategorie_parent, annonce.idcategorie]
+      .map((n) => Number(n))
+      .filter((n) => Number.isFinite(n) && n > 0);
+    if (ordered.length === 0) {
+      setCategoryChain([]);
+      return;
+    }
+    let cancelled = false;
+    fetchCategoryNames(ordered).then((names) => {
+      if (cancelled) return;
+      setCategoryChain(ordered.filter((id) => names[id]).map((id) => ({ id, nom: names[id] })));
+    }).catch(() => { if (!cancelled) setCategoryChain([]); });
+    return () => { cancelled = true; };
+  }, [annonce]);
 
   // Service de réservation lié (pour les contenus de type « service »).
   useEffect(() => {
@@ -299,6 +323,24 @@ export default function DetailAnnoncePage() {
           {/* Infos */}
           <div>
             <h1 className="text-2xl md:text-3xl font-bold font-heading text-foreground-950 mb-3">{annonce.titre}</h1>
+
+            {/* Chaîne de catégories complète (Catégorie › Sous-catégorie › Sous-sous) */}
+            {categoryChain.length > 0 && (
+              <nav className="flex items-center gap-1.5 flex-wrap mb-4" aria-label="Catégories du contenu">
+                {categoryChain.map((c, idx) => (
+                  <span key={c.id} className="flex items-center gap-1.5">
+                    {idx > 0 && <i className="ri-arrow-right-s-line text-foreground-300 text-sm"></i>}
+                    <Link
+                      to={`/marketplace/categorie/${c.id}`}
+                      className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-secondary-100 text-secondary-900 text-[11px] font-medium no-underline hover:bg-secondary-200 transition-colors whitespace-nowrap"
+                    >
+                      <i className="ri-price-tag-3-line text-[10px]"></i>
+                      {c.nom}
+                    </Link>
+                  </span>
+                ))}
+              </nav>
+            )}
 
             <div className="flex items-end gap-3 mb-4">
               <span className="text-2xl md:text-3xl font-bold text-primary-600">{priceLabel(annonce.prix, monaie)}</span>

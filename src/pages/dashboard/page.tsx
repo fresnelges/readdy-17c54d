@@ -35,6 +35,8 @@ export default function DashboardPage() {
   const [customDomain, setCustomDomain] = useState<string | null>(null);
   const [domainActive, setDomainActive] = useState(false);
   const [copied, setCopied] = useState(false);
+  // Onboarding : nombre de produits / services pour détecter un compte vide.
+  const [contentCounts, setContentCounts] = useState<{ products: number; services: number } | null>(null);
 
   useEffect(() => {
     if (!user) return;
@@ -118,6 +120,25 @@ export default function DashboardPage() {
     };
 
     fetchStats();
+  }, [user]);
+
+  useEffect(() => {
+    if (!user) return;
+    const commerceId = getCommerceId(user);
+    if (!commerceId) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const [prod, serv] = await Promise.all([
+          supabase.from('product_items').select('id', { count: 'exact', head: true }).eq('idcommerce', commerceId),
+          supabase.from('nospartenairesservices').select('id', { count: 'exact', head: true }).eq('idcommerce', commerceId),
+        ]);
+        if (!cancelled) setContentCounts({ products: prod.count || 0, services: serv.count || 0 });
+      } catch {
+        if (!cancelled) setContentCounts({ products: 0, services: 0 });
+      }
+    })();
+    return () => { cancelled = true; };
   }, [user]);
 
   useEffect(() => {
@@ -233,6 +254,72 @@ export default function DashboardPage() {
           Voici un aperçu de votre activité sur {user.nomcommerce}
         </p>
       </div>
+
+      {/* Onboarding — affiché tant qu'aucun produit ni service n'a été ajouté */}
+      {contentCounts && contentCounts.products === 0 && contentCounts.services === 0 && (
+        <div className="mb-6 md:mb-8 bg-background-50 border border-primary-200/60 rounded-xl overflow-hidden">
+          <div className="p-5 md:p-6 border-b border-background-200/70 bg-primary-50/40">
+            <div className="flex items-start gap-4">
+              <div className="w-12 h-12 rounded-full bg-primary-500 text-background-50 flex items-center justify-center flex-shrink-0">
+                <i className="ri-rocket-2-line text-2xl"></i>
+              </div>
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h3 className="text-lg font-bold font-heading text-foreground-950">Bienvenue sur Zifek</h3>
+                  <span className="px-2 py-0.5 rounded-full bg-primary-100 text-primary-700 text-[11px] font-semibold">Étape 1 sur 4</span>
+                </div>
+                <p className="text-sm text-foreground-500 mt-1">
+                  Votre boutique est prête mais encore vide. Suivez ces quelques étapes pour commencer à vendre — la première est la plus importante.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="p-5 md:p-6 space-y-3">
+            {/* Étape 1 — la seule obligatoire : ajouter un contenu */}
+            <div className="rounded-lg border border-primary-300/70 bg-primary-50/30 p-4">
+              <div className="flex items-start gap-3">
+                <span className="w-8 h-8 rounded-full bg-primary-500 text-background-50 flex items-center justify-center font-bold text-sm flex-shrink-0">1</span>
+                <div className="flex-1 min-w-0">
+                  <h4 className="text-sm font-bold text-foreground-900">Ajoutez votre premier produit ou service</h4>
+                  <p className="text-xs text-foreground-500 mt-0.5">C&apos;est l&apos;étape indispensable : sans contenu, votre boutique publique reste vide.</p>
+                  <div className="flex flex-col sm:flex-row gap-2 mt-3">
+                    <Link to="/dashboard/products/new" className="flex items-center justify-center gap-2 px-4 py-2.5 bg-primary-500 text-background-50 rounded-full text-sm font-medium whitespace-nowrap hover:bg-primary-600 transition-colors cursor-pointer">
+                      <i className="ri-shopping-bag-3-line"></i>
+                      Ajouter un produit
+                    </Link>
+                    <Link to="/dashboard/services/new" className="flex items-center justify-center gap-2 px-4 py-2.5 bg-accent-500 text-background-50 rounded-full text-sm font-medium whitespace-nowrap hover:bg-accent-600 transition-colors cursor-pointer">
+                      <i className="ri-service-line"></i>
+                      Créer un service
+                    </Link>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {([
+              { n: 2, icon: 'ri-palette-line', title: 'Personnalisez votre boutique', desc: 'Choisissez un thème et vos couleurs pour refléter votre marque.', link: '/dashboard/store', cta: 'Personnaliser' },
+              { n: 3, icon: 'ri-global-line', title: 'Connectez votre nom de domaine', desc: 'Utilisez votre propre adresse (ex. maboutique.com) en plus du sous-domaine.', link: '/dashboard/settings?tab=domain', cta: 'Configurer' },
+              { n: 4, icon: 'ri-bank-card-line', title: 'Activez un moyen de paiement', desc: 'Encaissez vos commandes en ligne en toute sécurité.', link: '/dashboard/payments', cta: 'Activer' },
+            ]).map((step) => (
+              <div key={step.n} className="rounded-lg border border-background-200/70 p-4 flex items-start gap-3">
+                <span className="w-8 h-8 rounded-full bg-background-100 text-foreground-500 flex items-center justify-center font-bold text-sm flex-shrink-0">{step.n}</span>
+                <div className="flex-1 min-w-0">
+                  <h4 className="text-sm font-bold text-foreground-900 flex items-center gap-2">
+                    <i className={`${step.icon} text-primary-500`}></i>
+                    {step.title}
+                  </h4>
+                  <p className="text-xs text-foreground-500 mt-0.5">{step.desc}</p>
+                </div>
+                <Link to={step.link} className="flex items-center gap-1.5 px-3.5 py-2 bg-background-100 text-foreground-700 rounded-full text-xs font-medium whitespace-nowrap hover:bg-background-200/70 transition-colors cursor-pointer flex-shrink-0">
+                  {step.cta}
+                  <i className="ri-arrow-right-line"></i>
+                </Link>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Installer l'application + notifications push */}
       <InstallAppCard variant="merchant" className="mb-6 md:mb-8" />

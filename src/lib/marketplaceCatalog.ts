@@ -629,6 +629,38 @@ export async function fetchFeaturedSellers(marketplaceId: number): Promise<Marke
   return sellers.map((s) => ({ ...s, isFeatured: true }));
 }
 
+/**
+ * Résout les noms de catégories à partir de leurs identifiants (table
+ * `categorie` partagée). Sert à reconstruire la chaîne complète
+ * Catégorie › Sous-catégorie › Sous-sous-catégorie sur les fiches publiques.
+ */
+export async function fetchCategoryNames(
+  ids: (number | null | undefined)[],
+): Promise<Record<number, string>> {
+  const clean = [
+    ...new Set(
+      ids
+        .map((n) => Number(n))
+        .filter((n) => Number.isFinite(n) && n > 0),
+    ),
+  ];
+  if (clean.length === 0) return {};
+  try {
+    const { data, error } = await supabase
+      .from('categorie')
+      .select('id, nom')
+      .in('id', clean);
+    if (error || !data) return {};
+    const map: Record<number, string> = {};
+    (data as { id: number; nom: string | null }[]).forEach((c) => {
+      if (c.nom) map[Number(c.id)] = c.nom;
+    });
+    return map;
+  } catch {
+    return {};
+  }
+}
+
 // ── Gestion marketplace (dashboard) ────────────────────────────
 
 /** Ligne de vendeur pour l'écran de gestion (relations + profil). */

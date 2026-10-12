@@ -1,9 +1,15 @@
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 import { getCommerceId } from '@/lib/ownership';
 import { uploadMediaFile } from '@/hooks/useUpload';
+
+interface PortfolioCategory {
+  id: number;
+  nom: string;
+  parent_id?: number | null;
+}
 
 export default function NewPortfolioPage() {
   const { user } = useAuth();
@@ -11,6 +17,8 @@ export default function NewPortfolioPage() {
   const navigate = useNavigate();
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [categories, setCategories] = useState<PortfolioCategory[]>([]);
+  const [categorieId, setCategorieId] = useState('');
 
   const [formData, setFormData] = useState({
     titre: '',
@@ -28,6 +36,37 @@ export default function NewPortfolioPage() {
   const handleChange = (field: string, value: string) => {
     setFormData((prev) => ({ ...prev, [field]: value }));
   };
+
+  // Catégories de service du commerce (mêmes que la page « Gérer les catégories »),
+  // servent à filtrer le portfolio sur le site public.
+  useEffect(() => {
+    if (!user) return;
+    const commerceId = getCommerceId(user);
+    if (!commerceId) return;
+    supabase
+      .from('categorieservices')
+      .select('id, nom, parent_id, sort_order')
+      .eq('idcommerce', commerceId)
+      .order('sort_order', { ascending: true })
+      .order('nom', { ascending: true })
+      .then(({ data }) => setCategories((data as PortfolioCategory[]) || []));
+  }, [user]);
+
+  // Options hiérarchiques (Catégorie → Sous-catégorie → Sous-sous) indentées.
+  const orderedCategoryOptions = (() => {
+    const roots = categories.filter((c) => !c.parent_id);
+    const opts: { id: number; label: string }[] = [];
+    roots.forEach((r) => {
+      opts.push({ id: r.id, label: r.nom });
+      categories.filter((c) => c.parent_id === r.id).forEach((sub) => {
+        opts.push({ id: sub.id, label: `— ${sub.nom}` });
+        categories.filter((c) => c.parent_id === sub.id).forEach((ss) => {
+          opts.push({ id: ss.id, label: `— — ${ss.nom}` });
+        });
+      });
+    });
+    return opts;
+  })();
 
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -59,7 +98,7 @@ export default function NewPortfolioPage() {
         tags: formData.tags.trim() || null,
         prix: parseFloat(formData.prix) || 0,
         product_image: formData.product_image || '',
-        categorie_id: 0,
+        categorie_id: categorieId ? parseInt(categorieId, 10) : 0,
         iframe: '',
         taille: imageTaille,
         owner: user.id,
@@ -171,6 +210,22 @@ export default function NewPortfolioPage() {
               placeholder="Informations complémentaires..."
               className="w-full px-4 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300 transition-colors resize-none"
             />
+          </div>
+
+          {/* Catégorie (filtre du portfolio sur le site public) */}
+          <div>
+            <label className="block text-sm font-semibold text-foreground-700 mb-1.5">Catégorie</label>
+            <select
+              value={categorieId}
+              onChange={(e) => setCategorieId(e.target.value)}
+              className="w-full px-4 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 focus:outline-none focus:border-primary-300 cursor-pointer"
+            >
+              <option value="">Aucune catégorie</option>
+              {orderedCategoryOptions.map((opt) => (
+                <option key={opt.id} value={String(opt.id)}>{opt.label}</option>
+              ))}
+            </select>
+            <p className="text-xs text-foreground-400 mt-1">Permet aux visiteurs de filtrer vos réalisations par catégorie sur votre site public.</p>
           </div>
 
           {/* Prix */}

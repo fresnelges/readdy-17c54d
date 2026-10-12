@@ -93,6 +93,7 @@ export default function ServicesPage() {
   const [editingExistingImageUrl, setEditingExistingImageUrl] = useState<string | null>(null);
   const [serviceCounts, setServiceCounts] = useState<Record<number, number>>({});
   const categoryFileRef = useRef<HTMLInputElement>(null);
+  const newCategoryInputRef = useRef<HTMLInputElement>(null);
 
   // Fetch user's idcommerce
   useEffect(() => {
@@ -241,6 +242,19 @@ export default function ServicesPage() {
     setCategoryImage(null);
     setCategoryMsg(null);
     setCategoryDeleteConfirm(null);
+  };
+
+  // Création d'une sous-catégorie en UN CLIC depuis une ligne de catégorie :
+  // on pré-remplit le parent, on vide le champ et on place le focus sur le nom.
+  const startQuickAddSub = (parent: ServiceCategory) => {
+    handleCancelEditCategory();
+    setNewCategoryParent(parent.id);
+    setNewCategoryName('');
+    setNewCategoryType('');
+    requestAnimationFrame(() => {
+      newCategoryInputRef.current?.focus();
+      newCategoryInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
   };
 
   const handleCancelEditCategory = () => {
@@ -1493,6 +1507,20 @@ export default function ServicesPage() {
               </div>
             ) : (
               <div className="mb-5 pb-5 border-b border-background-200/70">
+                {newCategoryParent !== 0 && (
+                  <div className="mb-3 flex items-center gap-1.5 text-xs font-semibold text-primary-700 bg-primary-50 px-2.5 py-1.5 rounded-lg">
+                    <i className="ri-corner-down-right-line"></i>
+                    Sous-catégorie de : {categories.find((c) => c.id === newCategoryParent)?.nom || 'Catégorie sélectionnée'}
+                    <button
+                      type="button"
+                      onClick={() => setNewCategoryParent(0)}
+                      className="ml-auto text-foreground-400 hover:text-foreground-700 cursor-pointer"
+                      title="Revenir à une catégorie principale"
+                    >
+                      <i className="ri-close-line"></i>
+                    </button>
+                  </div>
+                )}
                 <select
                   value={String(newCategoryParent)}
                   onChange={(e) => setNewCategoryParent(Number(e.target.value))}
@@ -1507,6 +1535,7 @@ export default function ServicesPage() {
                   <div className="flex-1">
                     <label className="block text-xs font-semibold text-foreground-700 mb-1">Nom de la catégorie</label>
                     <input
+                      ref={newCategoryInputRef}
                       type="text"
                       value={newCategoryName}
                       onChange={(e) => setNewCategoryName(e.target.value)}
@@ -1623,6 +1652,13 @@ export default function ServicesPage() {
                                 <span className="text-xs text-accent-600 font-medium px-2 py-0.5 bg-accent-50 rounded-full">En cours</span>
                               ) : (
                                 <div className="flex items-center gap-0.5">
+                                  <button
+                                    onClick={() => startQuickAddSub(cat)}
+                                    className="w-7 h-7 flex items-center justify-center rounded-md text-primary-500 hover:bg-primary-50 transition-colors cursor-pointer"
+                                    title={`Ajouter une sous-catégorie à « ${cat.nom} »`}
+                                  >
+                                    <i className="ri-add-line text-sm"></i>
+                                  </button>
                                   <button
                                     onClick={() => handleStartEditCategory(cat)}
                                     className="w-7 h-7 flex items-center justify-center rounded-md text-foreground-400 hover:text-accent-600 hover:bg-accent-50 transition-colors cursor-pointer opacity-0 group-hover:opacity-100"

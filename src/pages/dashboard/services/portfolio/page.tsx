@@ -22,10 +22,17 @@ interface PortfolioItem {
   taille: number;
 }
 
+interface PortfolioCategory {
+  id: number;
+  nom: string;
+  parent_id?: number | null;
+}
+
 export default function PortfolioPage() {
   const { user } = useAuth();
   const navigate = useNavigate();
   const [items, setItems] = useState<PortfolioItem[]>([]);
+  const [categories, setCategories] = useState<PortfolioCategory[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
@@ -43,6 +50,7 @@ export default function PortfolioPage() {
   const [editVille, setEditVille] = useState('');
   const [editPays, setEditPays] = useState('');
   const [editImage, setEditImage] = useState('');
+  const [editCategorieId, setEditCategorieId] = useState('');
   const [newMediaFile, setNewMediaFile] = useState<File | null>(null);
   const [newMediaPreview, setNewMediaPreview] = useState('');
   const [uploadingNew, setUploadingNew] = useState(false);
@@ -77,6 +85,35 @@ export default function PortfolioPage() {
     if (user) fetchPortfolio();
   }, [fetchPortfolio, user]);
 
+  // Catégories de service du commerce (filtre du portfolio public).
+  useEffect(() => {
+    if (!user) return;
+    const commerceId = getCommerceId(user);
+    if (!commerceId) return;
+    supabase
+      .from('categorieservices')
+      .select('id, nom, parent_id, sort_order')
+      .eq('idcommerce', commerceId)
+      .order('sort_order', { ascending: true })
+      .order('nom', { ascending: true })
+      .then(({ data }) => setCategories((data as PortfolioCategory[]) || []));
+  }, [user]);
+
+  const orderedCategoryOptions = (() => {
+    const roots = categories.filter((c) => !c.parent_id);
+    const opts: { id: number; label: string }[] = [];
+    roots.forEach((r) => {
+      opts.push({ id: r.id, label: r.nom });
+      categories.filter((c) => c.parent_id === r.id).forEach((sub) => {
+        opts.push({ id: sub.id, label: `— ${sub.nom}` });
+        categories.filter((c) => c.parent_id === sub.id).forEach((ss) => {
+          opts.push({ id: ss.id, label: `— — ${ss.nom}` });
+        });
+      });
+    });
+    return opts;
+  })();
+
   const handleDelete = async (id: number) => {
     try {
       const { error: delError } = await supabase
@@ -102,6 +139,7 @@ export default function PortfolioPage() {
     setEditVille(item.ville || '');
     setEditPays(item.pays || '');
     setEditImage(item.product_image || '');
+    setEditCategorieId(item.categorie_id ? String(item.categorie_id) : '');
     setNewMediaFile(null);
     setNewMediaPreview('');
   };
@@ -130,6 +168,7 @@ export default function PortfolioPage() {
           detailssup: editDetailssup.trim(),
           tags: editTags.trim() || null,
           prix: parseFloat(editPrix) || 0,
+          categorie_id: editCategorieId ? parseInt(editCategorieId, 10) : 0,
           ville: editVille.trim() || null,
           pays: editPays.trim() || null,
           product_image: finalImage || '',
@@ -446,6 +485,34 @@ export default function PortfolioPage() {
                   <div>
                     <h5 className="text-xs font-semibold text-foreground-400 uppercase tracking-wide mb-2">Description</h5>
                     <p className="text-sm text-foreground-700 leading-relaxed">{detailItem.description}</p>
+                  </div>
+                )
+              )}
+
+              {/* Catégorie */}
+              {editingDetail ? (
+                <div>
+                  <label className="text-xs font-semibold text-foreground-400 uppercase tracking-wide mb-1.5 block">Catégorie</label>
+                  <select
+                    value={editCategorieId}
+                    onChange={(e) => setEditCategorieId(e.target.value)}
+                    className="w-full px-3 py-2 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 focus:outline-none focus:border-primary-300 cursor-pointer"
+                  >
+                    <option value="">Aucune catégorie</option>
+                    {orderedCategoryOptions.map((opt) => (
+                      <option key={opt.id} value={String(opt.id)}>{opt.label}</option>
+                    ))}
+                  </select>
+                </div>
+              ) : (
+                detailItem.categorie_id && categories.find((c) => c.id === detailItem.categorie_id) && (
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-xs text-foreground-400 flex-shrink-0">
+                      <i className="ri-price-tag-3-line mr-0.5"></i>Catégorie :
+                    </span>
+                    <span className="px-2 py-0.5 bg-secondary-50 text-secondary-700 rounded-full text-xs font-medium">
+                      {categories.find((c) => c.id === detailItem.categorie_id)?.nom}
+                    </span>
                   </div>
                 )
               )}

@@ -22,6 +22,7 @@ interface ServiceItem {
   owner: number | null;
   idcommerce: number | null;
   form_id?: number | null;
+  categorie_id?: number | null;
   created_at: string;
 }
 
@@ -36,6 +37,7 @@ export default function DetailServicePage() {
   const [error, setError] = useState<string | null>(null);
   const [activeImage, setActiveImage] = useState(0);
   const [organizationId, setOrganizationId] = useState<number | null>(null);
+  const [categoryChain, setCategoryChain] = useState<{ id: number; nom: string }[]>([]);
 
   const monaie = tenant?.monaie || 'MAD';
 
@@ -63,6 +65,35 @@ export default function DetailServicePage() {
   useEffect(() => {
     if (service?.titre) document.title = service.titre;
   }, [service]);
+
+  // Chaîne de catégories complète du service : Catégorie › Sous-catégorie › Sous-sous.
+  // On remonte la hiérarchie via `parent_id` (table categorieservices).
+  useEffect(() => {
+    const leafId = Number(service?.categorie_id || 0);
+    if (!leafId) {
+      setCategoryChain([]);
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      const chain: { id: number; nom: string }[] = [];
+      let current: number | null = leafId;
+      let guard = 0;
+      while (current && guard < 6) {
+        guard += 1;
+        const { data } = await supabase
+          .from('categorieservices')
+          .select('id, nom, parent_id')
+          .eq('id', current)
+          .maybeSingle();
+        if (!data) break;
+        chain.unshift({ id: Number(data.id), nom: String(data.nom || '') });
+        current = data.parent_id ? Number(data.parent_id) : null;
+      }
+      if (!cancelled) setCategoryChain(chain.filter((c) => c.nom));
+    })().catch(() => { if (!cancelled) setCategoryChain([]); });
+    return () => { cancelled = true; };
+  }, [service?.categorie_id]);
 
   // Résolution de l'organisation du socle prestataire (pour les avis, spec 54).
   useEffect(() => {
@@ -183,6 +214,20 @@ export default function DetailServicePage() {
 
           {/* Infos */}
           <div>
+            {/* Chaîne de catégories complète (Catégorie › Sous-catégorie › Sous-sous) */}
+            {categoryChain.length > 0 && (
+              <nav className="flex items-center gap-1.5 flex-wrap mb-3" aria-label="Catégories du service">
+                {categoryChain.map((c, idx) => (
+                  <span key={c.id} className="flex items-center gap-1.5">
+                    {idx > 0 && <i className="ri-arrow-right-s-line text-foreground-300 text-sm"></i>}
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-secondary-100 text-secondary-900 text-[11px] font-medium whitespace-nowrap">
+                      <i className="ri-price-tag-3-line text-[10px]"></i>
+                      {c.nom}
+                    </span>
+                  </span>
+                ))}
+              </nav>
+            )}
             <div className="flex items-start justify-between gap-4 mb-3">
               <h1 className="text-2xl md:text-3xl font-bold font-heading text-foreground-950">
                 {service.titre}

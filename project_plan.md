@@ -3881,3 +3881,37 @@ Avant, seuls le CSS du thème était injecté ; la structure des pages restait d
 - **Fichiers clés** : `src/pages/tenant/vendeur/components/VendorProductForm.tsx`, `src/lib/marketplaceCatalog.ts`, `src/pages/public/VendorShopPage.tsx`, `src/pages/public/CategorySellersPage.tsx`, `src/lib/vendorNotifications.ts`, `src/pages/tenant/vendeur/components/VendorOverview.tsx`, `src/pages/tenant/vendeur/page.tsx`, `src/hooks/useAuth.tsx`, `src/pages/dashboard/services/new/page.tsx`, `src/pages/dashboard/services/page.tsx`, `src/components/feature/SortableCategoryItem.tsx`.
 - **Migration** : `ALTER TABLE annonce ADD COLUMN IF NOT EXISTS idcategorie_grandparent integer`.
 - **Vérifié** : code + **build ✅**. Non testé au clic dans le navigateur.
+
+### Phase 149 : Chaîne de catégorie sur les fiches publiques, « + » sous-catégorie en 1 clic, chat IA sur le 3e niveau, onboarding compte vide, portfolio filtrable & correctifs services ✅
+- **Objectif** : (A) afficher la **chaîne de catégorie complète** (Catégorie › Sous-catégorie › Sous-sous) sur les fiches publiques des contenus ; (B) créer une **sous-catégorie en un clic** (« + ») depuis chaque ligne de catégorie des services, sans passer par le menu déroulant ; (C) brancher le **chat IA client** sur le **3e niveau de catégorie** pour affiner les recherches ; (D) afficher un **onboarding** quand le compte Zifek n'a encore **aucun produit ni service** ; (E) permettre de **catégoriser le portfolio** et de le **filtrer sur le site public** ; (F) corriger la catégorie de `/dashboard/services/new` et rendre le **prix facultatif**.
+
+#### A. Chaîne de catégorie complète sur les fiches publiques ✅
+- Nouveau helper `fetchCategoryNames(ids)` (`marketplaceCatalog.ts`) : résout les noms de catégories depuis la table `categorie`.
+- **Fiche contenu marketplace** (`DetailAnnoncePage`) : fil d'ariane de catégories **Catégorie › Sous-catégorie › Sous-sous-catégorie** (chips cliquables vers `/marketplace/categorie/:id`), reconstruit depuis `idcategorie_grandparent` / `idcategorie_parent` / `idcategorie`.
+- **Fiche service** (`DetailServicePage`) : même chaîne, reconstruite en remontant `parent_id` de la table `categorieservices`.
+
+#### B. Création de sous-catégorie en un clic ✅
+- `/dashboard/services` (« Gérer les catégories ») : bouton **« + »** toujours visible sur **chaque ligne** de catégorie → pré-remplit le parent, vide le champ et place le **focus** sur le nom (sous-catégorie créée en un clic, plus besoin du menu déroulant).
+- Bandeau « Sous-catégorie de : … » avec bouton d'annulation pour revenir à une catégorie principale.
+
+#### C. Chat IA client branché sur le 3e niveau de catégorie ✅
+- Edge Function `zifek-client-chat` : nouveau `buildOrFilterWithIds` + `resolveCategoryIds` / `resolveCategoryNames`.
+- La recherche marketplace (`annonce`) filtre désormais aussi par **idcategorie / idcategorie_parent / idcategorie_grandparent** → un contenu rangé dans une **sous-sous-catégorie** est trouvé même si le mot-clé n'est pas dans son titre/description.
+- Chaque résultat IA est annoté de la **chaîne complète de catégorie** (affichée en puce sur les cartes du chat).
+
+#### D. Onboarding du compte vide ✅
+- `/dashboard` : détection automatique (comptage `product_items` + `nospartenairesservices`) ; tant qu'il n'y a **ni produit ni service**, un **panneau d'onboarding** s'affiche : étape 1 obligatoire (« Ajouter un produit / Créer un service »), puis personnalisation boutique, domaine, paiement.
+
+#### E. Portfolio — catégories & filtre public ✅
+- `/dashboard/services/portfolio/new` + édition du portfolio : sélecteur de **catégorie de service** (hiérarchique, 3 niveaux) enregistré dans `portfolio.categorie_id`.
+- `/dashboard/services/portfolio` (modale) : affichage et édition de la catégorie.
+- **Site public** (`PortfolioPage`) : **barre de filtres par catégorie** (chips avec compteurs) + badge de catégorie sur chaque carte.
+
+#### F. Correctifs `/dashboard/services/new` ✅
+- Le champ **catégorie** utilise désormais `getCommerceId(user)` (le même identifiant que « Gérer les catégories ») → les catégories de service créées **s'affichent enfin**. Affichage hiérarchique indenté (3 niveaux).
+- Le **prix est facultatif** (libellé « (facultatif) », plus de validation bloquante) — un service peut être « sur devis »/gratuit.
+
+- **Fichiers clés** : `src/lib/marketplaceCatalog.ts`, `src/pages/public/DetailAnnoncePage.tsx`, `src/pages/public/DetailServicePage.tsx`, `src/pages/dashboard/services/page.tsx`, `supabase/functions/zifek-client-chat/index.ts`, `src/pages/dashboard/page.tsx`, `src/pages/dashboard/services/portfolio/new/page.tsx`, `src/pages/dashboard/services/portfolio/page.tsx`, `src/pages/public/PortfolioPage.tsx`, `src/pages/dashboard/services/new/page.tsx`.
+- **Migration** : aucune (réutilise `categorie`, `categorieservices`, `portfolio`, `annonce`).
+- **Déploiement** : Edge Function `zifek-client-chat` redéployée ✅.
+- **Vérifié** : code + **build ✅**. Non testé au clic dans le navigateur.

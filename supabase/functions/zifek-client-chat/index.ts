@@ -286,14 +286,62 @@ function buildOrFilter(terms: string[], columns: string[]): string {
   return parts.join(",");
 }
 
-/** Normalise une localisation (minuscules + suppression des accents) pour
- * comparer « fes » et « Fès », « marrakech » et « Marrakech ». */
-function normLoc(s: unknown): string {
-  return String(s || "")
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .trim();
+/**
+ * Filtre `.or()` combinant la recherche texte ET la correspondance par
+ * catégorie (idcategorie / parent / grand-parent) : ainsi un contenu rangé
+ * dans une sous-sous-catégorie est trouvé même quand le mot-clé ne figure
+ * pas dans son titre/description.
+ */
+function buildOrFilterWithIds(terms: string[], columns: string[], ids: number[]): string {
+  const parts: string[] = [];
+  for (const t of terms) {
+    const safe = t.replace(/[%,()*\\]/g, " ").trim();
+    if (!safe) continue;
+    for (const col of columns) parts.push(`${col}.ilike.%${safe}%`);
+  }
+  if (ids.length > 0) {
+    const list = ids.join(",");
+    for (const col of ["idcategorie", "idcategorie_parent", "idcategorie_grandparent"]) {
+      parts.push(`${col}.in.(${list})`);
+    }
+  }
+  return parts.join(",");
+}
+
+/**
+ * Identifiants de catégories dont le nom correspond aux mots-clés recherchés
+ * (tous niveaux : catégorie, sous-catégorie, sous-sous-catégorie).
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function resolveCategoryIds(supabase: any, terms: string[]): Promise<number[]> {
+  if (!terms || terms.length === 0) return [];
+  const filter = buildOrFilter(terms, ["nom"]);
+  if (!filter) return [];
+  try {
+    const { data } = await supabase.from("categorie").select("id").or(filter).limit(40);
+    return ((data || []) as Array<{ id: number }>)
+      .map((r) => Number(r.id))
+      .filter((n) => Number.isFinite(n) && n > 0);
+  } catch {
+    return [];
+  }
+}
+
+/** Résout les noms de catégories à partir de leurs identifiants. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function resolveCategoryNames(supabase: any, ids: number[]): Promise<Record<number, string>> {
+  const clean = [...new Set(ids.filter((n) => Number.isFinite(n) && n > 0))];
+  if (clean.length === 0) return {};
+  try {
+    const { data } = await supabase.from("categorie").select("id, nom").in("id", clean);
+    const map: Record<number, string> = {};
+    ((data || []) as Array<{ id: number; nom: string | null }>).forEach((c) => {
+      if (c.nom) map[Number(c.id)] = String(c.nom);
+    });
+    return map;
+  } catch {
+    return {};
+  }
 }
 
 /**
@@ -623,10 +671,14 @@ async function searchMarketplaceContents(
     const types = kind === 'produits' ? ['produits'] : kind === 'services' ? ['services'] : ['produits', 'services'];
     let query = supabase
       .from('annonce')
-      .select('id, titre, type, description, prix, ville, pays, telephone, image, video, idvendeur, created, disponible')
+      .select('id, titre, type, description, prix, ville, pays, telephone, image, video, idvendeur, created, disponible, idcategorie, idcategorie_parent, idcategorie_grandparent')
       .eq('publique', 1)
       .in('type', types);
-    const filter = buildOrFilter(terms, ['titre', 'description']);
+    // Recherche texte + correspondance par catégorie (3 niveaux) : un contenu
+    // rangé dans une sous-sous-catégorie est trouvé même si le mot-clé n'est pas
+    // dans son titre/description.
+    const catIds = await resolveCategoryIds(supabase, terms);
+    const filter = buildOrFilterWithIds(terms, ['titre', 'description'], catIds);
     if (filter) query = query.or(filter);
     const { data } = await query.order('created', { ascending: false }).limit(12);
     const rows = (data || []) as Array<Record<string, unknown>>;
@@ -644,6 +696,20 @@ async function searchMarketplaceContents(
       (owners || []).forEach((o: Record<string, unknown>) => { ownerMap[o.id as number] = o; });
     }
     const marketMap = await resolveMarketplaceMap(supabase, vendorIds);
+
+    // 3e niveau de catégorie : on résout la chaîne complète
+    // (Catégorie › Sous-catégorie › Sous-sous-catégorie) pour l'affichage.
+    const catIdsNeeded = rows
+      .flatMap((r) => [r.idcategorie, r.idcategorie_parent, r.idcategorie_grandparent])
+      .map((v) => Number(v))
+      .filter((n) => Number.isFinite(n) && n > 0);
+    const catNameMap = await resolveCategoryNames(supabase, catIdsNeeded);
+    const categoryPathOf = (r: Record<string, unknown>): string => {
+      const chain = [r.idcategorie_grandparent, r.idcategorie_parent, r.idcategorie]
+        .map((v) => catNameMap[Number(v)])
+        .filter(Boolean);
+      return chain.join(' › ');
+    };
 
     const results: Record<string, unknown>[] = [];
     for (const a of rows) {
@@ -679,6 +745,7 @@ async function searchMarketplaceContents(
           videos: a.video,
           ville: a.ville,
           pays: a.pays,
+          category: categoryPathOf(a) || null,
           source: 'marketplace',
           boutique,
         });
@@ -700,7 +767,7 @@ async function searchMarketplaceContents(
           videos: a.video,
           ville: a.ville || null,
           pays: a.pays || null,
-          category: null,
+          category: categoryPathOf(a) || null,
           source: 'marketplace',
           boutique,
         });
@@ -1424,4 +1491,13 @@ function extractResponseText(data: Record<string, unknown>, provider: string): s
   return null;
 }
 
-
+/**
+ * Normalise une localisation (minuscules + suppression des accents) pour
+ * comparer « fes » et « Fès », « marrakech » et « Marrakech ». */
+function normLoc(s: unknown): string {
+  return String(s || "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .trim();
+}

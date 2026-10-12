@@ -13,11 +13,20 @@ interface PortfolioItem {
   tags: string | null;
   pays: string | null;
   ville: string | null;
+  categorie_id: number | null;
   created_at: string;
+}
+
+interface PortfolioCategory {
+  id: number;
+  nom: string;
+  parent_id: number | null;
 }
 
 export default function PortfolioPublic() {
   const [items, setItems] = useState<PortfolioItem[]>([]);
+  const [categories, setCategories] = useState<PortfolioCategory[]>([]);
+  const [activeCategory, setActiveCategory] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const { tenant, isTenant } = useTenant();
@@ -42,6 +51,29 @@ export default function PortfolioPublic() {
       .finally(() => setLoading(false));
   }, [isTenant, tenant]);
 
+  // Catégories de service du commerce : servent de filtres sur le portfolio public.
+  useEffect(() => {
+    if (!isTenant || !tenant) { setCategories([]); return; }
+    let cancelled = false;
+    supabase
+      .from('categorieservices')
+      .select('id, nom, parent_id, sort_order')
+      .eq('idcommerce', tenant.id)
+      .order('sort_order', { ascending: true })
+      .order('nom', { ascending: true })
+      .then(({ data }) => { if (!cancelled) setCategories((data as PortfolioCategory[]) || []); })
+      .catch(() => { if (!cancelled) setCategories([]); });
+    return () => { cancelled = true; };
+  }, [isTenant, tenant]);
+
+  const catNameMap = new Map(categories.map((c) => [c.id, c.nom]));
+  // Les catégories qui ont au moins un projet sont proposées comme filtres.
+  const usedCategoryIds = [...new Set(items.map((it) => it.categorie_id).filter((id): id is number => !!id))];
+  const filterCategories = categories.filter((c) => usedCategoryIds.includes(c.id));
+  const visibleItems = activeCategory
+    ? items.filter((it) => it.categorie_id === activeCategory)
+    : items;
+
   return (
     <div className="min-h-screen bg-background-50">
       {/* Hero */}
@@ -62,6 +94,41 @@ export default function PortfolioPublic() {
       {/* Content */}
       <section className="py-8 md:py-12">
         <div className="w-full px-4 md:px-6 max-w-7xl mx-auto">
+          {filterCategories.length > 0 && (
+            <div className="flex items-center gap-2 flex-wrap mb-6">
+              <button
+                type="button"
+                onClick={() => setActiveCategory(null)}
+                className={`px-4 py-2 rounded-full text-sm font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                  activeCategory === null
+                    ? 'bg-primary-500 text-background-50'
+                    : 'bg-background-50 border border-background-200/70 text-foreground-600 hover:bg-background-100'
+                }`}
+              >
+                <i className="ri-apps-2-line"></i>
+                Tout
+                <span className={`ml-1 px-1.5 py-0.5 rounded-full text-[10px] font-semibold ${activeCategory === null ? 'bg-white/25' : 'bg-background-200/70 text-foreground-600'}`}>{items.length}</span>
+              </button>
+              {filterCategories.map((cat) => (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => setActiveCategory(cat.id)}
+                  className={`px-4 py-2 rounded-full text-sm font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                    activeCategory === cat.id
+                      ? 'bg-primary-500 text-background-50'
+                      : 'bg-background-50 border border-background-200/70 text-foreground-600 hover:bg-background-100'
+                  }`}
+                >
+                  <i className="ri-price-tag-3-line"></i>
+                  {cat.nom}
+                  <span className={`ml-1 px-1.5 py-0.5 rounded-full text-[10px] font-semibold ${activeCategory === cat.id ? 'bg-white/25' : 'bg-background-200/70 text-foreground-600'}`}>
+                    {items.filter((it) => it.categorie_id === cat.id).length}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
           {loading ? (
             <div className="flex items-center justify-center py-20">
               <i className="ri-loader-4-line animate-spin text-2xl text-primary-500"></i>
@@ -71,7 +138,7 @@ export default function PortfolioPublic() {
               <i className="ri-error-warning-line text-4xl text-red-400 mb-3"></i>
               <p className="text-foreground-500">{error}</p>
             </div>
-          ) : items.length === 0 ? (
+          ) : visibleItems.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-20">
               <div className="w-16 h-16 rounded-full bg-background-100 flex items-center justify-center mb-4">
                 <i className="ri-briefcase-line text-2xl text-foreground-400"></i>
@@ -80,7 +147,7 @@ export default function PortfolioPublic() {
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-              {items.map((item) => (
+              {visibleItems.map((item) => (
                 <div key={item.id} className="bg-background-50 border border-background-200/70 rounded-lg overflow-hidden hover:border-background-300/60 transition-all duration-200">
                   <div className="h-48 bg-background-100 overflow-hidden">
                     <img
@@ -99,6 +166,12 @@ export default function PortfolioPublic() {
                         <span className="text-sm font-bold text-primary-600 whitespace-nowrap flex-shrink-0">{item.prix.toLocaleString()} {tenant?.monaie || 'MAD'}</span>
                       )}
                     </div>
+                    {item.categorie_id && catNameMap.get(item.categorie_id) && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-secondary-100 text-secondary-900 text-[11px] font-medium mb-2">
+                        <i className="ri-price-tag-3-line text-[10px]"></i>
+                        {catNameMap.get(item.categorie_id)}
+                      </span>
+                    )}
                     <p className="text-sm text-foreground-500 mb-3 line-clamp-2">{item.description}</p>
                     {item.tags && (
                       <div className="flex items-center gap-1.5 flex-wrap mb-3">
