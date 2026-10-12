@@ -5,6 +5,8 @@ import { CSS } from '@dnd-kit/utilities';
 interface Props {
   id: string;
   isChild?: boolean;
+  /** Profondeur hiérarchique (0 = racine, 1 = sous, 2 = sous-sous). */
+  depth?: number;
   icon?: string | null;
   image?: string | null;
   name: string;
@@ -22,6 +24,7 @@ interface Props {
 export default function SortableCategoryItem({
   id,
   isChild = false,
+  depth,
   icon,
   image,
   name,
@@ -31,6 +34,13 @@ export default function SortableCategoryItem({
   actions,
 }: Props) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id });
+  const level = depth != null ? depth : (isChild ? 1 : 0);
+  const indentClass =
+    level >= 2
+      ? 'ml-10 border-l-2 border-secondary-200/70'
+      : level === 1
+        ? 'ml-5 border-l-2 border-accent-200/70'
+        : '';
 
   const style = {
     transform: CSS.Transform.toString(transform),
@@ -43,9 +53,7 @@ export default function SortableCategoryItem({
     <div
       ref={setNodeRef}
       style={style}
-      className={`flex items-center justify-between px-2.5 py-2 rounded-lg bg-background-50 border border-transparent hover:border-background-200/70 hover:bg-background-100/70 transition-all duration-200 group ${
-        isChild ? 'ml-5 border-l-2 border-accent-200/70' : ''
-      }`}
+      className={`flex items-center justify-between px-2.5 py-2 rounded-lg bg-background-50 border border-transparent hover:border-background-200/70 hover:bg-background-100/70 transition-all duration-200 group ${indentClass}`}
     >
       <div className="flex items-center gap-2 min-w-0">
         <button

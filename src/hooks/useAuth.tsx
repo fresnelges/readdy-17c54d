@@ -10,6 +10,7 @@ import { fetchMarketplaceSettings } from '@/lib/marketplaceSettings';
 import { normalizeCurrency } from '@/lib/currency';
 import { logUserAudit } from '@/lib/userAudit';
 import { findActiveCode, ensureRevendeurCode } from '@/lib/parrainage';
+import { fetchSubscriptionPlans } from '@/lib/subscriptionPlans';
 import type { OpeningHours } from '@/lib/restaurantHours';
 
 export interface ZifekUser {
@@ -445,6 +446,52 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
         // Compte revendeur : génération automatique de son code de parrainage.
         void ensureRevendeurCode(newUser.id, data.type, data.nomcommerce);
+
+        // Abonnement Zifek par défaut : chaque nouveau client reçoit la formule
+        // d'entrée (ex. 35 MAD), avec la période d'essai (mois gratuits) définie
+        // par le SuperAdmin sur cette formule. Best-effort : n'interrompt jamais
+        // l'inscription.
+        try {
+          const plans = await fetchSubscriptionPlans({ activeOnly: true });
+          const defaultPlan = plans
+            .filter((p) => !p.personnalise && p.prix > 0)
+            .sort((a, b) => a.ordre - b.ordre || a.prix - b.prix)[0];
+          if (defaultPlan) {
+            const trialMonths = Math.max(0, defaultPlan.moisGratuits || 0);
+            const start = new Date();
+            const end = new Date(start);
+            end.setMonth(end.getMonth() + trialMonths);
+            const nextBilling = new Date(start);
+            nextBilling.setMonth(nextBilling.getMonth() + (trialMonths > 0 ? trialMonths : 1));
+            const iso = (d: Date) => d.toISOString().slice(0, 10);
+
+            // Rattache la formule au compte.
+            await supabase.from('users').update({ package: defaultPlan.id }).eq('id', newUser.id);
+            newUser.package = defaultPlan.id;
+
+            // Activation du pack + période d'essai.
+            await supabase.from('user_packs').insert({
+              user_id: newUser.id,
+              pack_id: defaultPlan.id,
+              date_debut: iso(start),
+              date_fin: iso(end),
+              statut: trialMonths > 0 ? 'essai' : 'actif',
+            });
+
+            // Historique d'abonnement (visible dans « Mon abonnement »).
+            await supabase.from('package_subscriptions').insert({
+              user_id: newUser.id,
+              plan: defaultPlan.nom,
+              period: 'monthly',
+              prix: defaultPlan.prix,
+              monaie: 'MAD',
+              start_date: iso(start),
+              next_billing_date: iso(nextBilling),
+              status: trialMonths > 0 ? 'trial' : 'pending',
+              note: trialMonths > 0 ? `Période d'essai : ${trialMonths} mois offert(s)` : 'Abonnement Zifek',
+            });
+          }
+        } catch { /* best-effort : ne bloque pas l'inscription */ }
       }
 
       // Auto-login: set user in context

@@ -456,17 +456,43 @@ export default function ServicesPage() {
   const orderedCategories = (() => {
     const roots = categories.filter((c) => !c.parent_id);
     const used = new Set<number>();
-    const list: ServiceCategory[] = [];
+    const list: { cat: ServiceCategory; depth: number }[] = [];
+    const push = (cat: ServiceCategory, depth: number) => { list.push({ cat, depth }); used.add(cat.id); };
     roots.forEach((r) => {
-      list.push(r);
-      used.add(r.id);
-      categories.filter((c) => c.parent_id === r.id).forEach((k) => { list.push(k); used.add(k.id); });
+      push(r, 0);
+      categories.filter((c) => c.parent_id === r.id).forEach((sub) => {
+        push(sub, 1);
+        categories.filter((c) => c.parent_id === sub.id).forEach((ss) => push(ss, 2));
+      });
     });
-    categories.forEach((c) => { if (!used.has(c.id)) list.push(c); });
+    categories.forEach((c) => { if (!used.has(c.id)) list.push({ cat: c, depth: 0 }); });
     return list;
   })();
 
-  const parentCategoryOptions = categories.filter((c) => !c.parent_id && c.id !== editingCategory?.id);
+  // Options de catégorie parente : tous les niveaux, indentés, en excluant la
+  // catégorie en cours d'édition et ses descendants (garde-fou anti-cycle).
+  const parentCategoryOptions = (() => {
+    const exclude = new Set<number>();
+    if (editingCategory) {
+      exclude.add(editingCategory.id);
+      const stack = [editingCategory.id];
+      while (stack.length > 0) {
+        const cur = stack.pop() as number;
+        categories.filter((c) => c.parent_id === cur).forEach((c) => { exclude.add(c.id); stack.push(c.id); });
+      }
+    }
+    const opts: { id: number; label: string }[] = [];
+    categories.filter((c) => !c.parent_id && !exclude.has(c.id)).forEach((r) => {
+      opts.push({ id: r.id, label: r.nom });
+      categories.filter((c) => c.parent_id === r.id && !exclude.has(c.id)).forEach((sub) => {
+        opts.push({ id: sub.id, label: `— ${sub.nom}` });
+        categories.filter((c) => c.parent_id === sub.id && !exclude.has(c.id)).forEach((ss) => {
+          opts.push({ id: ss.id, label: `— — ${ss.nom}` });
+        });
+      });
+    });
+    return opts;
+  })();
 
   const categorySensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
 
@@ -475,16 +501,16 @@ export default function ServicesPage() {
     (event: DragEndEvent) => {
       const { active, over } = event;
       if (!over || active.id === over.id) return;
-      const oldIndex = orderedCategories.findIndex((c) => String(c.id) === String(active.id));
-      const newIndex = orderedCategories.findIndex((c) => String(c.id) === String(over.id));
+      const oldIndex = orderedCategories.findIndex((c) => String(c.cat.id) === String(active.id));
+      const newIndex = orderedCategories.findIndex((c) => String(c.cat.id) === String(over.id));
       if (oldIndex < 0 || newIndex < 0) return;
       const next = arrayMove(orderedCategories, oldIndex, newIndex);
-      setCategories(next);
-      next.forEach((cat, index) => {
+      setCategories(next.map((n) => n.cat));
+      next.forEach((n, index) => {
         supabase
           .from('categorieservices')
           .update({ sort_order: index })
-          .eq('id', cat.id)
+          .eq('id', n.cat.id)
           .then(() => {});
       });
     },
@@ -1374,7 +1400,7 @@ export default function ServicesPage() {
                 >
                   <option value="0">Catégorie principale (aucune)</option>
                   {parentCategoryOptions.map((c) => (
-                    <option key={c.id} value={String(c.id)}>Sous-catégorie de : {c.nom}</option>
+                    <option key={c.id} value={String(c.id)}>Sous-catégorie de : {c.label}</option>
                   ))}
                 </select>
                 <div className="flex items-end gap-3 mb-3">
@@ -1474,7 +1500,7 @@ export default function ServicesPage() {
                 >
                   <option value="0">Catégorie principale (aucune)</option>
                   {parentCategoryOptions.map((c) => (
-                    <option key={c.id} value={String(c.id)}>Sous-catégorie de : {c.nom}</option>
+                    <option key={c.id} value={String(c.id)}>Sous-catégorie de : {c.label}</option>
                   ))}
                 </select>
                 <div className="flex items-end gap-3 mb-3">
@@ -1580,13 +1606,13 @@ export default function ServicesPage() {
                     Glissez une catégorie pour définir son ordre d&apos;affichage en boutique.
                   </p>
                   <DndContext sensors={categorySensors} collisionDetection={closestCenter} onDragEnd={handleCategoryDragEnd}>
-                    <SortableContext items={orderedCategories.map((c) => String(c.id))} strategy={verticalListSortingStrategy}>
+                    <SortableContext items={orderedCategories.map((c) => String(c.cat.id))} strategy={verticalListSortingStrategy}>
                       <div className="space-y-1">
-                        {orderedCategories.map((cat) => (
+                        {orderedCategories.map(({ cat, depth }) => (
                           <SortableCategoryItem
                             key={cat.id}
                             id={String(cat.id)}
-                            isChild={!!cat.parent_id}
+                            depth={depth}
                             image={cat.image_couverture}
                             name={cat.nom}
                             typeLabel={cat.type}

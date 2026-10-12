@@ -75,6 +75,8 @@ export default function NewServicePage() {
   const [additionalFiles, setAdditionalFiles] = useState<MediaFile[]>([]);
   const [videoFile, setVideoFile] = useState<MediaFile | null>(null);
   const [mediaError, setMediaError] = useState<string | null>(null);
+  // Panneau « Options avancées » (Entité centrale) replié par défaut.
+  const [advancedOpen, setAdvancedOpen] = useState(false);
 
   const coverInputRef = useRef<HTMLInputElement>(null);
   const imagesInputRef = useRef<HTMLInputElement>(null);
@@ -490,17 +492,34 @@ export default function NewServicePage() {
           </div>
         </div>
 
-        {/* Entité centrale — champs partagés par tous les modules */}
-        <div className="bg-background-50 border border-background-200/70 rounded-xl p-6 space-y-5">
-          <div className="flex items-start gap-3 pb-3 border-b border-background-200/70">
+        {/* Options avancées — repliées par défaut pour garder la page simple */}
+        <div className="bg-background-50 border border-background-200/70 rounded-xl overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setAdvancedOpen((v) => !v)}
+            className="w-full flex items-center gap-3 p-5 text-left hover:bg-background-100/50 transition-colors cursor-pointer"
+          >
             <div className="w-9 h-9 rounded-lg bg-secondary-100 text-secondary-700 flex items-center justify-center flex-shrink-0">
-              <i className="ri-database-2-line"></i>
+              <i className="ri-equalizer-line"></i>
             </div>
-            <div>
-              <h3 className="text-base font-bold font-heading text-foreground-900">Entité centrale</h3>
-              <p className="text-xs text-foreground-500 mt-0.5">Champs partagés par tous les modules Zifek (Réservations, Caisse, Agenda, Finance).</p>
+            <div className="flex-1 min-w-0">
+              <h3 className="text-base font-bold font-heading text-foreground-900">Options avancées</h3>
+              <p className="text-xs text-foreground-500 mt-0.5">Entité centrale : durée, statut, employé assigné, type de lieu, réservation, tags et traductions. Tout est facultatif.</p>
             </div>
-          </div>
+            <i className={`ri-arrow-down-s-line text-xl text-foreground-400 transition-transform ${advancedOpen ? 'rotate-180' : ''}`}></i>
+          </button>
+
+          {advancedOpen && (
+            <div className="px-5 pb-5 pt-5 space-y-5 border-t border-background-200/70">
+              <div className="flex items-start gap-3">
+                <div className="w-9 h-9 rounded-lg bg-secondary-100 text-secondary-700 flex items-center justify-center flex-shrink-0">
+                  <i className="ri-database-2-line"></i>
+                </div>
+                <div>
+                  <h3 className="text-base font-bold font-heading text-foreground-900">Entité centrale</h3>
+                  <p className="text-xs text-foreground-500 mt-0.5">Champs partagés par tous les modules Zifek (Réservations, Caisse, Agenda, Finance).</p>
+                </div>
+              </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div>
@@ -569,6 +588,8 @@ export default function NewServicePage() {
             label="Traductions du service"
             hint="Renseignez l'intitulé et la description du service dans chaque langue (une seule fiche, plusieurs versions)."
           />
+            </div>
+          )}
         </div>
 
         {/* Médias */}

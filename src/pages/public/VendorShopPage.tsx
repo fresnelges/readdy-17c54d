@@ -60,6 +60,7 @@ export default function VendorShopPage() {
   const [annonces, setAnnonces] = useState<MarketplaceAnnonce[]>([]);
   const [declaredCat, setDeclaredCat] = useState<{ id: number | null; nom: string | null }>({ id: null, nom: null });
   const [declaredSub, setDeclaredSub] = useState<{ id: number | null; nom: string | null }>({ id: null, nom: null });
+  const [declaredSubSub, setDeclaredSubSub] = useState<{ id: number | null; nom: string | null }>({ id: null, nom: null });
   const [productCats, setProductCats] = useState<VendorCategoryRef[]>([]);
   const [networks, setNetworks] = useState<Reseau[]>([]);
   const [rating, setRating] = useState<VendorRating | null>(null);
@@ -98,6 +99,7 @@ export default function VendorShopPage() {
         setDefaultBookingId(defaultBook);
         setDeclaredCat({ id: rel?.categorieId ?? null, nom: rel?.categorieNom ?? null });
         setDeclaredSub({ id: rel?.souscategorieId ?? null, nom: rel?.souscategorieNom ?? null });
+        setDeclaredSubSub({ id: rel?.soussouscategorieId ?? null, nom: rel?.soussouscategorieNom ?? null });
         const rated = await fetchVendorRatings([vendorId]);
         if (!cancelled) setRating(rated[vendorId] ?? { average: 0, count: 0 });
       } finally {
@@ -232,7 +234,7 @@ export default function VendorShopPage() {
                 <p className="text-sm text-foreground-600 mt-3 leading-relaxed">{seller.description}</p>
               )}
 
-              {(declaredCat.nom || productCats.length > 0) && (
+              {(declaredCat.nom || declaredSub.nom || declaredSubSub.nom || productCats.length > 0) && (
                 <div className="flex flex-wrap items-center gap-2 mt-3">
                   <span className="text-[11px] text-foreground-400 flex items-center gap-1">
                     <i className="ri-price-tag-3-line"></i>
@@ -254,6 +256,15 @@ export default function VendorShopPage() {
                     >
                       <i className="ri-price-tag-2-line text-[9px]"></i>
                       {declaredSub.nom}
+                    </Link>
+                  )}
+                  {declaredSubSub.nom && (
+                    <Link
+                      to={declaredSubSub.id ? `/marketplace/categorie/${declaredSubSub.id}` : '/categories'}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-secondary-100 text-secondary-900 text-[11px] font-medium no-underline hover:bg-secondary-200 transition-colors whitespace-nowrap"
+                    >
+                      <i className="ri-price-tag-2-line text-[9px]"></i>
+                      {declaredSubSub.nom}
                     </Link>
                   )}
                   {productCats

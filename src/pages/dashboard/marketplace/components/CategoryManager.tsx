@@ -108,6 +108,46 @@ export default function CategoryManager({ commerceId }: { commerceId: number }) 
     [scoped],
   );
 
+  // Arbre aplati (racines puis leurs descendants) avec profondeur — sert au
+  // sélecteur « catégorie parente » pour visualiser la hiérarchie (3 niveaux+).
+  const flatTree = useMemo(() => {
+    const out: Array<{ cat: CommerceCategory; depth: number }> = [];
+    const walk = (nodes: CommerceCategory[], depth: number) => {
+      nodes.forEach((n) => {
+        out.push({ cat: n, depth });
+        walk(childrenOf(n.id), depth + 1);
+      });
+    };
+    walk(roots, 0);
+    return out;
+  }, [roots, childrenOf]);
+
+  // Identifiants de la catégorie éditée et de tous ses descendants : on ne peut
+  // pas se choisir soi-même (ni un descendant) comme parent — évite les cycles.
+  const selfAndDescendants = useMemo(() => {
+    const set = new Set<number>();
+    if (form.id == null) return set;
+    const walk = (id: number) => {
+      childrenOf(id).forEach((k) => {
+        if (!set.has(k.id)) {
+          set.add(k.id);
+          walk(k.id);
+        }
+      });
+    };
+    set.add(form.id);
+    walk(form.id);
+    return set;
+  }, [form.id, childrenOf]);
+
+  // Catégorie parente choisie dans le formulaire (pour le libellé du niveau).
+  const parentEntry = form.parentId != null
+    ? flatTree.find((e) => e.cat.id === form.parentId)
+    : undefined;
+  const childLevelLabel = parentEntry
+    ? (parentEntry.depth === 0 ? 'Sous-catégorie' : 'Sous-sous-catégorie')
+    : null;
+
   const openCreate = (parent: CommerceCategory | null = null) => {
     setForm({ ...EMPTY, type, parentId: parent ? parent.id : null });
     setOpen(true);
@@ -231,7 +271,7 @@ export default function CategoryManager({ commerceId }: { commerceId: number }) 
     }
   };
 
-  const renderRow = (c: CommerceCategory, list: CommerceCategory[], index: number, isChild = false) => {
+  const renderRow = (c: CommerceCategory, siblings: CommerceCategory[], index: number, depth = 0) => {
     const img = resolveMediaUrl(c.image_couverture);
     const hidden = Number(c.afficher) !== 1;
     const kids = childrenOf(c.id);
@@ -239,32 +279,31 @@ export default function CategoryManager({ commerceId }: { commerceId: number }) 
     // comme sous-catégorie) : aide à repérer celles à réorganiser.
     const vendorCount =
       (vendorCounts.byCategory[c.id] || 0) + (vendorCounts.bySubcategory[c.id] || 0);
+    const levelLabel = depth === 0 ? null : depth === 1 ? 'Sous-catégorie' : 'Sous-sous-catégorie';
     return (
-      <div key={c.id} className={isChild ? 'ml-6 border-l border-background-200/70 pl-3' : ''}>
+      <div key={c.id} className={depth > 0 ? 'ml-6 border-l border-background-200/70 pl-3' : ''}>
         <div className={`group bg-background-50 border border-background-200/70 rounded-lg p-3 flex items-center gap-3 ${hidden ? 'opacity-60' : ''}`}>
-          {/* Poignée / ordre */}
-          {!isChild && (
-            <div className="flex flex-col items-center gap-0.5">
-              <button
-                type="button"
-                onClick={() => move(list, index, -1)}
-                disabled={index === 0}
-                className="w-6 h-5 flex items-center justify-center rounded text-foreground-400 hover:text-foreground-800 hover:bg-background-100 cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
-                title="Monter"
-              >
-                <i className="ri-arrow-up-s-line text-sm"></i>
-              </button>
-              <button
-                type="button"
-                onClick={() => move(list, index, 1)}
-                disabled={index === list.length - 1}
-                className="w-6 h-5 flex items-center justify-center rounded text-foreground-400 hover:text-foreground-800 hover:bg-background-100 cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
-                title="Descendre"
-              >
-                <i className="ri-arrow-down-s-line text-sm"></i>
-              </button>
-            </div>
-          )}
+          {/* Poignée / ordre (à chaque niveau, agit sur les frères) */}
+          <div className="flex flex-col items-center gap-0.5">
+            <button
+              type="button"
+              onClick={() => move(siblings, index, -1)}
+              disabled={index === 0}
+              className="w-6 h-5 flex items-center justify-center rounded text-foreground-400 hover:text-foreground-800 hover:bg-background-100 cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
+              title="Monter"
+            >
+              <i className="ri-arrow-up-s-line text-sm"></i>
+            </button>
+            <button
+              type="button"
+              onClick={() => move(siblings, index, 1)}
+              disabled={index === siblings.length - 1}
+              className="w-6 h-5 flex items-center justify-center rounded text-foreground-400 hover:text-foreground-800 hover:bg-background-100 cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
+              title="Descendre"
+            >
+              <i className="ri-arrow-down-s-line text-sm"></i>
+            </button>
+          </div>
 
           <div className="w-11 h-11 rounded-lg bg-background-100 overflow-hidden flex items-center justify-center flex-shrink-0">
             {img ? (
@@ -277,6 +316,11 @@ export default function CategoryManager({ commerceId }: { commerceId: number }) 
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2 flex-wrap">
               <h3 className="text-sm font-semibold text-foreground-900 truncate">{c.nom}</h3>
+              {levelLabel && (
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-background-100 text-foreground-500 whitespace-nowrap">
+                  {levelLabel}
+                </span>
+              )}
               {hidden && (
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-foreground-900/80 text-background-50 whitespace-nowrap">
                   Masquée
@@ -301,16 +345,14 @@ export default function CategoryManager({ commerceId }: { commerceId: number }) 
           </div>
 
           <div className="flex items-center gap-1 flex-shrink-0">
-            {!isChild && (
-              <button
-                type="button"
-                onClick={() => openCreate(c)}
-                className="w-8 h-8 flex items-center justify-center rounded-md bg-background-100 text-foreground-600 hover:bg-background-200/70 transition-colors cursor-pointer"
-                title="Ajouter une sous-catégorie"
-              >
-                <i className="ri-add-line"></i>
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => openCreate(c)}
+              className="w-8 h-8 flex items-center justify-center rounded-md bg-background-100 text-foreground-600 hover:bg-background-200/70 transition-colors cursor-pointer"
+              title="Ajouter une catégorie enfant"
+            >
+              <i className="ri-add-line"></i>
+            </button>
             <button
               type="button"
               onClick={() => toggleVisible(c)}
@@ -341,7 +383,7 @@ export default function CategoryManager({ commerceId }: { commerceId: number }) 
 
         {kids.length > 0 && (
           <div className="mt-2 space-y-2">
-            {kids.map((k, i) => renderRow(k, kids, i, true))}
+            {kids.map((k, i) => renderRow(k, kids, i, depth + 1))}
           </div>
         )}
       </div>
@@ -429,7 +471,11 @@ export default function CategoryManager({ commerceId }: { commerceId: number }) 
           >
             <div className="flex items-center justify-between mb-5">
               <h3 className="text-base font-bold font-heading text-foreground-950">
-                {form.id ? 'Modifier la catégorie' : 'Nouvelle catégorie'}
+                {form.id
+                  ? 'Modifier la catégorie'
+                  : parentEntry && childLevelLabel
+                    ? `${childLevelLabel} de : ${parentEntry.cat.nom}`
+                    : 'Nouvelle catégorie'}
               </h3>
               <button
                 type="button"
@@ -477,10 +523,12 @@ export default function CategoryManager({ commerceId }: { commerceId: number }) 
                     className={`${INPUT} cursor-pointer`}
                   >
                     <option value="">Aucune (racine)</option>
-                    {scoped
-                      .filter((c) => c.id !== form.id)
-                      .map((c) => (
-                        <option key={c.id} value={c.id}>{c.nom}</option>
+                    {flatTree
+                      .filter(({ cat }) => !selfAndDescendants.has(cat.id))
+                      .map(({ cat, depth }) => (
+                        <option key={cat.id} value={cat.id}>
+                          {depth > 0 ? `${'— '.repeat(depth)}` : ''}{cat.nom}
+                        </option>
                       ))}
                   </select>
                 </div>

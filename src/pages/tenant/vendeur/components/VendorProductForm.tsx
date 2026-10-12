@@ -22,6 +22,8 @@ export interface AnnonceItem {
   idcategorie: number | null;
   /** Annonce mise « à la une » par le vendeur (visible sur sa boutique). */
   is_vendor_featured?: boolean | null;
+  /** Disponibilité déclarée par le vendeur (false = rupture / non disponible). */
+  disponible?: boolean | null;
   created: string | null;
 }
 
@@ -135,8 +137,12 @@ export default function VendorProductForm({
   const [gallery, setGallery] = useState<string[]>([]);
   const [videos, setVideos] = useState<string[]>(() => parseMediaList(editing?.video));
   const [publique, setPublique] = useState(editing?.publique ?? 1);
+  // Disponibilité : le vendeur peut déclarer un produit/service en rupture
+  // de stock ou non disponible (masque la commande côté clients).
+  const [disponible, setDisponible] = useState<boolean>(editing?.disponible !== false);
   const [rootCatId, setRootCatId] = useState<string>('');
   const [subCatId, setSubCatId] = useState<string>('');
+  const [subSubCatId, setSubSubCatId] = useState<string>('');
 
   const [categories, setCategories] = useState<CommerceCategory[]>([]);
   const [saving, setSaving] = useState(false);
@@ -186,27 +192,37 @@ export default function VendorProductForm({
     () => (rootCatId ? categories.filter((c) => Number(c.parent_id) === Number(rootCatId)) : []),
     [categories, rootCatId],
   );
+  const subSubCategories = useMemo(
+    () => (subCatId ? categories.filter((c) => Number(c.parent_id) === Number(subCatId)) : []),
+    [categories, subCatId],
+  );
 
   // Initialise la sélection une fois les catégories chargées : on pré-remplit
   // avec la catégorie du vendeur ou celle du contenu édité, en séparant la
   // catégorie parente et la sous-catégorie.
   useEffect(() => {
     if (categories.length === 0) return;
-    const initial =
+    const byId = (id: number) => categories.find((c) => Number(c.id) === id);
+    const initialRaw =
       editing?.idcategorie != null
-        ? String(editing.idcategorie)
+        ? Number(editing.idcategorie)
         : vendorCategoryId != null
-          ? String(vendorCategoryId)
-          : '';
-    if (!initial) return;
-    const cat = categories.find((c) => String(c.id) === initial);
-    if (cat && cat.parent_id != null) {
-      setRootCatId(String(cat.parent_id));
-      setSubCatId(String(cat.id));
-    } else {
-      setRootCatId(initial);
-      setSubCatId('');
+          ? Number(vendorCategoryId)
+          : null;
+    if (initialRaw == null || !Number.isFinite(initialRaw)) return;
+    let node = byId(initialRaw);
+    if (!node) return;
+    // Remonte la chaîne des ancêtres : racine → sous → sous-sous.
+    const chain: CommerceCategory[] = [node];
+    while (node && node.parent_id != null) {
+      const parent = byId(Number(node.parent_id));
+      if (!parent) break;
+      chain.unshift(parent);
+      node = parent;
     }
+    setRootCatId(chain[0] ? String(chain[0].id) : '');
+    setSubCatId(chain[1] ? String(chain[1].id) : '');
+    setSubSubCatId(chain[2] ? String(chain[2].id) : '');
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [categories]);
 
@@ -286,11 +302,22 @@ export default function VendorProductForm({
       // Le téléphone du compte sert de contact (champ retiré du formulaire).
       const telephone = editing?.telephone ?? user.telephone ?? '';
 
-      // Si une sous-catégorie est choisie, on enregistre AUSSI sa catégorie
-      // mère : le contenu apparaît alors dans la catégorie parente et dans la
-      // sous-catégorie.
-      const finalCategoryId = subCatId ? Number(subCatId) : rootCatId ? Number(rootCatId) : null;
-      const parentCategoryId = subCatId && rootCatId ? Number(rootCatId) : null;
+      // Chaîne des catégories (jusqu'à 3 niveaux). On enregistre la catégorie
+      // la plus profonde + son parent + son grand-parent, afin que le contenu
+      // apparaisse dans toute la hiérarchie (racine → sous → sous-sous).
+      const finalCategoryId = subSubCatId
+        ? Number(subSubCatId)
+        : subCatId
+          ? Number(subCatId)
+          : rootCatId
+            ? Number(rootCatId)
+            : null;
+      const parentCategoryId = subSubCatId
+        ? (subCatId ? Number(subCatId) : null)
+        : subCatId
+          ? (rootCatId ? Number(rootCatId) : null)
+          : null;
+      const grandparentCategoryId = subSubCatId && rootCatId ? Number(rootCatId) : null;
 
       // Colonnes obligatoires historiques du schéma (sans valeur par défaut) :
       // à fournir explicitement pour éviter l'échec de l'enregistrement.
@@ -312,8 +339,10 @@ export default function VendorProductForm({
         pourcentage: '',
         click: '',
         publique: Number(publique),
+        disponible,
         idcategorie: finalCategoryId,
         idcategorie_parent: parentCategoryId,
+        idcategorie_grandparent: grandparentCategoryId,
         owner: user.nomcommerce || user.name,
         idvendeur: user.id,
       };
@@ -421,13 +450,13 @@ export default function VendorProductForm({
             />
           </div>
 
-          {/* Catégorie (racines) + sous-catégorie de la catégorie choisie */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          {/* Catégorie (racines) + sous-catégories + sous-sous-catégories */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             <div>
               <label className="block text-xs font-semibold text-foreground-600 mb-1.5">Catégorie</label>
               <select
                 value={rootCatId}
-                onChange={(e) => { setRootCatId(e.target.value); setSubCatId(''); }}
+                onChange={(e) => { setRootCatId(e.target.value); setSubCatId(''); setSubSubCatId(''); }}
                 className="w-full px-3.5 py-2.5 rounded-lg border border-background-200/70 bg-background-50 text-sm text-foreground-900 focus:outline-none focus:border-primary-300 cursor-pointer"
               >
                 <option value="">Sélectionner une catégorie…</option>
@@ -452,11 +481,26 @@ export default function VendorProductForm({
                 <label className="block text-xs font-semibold text-foreground-600 mb-1.5">Sous-catégorie</label>
                 <select
                   value={subCatId}
-                  onChange={(e) => setSubCatId(e.target.value)}
+                  onChange={(e) => { setSubCatId(e.target.value); setSubSubCatId(''); }}
                   className="w-full px-3.5 py-2.5 rounded-lg border border-background-200/70 bg-background-50 text-sm text-foreground-900 focus:outline-none focus:border-primary-300 cursor-pointer"
                 >
                   <option value="">Aucune</option>
                   {subCategories.map((c) => (
+                    <option key={c.id} value={c.id}>{c.nom}</option>
+                  ))}
+                </select>
+              </div>
+            )}
+            {subSubCategories.length > 0 && (
+              <div>
+                <label className="block text-xs font-semibold text-foreground-600 mb-1.5">Sous-sous-catégorie</label>
+                <select
+                  value={subSubCatId}
+                  onChange={(e) => setSubSubCatId(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-lg border border-background-200/70 bg-background-50 text-sm text-foreground-900 focus:outline-none focus:border-primary-300 cursor-pointer"
+                >
+                  <option value="">Aucune</option>
+                  {subSubCategories.map((c) => (
                     <option key={c.id} value={c.id}>{c.nom}</option>
                   ))}
                 </select>
@@ -614,6 +658,19 @@ export default function VendorProductForm({
               className="w-4 h-4 rounded accent-primary-500 cursor-pointer"
             />
             <span className="text-sm text-foreground-700">Publier (visible par les clients)</span>
+          </label>
+
+          <label className="flex items-center gap-2.5 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={!disponible}
+              onChange={(e) => setDisponible(!e.target.checked)}
+              className="w-4 h-4 rounded accent-red-500 cursor-pointer"
+            />
+            <span className="text-sm text-foreground-700">
+              En rupture de stock / non disponible
+              <span className="block text-[11px] text-foreground-400">Le contenu reste visible mais ne peut pas être commandé.</span>
+            </span>
           </label>
 
           {error && (

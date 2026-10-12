@@ -94,11 +94,12 @@ export default function VendorSettings({ user, marketplaceId, annonces }: Vendor
     return () => { cancelled = true; };
   }, [user.id]);
 
-  // ── Catégorie & sous-catégorie de la boutique ──
+  // ── Catégorie, sous-catégorie & sous-sous-catégorie de la boutique ──
   const [relationId, setRelationId] = useState<number | null>(null);
   const [commerceCategories, setCommerceCategories] = useState<MarketplaceCategory[]>([]);
   const [catId, setCatId] = useState<number | null>(null);
   const [subCatId, setSubCatId] = useState<number | null>(null);
+  const [subSubCatId, setSubSubCatId] = useState<number | null>(null);
 
   useEffect(() => {
     if (!marketplaceId) return;
@@ -115,6 +116,7 @@ export default function VendorSettings({ user, marketplaceId, annonces }: Vendor
           setRelationId(rel.relationId);
           setCatId(rel.categorieId);
           setSubCatId(rel.souscategorieId);
+          setSubSubCatId(rel.soussouscategorieId);
         }
       } catch { /* silencieux */ }
     })();
@@ -123,6 +125,7 @@ export default function VendorSettings({ user, marketplaceId, annonces }: Vendor
 
   const rootCommerceCats = commerceCategories.filter((c) => c.parent_id == null || Number(c.parent_id) === 0);
   const subCommerceCats = catId ? commerceCategories.filter((c) => Number(c.parent_id) === catId) : [];
+  const subSubCommerceCats = subCatId ? commerceCategories.filter((c) => Number(c.parent_id) === subCatId) : [];
 
   const saveBooking = async (id: number | null) => {
     setSavingBooking(true);
@@ -187,7 +190,8 @@ export default function VendorSettings({ user, marketplaceId, annonces }: Vendor
       if (relationId) {
         const catNom = commerceCategories.find((c) => c.id === catId)?.nom || null;
         const subNom = commerceCategories.find((c) => c.id === subCatId)?.nom || null;
-        await updateVendorCategory(relationId, catId, catNom, subCatId, subNom);
+        const subSubNom = commerceCategories.find((c) => c.id === subSubCatId)?.nom || null;
+        await updateVendorCategory(relationId, catId, catNom, subCatId, subNom, subSubCatId, subSubNom);
       }
       updateUser({
         nomcommerce: nomcommerce.trim(),
@@ -360,6 +364,7 @@ export default function VendorSettings({ user, marketplaceId, annonces }: Vendor
                       onChange={(e) => {
                         setCatId(e.target.value ? Number(e.target.value) : null);
                         setSubCatId(null);
+                        setSubSubCatId(null);
                       }}
                       className="w-full px-3.5 py-2.5 rounded-lg border border-background-200/70 bg-background-50 text-sm text-foreground-900 focus:outline-none focus:border-primary-300 cursor-pointer"
                     >
@@ -375,11 +380,29 @@ export default function VendorSettings({ user, marketplaceId, annonces }: Vendor
                     <label className="block text-xs font-semibold text-foreground-600 mb-1.5">Sous-catégorie</label>
                     <select
                       value={subCatId ?? ''}
-                      onChange={(e) => setSubCatId(e.target.value ? Number(e.target.value) : null)}
+                      onChange={(e) => {
+                        setSubCatId(e.target.value ? Number(e.target.value) : null);
+                        setSubSubCatId(null);
+                      }}
                       className="w-full px-3.5 py-2.5 rounded-lg border border-background-200/70 bg-background-50 text-sm text-foreground-900 focus:outline-none focus:border-primary-300 cursor-pointer"
                     >
                       <option value="">Aucune</option>
                       {subCommerceCats.map((c) => (
+                        <option key={c.id} value={c.id}>{c.nom}</option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+                {subSubCommerceCats.length > 0 && (
+                  <div>
+                    <label className="block text-xs font-semibold text-foreground-600 mb-1.5">Sous-sous-catégorie</label>
+                    <select
+                      value={subSubCatId ?? ''}
+                      onChange={(e) => setSubSubCatId(e.target.value ? Number(e.target.value) : null)}
+                      className="w-full px-3.5 py-2.5 rounded-lg border border-background-200/70 bg-background-50 text-sm text-foreground-900 focus:outline-none focus:border-primary-300 cursor-pointer"
+                    >
+                      <option value="">Aucune</option>
+                      {subSubCommerceCats.map((c) => (
                         <option key={c.id} value={c.id}>{c.nom}</option>
                       ))}
                     </select>

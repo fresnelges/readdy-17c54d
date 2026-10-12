@@ -3802,3 +3802,82 @@ Avant, seuls le CSS du thème était injecté ; la structure des pages restait d
 - **Fichiers clés** : `src/lib/marketplaceCategories.ts`, `src/lib/marketplaceSettings.ts` (nouveau), `src/pages/tenant/vendeur/components/{VendorSettings,VendorProductForm}.tsx`, `src/pages/dashboard/marketplace/page.tsx`, `src/hooks/useAuth.tsx`.
 - **Migration** : `CREATE TABLE marketplace_settings (idcommerce integer PRIMARY KEY, auto_approve_vendors boolean NOT NULL DEFAULT false, updated_at timestamptz DEFAULT now())` (+ RLS).
 - **Vérifié** : code + **build ✅**. Non testé au clic dans le navigateur.
+
+### Phase 146 : Chat IA client contextuel (ville seule = raffinement), rupture/indisponibilité des contenus vendeur & diagnostic domaine ✅
+- **Objectif** : (A) faire que l'assistant IA du compte client (`/mon-compte`) **comprenne le contexte** — après « je veux acheter des baskets », un simple « je suis à Fès » doit garder le sujet (baskets) et appliquer la nouvelle ville, au lieu de changer de catégorie ; (B) permettre aux vendeurs `vendor-dashboard` de marquer un produit/service/annonce **en rupture de stock / non disponible** ; (C) diagnostiquer le domaine personnalisé `www.afrosouk.com` qui renvoie un 404.
+
+#### A. Chat IA — contexte multi-tours & filtre par ville ✅
+- **Cause** : `searchProducts` (catalogue `product_items`) **ne filtrait pas** par ville, et l'intention/catégorie **n'était pas reportée** d'un tour à l'autre → sur « je suis à Fès », l'IA basculait sur des services (`search_services` du fallback).
+- **Reprise de contexte** (`supabase/functions/zifek-client-chat`) : nouveau `subjectTerms()` (retire les noms de villes et les tournures de précision via `LOCATION_NOISE`) et `lastPriorSubject()` (dernier message utilisateur porteur d'un vrai sujet). Si le message courant ne contient **aucun sujet** mais une ville, on **conserve les termes et l'intention de la recherche précédente** et on applique simplement la ville.
+- **Filtrage par ville des produits** : `searchProducts(supabase, terms, location)` filtre désormais par ville/pays du produit **ou** du vendeur (accent-insensible, `normLoc`) ; les produits sans localisation connue restent affichés.
+- **Règle ajoutée au prompt système** : conserver la recherche précédente quand l'utilisateur ne précise qu'un lieu, sans changer de nature (produits ↔ services ↔ réservations).
+
+#### B. Rupture de stock / indisponibilité des contenus vendeur ✅
+- **Colonne ajoutée** à `annonce` : `disponible boolean DEFAULT true` (non destructif).
+- Nouveaux helpers `isAnnonceUnavailable()` et `setAnnonceDisponible()` (`src/lib/marketplaceCatalog.ts`) ; `disponible` propagé dans le type `MarketplaceAnnonce`, `ANNONCE_COLUMNS` et toutes les sélections.
+- **Formulaire vendeur** (`VendorProductForm`) : case **« En rupture de stock / non disponible »** (le contenu reste visible mais ne peut plus être commandé).
+- **Carte vendeur** (`vendor-dashboard`) : **bouton de bascule** disponible/indisponible + badge rouge « Rupture / indisponible ».
+- **Affichage public** : badge « Indisponible » sur les cartes marketplace (`AnnonceCard`) et sur la fiche contenu (`DetailAnnoncePage`), avec **blocage des boutons Commander / Ajouter au panier**.
+- **Chat IA** : un contenu `disponible = false` est exposé comme `stock_tracking_enabled = true, stock = 0` → l'assistant affiche « Rupture de stock » et bloque l'ajout au panier.
+
+#### C. Diagnostic du domaine personnalisé (404) ✅
+- En base, la ligne `websitedomain` de `www.afrosouk.com` (user 134) est **`is_active = true`**, `hostname_status = active`, `ssl_status = active`, `verified = true` : côté plateforme Zifek (résolution hostname → tenant, `useTenant.resolveCustomDomain`) **tout est correct**.
+- Le 404 provient donc de la **couche hébergement / DNS** (le domaine n'est pas encore routé vers l'application publiée), pas du code métier. Piste : finaliser l'attachement du domaine via la **configuration de domaine de publication** et vérifier la propagation DNS (CNAME `www` → `domains.zifek.fr`, aucun enregistrement A en conflit).
+
+- **Fichiers clés** : `supabase/functions/zifek-client-chat/index.ts` (déployée), `src/lib/marketplaceCatalog.ts`, `src/pages/tenant/vendeur/components/VendorProductForm.tsx`, `src/pages/tenant/vendeur/page.tsx`, `src/components/feature/marketplace/AnnonceCard.tsx`, `src/pages/public/DetailAnnoncePage.tsx`.
+- **Migration** : `ALTER TABLE annonce ADD COLUMN IF NOT EXISTS disponible boolean DEFAULT true`.
+- **Vérifié** : code + **build ✅**. Edge Function `zifek-client-chat` redéployée. Non testé au clic dans le navigateur.
+
+### Phase 147 : Catégories vendeur à 3 niveaux, sous-sous-catégories éditables, lien boutique sur le domaine perso & redirection vendeur à la connexion ✅
+- **Objectif** : (A) ajouter un **3e niveau** de catégorie (catégorie → sous-catégorie → sous-sous-catégorie) dans les paramètres vendeur ; (B) permettre de **créer des sous-sous-catégories** dans « Gérer les catégories » ; (C) faire que « Ma boutique publique » / « Copier le lien » du vendeur pointent vers le **domaine personnalisé de la marketplace** s'il est configuré ; (D) rediriger un **vendeur** se connectant via `/login-client` vers `/vendor-dashboard` s'il a le statut vendeur sur cette marketplace.
+
+#### A. Paramètres vendeur — 3e niveau de catégorie ✅
+- **Colonnes ajoutées** à `userwebsite` : `soussouscategorie_id integer`, `soussouscategorie_nom varchar(255)` (non destructif).
+- `VendorSettings` (Informations de la boutique) : cascade de **3 sélecteurs** — **Catégorie** → **Sous-catégorie** (si la catégorie en possède) → **Sous-sous-catégorie** (si la sous-catégorie en possède). Exemple : Boutique → Beauté & Santé → Salon de coiffure. L'enregistrement sauve les **3 niveaux** d'ids et de noms.
+- `marketplaceCatalog` : `VendorRelation` étendue (`soussouscategorieId`, `soussouscategorieNom`), `fetchVendorRelation` lit les nouvelles colonnes, `updateVendorCategory` accepte un 6e/7e paramètre (id + nom du 3e niveau).
+
+#### B. « Gérer les catégories » — sous-sous-catégories ✅
+- `CategoryManager` : rendu **récursif** (niveaux illimités, badge « Sous-catégorie » / « Sous-sous-catégorie »), **bouton d'ajout d'enfant à chaque niveau**, flèches de réordonnancement à chaque niveau.
+- Sélecteur **« Catégorie parente »** avec **arbre aplati et indentation** (`flatTree`), et **anti-cycle** (on ne peut pas choisir une catégorie elle-même ni l'un de ses descendants comme parent).
+- Titre du modal contextuel : « Nouvelle catégorie » / « Sous-catégorie de : X » / « Sous-sous-catégorie de : X ».
+
+#### C. Lien boutique = domaine perso de la marketplace ✅
+- Nouveau helper `fetchActiveCustomDomain(userId)` (`src/lib/customDomain.ts`) : renvoie le hostname du domaine **actif** (hostname + SSL `active`, `is_active`) ou `null`.
+- `vendor-dashboard` : « **Ma boutique publique** » (converti en `<a href>` pleine URL) et « **Copier le lien** » utilisent `https://<domaine-perso>` quand la marketplace a un domaine actif, sinon l'origine courante (sous-domaine Zifek).
+
+#### D. Redirection vendeur à la connexion ✅
+- `/login-client` : la redirection après connexion passe par un helper unique. Un compte **typecompte 9 (vendeur)** rattaché à **cette** marketplace (via `fetchVendorRelation`) est envoyé vers `/vendor-dashboard` ; sinon vers `/dashboard`. SuperAdmin / client (6) / développeur (8) inchangés.
+
+- **Fichiers clés** : `src/pages/tenant/vendeur/components/VendorSettings.tsx`, `src/lib/marketplaceCatalog.ts`, `src/pages/dashboard/marketplace/components/CategoryManager.tsx`, `src/lib/customDomain.ts`, `src/pages/tenant/vendeur/page.tsx`, `src/pages/auth/login-client/page.tsx`.
+- **Migration** : `ALTER TABLE userwebsite ADD COLUMN IF NOT EXISTS soussouscategorie_id integer` ; `... ADD COLUMN IF NOT EXISTS soussouscategorie_nom character varying(255)`.
+- **Vérifié** : code + **build ✅**. Non testé au clic dans le navigateur.
+
+### Phase 148 : 3e niveau de catégorie partout (contenus, cartes, recherche), stats vendeur avec réservations, abonnement à l'inscription & Entité centrale repliable côté services ✅
+- **Objectif** : (A) propager le 3e niveau de catégorie dans le **formulaire de contenu du vendeur** (produit/service/annonce), l'**affichage** (cartes + boutique publique) et la **recherche par catégorie** ; (B) faire que les **stats du dashboard vendeur** comptabilisent aussi les **réservations de services** et leurs montants ; (C) attribuer un **abonnement Zifek par défaut (35 MAD)** à chaque **nouveau client** à l'inscription, avec les **mois d'essai définis par le SuperAdmin** ; (D) déplacer l'**Entité centrale** de `/dashboard/services/new` dans une section **« Options avancées » repliable** (comme `/dashboard/products/new`) ; (E) gérer les **catégories de services sur 3 niveaux**.
+
+#### A. 3e niveau de catégorie — contenus, affichage & recherche ✅
+- **Colonne ajoutée** à `annonce` : `idcategorie_grandparent integer` (non destructif). Un contenu enregistre désormais la **catégorie la plus profonde** + son **parent** + son **grand-parent** → il apparaît dans toute la hiérarchie (racine → sous → sous-sous).
+- **Formulaire vendeur** (`VendorProductForm`) : cascade de **3 sélecteurs** — Catégorie → Sous-catégorie → Sous-sous-catégorie ; l'initialisation remonte la chaîne des ancêtres en édition et depuis la catégorie principale du vendeur.
+- **`marketplaceCatalog`** : `MarketplaceAnnonce` expose `idcategorie_grandparent` ; `VendorCategoryLabels` + `fetchVendorCategoryLabels` lisent `soussouscategorie_id/_nom` ; colonnes étendues dans tous les `select` concernés.
+- **Boutique publique** (`VendorShopPage`) : badge **sous-sous-catégorie** du vendeur ajouté à côté de la catégorie et de la sous-catégorie.
+- **Catégories publiques** (`CategorySellersPage`) : contenu d'une catégorie = racine **ou** sous **ou** sous-sous (via `idcategorie_grandparent`) ; **rangée de puces de sous-sous-catégories** (3e niveau) quand une sous-catégorie en possède ; badges sous-cat + sous-sous-cat sur les cartes vendeur.
+
+#### B. Stats vendeur — réservations de services & montants ✅
+- Nouveau `fetchVendorReservationStats(vendorId)` (`vendorNotifications.ts`) : liste les `booking_services` du vendeur, leurs `booking_appointments`, et **estime le montant** d'une réservation en faisant correspondre le nom du service réservé à un **contenu « service »** publié par le vendeur (prix repris).
+- `VendorOverview` : les réservations sont converties en **événements de revenu** → comptabilisées dans le **chiffre d'affaires**, la **moyenne/jour** et le **graphique de ventes** ; nouvelle **carte « Réservations »** (nombre + montant) cliquable vers l'onglet Réservations.
+- `vendor/page.tsx` : charge `fetchVendorReservationStats` et le transmet à la vue d'ensemble.
+
+#### C. Abonnement Zifek par défaut à l'inscription ✅
+- `useAuth.register` : après création du compte, la **formule d'entrée** (`package` active, non personnalisée, prix le plus bas — ex. **Starter = 35 MAD**) est rattachée au compte (`users.package`), avec **activation du pack** (`user_packs`, `date_debut`/`date_fin`) et une ligne d'**historique d'abonnement** (`package_subscriptions`, statut `trial` si des mois offerts, sinon `pending`).
+- La **période d'essai** provient des **mois gratuits** (`package.mois_gratuits`) définis par le **SuperAdmin** sur la formule. Best-effort : n'interrompt jamais l'inscription.
+
+#### D. Services (nouveau) — Entité centrale dans « Options avancées » ✅
+- `/dashboard/services/new` : le bloc **« Entité centrale »** (durée, statut, employé, type de lieu, réservation, tags, traductions) est déplacé dans une section **« Options avancées » repliable** (repliée par défaut), alignée sur `/dashboard/products/new`.
+
+#### E. Catégories de services sur 3 niveaux ✅
+- `SortableCategoryItem` : nouvelle prop **`depth`** (0/1/2) → indentation et couleur de filet par niveau.
+- `/dashboard/services` (« Gérer les catégories ») : arbre **récursif sur 3 niveaux**, sélecteur **« Catégorie parente »** hiérarchique (indenté, avec **anti-cycle** excluant la catégorie et ses descendants), création de sous-sous-catégories par simple sélection d'une sous-catégorie comme parent.
+
+- **Fichiers clés** : `src/pages/tenant/vendeur/components/VendorProductForm.tsx`, `src/lib/marketplaceCatalog.ts`, `src/pages/public/VendorShopPage.tsx`, `src/pages/public/CategorySellersPage.tsx`, `src/lib/vendorNotifications.ts`, `src/pages/tenant/vendeur/components/VendorOverview.tsx`, `src/pages/tenant/vendeur/page.tsx`, `src/hooks/useAuth.tsx`, `src/pages/dashboard/services/new/page.tsx`, `src/pages/dashboard/services/page.tsx`, `src/components/feature/SortableCategoryItem.tsx`.
+- **Migration** : `ALTER TABLE annonce ADD COLUMN IF NOT EXISTS idcategorie_grandparent integer`.
+- **Vérifié** : code + **build ✅**. Non testé au clic dans le navigateur.

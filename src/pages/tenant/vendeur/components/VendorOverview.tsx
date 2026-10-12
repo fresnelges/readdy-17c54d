@@ -6,6 +6,7 @@
 
 import { useMemo, useState } from 'react';
 import VendorNotificationsFeed from './VendorNotificationsFeed';
+import type { VendorReservationStats } from '@/lib/vendorNotifications';
 
 export interface OverviewCommande {
   id: number;
@@ -21,6 +22,8 @@ interface VendorOverviewProps {
   pendingCount: number;
   /** Id du vendeur (pour le fil de notifications / activité IA). */
   vendorId?: number;
+  /** Réservations des services du vendeur (comptabilisées dans les stats). */
+  reservations?: VendorReservationStats;
   onGoto: (tab: 'produits' | 'services' | 'annonces' | 'reservations' | 'categorie') => void;
   onNewAnnonce: (type: string) => void;
 }
@@ -187,15 +190,37 @@ export default function VendorOverview({
   currency,
   pendingCount,
   vendorId,
+  reservations,
   onGoto,
   onNewAnnonce,
 }: VendorOverviewProps) {
-  const revenue = commandes.reduce((sum, c) => {
+  // Les réservations sont converties en « événements de revenu » pour être
+  // comptabilisées dans le chiffre d'affaires, le graphique et les compteurs.
+  const reservationEvents = useMemo<OverviewCommande[]>(
+    () =>
+      (reservations?.rows || [])
+        .filter((r) => r.date)
+        .map((r) => ({
+          id: -r.id,
+          totalttc: String(r.amount),
+          statut_com_vendeur: 'Réservation',
+          date_time: r.date,
+        })),
+    [reservations],
+  );
+  const revenueEvents = useMemo(
+    () => [...commandes, ...reservationEvents],
+    [commandes, reservationEvents],
+  );
+  const reservationCount = reservations?.count ?? 0;
+  const reservationAmount = reservations?.amount ?? 0;
+
+  const revenue = revenueEvents.reduce((sum, c) => {
     const n = parseFloat(String(c.totalttc ?? '0'));
     return sum + (Number.isNaN(n) ? 0 : n);
   }, 0);
   const total = counts.produits + counts.services + counts.annonces;
-  const recent = commandes.slice(0, 5);
+  const recent = revenueEvents.slice(0, 5);
   void total;
 
   return (
@@ -217,7 +242,7 @@ export default function VendorOverview({
         <StatCard icon="ri-checkbox-circle-line" label="Publiés" value={counts.publies} tone="bg-primary-100 text-primary-700" />
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 md:gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 md:gap-4">
         <div className="bg-background-50 border border-background-200/70 rounded-lg p-4 md:p-5 flex items-center gap-4">
           <div className="w-11 h-11 rounded-lg bg-accent-100 text-accent-700 flex items-center justify-center flex-shrink-0">
             <i className="ri-money-dollar-circle-line text-xl"></i>
@@ -226,7 +251,7 @@ export default function VendorOverview({
             <div className="text-xl font-bold text-foreground-950 tabular-nums">
               {Math.round(revenue).toLocaleString()} {currency}
             </div>
-            <div className="text-xs text-foreground-500">Revenus (commandes récentes)</div>
+            <div className="text-xs text-foreground-500">Revenus (commandes + réservations)</div>
           </div>
         </div>
         <div className="bg-background-50 border border-background-200/70 rounded-lg p-4 md:p-5 flex items-center gap-4">
@@ -238,10 +263,25 @@ export default function VendorOverview({
             <div className="text-xs text-foreground-500">Commandes reçues</div>
           </div>
         </div>
+        <button
+          type="button"
+          onClick={() => onGoto('reservations')}
+          className="bg-background-50 border border-background-200/70 rounded-lg p-4 md:p-5 flex items-center gap-4 text-left cursor-pointer hover:border-background-300/60 transition-colors"
+        >
+          <div className="w-11 h-11 rounded-lg bg-primary-100 text-primary-700 flex items-center justify-center flex-shrink-0">
+            <i className="ri-calendar-check-line text-xl"></i>
+          </div>
+          <div className="min-w-0">
+            <div className="text-xl font-bold text-foreground-950 tabular-nums">{reservationCount}</div>
+            <div className="text-xs text-foreground-500 truncate">
+              Réservations{reservationAmount > 0 ? ` · ${Math.round(reservationAmount).toLocaleString()} ${currency}` : ''}
+            </div>
+          </div>
+        </button>
       </div>
 
-      {/* Mini-graphique de ventes */}
-      <SalesChart commandes={commandes} currency={currency} />
+      {/* Mini-graphique de ventes (commandes + réservations) */}
+      <SalesChart commandes={revenueEvents} currency={currency} />
 
       {/* Notifications : commandes (dont IA), réservations et consultations IA */}
       {vendorId ? <VendorNotificationsFeed vendorId={vendorId} title="Notifications & activité" /> : null}

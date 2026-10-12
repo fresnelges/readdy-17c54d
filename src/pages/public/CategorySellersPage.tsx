@@ -45,12 +45,18 @@ export default function CategorySellersPage() {
   const [query, setQuery] = useState('');
   const [city, setCity] = useState('');
   const [subCategory, setSubCategory] = useState('');
+  const [subSubCategory, setSubSubCategory] = useState('');
 
   const category = categories.find((c) => c.id === categoryId) || null;
   const categoryName = category?.nom || 'Cette catégorie';
   const subCategories = useMemo(
     () => categories.filter((c) => c.parent_id === categoryId),
     [categories, categoryId],
+  );
+  // Sous-sous-catégories de la sous-catégorie sélectionnée (3e niveau).
+  const subSubCategories = useMemo(
+    () => (subCategory ? categories.filter((c) => c.parent_id === Number(subCategory)) : []),
+    [categories, subCategory],
   );
 
   useEffect(() => {
@@ -70,12 +76,13 @@ export default function CategorySellersPage() {
           fetchMarketplaceAnnonces(merchantId, { sellerIds }),
           fetchMarketplaceCategories(merchantId),
         ]);
-        // Contenu de la catégorie : la sous-catégorie exacte OU la catégorie
-        // mère (un produit rangé dans une sous-catégorie remonte ici).
+        // Contenu de la catégorie : la catégorie racine OU un contenu rangé
+        // dans une sous-catégorie / sous-sous-catégorie de cette racine.
         const inCat = allAnnonces.filter(
           (a) =>
             Number(a.idcategorie) === categoryId ||
-            Number(a.idcategorie_parent) === categoryId,
+            Number(a.idcategorie_parent) === categoryId ||
+            Number(a.idcategorie_grandparent) === categoryId,
         );
         const sellerUserIds = [...new Set(inCat.map((a) => Number(a.idvendeur)).filter((n) => n > 0))];
         const sellerList = await fetchSellersByIds(sellerUserIds);
@@ -98,31 +105,44 @@ export default function CategorySellersPage() {
 
   const cities = useMemo(() => distinctCities(annoncesInCat), [annoncesInCat]);
 
-  // Vendeurs retenus après filtre par sous-catégorie (contenus) et par ville.
+  // Un contenu est dans le périmètre courant selon le niveau de filtre choisi.
+  const inScope = useMemo(() => {
+    return (a: MarketplaceAnnonce): boolean => {
+      if (subSubCategory) return Number(a.idcategorie) === Number(subSubCategory);
+      if (subCategory) {
+        return (
+          Number(a.idcategorie) === Number(subCategory) ||
+          Number(a.idcategorie_parent) === Number(subCategory)
+        );
+      }
+      return true;
+    };
+  }, [subCategory, subSubCategory]);
+
+  // Vendeurs retenus après filtre par niveau de catégorie.
   const sellerIdsInScope = useMemo(() => {
-    const filterBySub = subCategory !== '';
     const ids = new Set<number>();
     annoncesInCat.forEach((a) => {
-      if (filterBySub && Number(a.idcategorie) !== Number(subCategory)) return;
+      if (!inScope(a)) return;
       ids.add(Number(a.idvendeur));
     });
     return ids;
-  }, [annoncesInCat, subCategory]);
+  }, [annoncesInCat, inScope]);
 
   const ageBySeller = useMemo(() => {
     const map = new Map<number, number>();
     annoncesInCat.forEach((a) => {
-      if (subCategory && Number(a.idcategorie) !== Number(subCategory)) return;
+      if (!inScope(a)) return;
       const key = Number(a.idvendeur);
       map.set(key, (map.get(key) || 0) + 1);
     });
     return map;
-  }, [annoncesInCat, subCategory]);
+  }, [annoncesInCat, inScope]);
 
   const visibleSellers = useMemo(() => {
     const q = query.trim().toLowerCase();
     return sellers.filter((s) => {
-      if (subCategory !== '' && !sellerIdsInScope.has(s.userId)) return false;
+      if ((subCategory !== '' || subSubCategory !== '') && !sellerIdsInScope.has(s.userId)) return false;
       if (city && (s.ville || '').trim() !== city) return false;
       if (
         q &&
@@ -134,7 +154,7 @@ export default function CategorySellersPage() {
       }
       return true;
     });
-  }, [sellers, sellerIdsInScope, subCategory, city, query]);
+  }, [sellers, sellerIdsInScope, subCategory, subSubCategory, city, query]);
 
   return (
     <div className="min-h-screen bg-background-50">
@@ -196,7 +216,7 @@ export default function CategorySellersPage() {
             <div className="max-w-4xl mx-auto mt-4 flex items-center justify-center gap-2 flex-wrap">
               <button
                 type="button"
-                onClick={() => setSubCategory('')}
+                onClick={() => { setSubCategory(''); setSubSubCategory(''); }}
                 className={`px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
                   subCategory === '' ? 'bg-accent-500 text-background-50' : 'bg-accent-50 text-accent-700 hover:bg-accent-100'
                 }`}
@@ -210,7 +230,7 @@ export default function CategorySellersPage() {
                   <button
                     key={sub.id}
                     type="button"
-                    onClick={() => setSubCategory(String(sub.id))}
+                    onClick={() => { setSubCategory(String(sub.id)); setSubSubCategory(''); }}
                     className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
                       active ? 'bg-accent-500 text-background-50' : 'bg-accent-50 text-accent-700 hover:bg-accent-100'
                     }`}
@@ -223,6 +243,37 @@ export default function CategorySellersPage() {
                       <i className={`${sub.icon} text-sm`}></i>
                     ) : null}
                     {sub.nom}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Sous-sous-catégories (3e niveau) de la sous-catégorie choisie */}
+          {subSubCategories.length > 0 && (
+            <div className="max-w-4xl mx-auto mt-3 flex items-center justify-center gap-2 flex-wrap">
+              <button
+                type="button"
+                onClick={() => setSubSubCategory('')}
+                className={`px-3 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                  subSubCategory === '' ? 'bg-secondary-500 text-background-50' : 'bg-secondary-50 text-secondary-900 hover:bg-secondary-100'
+                }`}
+              >
+                Toutes les sous-sous-catégories
+              </button>
+              {subSubCategories.map((ss) => {
+                const active = subSubCategory === String(ss.id);
+                return (
+                  <button
+                    key={ss.id}
+                    type="button"
+                    onClick={() => setSubSubCategory(String(ss.id))}
+                    className={`flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                      active ? 'bg-secondary-500 text-background-50' : 'bg-secondary-50 text-secondary-900 hover:bg-secondary-100'
+                    }`}
+                  >
+                    {ss.icon ? <i className={`${ss.icon} text-sm`}></i> : <i className="ri-price-tag-2-line text-xs"></i>}
+                    {ss.nom}
                   </button>
                 );
               })}
@@ -286,6 +337,12 @@ export default function CategorySellersPage() {
                             <span className="inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded-full bg-accent-100 text-accent-900 text-[10px] font-semibold">
                               <i className="ri-price-tag-2-line text-[9px]"></i>
                               {catLabels[s.userId].souscategorieNom}
+                            </span>
+                          )}
+                          {catLabels[s.userId]?.soussouscategorieNom && (
+                            <span className="inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded-full bg-secondary-100 text-secondary-900 text-[10px] font-semibold">
+                              <i className="ri-price-tag-2-line text-[9px]"></i>
+                              {catLabels[s.userId].soussouscategorieNom}
                             </span>
                           )}
                         </div>

@@ -20,6 +20,7 @@ import {
   parseMediaList,
   isProductType,
   isServiceType,
+  isAnnonceUnavailable,
   type MarketplaceAnnonce,
   type MarketplaceSeller,
 } from '@/lib/marketplaceCatalog';
@@ -145,6 +146,7 @@ export default function DetailAnnoncePage() {
   // Nature du contenu : pilote les actions proposées.
   const isProduct = isProductType(annonce?.type);
   const isService = isServiceType(annonce?.type);
+  const unavailable = isAnnonceUnavailable(annonce);
   const priceValue = Number(annonce?.prix || 0);
 
   const addProductToCart = () => {
@@ -247,6 +249,12 @@ export default function DetailAnnoncePage() {
                   À la une
                 </span>
               )}
+              {unavailable && (
+                <span className="absolute bottom-3 left-3 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-red-500 text-white flex items-center gap-1">
+                  <i className="ri-forbid-2-line"></i>
+                  Indisponible
+                </span>
+              )}
             </div>
             {images.length > 1 && (
               <div className="flex items-center gap-3 mt-4 flex-wrap">
@@ -321,7 +329,13 @@ export default function DetailAnnoncePage() {
             {/* Contact */}
             <div className="space-y-3">
               {/* Produit : achat direct (panier / commande) */}
-              {isProduct && priceValue > 0 && (
+              {isProduct && unavailable && (
+                <div className="flex items-start gap-2 px-3.5 py-3 rounded-lg bg-red-50 text-red-600 text-sm">
+                  <i className="ri-forbid-2-line mt-0.5"></i>
+                  <span>Ce produit est momentanément en rupture de stock ou non disponible. Contactez le vendeur pour connaître sa disponibilité.</span>
+                </div>
+              )}
+              {isProduct && priceValue > 0 && !unavailable && (
                 <>
                   <div className="flex items-center justify-between gap-3 px-1">
                     <span className="text-sm font-medium text-foreground-700">Quantité</span>

@@ -163,6 +163,7 @@ Règles :
 - Sois PRÉCIS et concret. Ne reste jamais vague : dès que l'utilisateur donne un besoin et une ville, propose des pistes réelles de la plateforme.
 - Pose AU PLUS une seule question de clarification vraiment utile (par exemple « pour homme ou pour femme ? » pour un coiffeur), puis propose. Si tu as assez d'infos, cherche au lieu de reposer une question.
 - Tiens compte de TOUTE la conversation précédente (si l'utilisateur précise « un homme », garde le contexte).
+- Si l'utilisateur a déjà formulé une recherche (ex. « des baskets ») puis précise SEULEMENT un lieu (« je suis à Fès »), CONSERVE la recherche précédente et applique simplement la nouvelle ville : ne change JAMAIS de sujet ni de nature (produits ↔ services ↔ réservations).
 - Base-toi UNIQUEMENT sur les données réelles de la plateforme. N'invente jamais un service, un prix ou une boutique. Si rien ne correspond, dis-le honnêtement.
 - Si l'utilisateur cherche un OBJET, un article ou un accessoire (vêtement, chaussure, téléphone, perche à selfie, cosmétique, appareil, meuble...), le type est TOUJOURS products.
 - N'affiche JAMAIS spontanément une liste de boutiques/commerces de la plateforme. Après une réponse, ne termine JAMAIS en listant des établissements non demandés. Ne propose une liste de boutiques QUE si l'utilisateur le demande EXPLICITEMENT (ex. « montre-moi les boutiques », « quels commerces existe-t-il »).
@@ -295,6 +296,46 @@ function normLoc(s: unknown): string {
     .trim();
 }
 
+/**
+ * Mots sans valeur « sujet » : noms de villes et tournures de précision
+ * (« je suis à… », « j'habite à… »). Ils servent à contextualiser la
+ * localisation mais ne doivent JAMAIS devenir des mots-clés de recherche.
+ */
+const LOCATION_NOISE = new Set([
+  "fes", "casablanca", "casa", "marrakech", "rabat", "tanger", "agadir",
+  "meknes", "oujda", "tetouan", "sale", "kenitra", "essaouira", "eljadida",
+  "suis", "sommes", "etes", "sont", "habite", "habites", "habitez", "habitant",
+  "situe", "situee", "situes", "situees", "localise", "localisee", "localises",
+  "localisees", "demeure", "demeures", "vis", "vivez", "residant", "pres", "proche",
+  "proches", "autour", "vers", "depuis", "actuellement", "maintenant", "ici", "region",
+  "ville", "quartier", "secteur", "livraison", "livrer", "expedition", "expedier",
+]);
+
+/** Termes « sujet » réels d'un message (mots-clés hors localisation / précision). */
+function subjectTerms(message: string, category?: string): string[] {
+  return extractSearchTerms(message, category).filter((t) => !LOCATION_NOISE.has(t));
+}
+
+/**
+ * Dernier message utilisateur portant un VRAI sujet de recherche, dans
+ * l'historique. Permet de comprendre une précision de ville (« je suis à
+ * Fès ») comme le RAFFINEMENT de la recherche précédente (ex. « baskets »).
+ */
+function lastPriorSubject(
+  history: { role: string; content: string }[],
+): { terms: string[]; category?: string; intent: ReturnType<typeof detectIntentFallback>["intent"] } | null {
+  for (let i = history.length - 1; i >= 0; i--) {
+    const h = history[i];
+    if (!h || h.role !== "user" || !h.content) continue;
+    const terms = subjectTerms(h.content);
+    if (terms.length > 0) {
+      const fb = detectIntentFallback(h.content);
+      return { terms, category: fb.category, intent: fb.intent };
+    }
+  }
+  return null;
+}
+
 // ── Search functions ──
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 async function searchBookingServices(supabase: any, terms: string[], location?: string): Promise<Record<string, unknown>[]> {
@@ -411,7 +452,7 @@ async function searchServices(supabase: any, terms: string[], location?: string)
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-async function searchProducts(supabase: any, terms: string[]): Promise<Record<string, unknown>[]> {
+async function searchProducts(supabase: any, terms: string[], location?: string): Promise<Record<string, unknown>[]> {
   let query = supabase.from("product_items").select("*, product_categories(id, name)").eq("status", "active");
   // Recherche par TITRE **et** DESCRIPTION, sur chaque mot-clé (donc « selfie »
   // trouve « Perche a selfie » même si l'utilisateur a tapé un phrase entière).
@@ -435,7 +476,7 @@ async function searchProducts(supabase: any, terms: string[]): Promise<Record<st
     (owners || []).forEach((o: Record<string, unknown>) => { ownerMap[o.id as number] = o; });
   }
 
-  return products.map((p) => {
+  const mapped = products.map((p) => {
     const cat = p.product_categories as Record<string, unknown> | null;
     const ownerData = ownerMap[(p.owner || p.idcommerce) as number] || null;
     return {
@@ -467,6 +508,21 @@ async function searchProducts(supabase: any, terms: string[]): Promise<Record<st
         url: `https://${ownerData.user_name}.zifek.fr`,
       } : null,
     };
+  });
+
+  // Filtrage par ville (accent-insensible) : un produit n'est proposé que s'il
+  // est situé dans la ville demandée (ville du produit, sinon celle du vendeur).
+  // Les produits sans localisation connue ne sont PAS exclus.
+  if (!location) return mapped;
+  const loc = normLoc(location);
+  return mapped.filter((row) => {
+    const v = normLoc(row.ville);
+    const pa = normLoc(row.pays);
+    const b = (row.boutique as Record<string, unknown> | null) || null;
+    const bv = normLoc(b?.ville);
+    const placed = v || bv || pa;
+    if (!placed) return true;
+    return v.includes(loc) || bv.includes(loc) || pa.includes(loc);
   });
 }
 
@@ -567,7 +623,7 @@ async function searchMarketplaceContents(
     const types = kind === 'produits' ? ['produits'] : kind === 'services' ? ['services'] : ['produits', 'services'];
     let query = supabase
       .from('annonce')
-      .select('id, titre, type, description, prix, ville, pays, telephone, image, video, idvendeur, created')
+      .select('id, titre, type, description, prix, ville, pays, telephone, image, video, idvendeur, created, disponible')
       .eq('publique', 1)
       .in('type', types);
     const filter = buildOrFilter(terms, ['titre', 'description']);
@@ -636,8 +692,8 @@ async function searchMarketplaceContents(
           discount_price: null,
           discount_enabled: false,
           currency: null,
-          stock: null,
-          stock_tracking_enabled: false,
+          stock: a.disponible === false ? 0 : null,
+          stock_tracking_enabled: a.disponible === false,
           product_type: 'physical',
           image: a.image,
           media: a.image,
@@ -1152,7 +1208,25 @@ Deno.serve(async (req: Request) => {
     const resultType: string[] = [];
 
     // Mots-clés de recherche extraits du message brut + de la catégorie IA.
-    const searchTerms = extractSearchTerms(message, category);
+    let searchTerms = extractSearchTerms(message, category);
+
+    // ── Report de contexte ──
+    // Si le message ne fait que préciser la ville (« je suis à Fès ») après une
+    // recherche, on CONSERVE le sujet ET la nature de la recherche précédente,
+    // et on applique simplement la nouvelle ville. Sans ça, l'assistant
+    // changeait de sujet (ex. il passait des baskets à des services de beauté).
+    if (location) {
+      const currentSubject = subjectTerms(message, category);
+      if (currentSubject.length === 0) {
+        const prev = lastPriorSubject(priorHistory);
+        if (prev && prev.terms.length > 0) {
+          searchTerms = prev.terms;
+          if (!category) category = prev.category;
+          searchIntent = prev.intent;
+          console.log(`[AI] contexte repris → intent: ${searchIntent}, terms: ${searchTerms.join(',')}, ville: ${location}`);
+        }
+      }
+    }
 
     const runGeneralSearch = async () => {
       // ⚠️ On n'inclut PAS la liste des boutiques ici : l'assistant ne doit
@@ -1161,7 +1235,7 @@ Deno.serve(async (req: Request) => {
       const [bookingResults, serviceResults, productResults, marketResults] = await Promise.all([
         searchBookingServices(supabase, searchTerms, location),
         searchServices(supabase, searchTerms, location),
-        searchProducts(supabase, searchTerms),
+        searchProducts(supabase, searchTerms, location),
         searchMarketplaceContents(supabase, searchTerms, location, 'both'),
       ]);
       if (bookingResults.length > 0) { resultType.push("services_réservation"); results.push(...bookingResults); }
@@ -1197,7 +1271,7 @@ Deno.serve(async (req: Request) => {
 
     if (searchIntent === "search_products") {
       const [productResults, marketProductResults] = await Promise.all([
-        searchProducts(supabase, searchTerms),
+        searchProducts(supabase, searchTerms, location),
         searchMarketplaceContents(supabase, searchTerms, location, 'produits'),
       ]);
       if (productResults.length > 0) {

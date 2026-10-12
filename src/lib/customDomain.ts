@@ -158,6 +158,24 @@ export async function fetchMyCustomDomain(userId: number): Promise<CustomDomainR
   return (data as CustomDomainRow) ?? null;
 }
 
+/**
+ * Hostname du domaine personnalisé ACTIF d'un marchand (ou null).
+ * Utilisé pour construire les liens publics (ex : « Ma boutique publique » d'un
+ * vendeur) sur le domaine propre de la marketplace plutôt que son sous-domaine.
+ */
+export async function fetchActiveCustomDomain(userId: number): Promise<string | null> {
+  if (!userId || !Number.isFinite(userId)) return null;
+  try {
+    const row = await fetchMyCustomDomain(userId);
+    if (!row || !row.domaine) return null;
+    const info = resolveDomainState(row.hostname_status, row.ssl_status, row.is_active);
+    if (info.state !== 'active') return null;
+    return normalizeHostname(row.domaine);
+  } catch {
+    return null;
+  }
+}
+
 async function invokeDomain(body: Record<string, unknown>): Promise<EdgeResult> {
   try {
     const { data, error } = await supabase.functions.invoke('cloudflare-domain', { body });

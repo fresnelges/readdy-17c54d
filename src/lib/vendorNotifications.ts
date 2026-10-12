@@ -124,6 +124,107 @@ export async function fetchVendorReservationCount(vendorId: number | null | unde
   }
 }
 
+// ─────────────────────────────────────────────────────────────
+// Réservations chiffrées d'un vendeur (pour les statistiques).
+// Le montant d'une réservation est déduit du SERVICE réservé : on fait
+// correspondre le nom du service de réservation (booking_services) au
+// contenu « service » publié par le vendeur (annonce) et l'on reprend son
+// prix. Si aucune correspondance n'existe, le montant reste à 0.
+// ─────────────────────────────────────────────────────────────
+
+export interface VendorReservationStat {
+  id: number;
+  /** Nom du service réservé. */
+  title: string;
+  /** Date brute (création ou date du rendez-vous). */
+  date: string | null;
+  /** Montant estimé (prix du service correspondant, sinon 0). */
+  amount: number;
+  status: string | null;
+}
+
+export interface VendorReservationStats {
+  /** Nombre total de réservations. */
+  count: number;
+  /** Montant cumulé des réservations. */
+  amount: number;
+  rows: VendorReservationStat[];
+}
+
+export const EMPTY_VENDOR_RESERVATIONS: VendorReservationStats = { count: 0, amount: 0, rows: [] };
+
+function normalizeKey(value: string | null | undefined): string {
+  return (value || '').trim().toLowerCase();
+}
+
+/**
+ * Réservations du vendeur avec leur montant estimé, agrégées pour les stats.
+ * Best-effort : jamais bloquant.
+ */
+export async function fetchVendorReservationStats(
+  vendorId: number | null | undefined,
+): Promise<VendorReservationStats> {
+  if (!vendorId) return EMPTY_VENDOR_RESERVATIONS;
+  try {
+    // 1) Services de réservation du vendeur (id → nom).
+    const { data: svcData } = await supabase
+      .from('booking_services')
+      .select('id, service_name')
+      .eq('owner', vendorId);
+    const services = (svcData as { id: number; service_name: string | null }[] | null) || [];
+    const ids = services.map((s) => Number(s.id)).filter((n) => Number.isFinite(n) && n > 0);
+    if (ids.length === 0) return EMPTY_VENDOR_RESERVATIONS;
+    const nameById = new Map<number, string>();
+    services.forEach((s) => nameById.set(Number(s.id), s.service_name || 'Service'));
+
+    // 2) Contenus « service » du vendeur : prix par titre (nom normalisé).
+    const { data: annonces } = await supabase
+      .from('annonce')
+      .select('titre, prix, type')
+      .eq('idvendeur', vendorId);
+    const priceByTitle = new Map<string, number>();
+    ((annonces as { titre: string | null; prix: string | null; type: string | null }[] | null) || [])
+      .filter((a) => (a.type || '').toLowerCase() === 'services')
+      .forEach((a) => {
+        const price = parseFloat(String(a.prix ?? '0'));
+        if (!Number.isNaN(price) && price > 0) priceByTitle.set(normalizeKey(a.titre), price);
+      });
+
+    // 3) Réservations sur ces services.
+    const { data: appts } = await supabase
+      .from('booking_appointments')
+      .select('id, service_id, fullname, date, time, status, created_at')
+      .in('service_id', ids)
+      .order('created_at', { ascending: false });
+    const rows = (appts as {
+      id: number;
+      service_id: number | null;
+      fullname: string | null;
+      date: string | null;
+      time: string | null;
+      status: string | null;
+      created_at: string | null;
+    }[] | null) || [];
+
+    let amount = 0;
+    const result: VendorReservationStat[] = rows.map((a) => {
+      const title = a.service_id ? (nameById.get(Number(a.service_id)) || 'Service') : 'Service';
+      const price = priceByTitle.get(normalizeKey(title)) || 0;
+      amount += price;
+      return {
+        id: Number(a.id),
+        title,
+        date: a.created_at || a.date || null,
+        amount: price,
+        status: a.status,
+      };
+    });
+    return { count: result.length, amount, rows: result };
+  } catch {
+    return EMPTY_VENDOR_RESERVATIONS;
+  }
+}
+
 /**
  * Charge toute l'activité récente du vendeur : commandes, réservations et
  * consultations IA, fusionnées dans un fil de notifications unique.

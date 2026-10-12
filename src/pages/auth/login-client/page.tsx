@@ -1,12 +1,16 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { useAuth, isSuperAdmin } from '@/hooks/useAuth';
+import { useAuth, isSuperAdmin, type ZifekUser } from '@/hooks/useAuth';
+import { useTenant } from '@/hooks/useTenant';
+import { TYPE_COMPTE_VENDEUR } from '@/lib/marketplace';
+import { fetchVendorRelation } from '@/lib/marketplaceCatalog';
 import Navbar from '@/pages/home/components/Navbar';
 import Footer from '@/pages/home/components/Footer';
 import TenantColorBridge from '@/components/feature/TenantColorBridge';
 
 export default function LoginClientPage() {
   const { user, login, loading } = useAuth();
+  const { tenant } = useTenant();
   const navigate = useNavigate();
 
   const [identifier, setIdentifier] = useState('');
@@ -14,19 +18,46 @@ export default function LoginClientPage() {
   const [error, setError] = useState('');
   const [showPassword, setShowPassword] = useState(false);
 
-  useEffect(() => {
-    if (user) {
-      if (isSuperAdmin(user.typecompte)) {
-        navigate('/superadmin', { replace: true });
-      } else if (user.typecompte === 6) {
-        navigate('/mon-compte', { replace: true });
-      } else if (user.typecompte === 8) {
-        navigate('/developpeur', { replace: true });
-      } else {
-        navigate('/dashboard', { replace: true });
-      }
+  // Redirection après connexion selon le type de compte. Un compte VENDEUR
+  // (typecompte 9) qui possède un rattachement vendeur sur CETTE marketplace
+  // est envoyé vers son tableau de bord vendeur ; sinon vers le dashboard.
+  const redirectForUser = useCallback(async (target: ZifekUser) => {
+    if (isSuperAdmin(target.typecompte)) {
+      navigate('/superadmin', { replace: true });
+      return;
     }
-  }, [user, navigate]);
+    if (target.typecompte === 6) {
+      navigate('/mon-compte', { replace: true });
+      return;
+    }
+    if (target.typecompte === 8) {
+      navigate('/developpeur', { replace: true });
+      return;
+    }
+    if (target.typecompte === TYPE_COMPTE_VENDEUR) {
+      let vendorHere = false;
+      if (tenant?.id) {
+        try {
+          const rel = await fetchVendorRelation(Number(tenant.id), target.id);
+          vendorHere = !!rel;
+        } catch {
+          vendorHere = false;
+        }
+      }
+      navigate(vendorHere ? '/vendor-dashboard' : '/dashboard', { replace: true });
+      return;
+    }
+    navigate('/dashboard', { replace: true });
+  }, [navigate, tenant?.id]);
+
+  useEffect(() => {
+    if (!user) return;
+    let cancelled = false;
+    redirectForUser(user).catch(() => {
+      if (!cancelled) navigate('/dashboard', { replace: true });
+    });
+    return () => { cancelled = true; };
+  }, [user, redirectForUser, navigate]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -39,15 +70,8 @@ export default function LoginClientPage() {
 
     const result = await login(identifier, password);
     if (result.success && result.user) {
-      if (isSuperAdmin(result.user.typecompte)) {
-        navigate('/superadmin');
-      } else if (result.user.typecompte === 6) {
-        navigate('/mon-compte');
-      } else if (result.user.typecompte === 8) {
-        navigate('/developpeur');
-      } else {
-        navigate('/dashboard');
-      }
+      // La redirection est gérée par l'effet ci-dessus (dépend du tenant).
+      await redirectForUser(result.user);
     } else {
       setError(result.error || 'Erreur de connexion.');
     }

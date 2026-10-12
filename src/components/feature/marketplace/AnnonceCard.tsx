@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom';
 import { resolveMediaUrl } from '@/lib/mediaUrl';
-import { contentDetailPath, isProductType, isServiceType, type MarketplaceAnnonce } from '@/lib/marketplaceCatalog';
+import { contentDetailPath, isProductType, isServiceType, isAnnonceUnavailable, type MarketplaceAnnonce } from '@/lib/marketplaceCatalog';
 import VendorRatingBadge from '@/components/feature/marketplace/VendorRatingBadge';
 import type { VendorRating } from '@/lib/vendorReviews';
 
@@ -80,6 +80,12 @@ export default function AnnonceCard({ annonce, monaie, className = '', sellerNam
           <span className="absolute top-2 right-2 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-accent-500 text-background-50 flex items-center gap-1">
             <i className="ri-flashlight-fill"></i>
             À la une
+          </span>
+        )}
+        {isAnnonceUnavailable(annonce) && (
+          <span className="absolute bottom-2 left-2 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-red-500 text-white flex items-center gap-1">
+            <i className="ri-forbid-2-line"></i>
+            Indisponible
           </span>
         )}
       </div>

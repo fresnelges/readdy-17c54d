@@ -33,13 +33,27 @@ export interface MarketplaceAnnonce {
   idcategorie: number | null;
   /** Catégorie mère (renseignée quand le contenu est rangé dans une sous-catégorie). */
   idcategorie_parent: number | null;
+  /** Catégorie grand-mère (renseignée quand le contenu est rangé dans une sous-sous-catégorie). */
+  idcategorie_grandparent: number | null;
   idvendeur: number | null;
   owner: string | null;
   is_boost: boolean;
   /** Annonce mise « à la une » par le vendeur, visible uniquement sur sa boutique. */
   is_vendor_featured: boolean;
+  /** Disponibilité déclarée par le vendeur (false = rupture de stock / non disponible). */
+  disponible: boolean | null;
   publique: number;
   created: string | null;
+}
+
+/**
+ * Vrai si un contenu est marqué en rupture de stock / non disponible par son
+ * vendeur. Par défaut (champ absent ou null) le contenu reste disponible.
+ */
+export function isAnnonceUnavailable(
+  annonce: { disponible?: boolean | null } | null | undefined,
+): boolean {
+  return annonce?.disponible === false;
 }
 
 export interface MarketplaceSeller {
@@ -100,6 +114,9 @@ export interface VendorRelation {
   /** Sous-catégorie déclarée (si la catégorie en possède). */
   souscategorieId: number | null;
   souscategorieNom: string | null;
+  /** Sous-sous-catégorie déclarée (3e niveau, si la sous-catégorie en possède). */
+  soussouscategorieId: number | null;
+  soussouscategorieNom: string | null;
 }
 
 export const VENDOR_VALIDATIONS: VendorValidation[] = ['en_attente', 'approuve', 'refuse'];
@@ -327,7 +344,7 @@ export async function fetchMarketplaceAnnonces(
   try {
     const { data, error } = await supabase
       .from('annonce')
-      .select('id, titre, type, description, prix, ville, pays, telephone, image, video, idcategorie, idcategorie_parent, idvendeur, owner, is_boost, created')
+      .select('id, titre, type, description, prix, ville, pays, telephone, image, video, idcategorie, idcategorie_parent, idcategorie_grandparent, idvendeur, owner, is_boost, disponible, created')
       .eq('publique', 1)
       .in('idvendeur', sellerIds)
       .order('created', { ascending: false });
@@ -387,7 +404,7 @@ export async function fetchMarketplaceAdBanners(
 // ── Fiche détaillée d'une annonce ──────────────────────────────
 
 const ANNONCE_COLUMNS =
-  'id, titre, type, description, prix, ville, pays, telephone, image, video, idcategorie, idcategorie_parent, idvendeur, owner, is_boost, is_vendor_featured, publique, created';
+  'id, titre, type, description, prix, ville, pays, telephone, image, video, idcategorie, idcategorie_parent, idcategorie_grandparent, idvendeur, owner, is_boost, is_vendor_featured, disponible, publique, created';
 
 /** Récupère une annonce publiée par son identifiant (fiche détaillée). */
 export async function fetchMarketplaceAnnonceById(id: number): Promise<MarketplaceAnnonce | null> {
@@ -761,6 +778,15 @@ export async function setAnnoncePubliee(annonceId: number, publique: boolean): P
   if (error) throw error;
 }
 
+/**
+ * Marque un contenu en rupture de stock / non disponible (ou de nouveau
+ * disponible). Le vendeur pilote cette information depuis son tableau de bord.
+ */
+export async function setAnnonceDisponible(annonceId: number, disponible: boolean): Promise<void> {
+  const { error } = await supabase.from('annonce').update({ disponible }).eq('id', annonceId);
+  if (error) throw error;
+}
+
 /** Masque (0) ou réactive (1) un vendeur de la marketplace. */
 export async function setVendorStatus(relationId: number, statut: number): Promise<void> {
   const { error } = await supabase.from('userwebsite').update({ statut }).eq('id', relationId);
@@ -812,7 +838,7 @@ export async function fetchVendorRelation(
   try {
     const { data, error } = await supabase
       .from('userwebsite')
-      .select('id, validation, statut, categorie_id, categorie_nom, souscategorie_id, souscategorie_nom')
+      .select('id, validation, statut, categorie_id, categorie_nom, souscategorie_id, souscategorie_nom, soussouscategorie_id, soussouscategorie_nom')
       .eq('idcommerce', marketplaceId)
       .eq('iduser', userId)
       .maybeSingle();
@@ -825,6 +851,8 @@ export async function fetchVendorRelation(
       categorie_nom: string | null;
       souscategorie_id: number | null;
       souscategorie_nom: string | null;
+      soussouscategorie_id: number | null;
+      soussouscategorie_nom: string | null;
     };
     return {
       relationId: Number(row.id),
@@ -834,6 +862,8 @@ export async function fetchVendorRelation(
       categorieNom: row.categorie_nom || null,
       souscategorieId: row.souscategorie_id == null ? null : Number(row.souscategorie_id),
       souscategorieNom: row.souscategorie_nom || null,
+      soussouscategorieId: row.soussouscategorie_id == null ? null : Number(row.soussouscategorie_id),
+      soussouscategorieNom: row.soussouscategorie_nom || null,
     };
   } catch {
     return null;
@@ -851,6 +881,8 @@ export async function updateVendorCategory(
   categorieNom: string | null,
   souscategorieId: number | null = null,
   souscategorieNom: string | null = null,
+  soussouscategorieId: number | null = null,
+  soussouscategorieNom: string | null = null,
 ): Promise<void> {
   const { error } = await supabase
     .from('userwebsite')
@@ -859,6 +891,8 @@ export async function updateVendorCategory(
       categorie_nom: categorieNom,
       souscategorie_id: souscategorieId,
       souscategorie_nom: souscategorieNom,
+      soussouscategorie_id: soussouscategorieId,
+      soussouscategorie_nom: soussouscategorieNom,
     })
     .eq('id', relationId);
   if (error) throw error;
@@ -878,6 +912,8 @@ export interface VendorCategoryLabels {
   categorieNom: string | null;
   souscategorieId: number | null;
   souscategorieNom: string | null;
+  soussouscategorieId: number | null;
+  soussouscategorieNom: string | null;
 }
 
 /**
@@ -894,7 +930,7 @@ export async function fetchVendorCategoryLabels(
   try {
     const { data, error } = await supabase
       .from('userwebsite')
-      .select('iduser, categorie_id, categorie_nom, souscategorie_id, souscategorie_nom')
+      .select('iduser, categorie_id, categorie_nom, souscategorie_id, souscategorie_nom, soussouscategorie_id, soussouscategorie_nom')
       .eq('idcommerce', marketplaceId)
       .in('iduser', ids);
     if (error || !data) return {};
@@ -905,6 +941,8 @@ export async function fetchVendorCategoryLabels(
       categorie_nom: string | null;
       souscategorie_id: number | null;
       souscategorie_nom: string | null;
+      soussouscategorie_id: number | null;
+      soussouscategorie_nom: string | null;
     }[]).forEach((r) => {
       const key = Number(r.iduser);
       if (!Number.isFinite(key) || key <= 0) return;
@@ -913,6 +951,8 @@ export async function fetchVendorCategoryLabels(
         categorieNom: r.categorie_nom || null,
         souscategorieId: r.souscategorie_id == null ? null : Number(r.souscategorie_id),
         souscategorieNom: r.souscategorie_nom || null,
+        soussouscategorieId: r.soussouscategorie_id == null ? null : Number(r.soussouscategorie_id),
+        soussouscategorieNom: r.soussouscategorie_nom || null,
       };
     });
     return map;

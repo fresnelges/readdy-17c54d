@@ -4,6 +4,7 @@ import { supabase } from '@/lib/supabase';
 import { useAuth, type ZifekUser } from '@/hooks/useAuth';
 import { useTenant } from '@/hooks/useTenant';
 import { resolveStoreName } from '@/lib/display';
+import { fetchActiveCustomDomain } from '@/lib/customDomain';
 import {
   TYPE_COMPTE_VENDEUR,
 } from '@/lib/marketplace';
@@ -19,12 +20,13 @@ import {
   fetchVendorRelation,
   setVendorFeaturedAnnonce,
   clearVendorFeaturedAnnonce,
+  setAnnonceDisponible,
   isProductType,
   isServiceType,
   isClassifiedType,
   type VendorRelation,
 } from '@/lib/marketplaceCatalog';
-import { fetchVendorReservationCount } from '@/lib/vendorNotifications';
+import { fetchVendorReservationCount, fetchVendorReservationStats, type VendorReservationStats } from '@/lib/vendorNotifications';
 
 interface CommandeItem {
   id: number;
@@ -97,8 +99,27 @@ export default function VendeurEspacePage() {
   const [copied, setCopied] = useState(false);
   // Nombre de réservations reçues (badge du menu « Réservations »).
   const [reservationCount, setReservationCount] = useState(0);
+  // Réservations chiffrées (montants) pour les statistiques de la vue d'ensemble.
+  const [reservationStats, setReservationStats] = useState<VendorReservationStats>({ count: 0, amount: 0, rows: [] });
 
   const storeName = resolveStoreName(tenant, null);
+  // Domaine personnalisé de la marketplace (si configuré & actif) : le lien
+  // « Ma boutique publique » pointe alors vers ce domaine au lieu du sous-domaine.
+  const [shopHost, setShopHost] = useState<string | null>(null);
+  useEffect(() => {
+    if (!tenant?.id) { setShopHost(null); return; }
+    let active = true;
+    fetchActiveCustomDomain(Number(tenant.id))
+      .then((h) => { if (active) setShopHost(h); })
+      .catch(() => { if (active) setShopHost(null); });
+    return () => { active = false; };
+  }, [tenant?.id]);
+  const shopBase = String(__BASE_PATH__ || '/').replace(/\/$/, '');
+  const shopOrigin =
+    shopHost
+      ? `https://${shopHost}`
+      : (typeof window !== 'undefined' ? window.location.origin : '');
+  const shopUrl = user ? `${shopOrigin}${shopBase}/boutique/${user.id}` : '#';
   // Reconnaissance vendeur : un compte n'est vendeur QUE sur la marketplace
   // où il a créé son compte vendeur (rattachement `userwebsite`). Le typecompte
   // vendeur (9) est global, mais le tableau de bord vendeur n'est accessible
@@ -109,10 +130,8 @@ export default function VendeurEspacePage() {
 
   const copyShopLink = async () => {
     if (!user) return;
-    const base = String(__BASE_PATH__ || '/').replace(/\/$/, '');
-    const url = `${window.location.origin}${base}/boutique/${user.id}`;
     try {
-      await navigator.clipboard.writeText(url);
+      await navigator.clipboard.writeText(shopUrl);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 2000);
     } catch {
@@ -158,6 +177,9 @@ export default function VendeurEspacePage() {
     fetchVendorReservationCount(user.id)
       .then((n) => { if (active) setReservationCount(n); })
       .catch(() => {});
+    fetchVendorReservationStats(user.id)
+      .then((s) => { if (active) setReservationStats(s); })
+      .catch(() => {});
     return () => { active = false; };
   }, [user?.id, tab]);
 
@@ -199,6 +221,19 @@ export default function VendeurEspacePage() {
       await supabase.from('annonce').update({ publique: next }).eq('id', item.id);
     } catch {
       setProduits((p) => p.map((x) => (x.id === item.id ? { ...x, publique: item.publique } : x)));
+    }
+  };
+
+  // Marque un contenu en rupture de stock / non disponible (ou de nouveau dispo).
+  const toggleDisponible = async (item: AnnonceItem) => {
+    const next = item.disponible === false; // indisponible → de nouveau dispo, sinon → indisponible
+    const previous = produits;
+    setProduits((p) => p.map((x) => (x.id === item.id ? { ...x, disponible: next } : x)));
+    try {
+      await setAnnonceDisponible(item.id, next);
+    } catch {
+      setProduits(previous);
+      setError('Impossible de mettre à jour la disponibilité.');
     }
   };
 
@@ -304,6 +339,12 @@ export default function VendeurEspacePage() {
                   À la une
                 </span>
               )}
+              {p.disponible === false && (
+                <span className="absolute bottom-2 left-2 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-red-500 text-white flex items-center gap-1">
+                  <i className="ri-forbid-2-line"></i>
+                  Rupture / indisponible
+                </span>
+              )}
             </div>
             <div className="p-4 flex flex-col flex-1">
               <h3 className="text-sm font-semibold text-foreground-900 truncate mb-1">{p.titre}</h3>
@@ -342,6 +383,17 @@ export default function VendeurEspacePage() {
                   className="w-8 h-8 rounded-md bg-background-100 hover:bg-background-200/70 text-foreground-600 transition-colors cursor-pointer flex items-center justify-center"
                 >
                   <i className={p.publique === 1 ? 'ri-eye-off-line' : 'ri-eye-line'}></i>
+                </button>
+                <button
+                  onClick={() => toggleDisponible(p)}
+                  title={p.disponible === false ? 'Marquer comme disponible' : 'Marquer en rupture / non disponible'}
+                  className={`w-8 h-8 rounded-md transition-colors cursor-pointer flex items-center justify-center ${
+                    p.disponible === false
+                      ? 'bg-red-50 text-red-500 hover:bg-red-100'
+                      : 'bg-background-100 hover:bg-background-200/70 text-foreground-600'
+                  }`}
+                >
+                  <i className={p.disponible === false ? 'ri-forbid-2-line' : 'ri-checkbox-circle-line'}></i>
                 </button>
                 <button
                   onClick={() => setDeleting(p)}
@@ -398,15 +450,15 @@ export default function VendeurEspacePage() {
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <Link
-                to={`/boutique/${user.id}`}
+              <a
+                href={shopUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="flex items-center gap-2 px-4 py-2 rounded-full bg-primary-500 text-background-50 text-sm font-semibold no-underline hover:bg-primary-600 transition-colors whitespace-nowrap"
               >
                 <i className="ri-external-link-line"></i>
                 Ma boutique publique
-              </Link>
+              </a>
               <button
                 onClick={copyShopLink}
                 className="flex items-center gap-2 px-4 py-2 rounded-full bg-background-100 text-foreground-700 text-sm font-medium hover:bg-background-200/70 transition-colors cursor-pointer whitespace-nowrap"
@@ -484,6 +536,7 @@ export default function VendeurEspacePage() {
                 services={servicesList}
                 annonces={annoncesList}
                 commandes={commandes}
+                reservationStats={reservationStats}
                 publishedCount={publishedCount}
                 annonceIds={allPublished.map((p) => p.id)}
                 marketplaceId={tenant?.id}
@@ -533,6 +586,7 @@ function ContentSwitch({
   services,
   annonces,
   commandes,
+  reservationStats,
   publishedCount,
   annonceIds,
   marketplaceId,
@@ -550,6 +604,7 @@ function ContentSwitch({
   services: AnnonceItem[];
   annonces: AnnonceItem[];
   commandes: CommandeItem[];
+  reservationStats: VendorReservationStats;
   publishedCount: number;
   annonceIds: number[];
   marketplaceId?: number;
@@ -571,6 +626,7 @@ function ContentSwitch({
           }}
           vendorId={user.id}
           commandes={commandes}
+          reservations={reservationStats}
           currency={currency}
           pendingCount={commandes.filter((c) => orderStatusOf(c) === 'En attente').length}
           onGoto={onGoto as (t: 'produits' | 'services' | 'annonces' | 'reservations' | 'categorie') => void}
