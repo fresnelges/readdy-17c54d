@@ -50,9 +50,16 @@ export default function FormationPage() {
   });
 
   const fetchFormations = useCallback(async () => {
+    if (!user) { setFormations([]); setLoading(false); return; }
     setLoading(true);
     try {
-      const { data, error } = await supabase.from('formations').select('*').order('titre');
+      // Isolation par commerce : on n'affiche QUE les formations du formateur
+      // connecté (son compte), jamais celles d'un autre marchand.
+      const { data, error } = await supabase
+        .from('formations')
+        .select('*')
+        .eq('id_formateur', user.id)
+        .order('titre');
       if (error) {
         alert('Erreur chargement : ' + error.message);
       }
@@ -61,7 +68,7 @@ export default function FormationPage() {
       alert('Erreur inattendue : ' + (err?.message || 'Inconnue'));
     }
     setLoading(false);
-  }, []);
+  }, [user]);
 
   const fetchCategories = useCallback(async () => {
     if (!user) return;

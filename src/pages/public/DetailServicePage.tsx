@@ -28,7 +28,7 @@ interface ServiceItem {
 
 export default function DetailServicePage() {
   const { id } = useParams<{ id: string }>();
-  const { tenant } = useTenant();
+  const { tenant, isTenant, loading: tenantLoading } = useTenant();
   const whatsapp = useStoreWhatsApp();
 
   const [service, setService] = useState<ServiceItem | null>(null);
@@ -47,11 +47,17 @@ export default function DetailServicePage() {
       setLoading(false);
       return;
     }
+    // Attente de la résolution du tenant : évite d'afficher un service
+    // avant de connaître le commerce courant (isolation par commerce).
+    if (tenantLoading) return;
     setLoading(true);
-    supabase
+    let query = supabase
       .from('nospartenairesservices')
       .select('*')
-      .eq('id', Number(id))
+      .eq('id', Number(id));
+    // Sur la boutique d'un commerce, on n'accepte QUE ses propres services.
+    if (isTenant && tenant) query = query.eq('idcommerce', tenant.id);
+    query
       .maybeSingle()
       .then(({ data, error: fetchError }) => {
         if (fetchError) setError(fetchError.message);
@@ -60,7 +66,7 @@ export default function DetailServicePage() {
       })
       .catch(() => setError('Erreur de chargement'))
       .finally(() => setLoading(false));
-  }, [id]);
+  }, [id, isTenant, tenant, tenantLoading]);
 
   useEffect(() => {
     if (service?.titre) document.title = service.titre;

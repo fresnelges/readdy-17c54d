@@ -36,6 +36,7 @@ export default function ServicesPublic() {
   const [categories, setCategories] = useState<ServiceCategory[]>([]);
   const [activeCategory, setActiveCategory] = useState<number | null>(null);
   const [activeSubCategory, setActiveSubCategory] = useState<number | null>(null);
+  const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const { tenant, isTenant } = useTenant();
@@ -114,13 +115,20 @@ export default function ServicesPublic() {
   const subCategories = activeCategory ? categories.filter((c) => c.parent_id === activeCategory) : [];
 
   const visibleServices = (() => {
-    if (activeSubCategory) return services.filter((s) => s.categorie_id === activeSubCategory);
-    if (activeCategory) {
+    let list = services;
+    if (activeSubCategory) list = list.filter((s) => s.categorie_id === activeSubCategory);
+    else if (activeCategory) {
       const childIds = categories.filter((c) => c.parent_id === activeCategory).map((c) => c.id);
       const ids = new Set<number>([activeCategory, ...childIds]);
-      return services.filter((s) => s.categorie_id != null && ids.has(s.categorie_id));
+      list = list.filter((s) => s.categorie_id != null && ids.has(s.categorie_id));
     }
-    return services;
+    const q = search.trim().toLowerCase();
+    if (q) {
+      list = list.filter((s) =>
+        [s.titre, s.description, s.tags].filter(Boolean).join(' ').toLowerCase().includes(q),
+      );
+    }
+    return list;
   })();
 
   const renderCategoryIcon = (icon: string | null, image: string | null, active: boolean) => {
@@ -144,6 +152,22 @@ export default function ServicesPublic() {
   const countForSubCategory = (catId: number): number =>
     services.filter((s) => s.categorie_id === catId).length;
 
+  // Chaîne de catégorie complète d'un contenu (Catégorie › Sous-catégorie › Sous-sous-catégorie).
+  const categoryById = new Map(categories.map((c) => [c.id, c]));
+  const categoryChainFor = (id: number | null): { id: number; nom: string }[] => {
+    const out: { id: number; nom: string }[] = [];
+    let cur: number | null = id;
+    let guard = 0;
+    while (cur && guard < 6) {
+      guard += 1;
+      const c = categoryById.get(cur);
+      if (!c) break;
+      out.unshift({ id: c.id, nom: c.nom });
+      cur = c.parent_id ?? null;
+    }
+    return out;
+  };
+
   return (
     <div className="min-h-screen bg-background-50">
       {/* Hero */}
@@ -164,6 +188,30 @@ export default function ServicesPublic() {
       {/* Content */}
       <section className="py-8 md:py-12">
         <div className="w-full px-4 md:px-6 max-w-7xl mx-auto">
+          {!loading && !error && services.length > 0 && (
+            <div className="mb-5">
+              <div className="relative w-full sm:max-w-md">
+                <i className="ri-search-line absolute left-3.5 top-1/2 -translate-y-1/2 text-foreground-400 text-sm"></i>
+                <input
+                  type="search"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Rechercher un service…"
+                  className="w-full pl-10 pr-10 py-2.5 rounded-full border border-background-200/70 bg-background-50 text-sm text-foreground-950 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300 transition-colors"
+                />
+                {search && (
+                  <button
+                    type="button"
+                    onClick={() => setSearch('')}
+                    className="absolute right-3.5 top-1/2 -translate-y-1/2 text-foreground-400 hover:text-foreground-700 transition-colors cursor-pointer"
+                    aria-label="Effacer la recherche"
+                  >
+                    <i className="ri-close-circle-line"></i>
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
           {!loading && !error && categories.length > 0 && (
             <div className="mb-6 space-y-3">
               <div className="flex items-center gap-2 flex-wrap">
@@ -248,12 +296,13 @@ export default function ServicesPublic() {
               <div className="w-16 h-16 rounded-full bg-background-100 flex items-center justify-center mb-4">
                 <i className="ri-service-line text-2xl text-foreground-400"></i>
               </div>
-              <p className="text-foreground-500">Aucun service pour le moment</p>
+              <p className="text-foreground-500">{search.trim() ? 'Aucun service ne correspond à votre recherche' : 'Aucun service pour le moment'}</p>
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
               {visibleServices.map((service) => {
                 const coverUrl = getCoverImage(service.product_image);
+                const chain = categoryChainFor(service.categorie_id);
                 return (
                   <div key={service.id} className="bg-background-50 border border-background-200/70 rounded-lg overflow-hidden hover:border-background-300/60 transition-all duration-200">
                     <div className="h-48 bg-background-100 overflow-hidden relative">
@@ -291,6 +340,16 @@ export default function ServicesPublic() {
                           )}
                         </div>
                       </div>
+                      {chain.length > 0 && (
+                        <div className="flex items-center gap-1 flex-wrap mb-2">
+                          {chain.map((c, idx) => (
+                            <span key={c.id} className="flex items-center gap-1">
+                              {idx > 0 && <i className="ri-arrow-right-s-line text-foreground-300 text-[10px]"></i>}
+                              <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-secondary-50 text-secondary-700 whitespace-nowrap">{c.nom}</span>
+                            </span>
+                          ))}
+                        </div>
+                      )}
                       <p className="text-sm text-foreground-500 mb-3 line-clamp-2">{service.description}</p>
                       {service.tags && (
                         <div className="flex items-center gap-1.5 flex-wrap mb-3">

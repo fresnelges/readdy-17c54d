@@ -36,6 +36,7 @@ export default function PortfolioPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
+  const [filterCategory, setFilterCategory] = useState<number | null>(null);
   const [deleteConfirm, setDeleteConfirm] = useState<number | null>(null);
 
   // Detail / inline edit
@@ -113,6 +114,13 @@ export default function PortfolioPage() {
     });
     return opts;
   })();
+
+  // Filtre par catégorie : on ne propose que les catégories réellement
+  // utilisées par au moins un projet (retrouver vite un projet).
+  const filterCategories = categories.filter((c) => items.some((it) => Number(it.categorie_id) === Number(c.id)));
+  const displayedItems = filterCategory == null
+    ? items
+    : items.filter((it) => Number(it.categorie_id) === Number(filterCategory));
 
   const handleDelete = async (id: number) => {
     try {
@@ -216,7 +224,7 @@ export default function PortfolioPage() {
       </div>
 
       {/* Search */}
-      <div className="relative max-w-md mb-6">
+      <div className="relative max-w-md mb-4">
         <i className="ri-search-line absolute left-3 top-1/2 -translate-y-1/2 text-foreground-400 text-sm"></i>
         <input
           type="text"
@@ -226,6 +234,45 @@ export default function PortfolioPage() {
           className="w-full pl-10 pr-4 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300 transition-colors"
         />
       </div>
+
+      {/* Filtre par catégorie */}
+      {filterCategories.length > 0 && (
+        <div className="flex items-center gap-2 flex-wrap mb-6">
+          <span className="text-xs text-foreground-400 flex items-center gap-1 mr-1">
+            <i className="ri-price-tag-3-line"></i>
+            Catégorie :
+          </span>
+          <button
+            type="button"
+            onClick={() => setFilterCategory(null)}
+            className={`px-3.5 py-1.5 rounded-full text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
+              filterCategory === null
+                ? 'bg-primary-500 text-background-50'
+                : 'bg-background-50 border border-background-200/70 text-foreground-600 hover:bg-background-100'
+            }`}
+          >
+            Toutes
+            <span className={`ml-1.5 px-1.5 py-0.5 rounded-full text-[10px] font-semibold ${filterCategory === null ? 'bg-white/25 text-background-50' : 'bg-background-200/70 text-foreground-600'}`}>{items.length}</span>
+          </button>
+          {filterCategories.map((cat) => (
+            <button
+              key={cat.id}
+              type="button"
+              onClick={() => setFilterCategory(cat.id)}
+              className={`px-3.5 py-1.5 rounded-full text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                filterCategory === cat.id
+                  ? 'bg-primary-500 text-background-50'
+                  : 'bg-background-50 border border-background-200/70 text-foreground-600 hover:bg-background-100'
+              }`}
+            >
+              {cat.nom}
+              <span className={`ml-1.5 px-1.5 py-0.5 rounded-full text-[10px] font-semibold ${filterCategory === cat.id ? 'bg-white/25 text-background-50' : 'bg-background-200/70 text-foreground-600'}`}>
+                {items.filter((it) => Number(it.categorie_id) === Number(cat.id)).length}
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Content */}
       {loading ? (
@@ -240,7 +287,7 @@ export default function PortfolioPage() {
             Réessayer
           </button>
         </div>
-      ) : items.length === 0 ? (
+      ) : displayedItems.length === 0 ? (
         <div className="flex flex-col items-center justify-center py-20 bg-background-50 border border-background-200/70 rounded-lg">
           <div className="w-16 h-16 rounded-full bg-background-100 flex items-center justify-center mb-4">
             <i className="ri-briefcase-line text-2xl text-foreground-400"></i>
@@ -257,7 +304,7 @@ export default function PortfolioPage() {
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {items.map((item) => (
+          {displayedItems.map((item) => (
             <div key={item.id} className="bg-background-50 border border-background-200/70 rounded-lg overflow-hidden hover:border-background-300/60 transition-colors group">
               <div className="h-44 bg-background-100 overflow-hidden">
                 <img
@@ -313,7 +360,7 @@ export default function PortfolioPage() {
 
       {items.length > 0 && (
         <div className="flex items-center justify-between mt-4 text-sm text-foreground-500">
-          <span>{items.length} projet{items.length > 1 ? 's' : ''}</span>
+          <span>{displayedItems.length} projet{displayedItems.length > 1 ? 's' : ''}{filterCategory != null ? ` sur ${items.length}` : ''}</span>
         </div>
       )}
 

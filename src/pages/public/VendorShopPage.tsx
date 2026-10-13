@@ -14,6 +14,7 @@ import {
   fetchVendorPublishedAnnonces,
   fetchVendorBanners,
   fetchVendorProductCategories,
+  fetchMarketplaceCategories,
   fetchVendorRelation,
   incrementBannerClick,
   fetchSellerNetworks,
@@ -62,6 +63,7 @@ export default function VendorShopPage() {
   const [declaredSub, setDeclaredSub] = useState<{ id: number | null; nom: string | null }>({ id: null, nom: null });
   const [declaredSubSub, setDeclaredSubSub] = useState<{ id: number | null; nom: string | null }>({ id: null, nom: null });
   const [productCats, setProductCats] = useState<VendorCategoryRef[]>([]);
+  const [categoryNames, setCategoryNames] = useState<Record<number, string>>({});
   const [networks, setNetworks] = useState<Reseau[]>([]);
   const [rating, setRating] = useState<VendorRating | null>(null);
   const [bookingServices, setBookingServices] = useState<VendorBookingService[]>([]);
@@ -77,11 +79,12 @@ export default function VendorShopPage() {
     setLoading(true);
     (async () => {
       try {
-        const [list, ann, bann, prodCats] = await Promise.all([
+        const [list, ann, bann, prodCats, cats] = await Promise.all([
           fetchSellersByIds([vendorId]),
           fetchVendorPublishedAnnonces(vendorId),
           merchantId ? fetchVendorBanners(merchantId, vendorId) : Promise.resolve([]),
           fetchVendorProductCategories(vendorId),
+          merchantId ? fetchMarketplaceCategories(merchantId) : Promise.resolve([]),
         ]);
         const [rel, nets, book, defaultBook] = await Promise.all([
           merchantId ? fetchVendorRelation(merchantId, vendorId) : Promise.resolve(null),
@@ -94,6 +97,7 @@ export default function VendorShopPage() {
         setAnnonces(ann);
         setBanners(bann);
         setProductCats(prodCats);
+        setCategoryNames(Object.fromEntries(cats.map((c) => [c.id, c.nom])) as Record<number, string>);
         setNetworks(nets);
         setBookingServices(book);
         setDefaultBookingId(defaultBook);
@@ -398,6 +402,7 @@ export default function VendorShopPage() {
                   monaie={monaie}
                   sellerName={seller?.nomcommerce}
                   sellerRating={rating}
+                  categoryNames={categoryNames}
                   reserveHref={
                     resolveReserveServiceId(featuredAnnonce, bookingServices, defaultBookingId)
                       ? `/booking/${resolveReserveServiceId(featuredAnnonce, bookingServices, defaultBookingId)}`
@@ -431,7 +436,7 @@ export default function VendorShopPage() {
               count={produits.length}
               tone="bg-primary-100 text-primary-700"
             >
-              <AnnonceGrid list={produits} monaie={monaie} emptyText="Aucun produit publié pour le moment." sellerName={seller.nomcommerce} sellerRating={rating} />
+              <AnnonceGrid list={produits} monaie={monaie} emptyText="Aucun produit publié pour le moment." sellerName={seller.nomcommerce} sellerRating={rating} categoryNames={categoryNames} />
             </CollapsibleSection>
 
             <CollapsibleSection
@@ -446,6 +451,7 @@ export default function VendorShopPage() {
                 emptyText="Aucun service publié pour le moment."
                 sellerName={seller.nomcommerce}
                 sellerRating={rating}
+                categoryNames={categoryNames}
                 bookingServices={bookingServices}
                 defaultBookingId={defaultBookingId}
               />
@@ -457,7 +463,7 @@ export default function VendorShopPage() {
               count={classified.length}
               tone="bg-accent-100 text-accent-900"
             >
-              <AnnonceGrid list={classified} monaie={monaie} emptyText="Aucune annonce publiée pour le moment." sellerName={seller.nomcommerce} sellerRating={rating} />
+              <AnnonceGrid list={classified} monaie={monaie} emptyText="Aucune annonce publiée pour le moment." sellerName={seller.nomcommerce} sellerRating={rating} categoryNames={categoryNames} />
             </CollapsibleSection>
           </div>
         )}
@@ -472,6 +478,7 @@ function AnnonceGrid({
   emptyText,
   sellerName,
   sellerRating,
+  categoryNames,
   bookingServices,
   defaultBookingId,
 }: {
@@ -480,6 +487,7 @@ function AnnonceGrid({
   emptyText: string;
   sellerName?: string;
   sellerRating?: VendorRating | null;
+  categoryNames?: Record<number, string>;
   bookingServices?: VendorBookingService[];
   defaultBookingId?: number | null;
 }) {
@@ -503,6 +511,7 @@ function AnnonceGrid({
             monaie={monaie}
             sellerName={sellerName}
             sellerRating={sellerRating}
+            categoryNames={categoryNames}
             reserveHref={reserveId ? `/booking/${reserveId}` : undefined}
           />
         );

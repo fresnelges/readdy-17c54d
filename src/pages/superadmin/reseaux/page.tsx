@@ -13,7 +13,7 @@ import {
 } from '@/lib/networks';
 
 // ─────────────────────────────────────────────────────────────
-// SuperAdmin — Gestion des réseaux internes (ex. « Zifek Commerce »).
+// SuperAdmin — Gestion des réseaux internes (ex. « Zifek Professionnel »).
 // Créer / modifier un réseau : titre, description, règles, icône,
 // cible (« chez qui cela doit s'afficher ») et activation.
 // ─────────────────────────────────────────────────────────────
@@ -139,7 +139,7 @@ export default function SuperAdminReseauxPage() {
         <div>
           <h2 className="text-xl md:text-2xl font-bold font-heading text-foreground-950">Réseaux</h2>
           <p className="text-sm text-foreground-500 mt-1">
-            Créez des réseaux internes (ex. « Zifek Commerce ») et définissez chez qui ils s&apos;affichent.
+            Créez des réseaux internes (ex. « Zifek Professionnel ») et définissez chez qui ils s&apos;affichent.
           </p>
         </div>
         <button
@@ -250,7 +250,7 @@ export default function SuperAdminReseauxPage() {
                   type="text"
                   value={form.titre}
                   onChange={(e) => setForm({ ...form, titre: e.target.value })}
-                  placeholder="ex. Zifek Commerce"
+                  placeholder="ex. Zifek Professionnel"
                   className="w-full px-3 py-2.5 bg-background-100 border border-background-200/70 rounded-lg text-sm text-foreground-900 focus:outline-none focus:border-primary-300"
                 />
               </div>

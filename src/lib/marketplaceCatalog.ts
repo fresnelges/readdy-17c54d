@@ -406,8 +406,18 @@ export async function fetchMarketplaceAdBanners(
 const ANNONCE_COLUMNS =
   'id, titre, type, description, prix, ville, pays, telephone, image, video, idcategorie, idcategorie_parent, idcategorie_grandparent, idvendeur, owner, is_boost, is_vendor_featured, disponible, publique, created';
 
-/** Récupère une annonce publiée par son identifiant (fiche détaillée). */
-export async function fetchMarketplaceAnnonceById(id: number): Promise<MarketplaceAnnonce | null> {
+/**
+ * Récupère une annonce publiée par son identifiant (fiche détaillée).
+ *
+ * Isolation par commerce : quand une marketplace est fournie, l'annonce
+ * n'est renvoyée que si elle appartient à l'un des vendeurs rattachés à
+ * cette marketplace (ou du réseau). Impossible donc d'afficher le contenu
+ * d'un autre commerce sur la boutique d'un autre.
+ */
+export async function fetchMarketplaceAnnonceById(
+  id: number,
+  marketplaceId?: number | null,
+): Promise<MarketplaceAnnonce | null> {
   if (!Number.isFinite(id) || id <= 0) return null;
   try {
     const { data, error } = await supabase
@@ -416,7 +426,14 @@ export async function fetchMarketplaceAnnonceById(id: number): Promise<Marketpla
       .eq('id', id)
       .maybeSingle();
     if (error || !data) return null;
-    return data as unknown as MarketplaceAnnonce;
+    const annonce = data as unknown as MarketplaceAnnonce;
+    if (marketplaceId && marketplaceId > 0) {
+      const sellerIds = await fetchMarketplaceSellerIds(marketplaceId);
+      if (!annonce.idvendeur || !sellerIds.includes(Number(annonce.idvendeur))) {
+        return null;
+      }
+    }
+    return annonce;
   } catch {
     return null;
   }

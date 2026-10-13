@@ -21,6 +21,9 @@ interface AnnonceCardProps {
   sellerRating?: VendorRating | null;
   /** Lien de réservation (services) — affiche un bouton « Réserver ». */
   reserveHref?: string;
+  /** Noms de catégories (id → nom) pour afficher la chaîne complète
+   *  Catégorie › Sous-catégorie › Sous-sous-catégorie sur la carte. */
+  categoryNames?: Record<number, string>;
 }
 
 function priceLabel(prix: string | null, monaie: string): string {
@@ -43,9 +46,18 @@ function typeBadge(annonce: MarketplaceAnnonce): { label: string; icon: string; 
   };
 }
 
-export default function AnnonceCard({ annonce, monaie, className = '', sellerName, sellerRating, reserveHref }: AnnonceCardProps) {
+export default function AnnonceCard({ annonce, monaie, className = '', sellerName, sellerRating, reserveHref, categoryNames }: AnnonceCardProps) {
   const img = resolveMediaUrl(annonce.image);
   const badge = typeBadge(annonce);
+
+  // Chaîne de catégorie complète (du plus général au plus précis).
+  const categoryChain = categoryNames
+    ? [annonce.idcategorie_grandparent, annonce.idcategorie_parent, annonce.idcategorie]
+        .map((n) => Number(n))
+        .filter((n) => Number.isFinite(n) && n > 0)
+        .map((id) => ({ id, nom: categoryNames[id] }))
+        .filter((c) => Boolean(c.nom))
+    : [];
 
   return (
     <div
@@ -92,6 +104,16 @@ export default function AnnonceCard({ annonce, monaie, className = '', sellerNam
 
       <div className="p-3.5 md:p-4 flex flex-col flex-1 pointer-events-none">
         <h3 className="text-sm font-semibold text-foreground-900 mb-1 line-clamp-2">{annonce.titre}</h3>
+        {categoryChain.length > 0 && (
+          <div className="flex items-center gap-1 flex-wrap mb-1.5">
+            {categoryChain.map((c, idx) => (
+              <span key={c.id} className="flex items-center gap-1">
+                {idx > 0 && <i className="ri-arrow-right-s-line text-foreground-300 text-[10px]"></i>}
+                <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-secondary-50 text-secondary-700 whitespace-nowrap">{c.nom}</span>
+              </span>
+            ))}
+          </div>
+        )}
         {sellerName && (
           <span className="text-[11px] text-foreground-500 flex items-center gap-1.5 mb-1.5 min-w-0">
             <i className="ri-store-2-line text-primary-500 flex-shrink-0"></i>

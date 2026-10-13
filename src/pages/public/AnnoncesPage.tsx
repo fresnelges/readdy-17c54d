@@ -53,7 +53,7 @@ export default function AnnoncesPage() {
         ]);
         if (cancelled) return;
         setAnnonces(list);
-        setCategories(cats.filter((c) => !c.parent_id));
+        setCategories(cats);
       } catch {
         // silencieux
       } finally {
@@ -64,6 +64,14 @@ export default function AnnoncesPage() {
   }, [merchantId]);
 
   const cities = useMemo(() => distinctCities(annonces), [annonces]);
+
+  // Catégories racines pour le filtre ; table complète pour les noms affichés
+  // sur les cartes (chaîne Catégorie › Sous-catégorie › Sous-sous-catégorie).
+  const rootCategories = useMemo(() => categories.filter((c) => !c.parent_id), [categories]);
+  const categoryNameMap = useMemo(
+    () => Object.fromEntries(categories.map((c) => [c.id, c.nom])) as Record<number, string>,
+    [categories],
+  );
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -104,7 +112,7 @@ export default function AnnoncesPage() {
               cities={cities}
               category={category}
               onCategoryChange={setCategory}
-              categories={categories}
+              categories={rootCategories}
               placeholder="Rechercher une annonce par nom…"
             />
           </div>
@@ -127,7 +135,7 @@ export default function AnnoncesPage() {
               </p>
               <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 md:gap-5">
                 {pager.visible.map((a) => (
-                  <AnnonceCard key={a.id} annonce={a} monaie={monaie} />
+                  <AnnonceCard key={a.id} annonce={a} monaie={monaie} categoryNames={categoryNameMap} />
                 ))}
               </div>
               <ProgressiveFooter

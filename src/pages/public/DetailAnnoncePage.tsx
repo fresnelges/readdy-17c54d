@@ -54,7 +54,7 @@ export default function DetailAnnoncePage() {
   const navigate = useNavigate();
   const location = useLocation();
   const { addToCart } = useCart();
-  const { tenant, theme } = useTenant();
+  const { tenant, theme, isTenant, loading: tenantLoading } = useTenant();
   const storeWhatsApp = useStoreWhatsApp();
   const monaie = normalizeCurrency(tenant?.monaie || 'MAD');
   const storeName = resolveStoreName(tenant, theme);
@@ -78,11 +78,15 @@ export default function DetailAnnoncePage() {
       setLoading(false);
       return;
     }
+    // On attend la résolution du tenant : sans quoi on pourrait charger un
+    // contenu avant de connaître le commerce courant (fuite croisée).
+    if (tenantLoading) return;
     let cancelled = false;
     setLoading(true);
     (async () => {
       try {
-        const found = await fetchMarketplaceAnnonceById(annonceId);
+        const marketplaceId = isTenant && tenant ? Number(tenant.id) : null;
+        const found = await fetchMarketplaceAnnonceById(annonceId, marketplaceId);
         if (cancelled) return;
         setAnnonce(found);
         if (!found) return;
@@ -104,7 +108,7 @@ export default function DetailAnnoncePage() {
       }
     })();
     return () => { cancelled = true; };
-  }, [annonceId]);
+  }, [annonceId, isTenant, tenant, tenantLoading]);
 
   useEffect(() => {
     document.title = annonce ? `${annonce.titre} — ${storeName}` : `Annonce — ${storeName}`;

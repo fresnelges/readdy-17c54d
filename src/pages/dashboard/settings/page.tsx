@@ -1244,7 +1244,7 @@ export default function SettingsPage() {
         {activeTab === 'reseau' && (
           <div className="space-y-4">
             <div className="mb-2">
-              <h3 className="text-sm font-semibold text-foreground-700">Réseau Zifek Commerce</h3>
+              <h3 className="text-sm font-semibold text-foreground-700">Réseau Zifek Professionnel</h3>
               <p className="text-xs text-foreground-500 mt-1">
                 Partagez votre boutique sur les marketplaces partenaires de Zifek pour toucher plus de clients.
               </p>

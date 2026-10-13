@@ -40,7 +40,7 @@ interface ProductItem {
 export default function DetailProduitPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const { tenant } = useTenant();
+  const { tenant, isTenant, loading: tenantLoading } = useTenant();
   const { addToCart, currency } = useCart();
   const whatsapp = useStoreWhatsApp();
 
@@ -62,11 +62,17 @@ export default function DetailProduitPage() {
       setLoading(false);
       return;
     }
+    // Attente de la résolution du tenant : évite d'afficher un produit
+    // avant de connaître le commerce courant (isolation par commerce).
+    if (tenantLoading) return;
     setLoading(true);
-    supabase
+    let query = supabase
       .from('product_items')
       .select('*')
-      .eq('id', Number(id))
+      .eq('id', Number(id));
+    // Sur la boutique d'un commerce, on n'accepte QUE ses propres produits.
+    if (isTenant && tenant) query = query.eq('idcommerce', tenant.id);
+    query
       .maybeSingle()
       .then(({ data, error: fetchError }) => {
         if (fetchError) setError(fetchError.message);
@@ -75,7 +81,7 @@ export default function DetailProduitPage() {
       })
       .catch(() => setError('Erreur de chargement'))
       .finally(() => setLoading(false));
-  }, [id]);
+  }, [id, isTenant, tenant, tenantLoading]);
 
   useEffect(() => {
     if (product?.id) document.title = product.name;

@@ -22,12 +22,16 @@ export default function FormationDetailPage() {
 
   const fetchAll = useCallback(async () => {
     if (!formationId || Number.isNaN(formationId)) return;
+    if (!user) { setLoading(false); return; }
     setLoading(true);
     try {
+      // Isolation par commerce : la formation n'est accessible que si elle
+      // appartient au formateur connecté (sinon « introuvable »).
       const { data: f, error: ef } = await supabase
         .from('formations')
         .select('*')
         .eq('id', formationId)
+        .eq('id_formateur', user.id)
         .maybeSingle();
       if (ef) throw ef;
       if (!f) {
@@ -65,7 +69,7 @@ export default function FormationDetailPage() {
       console.error(err);
     }
     setLoading(false);
-  }, [formationId]);
+  }, [formationId, user]);
 
   useEffect(() => {
     fetchAll();

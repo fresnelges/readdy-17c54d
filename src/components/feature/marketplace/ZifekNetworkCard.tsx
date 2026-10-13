@@ -93,7 +93,7 @@ export default function ZifekNetworkCard({ role, onChanged }: ZifekNetworkCardPr
         </div>
         <p className="text-sm text-foreground-500">
           {role === 'commerce'
-            ? 'Aucun réseau n’est ouvert aux commerces pour le moment.'
+            ? 'Aucun réseau n’est ouvert aux professionnels pour le moment.'
             : 'Aucun réseau n’est ouvert aux marketplaces pour le moment.'}
         </p>
       </div>

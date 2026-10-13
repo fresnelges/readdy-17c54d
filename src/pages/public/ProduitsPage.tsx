@@ -46,6 +46,7 @@ export default function ProduitsPublic() {
   const [categories, setCategories] = useState<{ id: number; nom: string; icon: string | null; image_couverture: string | null; parent_id: number | null; sort_order?: number }[]>([]);
   const [activeCategory, setActiveCategory] = useState<number | null>(null);
   const [activeSubCategory, setActiveSubCategory] = useState<number | null>(null);
+  const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const { tenant, isTenant } = useTenant();
@@ -151,13 +152,20 @@ export default function ProduitsPublic() {
 
   // Produits visibles selon la catégorie / sous-catégorie sélectionnée.
   const visibleProducts = (() => {
-    if (activeSubCategory) return products.filter((p) => p.category_id === activeSubCategory);
-    if (activeCategory) {
+    let list = products;
+    if (activeSubCategory) list = list.filter((p) => p.category_id === activeSubCategory);
+    else if (activeCategory) {
       const childIds = categories.filter((c) => c.parent_id === activeCategory).map((c) => c.id);
       const ids = new Set<number>([activeCategory, ...childIds]);
-      return products.filter((p) => p.category_id != null && ids.has(p.category_id));
+      list = list.filter((p) => p.category_id != null && ids.has(p.category_id));
     }
-    return products;
+    const q = search.trim().toLowerCase();
+    if (q) {
+      list = list.filter((p) =>
+        [p.name, p.description].filter(Boolean).join(' ').toLowerCase().includes(q),
+      );
+    }
+    return list;
   })();
 
   const handleAdd = (product: ProductItem) => {
@@ -194,6 +202,22 @@ export default function ProduitsPublic() {
   const countForSubCategory = (catId: number): number =>
     products.filter((p) => p.category_id === catId).length;
 
+  // Chaîne de catégorie complète d'un contenu (Catégorie › Sous-catégorie › Sous-sous-catégorie).
+  const categoryById = new Map(categories.map((c) => [c.id, c]));
+  const categoryChainFor = (id: number | null): { id: number; nom: string }[] => {
+    const out: { id: number; nom: string }[] = [];
+    let cur: number | null = id;
+    let guard = 0;
+    while (cur && guard < 6) {
+      guard += 1;
+      const c = categoryById.get(cur);
+      if (!c) break;
+      out.unshift({ id: c.id, nom: c.nom });
+      cur = c.parent_id ?? null;
+    }
+    return out;
+  };
+
   const renderCategoryIcon = (icon: string | null, image: string | null, active: boolean) => {
     if (icon) return <i className={`${icon} text-sm`}></i>;
     if (image) {
@@ -226,6 +250,30 @@ export default function ProduitsPublic() {
       {/* Content */}
       <section className="py-8 md:py-12">
         <div className="w-full px-4 md:px-6 max-w-7xl mx-auto">
+          {!loading && !error && products.length > 0 && (
+            <div className="mb-5">
+              <div className="relative w-full sm:max-w-md">
+                <i className="ri-search-line absolute left-3.5 top-1/2 -translate-y-1/2 text-foreground-400 text-sm"></i>
+                <input
+                  type="search"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Rechercher un produit…"
+                  className="w-full pl-10 pr-10 py-2.5 rounded-full border border-background-200/70 bg-background-50 text-sm text-foreground-950 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300 transition-colors"
+                />
+                {search && (
+                  <button
+                    type="button"
+                    onClick={() => setSearch('')}
+                    className="absolute right-3.5 top-1/2 -translate-y-1/2 text-foreground-400 hover:text-foreground-700 transition-colors cursor-pointer"
+                    aria-label="Effacer la recherche"
+                  >
+                    <i className="ri-close-circle-line"></i>
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
           {!loading && !error && categories.length > 0 && (
             <div className="mb-6 space-y-3">
               <div className="flex items-center gap-2 flex-wrap">
@@ -310,7 +358,7 @@ export default function ProduitsPublic() {
               <div className="w-16 h-16 rounded-full bg-background-100 flex items-center justify-center mb-4">
                 <i className="ri-shopping-bag-line text-2xl text-foreground-400"></i>
               </div>
-              <p className="text-foreground-500">Aucun produit pour le moment</p>
+              <p className="text-foreground-500">{search.trim() ? 'Aucun produit ne correspond à votre recherche' : 'Aucun produit pour le moment'}</p>
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
@@ -322,6 +370,7 @@ export default function ProduitsPublic() {
                 const digital = isDigitalProduct(product);
                 const outOfStock = !digital && product.stock != null && product.stock <= 0;
                 const cur = normalizeCurrency(product.currency || monaie);
+                const chain = categoryChainFor(product.category_id);
                 return (
                   <div
                     key={product.id}
@@ -367,6 +416,16 @@ export default function ProduitsPublic() {
                       <Link to={`/product/${product.id}`} className="no-underline">
                         <h3 className="text-sm font-semibold text-foreground-900 mb-1 line-clamp-2 hover:text-primary-600 transition-colors">{product.name}</h3>
                       </Link>
+                      {chain.length > 0 && (
+                        <div className="flex items-center gap-1 flex-wrap mb-1.5">
+                          {chain.map((c, idx) => (
+                            <span key={c.id} className="flex items-center gap-1">
+                              {idx > 0 && <i className="ri-arrow-right-s-line text-foreground-300 text-[10px]"></i>}
+                              <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-secondary-50 text-secondary-700 whitespace-nowrap">{c.nom}</span>
+                            </span>
+                          ))}
+                        </div>
+                      )}
                       <div className="flex items-center gap-2">
                         {promo && product.discount_price != null ? (
                           <>

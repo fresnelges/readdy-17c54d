@@ -74,6 +74,12 @@ export default function MarketplaceCatalogPage({ annonceType }: MarketplaceCatal
 
   const cities = useMemo(() => distinctCities(annonces), [annonces]);
 
+  // Noms de catégories (id → nom) pour la chaîne affichée sur chaque carte.
+  const categoryNameMap = useMemo(
+    () => Object.fromEntries(categories.map((c) => [c.id, c.nom])) as Record<number, string>,
+    [categories],
+  );
+
   // Catégories racines + sous-catégories de la catégorie active.
   const rootCategories = useMemo(() => categories.filter((c) => !c.parent_id), [categories]);
   const subCategories = useMemo(
@@ -163,7 +169,7 @@ export default function MarketplaceCatalogPage({ annonceType }: MarketplaceCatal
               </p>
               <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 md:gap-5">
                 {pager.visible.map((a) => (
-                  <AnnonceCard key={a.id} annonce={a} monaie={monaie} />
+                  <AnnonceCard key={a.id} annonce={a} monaie={monaie} categoryNames={categoryNameMap} />
                 ))}
               </div>
               <ProgressiveFooter

@@ -13,7 +13,7 @@ interface AmenityRow { id: number; name: string; icon: string | null }
 
 export default function DetailHebergementPage() {
   const { id } = useParams<{ id: string }>();
-  const { tenant, isTenant } = useTenant();
+  const { tenant, isTenant, loading: tenantLoading } = useTenant();
   const currency = normalizeCurrency(tenant?.monaie || 'MAD');
 
   const [property, setProperty] = useState<HebergementProperty | null>(null);
@@ -39,6 +39,11 @@ export default function DetailHebergementPage() {
 
   useEffect(() => {
     if (!id) { setError('Hébergement introuvable'); setLoading(false); return; }
+    // Attente de la résolution du tenant : on ne charge un bien qu'une fois
+    // le commerce courant connu, puis on filtre STRICTEMENT dessus
+    // (isolation par commerce : aucun bien d'un autre marchand).
+    if (tenantLoading) return;
+    if (!isTenant || !tenant) { setError('Hébergement introuvable'); setLoading(false); return; }
     let cancelled = false;
     setLoading(true);
     setError(null);
@@ -48,6 +53,7 @@ export default function DetailHebergementPage() {
           .from('hebergement_properties')
           .select('*')
           .eq('id', Number(id))
+          .eq('merchant_id', tenant.id)
           .eq('published', true)
           .maybeSingle();
         if (propErr) throw propErr;
@@ -71,7 +77,7 @@ export default function DetailHebergementPage() {
       }
     })();
     return () => { cancelled = true; };
-  }, [id]);
+  }, [id, isTenant, tenant, tenantLoading]);
 
   useEffect(() => {
     if (property) document.title = property.name;

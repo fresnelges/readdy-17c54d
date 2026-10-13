@@ -3915,3 +3915,56 @@ Avant, seuls le CSS du thème était injecté ; la structure des pages restait d
 - **Migration** : aucune (réutilise `categorie`, `categorieservices`, `portfolio`, `annonce`).
 - **Déploiement** : Edge Function `zifek-client-chat` redéployée ✅.
 - **Vérifié** : code + **build ✅**. Non testé au clic dans le navigateur.
+
+### Phase 150 : Isolation par commerce des fiches publiques, portfolio filtrable, onboarding vivant, chaîne de catégorie sur les cartes & formulation « professionnel » ✅
+- **Objectif** : (A) corriger une **fuite de données critique** : les fiches publiques `/service/:id`, `/produit/:id`, `/annonce/:id` affichaient le contenu d'un **autre commerce** (chargement par id seul, sans filtre) ; (B) ajouter un **filtre par catégorie** dans la liste du portfolio du dashboard ; (C) rendre l'**onboarding vivant** (étapes auto-cochées + barre de progression) ; (D) afficher la **chaîne de catégorie sur les cartes publiques** (et pas seulement sur la fiche détaillée) ; (E) remplacer « commerce » par « professionnel » dans le réseau Zifek.
+
+#### A. Isolation par commerce des fiches publiques (correction critique) ✅
+- **Cause** : `DetailServicePage` et `DetailProduitPage` chargeaient `nospartenairesservices` / `product_items` par `id` **seul** (aucun filtre `idcommerce`). `DetailAnnoncePage` chargeait `annonce` par id seul via `fetchMarketplaceAnnonceById`, puis retombait sur les pages ci-dessus. Résultat : sur n'importe quel domaine, `/service/34` montrait un contenu étranger.
+- **Correctifs** :
+  - `fetchMarketplaceAnnonceById(id, marketplaceId?)` : si une marketplace est fournie, l'annonce n'est renvoyée que si son `idvendeur` appartient aux **vendeurs rattachés** (ou du réseau) de cette marketplace.
+  - `DetailAnnoncePage` : passe l'id du commerce courant (`isTenant && tenant ? tenant.id : null`) et **attend la résolution du tenant** avant de charger.
+  - `DetailServicePage` / `DetailProduitPage` : filtrent la requête par `.eq('idcommerce', tenant.id)` quand on est sur la boutique d'un commerce, et attendent la résolution du tenant. Tout contenu d'un autre commerce renvoie désormais « introuvable ».
+
+#### B. Filtre par catégorie dans la liste du portfolio (dashboard) ✅
+- `/dashboard/services/portfolio` : rangée de **puces de filtre par catégorie** (nom + compteur), limitée aux catégories réellement utilisées par au moins un projet + « Toutes ». Le compteur de bas de page affiche « X sur Y » quand un filtre est actif.
+
+#### C. Onboarding vivant (étapes auto-cochées + progression) ✅
+- `/dashboard` : le panneau d'accueil détecte automatiquement les étapes **déjà faites** — contenu ajouté (`product_items` + `nospartenairesservices`), boutique personnalisée (`merchant_home_config` ou thème actif `sitewebthemeactuelle`), domaine connecté (`websitedomain.is_active`), paiement (`transactions` reçues).
+- Affichage d'une **barre de progression** (« N / 4 étapes terminées », %) ; les étapes réalisées passent en **vert avec une coche** ; le panneau disparaît quand tout est terminé.
+
+#### D. Chaîne de catégorie sur les cartes publiques des contenus ✅
+- `AnnonceCard` : nouvelle prop `categoryNames` → affiche **Catégorie › Sous-catégorie › Sous-sous-catégorie** sous le titre.
+- Branchement des noms sur les listes publiques : `MarketplaceCatalogPage`, `AnnoncesPage`, `VendorShopPage` (chargement des catégories de la marketplace).
+- Cartes de la boutique publique : `ProduitsPage` et `ServicesPage` affichent la chaîne (reconstruite via `parent_id`) sous le titre de chaque carte.
+
+#### E. Réseau Zifek — « professionnel » au lieu de « commerce » ✅
+- Description du réseau (table `reseaux`) : « Réseau national des **professionnels** abonnés Zifek… ».
+- Texte vide de la carte réseau (`ZifekNetworkCard`) : « Aucun réseau n'est ouvert aux **professionnels** pour le moment ».
+
+- **Fichiers clés** : `src/lib/marketplaceCatalog.ts`, `src/pages/public/DetailAnnoncePage.tsx`, `src/pages/public/DetailServicePage.tsx`, `src/pages/public/DetailProduitPage.tsx`, `src/pages/dashboard/services/portfolio/page.tsx`, `src/pages/dashboard/page.tsx`, `src/components/feature/marketplace/AnnonceCard.tsx`, `src/pages/public/MarketplaceCatalogPage.tsx`, `src/pages/public/AnnoncesPage.tsx`, `src/pages/public/VendorShopPage.tsx`, `src/pages/public/ServicesPage.tsx`, `src/pages/public/ProduitsPage.tsx`, `src/components/feature/marketplace/ZifekNetworkCard.tsx`.
+- **Migration** : aucune table (mise à jour du texte `reseaux.description`).
+- **Vérifié** : code + **build ✅**. Non testé au clic dans le navigateur.
+
+### Phase 151 : IDs uniques par table (éclaircissement), isolation hébergement/formations, réseau « Zifek Professionnel » & recherche boutique publique ✅
+- **Objectif** : (A) clarifier la question des **IDs** (unique **par table**, pas entre tables) et renforcer l'isolation par commerce ; (B) boucher deux **fuites** restantes (`/hebergement/:id` et les fiches formations) ; (C) renommer le réseau « Zifek Commerce » → **« Zifek Professionnel »** ; (D) ajouter une **recherche** sur les cartes de la boutique publique (services/produits), en plus du filtre par catégorie déjà présent.
+
+#### A. IDs uniques par table — diagnostic honnête ✅
+- **Vérifié en base** : `annonce`, `nospartenairesservices`, `product_items`, `services` — **aucun doublon d'id dans une même table**. Les IDs sont donc déjà uniques par table.
+- **Vraie cause de la « pagaille »** : une même URL (`/service/:id`, `/produit/:id`) interroge **plusieurs tables** (`annonce` **puis** `nospartenairesservices` / `product_items`). L'id `34` existe à la fois dans `annonce` et dans `nospartenairesservices`, mais désigne deux contenus différents → sans filtre par commerce, un contenu étranger pouvait s'afficher.
+- **Décision** : pas de re-numérotation risquée des IDs de production. La solution retenue est l'**isolation stricte par commerce** sur toutes les fiches (déjà en place pour service/produit/annonce, étendue ici à hébergement + formations).
+
+#### B. Fuites restantes corrigées ✅
+- **Hébergement** : `DetailHebergementPage` (`/hebergement/:id`) chargeait un bien **par id seul** (`.eq('published', true)`) → contrairement à `/hebergements` qui filtrait par `merchant_id`. Correctif : filtre `.eq('merchant_id', tenant.id)` + **attente de la résolution du tenant** ; hors boutique d'un commerce → « introuvable ».
+- **Formations (dashboard)** : `formation/page.tsx` listait **toutes** les formations (`.select('*')` sans filtre) et `formation/detail` chargeait par id seul → correctif : filtrage par **`id_formateur = user.id`** (liste « Mes formations » + fiche détail).
+
+#### C. Réseau « Zifek Professionnel » ✅
+- Base : `UPDATE reseaux SET titre = 'Zifek Professionnel'` (le titre du réseau est affiché depuis la base via `ZifekNetworkCard`).
+- Libellés UI : en-tête « Réseau Zifek Professionnel » (Paramètres → Réseau) + exemples de la page SuperAdmin « Réseaux ».
+
+#### D. Recherche sur les cartes boutique publique (services / produits) ✅
+- `ServicesPage` et `ProduitsPage` : **champ de recherche** (icône + bouton d'effacement) au-dessus des filtres de catégorie ; filtrage live sur titre/description/tags, **cumulable** avec la catégorie / sous-catégorie. Message d'état vide adapté (« Aucun … ne correspond à votre recherche »).
+
+- **Fichiers clés** : `src/pages/public/DetailHebergementPage.tsx`, `src/pages/dashboard/apps/formation/page.tsx`, `src/pages/dashboard/apps/formation/detail/page.tsx`, `src/pages/dashboard/settings/page.tsx`, `src/pages/superadmin/reseaux/page.tsx`, `src/pages/public/ServicesPage.tsx`, `src/pages/public/ProduitsPage.tsx`.
+- **Migration** : mise à jour du texte `reseaux.titre` (aucune structure de table modifiée).
+- **Vérifié** : code + **build ✅**. Non testé au clic dans le navigateur.
