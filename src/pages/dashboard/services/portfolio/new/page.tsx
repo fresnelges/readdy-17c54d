@@ -4,6 +4,7 @@ import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 import { getCommerceId } from '@/lib/ownership';
 import { uploadMediaFile } from '@/hooks/useUpload';
+import PortfolioGalleryFields from '@/components/feature/PortfolioGalleryFields';
 
 interface PortfolioCategory {
   id: number;
@@ -32,6 +33,10 @@ export default function NewPortfolioPage() {
   const [imageUploading, setImageUploading] = useState(false);
   const [imageTaille, setImageTaille] = useState(0);
   const imageInputRef = useRef<HTMLInputElement>(null);
+
+  // Galerie d'images additionnelles + courte vidéo du projet.
+  const [gallery, setGallery] = useState<string[]>([]);
+  const [videoUrl, setVideoUrl] = useState('');
 
   const handleChange = (field: string, value: string) => {
     setFormData((prev) => ({ ...prev, [field]: value }));
@@ -98,6 +103,8 @@ export default function NewPortfolioPage() {
         tags: formData.tags.trim() || null,
         prix: parseFloat(formData.prix) || 0,
         product_image: formData.product_image || '',
+        images: gallery.length > 0 ? gallery.join('|') : null,
+        video: videoUrl || null,
         categorie_id: categorieId ? parseInt(categorieId, 10) : 0,
         iframe: '',
         taille: imageTaille,
@@ -139,7 +146,7 @@ export default function NewPortfolioPage() {
         <form onSubmit={handleSubmit} className="space-y-5">
           {/* Image */}
           <div>
-            <label className="block text-sm font-semibold text-foreground-700 mb-1.5">Image du projet</label>
+            <label className="block text-sm font-semibold text-foreground-700 mb-1.5">Photo de couverture</label>
             {formData.product_image ? (
               <div className="relative w-full h-48 rounded-lg overflow-hidden bg-background-100 mb-2">
                 <img src={formData.product_image} alt="Aperçu" className="w-full h-full object-cover" />
@@ -174,6 +181,14 @@ export default function NewPortfolioPage() {
               </>
             )}
           </div>
+
+          {/* Galerie d'images + courte vidéo */}
+          <PortfolioGalleryFields
+            gallery={gallery}
+            onChangeGallery={setGallery}
+            video={videoUrl}
+            onChangeVideo={setVideoUrl}
+          />
 
           {/* Titre */}
           <div>

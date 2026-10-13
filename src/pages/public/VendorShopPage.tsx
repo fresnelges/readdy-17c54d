@@ -69,6 +69,7 @@ export default function VendorShopPage() {
   const [bookingServices, setBookingServices] = useState<VendorBookingService[]>([]);
   const [defaultBookingId, setDefaultBookingId] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
+  const [search, setSearch] = useState('');
 
   useEffect(() => {
     if (!Number.isFinite(vendorId) || vendorId <= 0) {
@@ -128,17 +129,22 @@ export default function VendorShopPage() {
 
   const visibleBanners = useMemo(() => banners.filter((b) => b.image || b.titre), [banners]);
 
+  const query = search.trim().toLowerCase();
+  const matchesSearch = (a: MarketplaceAnnonce): boolean =>
+    !query || [a.titre, a.description].filter(Boolean).join(' ').toLowerCase().includes(query);
+
   // Annonce « à la une » choisie par le vendeur (unique), affichée en tête.
+  // Masquée pendant une recherche pour ne montrer que les résultats pertinents.
   const featuredAnnonce = useMemo(
-    () => annonces.find((a) => a.is_vendor_featured) ?? null,
-    [annonces],
+    () => (query ? null : annonces.find((a) => a.is_vendor_featured) ?? null),
+    [annonces, query],
   );
 
   // Contenus hors « à la une », répartis par nature (produits / services / annonces).
-  const rest = useMemo(
-    () => (featuredAnnonce ? annonces.filter((a) => a.id !== featuredAnnonce.id) : annonces),
-    [annonces, featuredAnnonce],
-  );
+  const rest = useMemo(() => {
+    const base = featuredAnnonce ? annonces.filter((a) => a.id !== featuredAnnonce.id) : annonces;
+    return base.filter(matchesSearch);
+  }, [annonces, featuredAnnonce, query]);
   const produits = useMemo(() => rest.filter((a) => isProductType(a.type)), [rest]);
   const services = useMemo(() => rest.filter((a) => isServiceType(a.type)), [rest]);
   const classified = useMemo(() => rest.filter((a) => isClassifiedType(a.type)), [rest]);
@@ -373,6 +379,38 @@ export default function VendorShopPage() {
           )}
         </div>
 
+        {/* Recherche dans la boutique */}
+        {annonces.length > 0 && (
+          <div className="mb-6">
+            <div className="relative w-full sm:max-w-md">
+              <i className="ri-search-line absolute left-3.5 top-1/2 -translate-y-1/2 text-foreground-400 text-sm"></i>
+              <input
+                type="search"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Rechercher un produit, service ou annonce…"
+                className="w-full pl-10 pr-10 py-2.5 rounded-full border border-background-200/70 bg-background-50 text-sm text-foreground-950 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300 transition-colors"
+              />
+              {search && (
+                <button
+                  type="button"
+                  onClick={() => setSearch('')}
+                  className="absolute right-3.5 top-1/2 -translate-y-1/2 text-foreground-400 hover:text-foreground-700 transition-colors cursor-pointer"
+                  aria-label="Effacer la recherche"
+                >
+                  <i className="ri-close-circle-line"></i>
+                </button>
+              )}
+            </div>
+            {query && (
+              <p className="text-xs text-foreground-500 mt-2">
+                <i className="ri-filter-3-line mr-1"></i>
+                {produits.length + services.length + classified.length} résultat{produits.length + services.length + classified.length > 1 ? 's' : ''} pour « {search.trim()} »
+              </p>
+            )}
+          </div>
+        )}
+
         {/* Bannières publicitaires du vendeur */}
         {visibleBanners.length > 0 && (
           <section className="mb-10">
@@ -428,6 +466,13 @@ export default function VendorShopPage() {
               <p className="text-sm text-foreground-500">Ce vendeur n&apos;a pas encore publié de contenu.</p>
             </div>
           </section>
+        ) : query && produits.length + services.length + classified.length === 0 ? (
+          <div className="flex flex-col items-center justify-center py-16 text-center">
+            <div className="w-14 h-14 rounded-full bg-background-100 flex items-center justify-center mb-3">
+              <i className="ri-search-line text-xl text-foreground-400"></i>
+            </div>
+            <p className="text-sm text-foreground-500">Aucun contenu ne correspond à votre recherche.</p>
+          </div>
         ) : (
           <div className="space-y-6">
             <CollapsibleSection

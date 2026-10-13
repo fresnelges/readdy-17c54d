@@ -3968,3 +3968,29 @@ Avant, seuls le CSS du thème était injecté ; la structure des pages restait d
 - **Fichiers clés** : `src/pages/public/DetailHebergementPage.tsx`, `src/pages/dashboard/apps/formation/page.tsx`, `src/pages/dashboard/apps/formation/detail/page.tsx`, `src/pages/dashboard/settings/page.tsx`, `src/pages/superadmin/reseaux/page.tsx`, `src/pages/public/ServicesPage.tsx`, `src/pages/public/ProduitsPage.tsx`.
 - **Migration** : mise à jour du texte `reseaux.titre` (aucune structure de table modifiée).
 - **Vérifié** : code + **build ✅**. Non testé au clic dans le navigateur.
+
+### Phase 152 : Portfolio — cover + galerie + courte vidéo, recherche boutique vendeur/annonces, catégories publiques recherchables & bandeau « résultats filtrés » ✅
+- **Objectif** : (A) enrichir les projets portfolio (photo de couverture, plusieurs images, courte vidéo) côté création **et** site public ; (B) ajouter la **recherche par texte** sur la **boutique d'un vendeur** et sur les **annonces** de la marketplace ; (C) brancher la page **Catégories** publique sur la recherche directe (mot-clé → sous-sous-catégories) ; (D) afficher un **bandeau « résultats filtrés »** (compteur) au-dessus des grilles services/produits.
+
+#### A. Portfolio — photo de couverture + galerie + courte vidéo ✅
+- **Base** : colonnes `images` (URLs séparées par « | ») et `video` (URL) ajoutées à `portfolio` (non destructif). `product_image` reste la **photo de couverture**.
+- **Composant réutilisable** `PortfolioGalleryFields` : galerie multi-images (ajout/suppression, upload ≤ 6 Mo) + courte vidéo (MP4/WEBM ≤ 15 Mo, aperçu lecteur, suppression), utilisé à la création **et** à l'édition.
+- **Création** (`/dashboard/services/portfolio/new`) : « Photo de couverture » renommée + bloc galerie + vidéo ; enregistrement de `images`/`video`.
+- **Édition** (liste `/dashboard/services/portfolio`) : édition galerie + vidéo ; affichage galerie (miniatures, visionneuse plein écran) et lecteur vidéo en lecture seule.
+- **Site public** (`/portfolio`) : cartes **cliquables** (badges « N images » / « Vidéo ») ouvrant une **fiche détail** (couverture, vidéo, galerie cliquable, description, détails, tags, localisation, prix) + visionneuse plein écran.
+
+#### B. Recherche sur la boutique vendeur & les annonces marketplace ✅
+- **Boutique vendeur** (`VendorShopPage`) : champ de recherche (titre + description) au-dessus des sections ; filtre Produits / Services / Annonces ; compteur de résultats ; message d'état vide dédié ; la section « À la une » se masque pendant une recherche.
+- **Annonces marketplace** (`AnnoncesPage`) : recherche étendue au **titre + description** (en plus de la ville et de la catégorie déjà en place).
+- `MarketplaceFilters` : props de sous-catégorie **optionnelles** (la barre reste utilisable sans arbre de sous-catégories, ex. page Annonces).
+
+#### C. Page Catégories publique branchée sur la recherche ✅
+- La page `/categories` intègre une **barre de recherche locale** : un mot-clé filtre **tous les niveaux** (catégorie, sous-catégorie, **sous-sous-catégorie**) et affiche chaque résultat avec sa **chaîne complète** (Catégorie › Sous-catégorie › Sous-sous-catégorie), en un clic vers la page des vendeurs de la catégorie — rendu **direct** sans navigation intermédiaire.
+- Sans recherche, l'arbre de catégories classique reste affiché.
+
+#### D. Bandeau « résultats filtrés » (services / produits) ✅
+- `ServicesPage` et `ProduitsPage` : quand une **recherche** ou un **filtre de catégorie/sous-catégorie** est actif, un bandeau apparaît au-dessus de la grille avec le **nombre de résultats**, le rappel du mot-clé et de la catégorie, plus un bouton **« Réinitialiser »** (efface recherche + filtres).
+
+- **Fichiers clés** : `src/components/feature/PortfolioGalleryFields.tsx`, `src/pages/dashboard/services/portfolio/new/page.tsx`, `src/pages/dashboard/services/portfolio/page.tsx`, `src/pages/public/PortfolioPage.tsx`, `src/pages/public/VendorShopPage.tsx`, `src/pages/public/AnnoncesPage.tsx`, `src/components/feature/marketplace/MarketplaceFilters.tsx`, `src/pages/public/CategoriesPage.tsx`, `src/pages/public/ServicesPage.tsx`, `src/pages/public/ProduitsPage.tsx`.
+- **Migration** : `ALTER TABLE portfolio ADD COLUMN images text` ; `... ADD COLUMN video text` (non destructif).
+- **Vérifié** : code + **build ✅**. Non testé au clic dans le navigateur.

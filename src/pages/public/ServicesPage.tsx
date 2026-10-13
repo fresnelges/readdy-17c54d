@@ -282,6 +282,32 @@ export default function ServicesPublic() {
               )}
             </div>
           )}
+          {!loading && !error && (search.trim() || activeCategory !== null || activeSubCategory !== null) && (
+            <div className="mb-5 flex items-center gap-2 flex-wrap px-3.5 py-2.5 rounded-lg bg-primary-50 border border-primary-200/60">
+              <i className="ri-filter-3-line text-primary-600"></i>
+              <span className="text-sm font-semibold text-foreground-800">
+                {visibleServices.length} résultat{visibleServices.length > 1 ? 's' : ''}
+              </span>
+              {search.trim() && <span className="text-xs text-foreground-500">pour « {search.trim()} »</span>}
+              {activeSubCategory !== null && (
+                <span className="text-xs px-2 py-0.5 rounded-full bg-accent-100 text-accent-900 font-medium">
+                  {categories.find((c) => c.id === activeSubCategory)?.nom}
+                </span>
+              )}
+              {activeSubCategory === null && activeCategory !== null && (
+                <span className="text-xs px-2 py-0.5 rounded-full bg-secondary-100 text-secondary-900 font-medium">
+                  {categories.find((c) => c.id === activeCategory)?.nom}
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={() => { setSearch(''); setActiveCategory(null); setActiveSubCategory(null); }}
+                className="ml-auto text-xs font-medium text-primary-600 hover:text-primary-700 cursor-pointer whitespace-nowrap"
+              >
+                <i className="ri-close-line mr-0.5"></i>Réinitialiser
+              </button>
+            </div>
+          )}
           {loading ? (
             <div className="flex items-center justify-center py-20">
               <i className="ri-loader-4-line animate-spin text-2xl text-primary-500"></i>

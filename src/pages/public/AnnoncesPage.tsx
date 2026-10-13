@@ -76,7 +76,7 @@ export default function AnnoncesPage() {
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return annonces.filter((a) => {
-      if (q && !(a.titre || '').toLowerCase().includes(q)) return false;
+      if (q && ![(a.titre || ''), (a.description || '')].join(' ').toLowerCase().includes(q)) return false;
       if (city && (a.ville || '').trim() !== city) return false;
       if (category && String(a.idcategorie ?? '') !== category) return false;
       return true;

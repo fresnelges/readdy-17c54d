@@ -4,6 +4,8 @@ import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 import { getCommerceId } from '@/lib/ownership';
 import { uploadMediaFile } from '@/hooks/useUpload';
+import PortfolioGalleryFields from '@/components/feature/PortfolioGalleryFields';
+import { parseMediaList } from '@/lib/marketplaceCatalog';
 
 interface PortfolioItem {
   id: number;
@@ -11,6 +13,8 @@ interface PortfolioItem {
   description: string;
   detailssup: string | null;
   product_image: string;
+  images: string | null;
+  video: string | null;
   prix: number;
   categorie_id: number;
   tags: string | null;
@@ -51,6 +55,8 @@ export default function PortfolioPage() {
   const [editVille, setEditVille] = useState('');
   const [editPays, setEditPays] = useState('');
   const [editImage, setEditImage] = useState('');
+  const [editGallery, setEditGallery] = useState<string[]>([]);
+  const [editVideo, setEditVideo] = useState('');
   const [editCategorieId, setEditCategorieId] = useState('');
   const [newMediaFile, setNewMediaFile] = useState<File | null>(null);
   const [newMediaPreview, setNewMediaPreview] = useState('');
@@ -147,6 +153,8 @@ export default function PortfolioPage() {
     setEditVille(item.ville || '');
     setEditPays(item.pays || '');
     setEditImage(item.product_image || '');
+    setEditGallery(parseMediaList(item.images));
+    setEditVideo(item.video || '');
     setEditCategorieId(item.categorie_id ? String(item.categorie_id) : '');
     setNewMediaFile(null);
     setNewMediaPreview('');
@@ -180,6 +188,8 @@ export default function PortfolioPage() {
           ville: editVille.trim() || null,
           pays: editPays.trim() || null,
           product_image: finalImage || '',
+          images: editGallery.length > 0 ? editGallery.join('|') : null,
+          video: editVideo || null,
           taille: finalTaille,
         })
         .eq('id', detailItem.id);
@@ -514,6 +524,42 @@ export default function PortfolioPage() {
                   </div>
                 )}
               </div>
+
+              {/* Galerie d'images + courte vidéo */}
+              {editingDetail ? (
+                <PortfolioGalleryFields
+                  gallery={editGallery}
+                  onChangeGallery={setEditGallery}
+                  video={editVideo}
+                  onChangeVideo={setEditVideo}
+                />
+              ) : (
+                <>
+                  {parseMediaList(detailItem.images).length > 0 && (
+                    <div>
+                      <h5 className="text-xs font-semibold text-foreground-400 uppercase tracking-wide mb-2">Galerie</h5>
+                      <div className="grid grid-cols-3 sm:grid-cols-4 gap-2.5">
+                        {parseMediaList(detailItem.images).map((url) => (
+                          <button
+                            key={url}
+                            type="button"
+                            onClick={() => setFullscreenImage(url)}
+                            className="aspect-square rounded-lg overflow-hidden bg-background-100 border border-background-200/70 cursor-pointer"
+                          >
+                            <img src={url} alt={detailItem.titre} className="w-full h-full object-cover" />
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  {detailItem.video && (
+                    <div>
+                      <h5 className="text-xs font-semibold text-foreground-400 uppercase tracking-wide mb-2">Vidéo</h5>
+                      <video src={detailItem.video} controls className="w-full rounded-lg bg-black aspect-video" />
+                    </div>
+                  )}
+                </>
+              )}
 
               {/* Description */}
               {editingDetail ? (

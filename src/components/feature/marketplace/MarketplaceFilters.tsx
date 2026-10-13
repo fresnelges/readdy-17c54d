@@ -16,9 +16,9 @@ interface MarketplaceFiltersProps {
   category: string;
   onCategoryChange: (value: string) => void;
   categories: MarketplaceCategory[];
-  subCategory: string;
-  onSubCategoryChange: (value: string) => void;
-  subCategories: MarketplaceCategory[];
+  subCategory?: string;
+  onSubCategoryChange?: (value: string) => void;
+  subCategories?: MarketplaceCategory[];
   placeholder?: string;
 }
 
@@ -31,9 +31,9 @@ export default function MarketplaceFilters({
   category,
   onCategoryChange,
   categories,
-  subCategory,
+  subCategory = '',
   onSubCategoryChange,
-  subCategories,
+  subCategories = [],
   placeholder = 'Rechercher…',
 }: MarketplaceFiltersProps) {
   return (
@@ -90,7 +90,7 @@ export default function MarketplaceFilters({
           </span>
           <button
             type="button"
-            onClick={() => onSubCategoryChange('')}
+            onClick={() => onSubCategoryChange?.('')}
             className={`px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
               subCategory === ''
                 ? 'bg-accent-500 text-background-50'
@@ -103,7 +103,7 @@ export default function MarketplaceFilters({
             <button
               key={sub.id}
               type="button"
-              onClick={() => onSubCategoryChange(String(sub.id))}
+              onClick={() => onSubCategoryChange?.(String(sub.id))}
               className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
                 subCategory === String(sub.id)
                   ? 'bg-accent-500 text-background-50'
