@@ -14,6 +14,8 @@ export interface ClientAiChatMessage {
   role: 'user' | 'assistant';
   content: string;
   results?: Record<string, unknown>[];
+  /** Note vocale : référence durable de l'audio (réécoutable après refresh). */
+  audio?: { url: string; duration: number };
 }
 
 export interface ClientAiConversation {
@@ -53,13 +55,22 @@ export async function loadClientAiConversation(userId: number): Promise<ClientAi
         attachments: unknown;
       };
       const isAssistant = row.author_type === 'ai' || row.direction === 'outbound';
-      const results = Array.isArray(row.attachments)
+      const atts = Array.isArray(row.attachments)
         ? (row.attachments as Record<string, unknown>[])
         : [];
+      // Message assistant : les pièces jointes sont des résultats de recherche.
+      // Message utilisateur : une note vocale éventuelle (`kind: 'voice_note'`).
+      const voice = !isAssistant
+        ? atts.find((a) => a && a.kind === 'voice_note' && typeof a.url === 'string')
+        : undefined;
+      const results = isAssistant ? atts : [];
       return {
         role: isAssistant ? 'assistant' : 'user',
         content: row.body || '',
         results: results.length > 0 ? results : undefined,
+        audio: voice
+          ? { url: String(voice.url), duration: Number(voice.duration) || 0 }
+          : undefined,
       };
     });
 

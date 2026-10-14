@@ -4205,3 +4205,36 @@ Avant, seuls le CSS du thème était injecté ; la structure des pages restait d
 
 - **Fichiers clés** : `src/hooks/useSuperStats.ts`, `src/pages/superadmin/stats/page.tsx` + `components/{AcquisitionChart,TrafficSources}.tsx`, `src/pages/superadmin/users/components/UserDetailModal.tsx`, `src/hooks/useVoiceDictation.ts`.
 - **Vérifié** : code + **build ✅**.
+
+### Phase 161 : Chat IA client — note vocale envoyée comme message audio (transcription invisible) ✅
+- **Objectif** : dans le chat IA du compte normal (`/mon-compte`), quand l'utilisateur enregistre une note vocale, la transcription ne doit **pas** s'afficher dans la zone de saisie. Dès la transcription terminée, le **texte part aussitôt à l'IA** comme message — mais **visuellement le message est une note vocale réécoutable** (comme dans n'importe quelle messagerie). L'utilisateur peut réécouter l'audio et voir la réponse du chat.
+
+#### A. Micro en mode « note vocale » ✅
+- `useVoiceDictation` expose désormais un type **`VoiceResult`** (`text`, `audioUrl`, `durationSeconds`, `mimeType`) via un nouveau callback optionnel **`onResult`**. La durée est calculée à partir du début d'enregistrement (`recordStartRef`). Le blob est converti en URL de lecture (`URL.createObjectURL`) pour la réécoute. Le mode « insertion dans le champ » (`onTranscript`) reste intact pour les autres usages.
+- `VoiceInputButton` accepte la prop **`onVoiceResult`** (en plus de `onTranscript`) et la transmet à `useVoiceDictation`.
+
+#### B. Tour de passe-passe dans le chat ✅
+- `ClientChatTab` : le bouton micro utilise désormais **`onVoiceResult`** (plus d'insertion dans le champ de saisie).
+- Nouveau handler `handleVoiceNote` : à la fin de la transcription, il appelle **immédiatement** `handleSend(texte, { url, duration })` — donc le texte part à l'IA comme un vrai message.
+- `ChatMessage` porte un champ **`audio`** : le message s'affiche comme une note vocale réécoutable au lieu du texte. En coulisses, `content` conserve la transcription (mémoire conversationnelle envoyée à l'IA), mais elle n'est **jamais montrée** à l'écran.
+- Nouveau composant **`ChatVoiceNote`** (`src/pages/client/dashboard/components/ChatVoiceNote.tsx`) : bouton lecture/pause, **forme d'onde** cliquable pour se déplacer, temps écoulé / durée, entièrement basé sur les rôles StyleSystem.
+
+- **Fichiers clés** : `src/hooks/useVoiceDictation.ts`, `src/components/feature/VoiceInputButton.tsx`, `src/pages/client/dashboard/components/ClientChatTab.tsx`, `src/pages/client/dashboard/components/ChatVoiceNote.tsx`.
+- **Vérifié** : code + **build ✅**.
+
+### Phase 162 : Chat IA client — notes vocales durables (stockage du compte) & bouton « Voir la transcription » ✅
+- **Objectif** : (A) rendre les notes vocales **réécoutables même après un rafraîchissement** en enregistrant l'audio dans le **stockage du compte**, et (B) ajouter un petit bouton repliable **« Voir la transcription »** sous la note vocale pour relire le texte réellement envoyé à l'IA.
+
+#### A. Persistance durable de l'audio ✅
+- **Nouveau module** `src/lib/voiceStorage.ts` : `uploadVoiceNote(blob, userId, mimeType)` téléverse le blob via **SeaweedFS** (`uploadToSeaweedFS`, aperçu public) sous le dossier personnel **`users/{userId}/ai-voice/`** → l'audio est rangé dans le **stockage du compte** (compté dans le quota) et reste lisible par une balise `<audio>`. Garde-fou de taille (10 Mo) + extension déduite du mime (webm/m4a/ogg/mp3/wav).
+- `useVoiceDictation` : `VoiceResult` expose désormais aussi **`audioBlob`** (le Blob brut) en plus de l'`audioUrl` local (lecture immédiate).
+- `ClientChatTab.handleSend` : accepte un `audio` enrichi (`blob`, `mime`). Le message s'affiche **immédiatement** avec l'URL blob, et un helper **`ensureVoiceUrl()`** téléverse l'audio **une seule fois** (uniquement lorsqu'on s'apprête réellement à interroger le chat), puis joint `{ url, duration, mime }` au corps envoyé à l'edge function.
+- **Edge function `zifek-client-chat`** : accepte `audio` dans le corps et **persiste la référence durable** dans les `attachments` du message utilisateur (`[{ kind: 'voice_note', url, duration, mime }]`). Le `body` du message reste la **transcription** (mémoire conversationnelle IA).
+- **`coreClientChat`** (`loadClientAiConversation`) : au chargement du fil, reconstitue le champ **`audio`** (`{ url, duration }`) depuis les `attachments` des messages utilisateur → la note vocale est **réécoutable après refresh**. Les messages assistant gardent leurs `results`.
+
+#### B. Bouton « Voir la transcription » ✅
+- `ChatVoiceNote` accepte une prop **`transcript`** et affiche, sous la forme d'onde, un petit bouton repliable **« Voir la transcription » / « Masquer la transcription »** avec le texte transcrit (le `content` du message). Rendu en rôles StyleSystem, `break-words` / `whitespace-pre-wrap`.
+- `ClientChatTab` transmet `transcript={msg.content}` au lecteur.
+
+- **Fichiers clés** : `src/lib/voiceStorage.ts`, `src/hooks/useVoiceDictation.ts`, `src/components/feature/VoiceInputButton.tsx`, `src/pages/client/dashboard/components/ClientChatTab.tsx`, `src/pages/client/dashboard/components/ChatVoiceNote.tsx`, `src/lib/coreClientChat.ts`, `supabase/functions/zifek-client-chat/index.ts`.
+- **Vérifié** : code + **build ✅** + **edge function redéployée ✅**. Les notes vocales antérieures (avant cette phase) n'ont pas d'audio persisté ; seules les nouvelles sont réécoutables après refresh. Si l'upload échoue, repli transparent sur l'URL locale (réécoute pendant la session).

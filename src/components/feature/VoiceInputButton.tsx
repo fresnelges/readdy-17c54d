@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useVoiceDictation, VOICE_MAX_SECONDS } from '@/hooks/useVoiceDictation';
+import { useVoiceDictation, VOICE_MAX_SECONDS, type VoiceResult } from '@/hooks/useVoiceDictation';
 import { loadVoiceConfig, type VoiceConfig } from '@/lib/voiceConfig';
 
 /**
@@ -16,8 +16,13 @@ import { loadVoiceConfig, type VoiceConfig } from '@/lib/voiceConfig';
 
 interface VoiceInputButtonProps {
   userId?: number;
-  /** Reçoit le texte transcrit (à insérer dans le champ). */
-  onTranscript: (text: string) => void;
+  /** Reçoit le texte transcrit (champs « classiques » : insertion dans le champ). */
+  onTranscript?: (text: string) => void;
+  /**
+   * Mode « note vocale » (chat IA) : reçoit le texte ET l'audio. Le texte part
+   * à l'IA, l'audio s'affiche comme un message vocal réécoutable.
+   */
+  onVoiceResult?: (result: VoiceResult) => void;
   /** Libellé d'accessibilité (ex. « Dicter la description »). */
   title?: string;
   /** Position de la pastille d'erreur : au-dessus ou en dessous du bouton. */
@@ -42,6 +47,7 @@ function mmss(total: number): string {
 export default function VoiceInputButton({
   userId,
   onTranscript,
+  onVoiceResult,
   title = 'Dicter un message',
   placement = 'above',
 }: VoiceInputButtonProps) {
@@ -64,6 +70,7 @@ export default function VoiceInputButton({
     userId,
     language,
     onTranscript,
+    onResult: onVoiceResult,
   });
 
   if (!userId || !config || !config.enabled) return null;

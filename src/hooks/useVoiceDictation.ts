@@ -75,15 +75,35 @@ async function acquireStream(): Promise<MediaStream> {
   return sharedStream;
 }
 
+/**
+ * Résultat d'une dictée : le texte transcrit ET la note audio elle-même.
+ * Permet au chat IA d'envoyer le texte à l'IA tout en affichant l'audio.
+ */
+export interface VoiceResult {
+  text: string;
+  /** URL de lecture immédiate (blob local) de la note enregistrée. */
+  audioUrl: string;
+  /**
+   * Blob de l'enregistrement. Le chat IA le téléverse dans le stockage du
+   * compte pour que la note reste réécoutable après un rafraîchissement.
+   */
+  audioBlob: Blob;
+  /** Durée de l'enregistrement en secondes. */
+  durationSeconds: number;
+  mimeType: string;
+}
+
 interface UseVoiceDictationParams {
   userId?: number;
   /** Langue forcée ('auto' = détection automatique). */
   language: string;
-  /** Appelé avec le texte transcrit (jamais un envoi automatique). */
-  onTranscript: (text: string) => void;
+  /** Appelé avec le texte transcrit (champs « classiques » : insertion). */
+  onTranscript?: (text: string) => void;
+  /** Appelé quand la dictée doit aussi produire la note audio (chat IA). */
+  onResult?: (result: VoiceResult) => void;
 }
 
-export function useVoiceDictation({ userId, language, onTranscript }: UseVoiceDictationParams) {
+export function useVoiceDictation({ userId, language, onTranscript, onResult }: UseVoiceDictationParams) {
   const [status, setStatus] = useState<VoiceStatus>('idle');
   const [seconds, setSeconds] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -94,9 +114,12 @@ export function useVoiceDictation({ userId, language, onTranscript }: UseVoiceDi
   const timerRef = useRef<number | null>(null);
   const cancelledRef = useRef(false);
   const onTranscriptRef = useRef(onTranscript);
+  const onResultRef = useRef(onResult);
   const languageRef = useRef(language);
+  const recordStartRef = useRef(0);
 
   useEffect(() => { onTranscriptRef.current = onTranscript; }, [onTranscript]);
+  useEffect(() => { onResultRef.current = onResult; }, [onResult]);
   useEffect(() => { languageRef.current = language; }, [language]);
 
   const supported = typeof navigator !== 'undefined'
@@ -122,7 +145,7 @@ export function useVoiceDictation({ userId, language, onTranscript }: UseVoiceDi
     setSeconds(0);
   }, []);
 
-  const transcribe = useCallback(async (blob: Blob) => {
+  const transcribe = useCallback(async (blob: Blob, durationSeconds: number) => {
     if (!userId) {
       setError('Vous devez être connecté pour utiliser la dictée vocale.');
       setStatus('error');
@@ -157,7 +180,19 @@ export function useVoiceDictation({ userId, language, onTranscript }: UseVoiceDi
         setStatus('error');
         return;
       }
-      onTranscriptRef.current(text);
+      // Mode « chat IA » : on renvoie AUSSI la note audio, pour que le message
+      // s'affiche comme un vocal (réécoutable) pendant que le TEXTE part à l'IA.
+      if (onResultRef.current) {
+        onResultRef.current({
+          text,
+          audioUrl: URL.createObjectURL(blob),
+          audioBlob: blob,
+          durationSeconds: Math.max(1, Math.round(durationSeconds)),
+          mimeType: type,
+        });
+      } else {
+        onTranscriptRef.current?.(text);
+      }
       setStatus('idle');
       setSeconds(0);
       setError(null);
@@ -230,10 +265,14 @@ export function useVoiceDictation({ userId, language, onTranscript }: UseVoiceDi
           setStatus('error');
           return;
         }
-        void transcribe(blob);
+        const durationSeconds = recordStartRef.current
+          ? (Date.now() - recordStartRef.current) / 1000
+          : 0;
+        void transcribe(blob, durationSeconds);
       };
 
       rec.start();
+      recordStartRef.current = Date.now();
       setSeconds(0);
       setStatus('recording');
       timerRef.current = window.setInterval(() => {

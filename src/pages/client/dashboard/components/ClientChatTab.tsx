@@ -35,6 +35,9 @@ import VendorRatingBadge from '@/components/feature/marketplace/VendorRatingBadg
 import { fetchVendorRatings, type VendorRating } from '@/lib/vendorReviews';
 import ChatLocationBadge from './ChatLocationBadge';
 import VoiceInputButton from '@/components/feature/VoiceInputButton';
+import ChatVoiceNote from './ChatVoiceNote';
+import type { VoiceResult } from '@/hooks/useVoiceDictation';
+import { uploadVoiceNote } from '@/lib/voiceStorage';
 import {
   CURRENCIES,
   currencyInfo,
@@ -48,6 +51,8 @@ interface ChatMessage {
   role: 'user' | 'assistant';
   content: string;
   results?: SearchResult[];
+  /** Note vocale : le message s'affiche comme un audio (réécoutable). */
+  audio?: { url: string; duration: number };
 }
 
 type SearchResult = ChatSearchResult;
@@ -428,7 +433,7 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
     } catch { /* best-effort */ }
   }, [user, toggleFav, productCurrency]);
 
-  const handleSend = useCallback(async (raw?: string) => {
+  const handleSend = useCallback(async (raw?: string, audio?: { url: string; duration: number; blob?: Blob; mime?: string }) => {
     const text = (raw ?? input).trim();
     if (!text || loading || !user) return;
 
@@ -436,13 +441,32 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
     setPendingAction(null);
 
     // Contexte conversationnel envoyé au backend (mémoire de la discussion).
+    // Pour un vocal, `content` reste le TEXTE transcrit (mémoire IA), mais
+    // l'affichage se fait sous forme de note audio réécoutable.
     const historyPayload = messages.map((m) => ({ role: m.role, content: m.content }));
 
-    const userMsg: ChatMessage = { role: 'user', content: text };
+    const userMsg: ChatMessage = audio
+      ? { role: 'user', content: text, audio: { url: audio.url, duration: audio.duration } }
+      : { role: 'user', content: text };
     setMessages((prev) => [...prev, userMsg]);
     setInput('');
     lastQueryRef.current = text;
     setLoading(true);
+
+    // 🎙️ Note vocale : on téléverse l'audio dans le stockage du compte (une seule
+    // fois par envoi) pour qu'il reste réécoutable même après un rafraîchissement.
+    // Le texte transcrit part à l'IA ; l'audio est joint pour la persistance.
+    let voiceUrl: string | null = null;
+    const ensureVoiceUrl = async (): Promise<string | null> => {
+      if (!audio?.blob || !user?.id) return null;
+      if (voiceUrl) return voiceUrl;
+      try {
+        voiceUrl = await uploadVoiceNote(audio.blob, user.id, audio.mime);
+      } catch {
+        voiceUrl = null;
+      }
+      return voiceUrl;
+    };
 
     // ── Suivi de commande : l'assistant lit l'historique du client. ──
     // Tout se passe dans le fil, réponse immédiate (pas d'appel IA nécessaire).
@@ -564,6 +588,7 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
     if (isBookingRequest(text)) {
       try {
         const { date, time } = parseRequestedWhen(text);
+        const voiceAudioUrl = await ensureVoiceUrl();
         const { data } = await supabase.functions.invoke('zifek-client-chat', {
           body: {
             message: text,
@@ -571,6 +596,7 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
             history: historyPayload,
             userCity: user["Ville"] || '',
             userCountry: user["Pays"] || '',
+            audio: voiceAudioUrl ? { url: voiceAudioUrl, duration: audio?.duration ?? 0, mime: audio?.mime ?? null } : undefined,
           },
         });
         const reply = (data?.reply as string) || '';
@@ -691,6 +717,7 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
     }
 
     try {
+      const voiceAudioUrl = await ensureVoiceUrl();
       const { data, error } = await supabase.functions.invoke('zifek-client-chat', {
         body: {
           message: text,
@@ -698,6 +725,7 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
           history: historyPayload,
           userCity: user["Ville"] || '',
           userCountry: user["Pays"] || '',
+          audio: voiceAudioUrl ? { url: voiceAudioUrl, duration: audio?.duration ?? 0, mime: audio?.mime ?? null } : undefined,
         },
       });
 
@@ -874,22 +902,18 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
     else navigate(`/service/${r.id}`);
   };
 
-  // Insère le texte issu de la dictée vocale dans le champ, à la position du
-  // curseur (ou à la fin) SANS effacer le contenu existant. Aucun envoi
-  // automatique : l'utilisateur relit et corrige avant d'envoyer.
-  const insertTranscript = useCallback((text: string) => {
-    const el = inputRef.current;
-    setInput((prev) => {
-      if (!el) return prev ? `${prev} ${text}` : text;
-      const start = el.selectionStart ?? prev.length;
-      const end = el.selectionEnd ?? prev.length;
-      const before = prev.slice(0, start);
-      const after = prev.slice(end);
-      const sep = before && !/\s$/.test(before) ? ' ' : '';
-      return `${before}${sep}${text}${after}`;
+  // ── Tour de passe-passe vocal ──
+  // Dès que la note vocale est transcrite, on n'insère RIEN dans le champ :
+  // le texte part aussitôt à l'IA comme message, et l'affichage montre la
+  // note audio (réécoutable) — comme dans n'importe quel chat.
+  const handleVoiceNote = useCallback((result: VoiceResult) => {
+    void handleSend(result.text, {
+      url: result.audioUrl,
+      duration: result.durationSeconds,
+      blob: result.audioBlob,
+      mime: result.mimeType,
     });
-    el?.focus();
-  }, []);
+  }, [handleSend]);
 
   return (
     <div className="flex flex-col h-full min-h-0">
@@ -1069,7 +1093,11 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
                     ? 'bg-background-100 text-foreground-800'
                     : 'bg-accent-100/70 text-foreground-800'
                 }`}>
-                  <div style={{ whiteSpace: 'pre-wrap' }}>{msg.content}</div>
+                  {msg.audio ? (
+                    <ChatVoiceNote src={msg.audio.url} durationSeconds={msg.audio.duration} transcript={msg.content} />
+                  ) : (
+                    <div style={{ whiteSpace: 'pre-wrap' }}>{msg.content}</div>
+                  )}
                 </div>
               </div>
 
@@ -1375,7 +1403,7 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
               placeholder="Ex: Je veux me coiffer à Fès..."
               className="flex-1 px-4 py-2.5 bg-background-50 border border-background-200/70 rounded-full text-sm focus:outline-none focus:border-accent-300"
             />
-            <VoiceInputButton userId={user?.id} onTranscript={insertTranscript} />
+            <VoiceInputButton userId={user?.id} onVoiceResult={handleVoiceNote} />
             <button
               onClick={() => handleSend()}
               disabled={!input.trim() || loading}

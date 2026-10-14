@@ -952,6 +952,7 @@ async function persistAiExchange(supabase: any, params: {
   location?: string;
   provider: string;
   results: Record<string, unknown>[];
+  audio?: { url: string; duration?: number; mime?: string | null } | null;
 }): Promise<number | null> {
   // 🔔 Les notifications/timeline marchand ne partent PLUS ici (à l'affichage
   // des résultats). Elles sont déclenchées uniquement au CLIC réel du client
@@ -1013,7 +1014,11 @@ async function persistAiExchange(supabase: any, params: {
           author_user_id: params.userId,
           author_name: params.userName || "Client",
           body: params.message.slice(0, 4000),
-          attachments: [],
+          // 🎙️ Note vocale : on range la référence durable de l'audio dans les
+          // pièces jointes du message (le `body` reste la transcription).
+          attachments: params.audio && params.audio.url
+            ? [{ kind: "voice_note", url: params.audio.url, duration: params.audio.duration ?? 0, mime: params.audio.mime ?? null }]
+            : [],
           is_internal: false,
         },
         {
@@ -1110,7 +1115,7 @@ Deno.serve(async (req: Request) => {
       });
     }
 
-    const { message, userId, history, userCity: rawUserCity, userCountry: rawUserCountry } = body;
+    const { message, userId, history, userCity: rawUserCity, userCountry: rawUserCountry, audio: rawAudio } = body;
 
     if (!message || !userId) {
       return new Response(
@@ -1123,6 +1128,16 @@ Deno.serve(async (req: Request) => {
     const userCity = typeof rawUserCity === "string" ? rawUserCity.trim() : "";
     const userCountry = typeof rawUserCountry === "string" ? rawUserCountry.trim() : "";
 
+
+    // Note vocale éventuelle : référence durable de l'audio téléversée par le
+    // client (stockage du compte). Sert uniquement à la persistance du fil.
+    const voiceAudio = rawAudio && typeof rawAudio === "object" && typeof rawAudio.url === "string" && rawAudio.url
+      ? {
+          url: rawAudio.url as string,
+          duration: Number(rawAudio.duration) || 0,
+          mime: typeof rawAudio.mime === "string" ? rawAudio.mime : null,
+        }
+      : null;
 
     const priorHistory: { role: string; content: string }[] = Array.isArray(history)
       ? (history as { role: string; content: string }[]).slice(-6)
@@ -1406,6 +1421,7 @@ Deno.serve(async (req: Request) => {
       location,
       provider: activeProvider?.name || "keyword",
       results,
+      audio: voiceAudio,
     }).catch((e) => {
       console.error("[persist] background error:", e instanceof Error ? e.message : e);
       return null;
