@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { useParams } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useTenant } from '@/hooks/useTenant';
+import { detectTrafficSource } from '@/lib/trafficSource';
 
 function sessionId(): string {
   try {
@@ -46,6 +47,8 @@ export default function TenantVisitTracker() {
     } catch { /* stockage indisponible */ }
 
     const now = new Date().toISOString();
+    // Provenance réelle du visiteur (Google, WhatsApp, Facebook, Instagram…).
+    const traffic = detectTrafficSource();
     // Écriture best-effort : ne bloque jamais l'affichage de la boutique.
     void supabase
       .from('visitesiteweb')
@@ -53,7 +56,7 @@ export default function TenantVisitTracker() {
         boutique_nom: tenant.nomcommerce || tenant.name || '',
         subdomain: tenant.user_name || '',
         boutique_id: tenant.id,
-        source: 'direct',
+        source: traffic.source,
         visiteur: sessionId(),
         ip: '',
         date: now,
@@ -118,7 +121,7 @@ export function ProductViewTracker() {
           user_id: String(tenant.id),
           boutique: tenant.nomcommerce || tenant.name || '',
           boutique_id: tenant.id,
-          source: 'direct',
+          source: detectTrafficSource().source,
           sessionid: sessionId(),
           sessionname: '',
           sce: '',

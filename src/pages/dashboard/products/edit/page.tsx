@@ -24,6 +24,8 @@ import { setEntityTags, listTagIdsForEntity } from '@/lib/coreSocle';
 import { listCoreLanguages } from '@/lib/coreSystem';
 import TagSelector from '@/components/feature/TagSelector';
 import MediaLibraryPicker from '@/components/feature/MediaLibraryPicker';
+import VoiceInputButton from '@/components/feature/VoiceInputButton';
+import { insertTranscriptAtCursor } from '@/lib/voiceInsert';
 import TranslationEditor, { type EntityTranslation, type TranslationLanguage } from '@/components/feature/TranslationEditor';
 
 interface ProductCategory {
@@ -130,6 +132,7 @@ export default function EditProductPage() {
   const [digitalNote, setDigitalNote] = useState('');
   const [digitalUploading, setDigitalUploading] = useState(false);
   const digitalInputRef = useRef<HTMLInputElement>(null);
+  const descriptionRef = useRef<HTMLTextAreaElement>(null);
   const [sku, setSku] = useState('');
   const [barcode, setBarcode] = useState('');
   const [subcategory, setSubcategory] = useState('');
@@ -579,8 +582,18 @@ export default function EditProductPage() {
           </div>
 
           <div>
-            <label className="block text-sm font-semibold text-foreground-800 mb-1.5">{t('prf.description', { defaultValue: 'Description' })}</label>
-            <textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={3}
+            <div className="flex items-center justify-between gap-2 mb-1.5">
+              <label className="block text-sm font-semibold text-foreground-800">{t('prf.description', { defaultValue: 'Description' })}</label>
+              <VoiceInputButton
+                userId={user?.id}
+                title="Dicter la description"
+                onTranscript={(text) => {
+                  setDescription((prev) => insertTranscriptAtCursor(descriptionRef.current, prev, text));
+                  descriptionRef.current?.focus();
+                }}
+              />
+            </div>
+            <textarea ref={descriptionRef} value={description} onChange={(e) => setDescription(e.target.value)} rows={3}
               className="w-full px-3 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 focus:outline-none focus:border-primary-300 transition-colors resize-none" />
           </div>
 

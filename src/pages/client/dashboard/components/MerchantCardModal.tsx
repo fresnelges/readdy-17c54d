@@ -105,9 +105,9 @@ export default function MerchantCardModal({
           .order('created_at', { ascending: false })
           .limit(24),
         supabase
-          .from('services')
+          .from('nospartenairesservices')
           .select('id, titre, description, prix, product_image, ville, pays')
-          .or(`owner.eq.${merchantId},idvendeur.eq.${merchantId}`)
+          .eq('idcommerce', merchantId)
           .order('id', { ascending: false })
           .limit(24),
         supabase

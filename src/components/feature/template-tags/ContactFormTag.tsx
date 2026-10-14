@@ -1,5 +1,8 @@
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { useTenant } from '@/hooks/useTenant';
+import { useAuth } from '@/hooks/useAuth';
+import VoiceInputButton from '@/components/feature/VoiceInputButton';
+import { insertTranscriptAtCursor } from '@/lib/voiceInsert';
 import { supabase } from '@/lib/supabase';
 import { pushNotification } from '@/lib/notifications';
 
@@ -9,6 +12,16 @@ export default function ContactFormTag() {
   const [status, setStatus] = useState<'idle' | 'submitting' | 'success' | 'error'>('idle');
   const [message, setMessage] = useState('');
   const { tenant } = useTenant();
+  const { user } = useAuth();
+
+  // Dictée vocale : n'apparaît que pour les utilisateurs connectés.
+  const msgRef = useRef<HTMLTextAreaElement>(null);
+  const handleVoice = (text: string) => {
+    const el = msgRef.current;
+    if (!el) return;
+    el.value = insertTranscriptAtCursor(el, el.value, text);
+    el.focus();
+  };
 
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -132,10 +145,14 @@ export default function ContactFormTag() {
             />
           </div>
           <div>
-            <label htmlFor="tmpl_contact_message" className="block text-sm font-medium text-foreground-700 mb-1">
-              Message
-            </label>
+            <div className="flex items-center justify-between gap-2 mb-1">
+              <label htmlFor="tmpl_contact_message" className="block text-sm font-medium text-foreground-700">
+                Message
+              </label>
+              <VoiceInputButton userId={user?.id} onTranscript={handleVoice} title="Dicter le message" placement="below" />
+            </div>
             <textarea
+              ref={msgRef}
               id="tmpl_contact_message"
               name="message"
               required

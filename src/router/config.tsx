@@ -103,6 +103,7 @@ import DashboardStoragePage from "../pages/dashboard/storage/page";
 import DynamicAppPage from "../pages/dashboard/app/dynamic/page";
 import SuperAdminLayout from "../components/feature/SuperAdminLayout";
 import SuperAdminDashboard from "../pages/superadmin/page";
+import SuperAdminStats from "../pages/superadmin/stats/page";
 import SuperAdminUsers from "../pages/superadmin/users/page";
 import SuperAdminThemes from "../pages/superadmin/themes/page";
 import ThemeGeneratePage from "../pages/superadmin/themes/generate/page";
@@ -449,6 +450,7 @@ const routes: RouteObject[] = [
     element: <SuperAdminLayout />,
     children: [
       { index: true, element: <SuperAdminDashboard /> },
+      { path: "stats", element: <SuperAdminStats /> },
       { path: "users", element: <SuperAdminUsers /> },
       { path: "themes", element: <SuperAdminThemes /> },
       { path: "themes/generate", element: <ThemeGeneratePage /> },

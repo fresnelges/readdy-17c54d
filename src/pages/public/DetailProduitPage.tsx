@@ -13,6 +13,7 @@ import { menuRoleLabel } from '@/lib/menuRole';
 import { getOrganizationByCommerce } from '@/lib/zifekCore';
 import ReviewsSection from '@/components/feature/ReviewsSection';
 import FavoriteButton from '@/components/feature/FavoriteButton';
+import { useThemePageTracking } from '@/hooks/useThemePageTracking';
 
 interface ProductItem {
   id: number;
@@ -41,6 +42,8 @@ export default function DetailProduitPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const { tenant, isTenant, loading: tenantLoading } = useTenant();
+  // Suivi de visite de la fiche produit publique (vues, IP, géo, provenance).
+  useThemePageTracking('product', tenant?.id ?? null, isTenant && !!tenant);
   const { addToCart, currency } = useCart();
   const whatsapp = useStoreWhatsApp();
 

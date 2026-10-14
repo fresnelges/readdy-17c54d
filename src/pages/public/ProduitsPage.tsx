@@ -4,6 +4,7 @@ import { supabase } from '@/lib/supabase';
 import { useTenant } from '@/hooks/useTenant';
 import { getProductImage } from '@/lib/productMedia';
 import { useSectionContent } from '@/hooks/useSectionContent';
+import { useThemePageTracking } from '@/hooks/useThemePageTracking';
 import { trackEvent, trackAddToCart } from '@/lib/facebookPixel';
 import { useCart } from '@/hooks/useCart';
 import { useAuth } from '@/hooks/useAuth';
@@ -51,6 +52,8 @@ export default function ProduitsPublic() {
   const [error, setError] = useState<string | null>(null);
   const { tenant, isTenant } = useTenant();
   const { before, highlight, subtitle } = useSectionContent('produits');
+  // Suivi de visite de la page produits publique (vues, IP, géo, provenance).
+  useThemePageTracking('produits', tenant?.id ?? null, isTenant && !!tenant);
   const { addToCart, currency } = useCart();
   const { isFav, toggle: toggleFavorite } = useFavorites();
   const { user } = useAuth();

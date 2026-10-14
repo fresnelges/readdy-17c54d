@@ -34,6 +34,7 @@ import MerchantCardModal from './MerchantCardModal';
 import VendorRatingBadge from '@/components/feature/marketplace/VendorRatingBadge';
 import { fetchVendorRatings, type VendorRating } from '@/lib/vendorReviews';
 import ChatLocationBadge from './ChatLocationBadge';
+import VoiceInputButton from '@/components/feature/VoiceInputButton';
 import {
   CURRENCIES,
   currencyInfo,
@@ -288,6 +289,8 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
   // Dernière requête du client (contexte pour les stats du marchand).
   const lastQueryRef = useRef('');
   const currencyRef = useRef<HTMLDivElement>(null);
+  // Champ de saisie du chat : cible de l'insertion du texte dicté.
+  const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => { chatEndRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages]);
   useEffect(() => { setSelected(null); }, []);
@@ -871,6 +874,23 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
     else navigate(`/service/${r.id}`);
   };
 
+  // Insère le texte issu de la dictée vocale dans le champ, à la position du
+  // curseur (ou à la fin) SANS effacer le contenu existant. Aucun envoi
+  // automatique : l'utilisateur relit et corrige avant d'envoyer.
+  const insertTranscript = useCallback((text: string) => {
+    const el = inputRef.current;
+    setInput((prev) => {
+      if (!el) return prev ? `${prev} ${text}` : text;
+      const start = el.selectionStart ?? prev.length;
+      const end = el.selectionEnd ?? prev.length;
+      const before = prev.slice(0, start);
+      const after = prev.slice(end);
+      const sep = before && !/\s$/.test(before) ? ' ' : '';
+      return `${before}${sep}${text}${after}`;
+    });
+    el?.focus();
+  }, []);
+
   return (
     <div className="flex flex-col h-full min-h-0">
       {/* Barre mince : localisation à gauche, sélecteur de devise à droite. */}
@@ -1347,6 +1367,7 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
         <div className="p-4 border-t border-background-200/70 flex-shrink-0">
           <div className="flex items-center gap-2">
             <input
+              ref={inputRef}
               type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
@@ -1354,6 +1375,7 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
               placeholder="Ex: Je veux me coiffer à Fès..."
               className="flex-1 px-4 py-2.5 bg-background-50 border border-background-200/70 rounded-full text-sm focus:outline-none focus:border-accent-300"
             />
+            <VoiceInputButton userId={user?.id} onTranscript={insertTranscript} />
             <button
               onClick={() => handleSend()}
               disabled={!input.trim() || loading}
@@ -1375,6 +1397,7 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
                 media={resultMedia(selected)}
                 alt={selected.name}
                 coverClassName="h-48 rounded-lg"
+                fallbackUrl={selected.boutique?.image}
               />
               <button
                 type="button"
@@ -1504,10 +1527,28 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
                     Réserver maintenant
                   </button>
                   <button
-                    onClick={() => { handleAction(selected); setSelected(null); }}
+                    onClick={() => {
+                      // Le bouton ouvre la fiche du commerce DANS l'application
+                      // (au lieu de rediriger vers une page externe), pour
+                      // retrouver ses produits, services et la réservation.
+                      if (selected.boutique) {
+                        notifyMerchantOnAiClick({
+                          userId: user?.id ?? 0,
+                          userName: user?.name ?? null,
+                          merchantId: selected.boutique.id,
+                          itemName: selected.boutique.name,
+                          itemType: 'boutique',
+                          query: lastQueryRef.current,
+                        });
+                        setMerchant(selected.boutique);
+                      } else {
+                        navigate(`/service/${selected.id}`);
+                      }
+                      setSelected(null);
+                    }}
                     className="w-full py-3 bg-background-100 border border-background-200/70 text-foreground-700 rounded-full text-sm font-medium hover:bg-background-200/70 transition-colors cursor-pointer flex items-center justify-center gap-2 whitespace-nowrap"
                   >
-                    <i className="ri-external-link-line"></i>
+                    <i className="ri-store-2-line"></i>
                     Voir la page du service
                   </button>
                 </div>

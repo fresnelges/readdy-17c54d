@@ -1,7 +1,9 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useTenant } from '@/hooks/useTenant';
 import { useSectionContent } from '@/hooks/useSectionContent';
+import { useThemePageTracking } from '@/hooks/useThemePageTracking';
 
 interface PortfolioItem {
   id: number;
@@ -35,6 +37,12 @@ export default function PortfolioPublic() {
   const [error, setError] = useState<string | null>(null);
   const { tenant, isTenant } = useTenant();
   const { before, highlight, subtitle } = useSectionContent('portfolio');
+  // Suivi de visite de la page portfolio publique (vues, IP, géo, provenance).
+  useThemePageTracking('portfolio', tenant?.id ?? null, isTenant && !!tenant);
+  // Ouverture automatique d'un projet depuis l'accueil (?item=<id>).
+  const [searchParams] = useSearchParams();
+  const openItemId = Number(searchParams.get('item') || 0);
+  const autoOpenedRef = useRef(false);
 
   useEffect(() => {
     setLoading(true);
@@ -54,6 +62,17 @@ export default function PortfolioPublic() {
       .catch(() => setError('Erreur de chargement'))
       .finally(() => setLoading(false));
   }, [isTenant, tenant]);
+
+  // Si l'URL contient ?item=<id>, on ouvre directement la fiche du projet cliqué
+  // depuis la page d'accueil (après le chargement de la liste).
+  useEffect(() => {
+    if (autoOpenedRef.current || !openItemId || items.length === 0) return;
+    const target = items.find((it) => it.id === openItemId);
+    if (target) {
+      setDetailItem(target);
+      autoOpenedRef.current = true;
+    }
+  }, [openItemId, items]);
 
   // Catégories de service du commerce : servent de filtres sur le portfolio public.
   useEffect(() => {

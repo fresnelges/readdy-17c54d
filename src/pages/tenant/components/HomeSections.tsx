@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom';
 import { servicesGridClass } from '@/lib/homeBlocks';
+import { useDisplayCurrency } from '@/hooks/useDisplayCurrency';
 
 // ─────────────────────────────────────────────────────────────
 // Sections réutilisables de la page d'accueil publique (type Services).
@@ -55,12 +56,6 @@ export function coverImage(productImage: string | null | undefined): string {
 const PLACEHOLDER =
   'https://readdy.ai/api/search-image?query=Clean%20minimal%20warm%20neutral%20gradient%20background%20with%20soft%20lighting%20and%20subtle%20geometric%20shapes%2C%20editorial%20style%2C%20calm%20elegant%20composition&width=800&height=600&seq=home-section-placeholder&orientation=landscape';
 
-function formatPrice(value: number | null | undefined, monaie: string): string {
-  const n = Number(value || 0);
-  if (!n) return '';
-  return `${n.toLocaleString()} ${monaie}`;
-}
-
 // ── En-tête de section avec lien « Voir plus » ──────────────────
 export function SectionHeading({
   icon,
@@ -94,6 +89,7 @@ export function SectionHeading({
 // ── Carte service ───────────────────────────────────────────────
 function ServiceCard({ service, monaie }: { service: ServiceRow; monaie: string }) {
   const img = coverImage(service.product_image);
+  const { display, original } = useDisplayCurrency(monaie);
   const price = Number(service.prix || 0);
   const promo = service.prix_promo != null ? Number(service.prix_promo) : null;
   return (
@@ -116,11 +112,16 @@ function ServiceCard({ service, monaie }: { service: ServiceRow; monaie: string 
           <div className="text-right flex-shrink-0">
             {promo != null ? (
               <>
-                <span className="text-sm font-bold text-primary-600 block">{formatPrice(promo, monaie)}</span>
-                <span className="text-xs text-foreground-400 line-through">{formatPrice(price, monaie)}</span>
+                <span className="text-sm font-bold text-primary-600 block">{display(promo)}</span>
+                <span className="text-xs text-foreground-400 line-through">{display(price)}</span>
               </>
             ) : (
-              <span className="text-sm font-bold text-primary-600">{formatPrice(price, monaie)}</span>
+              <>
+                <span className="text-sm font-bold text-primary-600">{display(price)}</span>
+                {original(price) && (
+                  <span className="block text-[10px] text-foreground-400">{original(price)}</span>
+                )}
+              </>
             )}
           </div>
         </div>
@@ -176,12 +177,14 @@ export function ServicesGrid({
 
 // ── Portfolio ───────────────────────────────────────────────────
 export function PortfolioGrid({ items, monaie }: { items: ProjectRow[]; monaie: string }) {
+  const { display } = useDisplayCurrency(monaie);
   return (
     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
       {items.map((item) => (
-        <div
+        <Link
           key={item.id}
-          className="bg-background-50 border border-background-200/70 rounded-lg overflow-hidden hover:border-background-300/60 transition-all duration-200"
+          to={`/portfolio?item=${item.id}`}
+          className="bg-background-50 border border-background-200/70 rounded-lg overflow-hidden hover:border-background-300/60 transition-all duration-200 cursor-pointer no-underline block"
         >
           <div className="h-44 bg-background-100 overflow-hidden">
             <img
@@ -196,7 +199,7 @@ export function PortfolioGrid({ items, monaie }: { items: ProjectRow[]; monaie: 
               <h3 className="text-sm font-semibold text-foreground-900">{item.titre}</h3>
               {Number(item.prix || 0) > 0 && (
                 <span className="text-sm font-bold text-primary-600 whitespace-nowrap flex-shrink-0">
-                  {formatPrice(item.prix, monaie)}
+                  {display(Number(item.prix))}
                 </span>
               )}
             </div>
@@ -210,14 +213,17 @@ export function PortfolioGrid({ items, monaie }: { items: ProjectRow[]; monaie: 
                 ))}
               </div>
             )}
-            <div className="pt-2 border-t border-background-200/70">
+            <div className="pt-2 border-t border-background-200/70 flex items-center justify-between gap-2">
               <span className="text-xs text-foreground-400">
                 <i className="ri-map-pin-line mr-1"></i>
                 {item.ville && item.pays ? `${item.ville}, ${item.pays}` : item.ville || item.pays || 'Non spécifié'}
               </span>
+              <span className="text-xs font-medium text-primary-600 whitespace-nowrap">
+                Voir <i className="ri-arrow-right-line"></i>
+              </span>
             </div>
           </div>
-        </div>
+        </Link>
       ))}
     </div>
   );

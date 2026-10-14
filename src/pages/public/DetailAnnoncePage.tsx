@@ -9,6 +9,7 @@ import { useCart } from '@/hooks/useCart';
 import AnnonceCard from '@/components/feature/marketplace/AnnonceCard';
 import VendorRatingBadge from '@/components/feature/marketplace/VendorRatingBadge';
 import { fetchVendorRatings, type VendorRating } from '@/lib/vendorReviews';
+import { useThemePageTracking } from '@/hooks/useThemePageTracking';
 import DetailProduitPage from '@/pages/public/DetailProduitPage';
 import DetailServicePage from '@/pages/public/DetailServicePage';
 import {
@@ -55,6 +56,8 @@ export default function DetailAnnoncePage() {
   const location = useLocation();
   const { addToCart } = useCart();
   const { tenant, theme, isTenant, loading: tenantLoading } = useTenant();
+  // Suivi de visite de la page annonce/service publique (vues, IP, géo, provenance).
+  useThemePageTracking('annonce', tenant?.id ?? null, isTenant && !!tenant);
   const storeWhatsApp = useStoreWhatsApp();
   const monaie = normalizeCurrency(tenant?.monaie || 'MAD');
   const storeName = resolveStoreName(tenant, theme);

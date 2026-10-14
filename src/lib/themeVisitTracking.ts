@@ -1,4 +1,5 @@
 import { supabase } from '@/lib/supabase';
+import { detectTrafficSource } from '@/lib/trafficSource';
 
 // ============================================================
 // Suivi de visites des pages de thème (sites publics des marchands).
@@ -18,6 +19,7 @@ export interface ThemeVisitEvent {
   event: 'view' | 'leave' | 'ping';
   duration_seconds?: number;
   referrer?: string;
+  source?: string;
 }
 
 /** Identifiant de session stable (mémorisé tant que l'onglet est ouvert). */
@@ -44,6 +46,7 @@ export async function trackThemePageVisit(payload: ThemeVisitEvent): Promise<voi
         ...payload,
         session_id: getVisitSessionId(),
         referrer: payload.referrer ?? (typeof document !== 'undefined' ? document.referrer : ''),
+        source: payload.source ?? detectTrafficSource().source,
       },
     });
   } catch {

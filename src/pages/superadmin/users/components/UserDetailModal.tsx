@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { resolveMediaUrl } from '@/lib/mediaUrl';
 import {
   fetchUserProfile,
@@ -157,6 +158,30 @@ export default function UserDetailModal({ userId, onClose, onAccountTypeSaved }:
   ];
 
   const avatar = resolveMediaUrl(profile?.image);
+  const navigate = useNavigate();
+
+  /**
+   * Ouvre la page Statistiques déjà filtrée sur ce site.
+   * On mémorise le périmètre (mêmes clés que la page stats) avant de naviguer :
+   * la page le restaure automatiquement à l'ouverture.
+   */
+  const openStats = () => {
+    const end = new Date();
+    const start = new Date();
+    start.setDate(end.getDate() - 30);
+    const iso = (d: Date) =>
+      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    try {
+      localStorage.setItem(
+        'zifek_superstats_filter',
+        JSON.stringify({ startDate: iso(start), endDate: iso(end), scopeId: profile?.id ?? userId }),
+      );
+    } catch {
+      /* stockage indisponible */
+    }
+    onClose();
+    navigate('/superadmin/stats');
+  };
 
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
@@ -184,6 +209,16 @@ export default function UserDetailModal({ userId, onClose, onAccountTypeSaved }:
               </span>
             </div>
           </div>
+          {isMerchant && (
+            <button
+              onClick={openStats}
+              className="hidden sm:flex items-center gap-1.5 px-3 py-2 rounded-full bg-primary-100 text-primary-900 text-xs font-semibold hover:bg-primary-200/70 transition-colors cursor-pointer whitespace-nowrap flex-shrink-0"
+              title="Ouvrir les statistiques de ce site"
+            >
+              <i className="ri-bar-chart-box-line"></i>
+              Statistiques
+            </button>
+          )}
           {isMerchant && (
             <button
               onClick={openShop}

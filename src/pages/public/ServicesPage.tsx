@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useTenant } from '@/hooks/useTenant';
 import { useSectionContent } from '@/hooks/useSectionContent';
+import { useThemePageTracking } from '@/hooks/useThemePageTracking';
 import { useAuth } from '@/hooks/useAuth';
 import { useFavorites } from '@/hooks/useFavorites';
 import FavoriteBadge from '@/components/feature/FavoriteBadge';
@@ -41,6 +42,8 @@ export default function ServicesPublic() {
   const [error, setError] = useState<string | null>(null);
   const { tenant, isTenant } = useTenant();
   const { before, highlight, subtitle } = useSectionContent('services');
+  // Suivi de visite de la page services publique (vues, IP, géo, provenance).
+  useThemePageTracking('services', tenant?.id ?? null, isTenant && !!tenant);
   const { isFav, toggle: toggleFavorite } = useFavorites();
   const { user } = useAuth();
   const navigate = useNavigate();

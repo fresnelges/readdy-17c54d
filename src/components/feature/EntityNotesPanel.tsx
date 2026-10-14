@@ -1,4 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useAuth } from '@/hooks/useAuth';
+import VoiceInputButton from '@/components/feature/VoiceInputButton';
+import { insertTranscriptAtCursor } from '@/lib/voiceInsert';
 import {
   createCoreNote,
   listCoreNotes,
@@ -43,6 +46,14 @@ export default function EntityNotesPanel({
   const [visibility, setVisibility] = useState('internal');
   const [saving, setSaving] = useState(false);
   const [busyId, setBusyId] = useState<number | null>(null);
+
+  // Dictée vocale : insertion dans le corps de la note (utilisateurs connectés).
+  const { user } = useAuth();
+  const bodyRef = useRef<HTMLTextAreaElement>(null);
+  const handleTranscript = useCallback((text: string) => {
+    setBody((prev) => insertTranscriptAtCursor(bodyRef.current, prev, text));
+    bodyRef.current?.focus();
+  }, []);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -131,6 +142,7 @@ export default function EntityNotesPanel({
         <div className="px-4 py-3 border-b border-background-200/60 bg-background-100/50 space-y-2">
           <input className={INPUT} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Titre (optionnel)" />
           <textarea
+            ref={bodyRef}
             className={`${INPUT} resize-none`}
             rows={3}
             maxLength={500}
@@ -153,15 +165,22 @@ export default function EntityNotesPanel({
                 </button>
               ))}
             </div>
-            <button
-              type="button"
-              onClick={add}
-              disabled={saving || !body.trim()}
-              className="flex items-center gap-1.5 px-4 py-2 rounded-full bg-primary-500 text-background-50 text-xs font-semibold whitespace-nowrap hover:bg-primary-600 transition-colors cursor-pointer disabled:opacity-50"
-            >
-              {saving ? <i className="ri-loader-4-line animate-spin"></i> : <i className="ri-check-line"></i>}
-              Enregistrer
-            </button>
+            <div className="flex items-center gap-2">
+              <VoiceInputButton
+                userId={user?.id}
+                onTranscript={handleTranscript}
+                title="Dicter la note"
+              />
+              <button
+                type="button"
+                onClick={add}
+                disabled={saving || !body.trim()}
+                className="flex items-center gap-1.5 px-4 py-2 rounded-full bg-primary-500 text-background-50 text-xs font-semibold whitespace-nowrap hover:bg-primary-600 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                {saving ? <i className="ri-loader-4-line animate-spin"></i> : <i className="ri-check-line"></i>}
+                Enregistrer
+              </button>
+            </div>
           </div>
         </div>
       )}

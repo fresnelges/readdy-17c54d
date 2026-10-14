@@ -8,13 +8,15 @@ interface Props {
   coverClassName?: string;
   /** Affiche la grille de miniatures sous l'image principale. */
   showThumbnails?: boolean;
+  /** Image de repli (ex. logo de la boutique) si le résultat n'a aucune image. */
+  fallbackUrl?: string;
 }
 
 /**
  * Galerie média du chat IA : plusieurs images ET vidéos, avec visionneuse
  * plein écran (navigation clavier + lecture vidéo). Tout reste dans le chat.
  */
-export default function ChatMediaGallery({ media, alt, coverClassName, showThumbnails = true }: Props) {
+export default function ChatMediaGallery({ media, alt, coverClassName, showThumbnails = true, fallbackUrl }: Props) {
   const [index, setIndex] = useState(0);
   const [fullscreen, setFullscreen] = useState(false);
 
@@ -45,13 +47,17 @@ export default function ChatMediaGallery({ media, alt, coverClassName, showThumb
 
   if (total === 0) {
     return (
-      <div className={`w-full rounded-lg bg-background-100 flex items-center justify-center ${coverClassName || 'h-48'}`}>
-        <div className="text-center">
-          <div className="w-12 h-12 mx-auto mb-2 rounded-full bg-background-200/70 flex items-center justify-center">
-            <i className="ri-image-line text-xl text-foreground-400"></i>
+      <div className={`w-full rounded-lg bg-background-100 flex items-center justify-center overflow-hidden ${coverClassName || 'h-48'}`}>
+        {fallbackUrl ? (
+          <img src={fallbackUrl} alt={alt} className="w-full h-full object-contain" onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }} />
+        ) : (
+          <div className="text-center">
+            <div className="w-12 h-12 mx-auto mb-2 rounded-full bg-background-200/70 flex items-center justify-center">
+              <i className="ri-image-line text-xl text-foreground-400"></i>
+            </div>
+            <span className="text-xs text-foreground-400">Aucune image</span>
           </div>
-          <span className="text-xs text-foreground-400">Aucune image</span>
-        </div>
+        )}
       </div>
     );
   }

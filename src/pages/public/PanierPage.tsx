@@ -6,11 +6,14 @@ import { chargesVat, computeVat, VAT_RATE } from '@/lib/tax';
 import { isDigitalProduct } from '@/lib/productType';
 import { useStoreWhatsApp, buildWhatsAppUrl } from '@/hooks/useStoreWhatsApp';
 import { resolveStoreName } from '@/lib/display';
+import { useThemePageTracking } from '@/hooks/useThemePageTracking';
 
 export default function PanierPublic() {
   const navigate = useNavigate();
   const { items, count, subtotal, currency, removeFromCart, updateQuantity } = useCart();
   const { tenant, theme } = useTenant();
+  // Suivi de visite du panier public (vues, IP, géo, provenance).
+  useThemePageTracking('panier', tenant?.id ?? null, !!tenant);
   const { display, original } = useDisplayCurrency(currency);
   const whatsapp = useStoreWhatsApp();
 

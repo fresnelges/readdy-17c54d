@@ -3994,3 +3994,214 @@ Avant, seuls le CSS du thème était injecté ; la structure des pages restait d
 - **Fichiers clés** : `src/components/feature/PortfolioGalleryFields.tsx`, `src/pages/dashboard/services/portfolio/new/page.tsx`, `src/pages/dashboard/services/portfolio/page.tsx`, `src/pages/public/PortfolioPage.tsx`, `src/pages/public/VendorShopPage.tsx`, `src/pages/public/AnnoncesPage.tsx`, `src/components/feature/marketplace/MarketplaceFilters.tsx`, `src/pages/public/CategoriesPage.tsx`, `src/pages/public/ServicesPage.tsx`, `src/pages/public/ProduitsPage.tsx`.
 - **Migration** : `ALTER TABLE portfolio ADD COLUMN images text` ; `... ADD COLUMN video text` (non destructif).
 - **Vérifié** : code + **build ✅**. Non testé au clic dans le navigateur.
+
+### Phase 153 : Dictée vocale (Whisper / speech-to-text) dans le chat IA client, activable par le SuperAdmin ✅
+- **Objectif** : permettre à l'utilisateur de **parler au lieu de taper** dans le chat IA de l'espace client. L'audio est transcrit par le serveur **Whisper** (Docker, VPS) via une fonction backend sécurisée. La fonctionnalité est **désactivée par défaut** et **activée par le SuperAdmin**, qui peut aussi éditer l'**URL d'API** et le **modèle** depuis la page API.
+
+#### A. Base de données ✅
+- Colonnes ajoutées à `zifek` (non destructif) : `whisper_enabled boolean DEFAULT false`, `whisper_api_url text`, `whisper_model text`, `whisper_language text`. Valeurs par défaut pré-remplies (endpoint `…/v1/audio/transcriptions`, modèle `Systran/faster-whisper-small`, langue `auto`).
+
+#### B. Edge Function sécurisée `transcribe-audio` ✅
+- **Architecture** : Utilisateur → Micro → Frontend → `transcribe-audio` (backend) → Whisper Docker → Texte. La clé `WHISPER_API_KEY` vit **uniquement** dans les secrets backend (jamais dans le navigateur).
+- Actions JSON : `config` (activation + langue, pour afficher/masquer le bouton), `admin_config` et `save_config` (réservés au SuperAdmin, vérif. `users.typecompte ∈ {0,1}`).
+- **Transcription** (`multipart/form-data`, champ `file`) : vérification activation + compte actif (`users.active`), **limite de débit** en mémoire (15 / 5 min par utilisateur), taille max **8 Mo** ; envoi à Whisper avec `model` + `language` (auto par défaut, `darija` → `ar`) ; renvoie uniquement `{ text }`. Timeout 60 s, messages d'erreur explicites. Aucune donnée audio ni texte transcrit n'est journalisée.
+
+#### C. Frontend — hook & composant micro ✅
+- `src/hooks/useVoiceDictation.ts` : `getUserMedia` + `MediaRecorder`, choix du **MIME type** selon le navigateur (WebM/Opus, MP4/M4A, OGG), **arrêt auto à 30 s**, états `idle/requesting/recording/transcribing/error`, gestion des erreurs (micro refusé, absent, navigateur non compatible, réseau, vide, délai). Le blob est libéré après transcription.
+- `src/components/feature/VoiceInputButton.tsx` : bouton micro discret et responsive ; se **masque** si le SuperAdmin n'a pas activé la fonctionnalité ; **sélecteur de langue** (Auto, Français, English, العربية, Darija, Español) ; pendant l'enregistrement → compteur + boutons **Arrêter** / **Annuler** ; puis « Transcription… » ; en cas d'échec → message + **Réessayer**. Aucun envoi automatique du message.
+- **Insertion** dans `ClientChatTab` : le texte transcrit est inséré **à la position du curseur** (ou à la fin) sans effacer le contenu existant ; l'utilisateur relit et corrige avant d'envoyer. Le clavier reste toujours utilisable même si la dictée échoue.
+
+#### D. SuperAdmin — activation & configuration ✅
+- Nouvelle carte **« Dictée vocale (Whisper) »** (`WhisperSettings.tsx`) dans **Paramètres → API & IA** (`/superadmin/settings`) : interrupteur d'activation, édition de l'**URL d'API**, du **modèle** et de la **langue par défaut**, enregistrement via l'edge function. Rappel que la clé `WHISPER_API_KEY` reste un secret backend.
+
+- **Fichiers clés** : `supabase/functions/transcribe-audio/index.ts`, `src/hooks/useVoiceDictation.ts`, `src/components/feature/VoiceInputButton.tsx`, `src/pages/client/dashboard/components/ClientChatTab.tsx`, `src/pages/superadmin/settings/components/WhisperSettings.tsx`, `src/pages/superadmin/settings/page.tsx`.
+- **Secret backend** : `WHISPER_API_KEY`.
+- **Migration** : `ALTER TABLE zifek ADD COLUMN whisper_enabled boolean DEFAULT false` ; `... ADD COLUMN whisper_api_url text` ; `... ADD COLUMN whisper_model text` ; `... ADD COLUMN whisper_language text`.
+- **Vérifié** : code + **build ✅** + edge function déployée. Transcription réelle **non testée** (dépend du serveur Whisper et de l'autorisation micro du navigateur).
+
+### Phase 154 : Dictée vocale — champs étendus, test de connexion & indicateur d'usage ✅
+- **Objectif** : uniformiser l'expérience de dictée (au-delà du chat IA), permettre au SuperAdmin de **valider sa configuration Whisper en un clic**, et **mesurer l'usage** (combien de messages sont dictés plutôt que tapés).
+
+#### A. Dictée vocale étendue à d'autres champs ✅
+- **Décision** : micro réservé aux **utilisateurs connectés** (le bouton n'apparaît jamais pour un visiteur anonyme).
+- **Composant rendu réutilisable** : `VoiceInputButton` lit désormais la configuration via un **cache partagé** (`src/lib/voiceConfig.ts`, un seul appel réseau par page) et accepte un **placement** de la pastille d'erreur (`above` / `below`).
+- **Helper d'insertion partagé** `src/lib/voiceInsert.ts` (`insertTranscriptAtCursor`) : insertion **à la position du curseur** (ou à la fin) sans effacer le contenu, réutilisé partout.
+- **Champs équipés** :
+  - **Notes internes** (`EntityNotesPanel`) — le micro est placé à côté du bouton Enregistrer.
+  - **Description de produit** — création (`products/new`) **et** édition (`products/edit`), micro dans l'en-tête du champ.
+  - **Formulaire de contact** (`ContactFormTag`) — micro à côté du libellé « Message » (visible uniquement pour les connectés).
+- Aucun envoi automatique : l'utilisateur relit et corrige avant de valider.
+
+#### B. Bouton « Tester la connexion Whisper » (SuperAdmin) ✅
+- Nouvelle action **`test_connection`** de l'edge function `transcribe-audio` (réservée au SuperAdmin) : envoie un **court WAV silencieux** (généré côté serveur, 16 kHz mono) à l'endpoint configuré avec la clé et le modèle, puis interprète la réponse (**succès**, clé refusée 401/403, erreur HTTP, **délai/URL injoignable**). La clé n'est **jamais** renvoyée au navigateur.
+- Bouton **« Tester la connexion Whisper »** dans la carte `WhisperSettings`, avec **latence** affichée et message de résultat clair.
+
+#### C. Indicateur « Dictée active » (usage) ✅
+- **Nouvelle table `whisper_usage_events`** (`user_id`, `language`, `char_count`, `created_at`) + RLS (accès **service-role uniquement**).
+- L'edge function enregistre **chaque transcription réussie** (best-effort, n'échoue jamais la transcription).
+- Nouvelle action **`usage_stats`** : renvoie **total / 30 j / 7 j / aujourd'hui**.
+- La carte `WhisperSettings` affiche un bloc **« Dictée active »** avec le nombre de **messages dictés plutôt que tapés** (total + périodes).
+
+- **Fichiers clés** : `src/lib/voiceConfig.ts`, `src/lib/voiceInsert.ts`, `src/components/feature/VoiceInputButton.tsx`, `src/components/feature/EntityNotesPanel.tsx`, `src/pages/dashboard/products/{new,edit}/page.tsx`, `src/components/feature/template-tags/ContactFormTag.tsx`, `supabase/functions/transcribe-audio/index.ts`, `src/pages/superadmin/settings/components/WhisperSettings.tsx`.
+- **Migration** : `CREATE TABLE whisper_usage_events` (+ RLS + index `created_at`).
+- **Vérifié** : code + **build ✅** + edge function redéployée. Test de connexion réel **non exécuté** (dépend de la joignabilité du serveur Whisper).
+
+### Phase 155 : SuperAdmin — Centre de vue globale (page « Statistiques ») ✅
+- **Objectif** : offrir au SuperAdmin une page **Statistiques & vue globale** qui rassemble, à l'image du Super Dashboard SaaS de référence, les visites (sites commerçants, pages produits, pages services, accueil Zifek), les KPI de la plateforme, l'évolution dans le temps, les sources de trafic et les classements — avec **filtre par commerce/site + plage de dates**. **Décision** : pas de bloc IA/Grok (uniquement statistiques et graphiques).
+- **Route** : `/superadmin/stats` + entrée de navigation « Statistiques & vue globale » dans `SuperAdminLayout` (accès `permission: null`).
+
+#### A. Moteur de données (hook)
+- `src/hooks/useSuperStats.ts` : agrège depuis le Readdy Backend — `visitesiteweb`, `visiteproduitsiteweb`, `visiteservicesiteweb`, `visitelandingpage` (période + depuis la création, visiteurs uniques par IP), `product_items`, `services`, `userwebsite`, `users` (sites/commerces), `order_headers` (commandes + CA de la période).
+- Agrégations : **évolution quotidienne** (aire), **sources de trafic** (`source` + « Direct / inconnu »), **top sites / produits / services** (compteurs + uniques + utilisateurs du site), **derniers visiteurs** (page, boutique, IP masquée, date).
+- `useCommerceList()` : liste des commerces pour le filtre (utilisateurs `typecompte > 1`, **hors type Client**).
+- Lecture **réelle** uniquement : états vides propres quand une table n'a pas encore de données.
+
+#### B. Interface (`/superadmin/stats`)
+- **En-tête** recto de filtre : badge « Données réelles Zifek », titre « Super Dashboard SaaS », sélecteur **Commerce / site** (« Tout le SaaS » + liste), **Début / Fin**, bouton **Appliquer le filtre**, rappel de la période.
+- **Grille KPI** (lignes de 4) : visites/visiteurs uniques depuis la création, visites/visiteurs uniques sur la période ; visites accueil Zifek / sites commerçants / pages produits / pages services ; comptes utilisateurs des sites / sites-commerces / produits / services ; commandes + CA (période).
+- **Graphique** : « Évolution des visites » (aire, recharts) + panneau « Sources de trafic ».
+- **Classements** : Sites / Produits / Services les plus visités.
+- **Bas de page** : « Derniers visiteurs » + carte « Répartition géographique » (information honnête : la géolocalisation IP n'est pas encore collectée sur les tables de visites).
+
+- **Fichiers clés** : `src/hooks/useSuperStats.ts`, `src/pages/superadmin/stats/page.tsx`, `src/pages/superadmin/stats/components/{KpiCard,StatsFilterHero,VisitsChart,TrafficSources,TopListCard,RecentVisitors}.tsx`, `src/router/config.tsx`, `src/components/feature/SuperAdminLayout.tsx`.
+- **Migration** : aucune (lecture seule des tables existantes).
+- **Vérifié** : code + **build ✅**. Test au clic **non exécuté**.
+
+### Phase 156 : SuperAdmin — Statistiques investisseurs (géo IP réelle, export CSV, filtre persistant, traction) ✅
+- **Objectif** : transformer la page « Statistiques & vue globale » en véritable **tableau de bord investisseurs** (traction + KPI) : géolocalisation réelle des visiteurs (pays/villes), export CSV des KPI + classements, filtre de période persistant, et comparatif avec la période précédente.
+
+#### A. Géolocalisation IP réelle (pays / villes) ✅
+- **Table `geo_ip_cache`** (ip PK, country, country_code, city, region, latitude, longitude, updated_at) + RLS (service role uniquement). Cache des résolutions IP pour ne jamais re-interroger une même adresse.
+- **Colonnes ajoutées** à `theme_page_visits` : `city`, `country_code` (`country` existait déjà).
+- **Edge Function `geo-locate`** (service role) : collecte les IP uniques des tables de visites, résout les IP manquantes via **ipwho.is** (gratuit, sans clé) avec concurrence limitée (3), met en cache (`geo_ip_cache`), puis **reporte pays/ville/code pays sur `theme_page_visits`**. Best-effort (jamais bloquant).
+- **Edge Function `theme-visit-track` enrichie** : géolocalisation **inline cache-first** sur les événements `view` (les pings fréquents ne déclenchent aucun appel externe) → les **nouvelles visites** sont géolocalisées dès l'arrivée.
+- **Hook `useSuperStats`** : `loadGeo()` agrège la répartition par **pays** (avec code ISO) et par **villes** depuis `theme_page_visits` (filtre période + boutique, événement `view`), et **auto-enrichit** une fois par session (appel à `geo-locate` puis relecture) quand des visites restent sans géo.
+- **Composant `GeoBreakdown`** : carte « Répartition géographique » réelle (drapeaux emoji par code pays, barres de proportion, puces « principales villes ») — remplace l'ancien placeholder.
+
+#### B. Export CSV (KPI + classements) ✅
+- `src/lib/statsExport.ts` : `buildSuperStatsCsv()` + `downloadSuperStatsCsv()` — export complet **UTF-8 BOM** (séparateur `;`, ouvrable directement dans Excel FR) : en-tête (périmètre, période, date), KPI (avec variation), évolution quotidienne, sources, classements sites/produits/services, répartition géographique pays + villes.
+- Bouton **« Exporter CSV »** dans `StatsFilterHero` (désactivé si aucune donnée), nom de fichier `zifek-stats_<début>_<fin>.csv`.
+
+#### C. Filtre de période persistant ✅
+- `localStorage` (`zifek_superstats_filter`) : le dernier périmètre (dates + commerce) est **mémorisé à chaque application** et **restauré au montage** → la page réouvre sur le dernier choix. Badge « Périmètre mémorisé automatiquement » dans l'en-tête.
+
+#### D. Traction investisseurs (comparatif période précédente) ✅
+- `useSuperStats` calcule la **période précédente de même longueur** (visites, visiteurs uniques, commandes, CA) et expose `deltas` (variation en %).
+- `KpiCard` accepte `delta` (+ flèche verte/rouge) affiché sous « Visites période », « Visiteurs uniques période », « Commandes » et « CA ».
+
+- **Fichiers clés** : `supabase/functions/geo-locate/index.ts`, `supabase/functions/theme-visit-track/index.ts`, `src/hooks/useSuperStats.ts`, `src/lib/statsExport.ts`, `src/pages/superadmin/stats/page.tsx`, `src/pages/superadmin/stats/components/{GeoBreakdown,KpiCard,StatsFilterHero}.tsx`.
+- **Migration** : `CREATE TABLE geo_ip_cache` (+ RLS) ; `ALTER TABLE theme_page_visits ADD COLUMN city, country_code`.
+- **Vérifié** : code + **build ✅** + deux Edge Functions déployées. Backfill réel des IP déclenché automatiquement à l'ouverture de la page (dépend de la joignabilité de ipwho.is). Test au clic **non exécuté**.
+
+### Phase 157 : SuperAdmin — Statistiques investisseurs v2 (traction, graphique superposé, contenus marketplace, rapport PDF & présentation PowerPoint) ✅
+- **Objectif** : transformer `/superadmin/stats` en un vrai **dossier investisseurs** : bloc « Traction » en tête, graphique superposé période actuelle vs précédente, exposition de **tous** les contenus mesurables (marketplace produits/services, produits boutique, services), titres compréhensifs (le mot « commerçant » est retiré, on parle uniquement de « site »), et **génération d'un rapport PDF** + **d'une présentation PowerPoint éditables**.
+
+#### A. Bloc « Traction » en tête de page ✅
+- Nouveau calcul réel dans `useSuperStats` (`loadTraction`) sur `theme_page_visits` (vues des 60 derniers jours) : **croissance 7 j** et **croissance 30 j** (comparées aux périodes équivalentes précédentes), **taux de retour visiteurs** (visiteurs revenus ≥ 2 fois / total visiteurs) et **principaux pays**.
+- Nouveau composant **`TractionPanel`** (bandeau sombre en tête de page, avant les KPI) : 4 tuiles — Croissance 7 j, Croissance 30 j, Top 3 pays (drapeaux), Taux de retour. États de chargement et « aucune donnée » gérés.
+
+#### B. Graphique superposé « période actuelle vs précédente » ✅
+- `useSuperStats` expose `comparisonByDay` (séries alignées par index : `current` / `previous`) construit à partir de la période précédente de même longueur.
+- `VisitsChart` refondu en `ComposedChart` : **aire** (période actuelle) + **ligne pointillée** (période précédente) + légende, avec affichage de la **variation %** globale dans l'en-tête.
+
+#### C. Tous les contenus mesurables mis en avant ✅
+- Nouveau calcul marketplace dans `useSuperStats` : annonces totales, **produits marketplace**, **services marketplace**, **annonces publiées sur la période**, produits boutique, **produits numériques**, services Zifek.
+- Nouveau composant **`ContentsStats`** (« Contenus & publications ») : grille de 7 compteurs (annonces marketplace, produits/services marketplace, annonces publiées, produits boutique, produits numériques, services) — donc les **services publiés dans les marketplaces et sur Zifek sont bien affichés**.
+
+#### D. Titres compréhensifs (fin du mot « commerçant ») ✅
+- KPI renommés : « Visites des sites de la plateforme », « Sites de la plateforme », sélecteur « Site ». Plus aucune mention de « commerçant » dans la page.
+
+#### E. Rapport investisseurs PDF ✅
+- Nouveau `src/lib/investorReport.ts` (`generateInvestorReport`) via **jsPDF** : page de couverture, synthèse exécutive (6 KPI avec variations), traction (7 j / 30 j, taux de retour), audience par type (barres), contenus & publications, répartition géographique et classements (sites/produits/services), pied de page avec pagination. Bouton **« Rapport investisseurs (PDF) »**.
+
+#### F. Présentation PowerPoint éditable ✅
+- Nouveau `src/lib/presentationExport.ts` (`generateZifekPresentation`) via **pptxgenjs** (layout 16:9 `LAYOUT_WIDE`) : 8 diapositives — couverture, synthèse exécutive, traction, audience par type, contenus & publications, géographie, classements, vision & prochaines étapes. Fichier `.pptx` **entièrement modifiable** dans PowerPoint / Google Slides. Bouton **« Présentation PowerPoint »** (état « Génération… »).
+
+- **Fichiers clés** : `src/hooks/useSuperStats.ts` (traction + comparaison + marketplace), `src/pages/superadmin/stats/page.tsx`, `src/pages/superadmin/stats/components/{TractionPanel,ContentsStats,VisitsChart,StatsFilterHero,KpiCard}.tsx`, `src/lib/investorReport.ts`, `src/lib/presentationExport.ts`.
+- **Dépendances** : `jspdf` et `pptxgenjs` (déjà présentes au projet).
+- **Vérifié** : code + **build ✅**. Génération réelle des fichiers testée côté navigateur **non exécutée** (dépend du runtime du navigateur de l'utilisateur).
+
+### Phase 158 : SuperAdmin — Statistiques v3 (comptage services corrigé, répartition par type de compte, présentation dans Documents Zifek & branding) ✅
+- **Objectif** : corriger un comptage erroné (« Services des sites » affichait 0 alors que des sites publient des services), ajouter la **répartition par type de compte**, faire que la **présentation générée s'affiche dans l'app Documents Zifek** (et non en téléchargement externe), et appliquer le **logo Zifek + la charte de couleurs** aux diapositives et à la couverture du rapport PDF.
+
+#### A. Correction du comptage des services ✅
+- **Cause** : « Services Zifek » lisait la table legacy `services` (vide). Les services réellement publiés par les sites vivent dans **`nospartenairesservices`** (portée `idcommerce`).
+- `useSuperStats` : nouveau `fetchServicesCount(scopeId)` (filtre par `idcommerce`) → le compteur reflète les **services réellement publiés par les sites** ; les noms des top services sont désormais résolus depuis `nospartenairesservices`.
+- Libellé du bloc « Contenus & publications » renommé **« Services des sites »**, et le rapport PDF s'aligne sur le même libellé.
+
+#### B. Répartition par type de compte ✅
+- Nouvelle agrégation dans `useSuperStats` : normalisation des libellés `typecompte` en catégories **Boutique / Services / Mixte / Restauration / Autres** (`accountBucket`), calculée sur les seuls comptes marchands (clients exclus).
+- Nouveau composant **`AccountTypeBreakdown`** : barre empilée globale + légende détaillée (icône, nombre, pourcentage). Affiche aussi la même répartition dans la présentation PowerPoint.
+
+#### C. Présentation générée directement dans Documents Zifek ✅
+- `src/lib/presentationExport.ts` **refondu** : `buildZifekPresentation(stats, meta)` construit un diaporama au **format interne de l'app Documents** (`{ slides: Slide[] }`, diapositives « riches » avec éléments text/shape positionnés en %), au lieu d'un `.pptx` téléchargé.
+- Le bouton **« Présentation (Documents) »** de la page stats **enregistre un document `powerpoint`** (`createDocumentWithContent`) au nom de l'utilisateur connecté → la présentation **apparaît dans l'app Documents Zifek**, y est éditable et s'exporte en `.pptx` depuis l'éditeur. Un **toast** confirme l'enregistrement (ou l'erreur).
+- 10 diapositives : couverture, synthèse exécutive, traction, audience par type, contenus & publications, répartition par type de compte, géographie, classements, charte graphique, vision & prochaines étapes.
+
+#### D. Logo Zifek + charte de couleurs ✅
+- Logo Zifek **dessiné** (marque « Z » + wordmark) et **rangée de pastilles de la charte** intégrés à la couverture de la présentation, à une diapositive dédiée « Charte graphique Zifek », et à la **couverture du rapport PDF** (marque + bandeau de couleurs, via jsPDF).
+- Charte basée sur l'identité Zifek réelle (Bleu #155C9C, Bleu nuit #284875, Turquoise #479CA7, Terracotta #B36023, Vert #356637, Olive #718E50, Crème #F7F9F8, Ivoire #E3E2D9, Navy #172C43).
+
+- **Fichiers clés** : `src/hooks/useSuperStats.ts`, `src/pages/superadmin/stats/components/{AccountTypeBreakdown,ContentsStats,StatsFilterHero}.tsx`, `src/pages/superadmin/stats/page.tsx`, `src/lib/presentationExport.ts`, `src/lib/investorReport.ts`, `src/lib/documents.ts` (réutilisation de `createDocumentWithContent`).
+- **Vérifié** : code + **build ✅**. Ouverture de la présentation dans l'app Documents à confirmer par l'utilisateur (runtime navigateur).
+
+### Phase 159 : Statistiques v4 & corrections transverses (filtre par type de compte, courbe d'acquisition, sources de trafic réelles, portfolio cliquable, devise services/portfolio, chat IA) ✅
+- **Objectif** : rendre la page stats filtrable par type de compte, ajouter une courbe d'acquisition (sites/comptes par mois) dans le dashboard **et** la synthèse investisseurs, capter la **provenance réelle** des visiteurs (Google, WhatsApp, Facebook, Instagram…), permettre d'ouvrir un projet depuis « Nos réalisations » vers `/portfolio`, corriger la conversion de devise des services/portfolio, corriger deux bugs du chat IA client, et ajouter un bouton « Ouvrir dans Documents » après l'enregistrement de la présentation.
+
+#### A. Filtre par type de compte (page stats cliquable) ✅
+- `useSuperStats` accepte `accountType` : calcul d'un **ensemble d'ids de sites** (`siteIds`) transmis à toutes les lectures (visites, sources, géo, traction) via `.in('boutique_id', …)`.
+- `AccountTypeBreakdown` : cartes **cliquables** (Boutique / Services / Mixte / Restauration / Autres) → filtrent toute la page ; bandeau « Page filtrée… » + bouton Réinitialiser.
+
+#### B. Courbe d'acquisition « Nouveaux sites / comptes par mois » ✅
+- `useSuperStats.acquisition` : agrégation des `users.datecreation` sur **12 mois** (sites marchands + comptes).
+- Nouveau composant **`AcquisitionChart`** (recharts, barres sites + ligne comptes) sur la page stats.
+- Ajouté au **rapport PDF** (graphe à barres) et à la **présentation PowerPoint/Documents** (diapositive dédiée).
+
+#### C. Sources de trafic réelles (toutes provenances) ✅
+- Nouveau `src/lib/trafficSource.ts` : détection par **UTM**, **referrer** et **user-agent in-app** (Google, Bing, Facebook, Instagram, WhatsApp, TikTok, LinkedIn, YouTube, Telegram…).
+- **Colonne `theme_page_visits.source`** ajoutée ; l'Edge Function `theme-visit-track` calcule la source (repli serveur sur le referrer) → agrégation `loadTrafficSources` fusionnée aux sources historiques dans `useSuperStats`.
+- `TenantVisitTracker` + suivi produit + pages publiques écrivent la source réelle ; **suivi de visite ajouté sur toutes les pages publiques** (produits, services, portfolio, fiche produit, fiche annonce, panier) → vues + IP + géolocalisation + provenance partout.
+
+#### D. Portfolio cliquable depuis l'accueil → `/portfolio` pré-ouvert ✅
+- `HomeSections.PortfolioGrid` : chaque carte est un lien vers `/portfolio?item=<id>`.
+- `PortfolioPage` lit le paramètre `?item=` et **ouvre automatiquement la fiche** du projet cliqué.
+
+#### E. Devise sur les services & le portfolio ✅
+- `HomeSections` (services + portfolio) utilise `useDisplayCurrency` → prix **convertis dans la devise du visiteur** (+ montant d'origine). Les pages produits/panier/détail convertissaient déjà.
+
+#### F. Chat IA client — corrections ✅
+- `MerchantCardModal` lit désormais les services dans **`nospartenairesservices`** (`idcommerce`) → l'onglet Services n'est plus vide (« Aucun service pour ce commerce » corrigé).
+- « Voir la page du service » ouvre la **fiche commerce DANS l'application** (au lieu d'une page externe) ; `ChatMediaGallery` accepte une **image de repli** (logo de la boutique) → plus de « Aucune image ».
+
+#### G. Bouton « Ouvrir dans Documents » ✅
+- Après l'enregistrement de la présentation, un bouton **« Ouvrir dans Documents »** apparaît dans l'en-tête de filtre et ouvre `/dashboard/documents`.
+
+- **Fichiers clés** : `src/hooks/useSuperStats.ts`, `src/pages/superadmin/stats/page.tsx` + `components/{AccountTypeBreakdown,AcquisitionChart,StatsFilterHero}.tsx`, `src/lib/{investorReport,presentationExport,trafficSource,themeVisitTracking}.ts`, `supabase/functions/theme-visit-track/index.ts`, `src/components/feature/TenantVisitTracker.tsx`, `src/pages/tenant/components/HomeSections.tsx`, `src/pages/public/{PortfolioPage,ProduitsPage,ServicesPage,DetailProduitPage,DetailAnnoncePage,PanierPage}.tsx`, `src/pages/client/dashboard/components/{MerchantCardModal,ClientChatTab,ChatMediaGallery}.tsx`.
+- **Migration** : `ALTER TABLE theme_page_visits ADD COLUMN source text`.
+- **Vérifié** : code + **build ✅**. Edge Function `theme-visit-track` redéployée.
+
+### Phase 160 : Statistiques v5 — visiteurs uniques fiables, comparatif d'acquisition YoY, camembert des sources, bouton « Statistiques » par site & micro du chat réutilisable ✅
+- **Objectif** : corriger le bug « visiteurs uniques = 0 » alors que des visites existent, rendre les titres KPI compréhensibles, comparer l'acquisition avec l'année précédente, afficher les sources en camembert cliquable, ouvrir les stats depuis la fiche de chaque site, et faire que le mode vocal du chat ne demande le micro qu'une fois.
+
+#### A. Bug « visiteurs uniques = 0 » (corrigé) ✅
+- **Cause** : les tables historiques `visitesiteweb` / `visitelandingpage` enregistrent des lignes avec la colonne **`ip` vide** → les visites étaient comptées mais les visiteurs uniques retombaient à 0.
+- **Correctif** : `useSuperStats` lit désormais les **vraies IP** depuis `theme_page_visits` (event `view`) et les fusionne aux IP historiques — global **et** par site (`topSites`). Les uniques sont bornés au total de visites (jamais « plus d'uniques que de visites »).
+
+#### B. Titres KPI compréhensibles ✅
+- « Visites totales (depuis la création) », « Visiteurs uniques (depuis la création) », « Visites (période analysée) », « Visiteurs uniques (période analysée) » — libellés parallèles et explicites (fini « Visites sur la période sélectionnée »).
+
+#### C. Comparatif d'acquisition « mois actuel vs même mois de l'an dernier » ✅
+- `AcquisitionPoint` enrichi (`sitesLastYear`, `accountsLastYear`) ; calcul sur **24 mois** puis affichage des 12 derniers avec série année précédente.
+- `AcquisitionChart` : barres **Nouveaux sites** vs **Nouveaux sites (an dernier)** + ligne **Nouveaux comptes** + badge **variation % vs an dernier**.
+
+#### D. Camembert cliquable des sources de trafic ✅
+- `TrafficSources` refondu : **camembert** (recharts) avec total au centre, **parts cliquables** + **légende cliquable** (met en avant une source et son volume). Sources normalisées (`direct` → « Direct / inconnu »).
+
+#### E. Bouton « Statistiques » dans la fiche de chaque site ✅
+- `UserDetailModal` (fiche d'un site/utilisateur) : bouton **« Statistiques »** qui mémorise le périmètre (`zifek_superstats_filter` : 30 derniers jours + ce site) puis ouvre `/superadmin/stats` **déjà filtré sur ce site**.
+
+#### F. Mode vocal du chat — micro réutilisable ✅
+- `useVoiceDictation` : flux micro **mis en cache pour la session** (`acquireStream` partagé) → l'autorisation n'est demandée **qu'une seule fois**, aucune étape de « test du micro », chaque dictée réutilise directement l'autorisation. Le flux est libéré à la fermeture de la page (`pagehide`).
+
+- **Fichiers clés** : `src/hooks/useSuperStats.ts`, `src/pages/superadmin/stats/page.tsx` + `components/{AcquisitionChart,TrafficSources}.tsx`, `src/pages/superadmin/users/components/UserDetailModal.tsx`, `src/hooks/useVoiceDictation.ts`.
+- **Vérifié** : code + **build ✅**.
