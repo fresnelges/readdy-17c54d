@@ -172,27 +172,18 @@ export default function Footer() {
                 © {new Date().getFullYear()} {t('home.footer.copyright', { defaultValue: footer.copyrightText })}
               </p>
               <div className="flex items-center gap-4">
-                <a
-                  href="#"
-                  className="text-xs text-background-50/30 hover:text-background-50/60 transition-colors cursor-pointer"
-                  rel="nofollow"
+                <Link
+                  to="/confidentialite"
+                  className="text-xs text-background-50/30 hover:text-background-50/60 transition-colors cursor-pointer no-underline"
                 >
-                  {t('home.footer.privacy', { defaultValue: 'Confidentialité' })}
-                </a>
-                <a
-                  href="#"
-                  className="text-xs text-background-50/30 hover:text-background-50/60 transition-colors cursor-pointer"
-                  rel="nofollow"
+                  {t('home.footer.privacy', { defaultValue: 'Politique de confidentialité' })}
+                </Link>
+                <Link
+                  to="/conditions-utilisation"
+                  className="text-xs text-background-50/30 hover:text-background-50/60 transition-colors cursor-pointer no-underline"
                 >
-                  {t('home.footer.terms', { defaultValue: 'Conditions' })}
-                </a>
-                <a
-                  href="#"
-                  className="text-xs text-background-50/30 hover:text-background-50/60 transition-colors cursor-pointer"
-                  rel="nofollow"
-                >
-                  {t('home.footer.cookies', { defaultValue: 'Cookies' })}
-                </a>
+                  {t('home.footer.terms', { defaultValue: "Conditions d'utilisation" })}
+                </Link>
               </div>
             </div>
 

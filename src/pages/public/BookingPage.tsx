@@ -5,6 +5,7 @@ import { getOrganizationByCommerce } from '@/lib/zifekCore';
 import { listCoreStatuses } from '@/lib/coreSystem';
 import { pushNotification } from '@/lib/notifications';
 import { buildWhatsAppUrl, cleanWhatsAppNumber } from '@/hooks/useStoreWhatsApp';
+import { useThemePageTracking } from '@/hooks/useThemePageTracking';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 interface BookingService {
@@ -102,6 +103,10 @@ export default function BookingPage() {
   const [submitting, setSubmitting] = useState(false);
   const [success, setSuccess] = useState(false);
   const [formError, setFormError] = useState('');
+
+  // Suivi de visite de la page de réservation publique (vues, IP, géo, provenance).
+  // On attend que le service soit résolu pour rattacher la visite à son commerce.
+  useThemePageTracking('booking', service?.owner ?? null, !!service);
 
   // ── Fetch all data
   useEffect(() => {

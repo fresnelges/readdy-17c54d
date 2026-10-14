@@ -181,17 +181,25 @@ export default function MerchantCardModal({
         };
       });
 
-      const svcList: ChatSearchResult[] = ((svcRes.data || []) as Record<string, unknown>[]).map((s) => ({
-        type: 'service',
-        id: s.id as number,
-        name: (s.titre as string) || 'Service',
-        description: (s.description as string) || undefined,
-        price: Number(s.prix) || 0,
-        image: (s.product_image as string) || undefined,
-        ville: (s.ville as string) || undefined,
-        pays: (s.pays as string) || undefined,
-        boutique,
-      }));
+      const svcList: ChatSearchResult[] = ((svcRes.data || []) as Record<string, unknown>[]).map((s) => {
+        // Un service peut porter PLUSIEURS visuels (chaîne séparée par « | »).
+        const svcImages = ((s.product_image as string) || '')
+          .split('|')
+          .map((u) => u.trim())
+          .filter(Boolean);
+        return {
+          type: 'service',
+          id: s.id as number,
+          name: (s.titre as string) || 'Service',
+          description: (s.description as string) || undefined,
+          price: Number(s.prix) || 0,
+          image: svcImages[0] || undefined,
+          media: svcImages.length > 0 ? svcImages : undefined,
+          ville: (s.ville as string) || undefined,
+          pays: (s.pays as string) || undefined,
+          boutique,
+        };
+      });
 
       const bookList: ChatSearchResult[] = ((bookRes.data || []) as Record<string, unknown>[]).map((b) => ({
         type: 'service_réservation',
@@ -210,6 +218,31 @@ export default function MerchantCardModal({
 
       // Contenus marketplace (produits/services publiés dans `annonce`).
       const annRows = (annRes.data || []) as Record<string, unknown>[];
+      // Une annonce peut porter PLUSIEURS images (table `annonces_images`) :
+      // on les récupère pour afficher LA MÊME galerie multi-images que la fiche
+      // produit, ici dans le catalogue du commerce.
+      const annIds = annRows.map((a) => Number(a.id)).filter((n) => Number.isFinite(n) && n > 0);
+      const annImagesMap: Record<number, string[]> = {};
+      if (annIds.length > 0) {
+        const { data: imgRows } = await supabase
+          .from('annonces_images')
+          .select('idannonce, image')
+          .in('idannonce', annIds);
+        (imgRows || []).forEach((im: Record<string, unknown>) => {
+          const aid = Number(im.idannonce);
+          const u = typeof im.image === 'string' ? im.image.trim() : '';
+          if (!Number.isFinite(aid) || !u) return;
+          if (!annImagesMap[aid]) annImagesMap[aid] = [];
+          if (!annImagesMap[aid].includes(u)) annImagesMap[aid].push(u);
+        });
+      }
+      const mediaOfAnnonce = (a: Record<string, unknown>): string[] => {
+        const out: string[] = [];
+        const main = typeof a.image === 'string' ? a.image.trim() : '';
+        if (main) out.push(main);
+        for (const u of annImagesMap[Number(a.id)] || []) if (!out.includes(u)) out.push(u);
+        return out;
+      };
       const extraProducts: ChatSearchResult[] = [];
       const extraServices: ChatSearchResult[] = [];
       annRows.forEach((a) => {
@@ -220,7 +253,7 @@ export default function MerchantCardModal({
           description: (a.description as string) || undefined,
           price: Number(a.prix) || 0,
           image: (a.image as string) || undefined,
-          media: a.image as ChatSearchResult['media'],
+          media: mediaOfAnnonce(a),
           videos: a.video as ChatSearchResult['videos'],
           ville: (a.ville as string) || undefined,
           pays: (a.pays as string) || undefined,

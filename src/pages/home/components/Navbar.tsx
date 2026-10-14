@@ -5,6 +5,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { useBrand } from '@/hooks/useBrand';
 import LanguageSwitcher from '@/components/feature/LanguageSwitcher';
 import CurrencySwitcher from '@/components/feature/CurrencySwitcher';
+import { avatarOr } from '@/lib/defaultImages';
 
 const NAV_LINKS = [
   { tkey: 'home.nav_features', label: 'Fonctionnalités', id: 'features' },
@@ -115,12 +116,8 @@ export default function Navbar({ forceScrolled = false }: NavbarProps) {
                     to="/mon-compte"
                     className="flex items-center gap-2 px-4 py-2 rounded-full text-sm font-medium whitespace-nowrap transition-colors cursor-pointer bg-accent-500/15 text-accent-600 hover:bg-accent-500/25 no-underline"
                   >
-                    <div className="w-6 h-6 rounded-full bg-accent-500 flex items-center justify-center overflow-hidden">
-                      {user.image ? (
-                        <img src={user.image} alt="" className="w-full h-full object-cover" />
-                      ) : (
-                        <i className="ri-user-line text-[10px] text-white"></i>
-                      )}
+                    <div className="w-6 h-6 rounded-full bg-accent-100 flex items-center justify-center overflow-hidden">
+                      <img src={avatarOr(user.image)} alt="" className="w-full h-full object-cover" />
                     </div>
                     <span className="max-w-[100px] truncate">{user.name || user.user_name}</span>
                   </Link>

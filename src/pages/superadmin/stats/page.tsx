@@ -14,6 +14,7 @@ import AccountTypeBreakdown from './components/AccountTypeBreakdown';
 import AcquisitionChart from './components/AcquisitionChart';
 import VisitsChart from './components/VisitsChart';
 import TrafficSources from './components/TrafficSources';
+import SourceEvolution from './components/SourceEvolution';
 import TopListCard from './components/TopListCard';
 import RecentVisitors from './components/RecentVisitors';
 import GeoBreakdown from './components/GeoBreakdown';
@@ -328,6 +329,28 @@ export default function SuperAdminStatsPage() {
         />
       </div>
 
+      {/* ── KPI des pages de contenu publiques ───────────────── */}
+      <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 md:gap-4 mb-5 md:mb-6">
+        <KpiCard
+          icon="ri-calendar-check-line"
+          label="Visites des pages de réservation"
+          value={num(stats.bookingVisits)}
+          iconClass="bg-accent-100 text-accent-700"
+        />
+        <KpiCard
+          icon="ri-survey-line"
+          label="Visites des formulaires"
+          value={num(stats.formVisits)}
+          iconClass="bg-secondary-100 text-secondary-700"
+        />
+        <KpiCard
+          icon="ri-hotel-line"
+          label="Visites des hébergements"
+          value={num(stats.hebergementVisits)}
+          iconClass="bg-primary-100 text-primary-700"
+        />
+      </div>
+
       {/* ── KPI plateforme ───────────────────────────────────── */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4 mb-5 md:mb-6">
         <KpiCard
@@ -402,6 +425,9 @@ export default function SuperAdminStatsPage() {
         </div>
         <TrafficSources items={stats.sources} loading={inProgress} />
       </div>
+
+      {/* ── Évolution des sources dans le temps ─────────────── */}
+      <SourceEvolution data={stats.sourceEvolution} loading={inProgress} />
 
       {/* ── Classements ──────────────────────────────────────── */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 md:gap-6 mb-5 md:mb-6">

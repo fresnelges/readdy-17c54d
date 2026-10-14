@@ -34,6 +34,7 @@ const NAV_ITEMS: NavItem[] = [
   { icon: 'ri-graduation-cap-line', label: 'Formations', tkey: 'sa.formations', path: '/superadmin/formations', permission: 'formations.read' },
   { icon: 'ri-coin-line', label: 'Usage IA & Coûts', tkey: 'sa.aiUsage', path: '/superadmin/ai-usage', permission: 'ai.read' },
   { icon: 'ri-home-8-line', label: "Page d'accueil", tkey: 'sa.homepage', path: '/superadmin/homepage', permission: 'content.read' },
+  { icon: 'ri-chat-quote-line', label: 'Témoignages', tkey: 'sa.testimonials', path: '/superadmin/temoignages', permission: null },
   { icon: 'ri-translate', label: 'Langues & Traductions', tkey: 'sa.translations', path: '/superadmin/translations', permission: 'translations.manage' },
   { icon: 'ri-customer-service-2-line', label: 'Support client', tkey: 'sa.support', path: '/superadmin/support', permission: 'support.read' },
   { icon: 'ri-global-line', label: 'Domaines personnalisés', tkey: 'sa.domains', path: '/superadmin/domains', permission: 'domains.read' },

@@ -4262,3 +4262,63 @@ Avant, seuls le CSS du thème était injecté ; la structure des pages restait d
 
 - **Fichiers clés** : `supabase/functions/zifek-client-chat/index.ts` (scoring + prompt), `src/pages/superadmin/stats/components/StatsFilterHero.tsx`, `src/pages/superadmin/stats/page.tsx`, `src/lib/investorReport.ts`, `src/lib/presentationExport.ts`.
 - **Vérifié** : code + **build ✅**. Le rendu visuel final du camembert et des exports, c'est l'utilisateur qui le confirme.
+
+### Phase 164 : Chat IA (médias multiples, contexte de réservation, réajustement), accueil (services, logos, avatars), pages légales & stats (sources, période marchand) ✅
+- **Objectif** : (A) afficher plusieurs images ET vidéos dans le modal détail du chat IA, (B) comprendre « réserve-moi le service que je viens de voir » (mémoire de conversation), (C) ajouter le bouton « Ce n'est pas ce que je cherche », (D) corriger le compteur « 0 services » de l'accueil, (E) afficher les vrais logos des commerces + avatars de profil par défaut, (F) créer les pages légales, (G) courbe « évolution des sources » côté SuperAdmin, (H) filtre de période rapide étendu côté marchand.
+
+#### A. Modal chat IA — plusieurs images + vidéos ✅
+- **Cause** : les services marketplace et réservations ne portaient qu'**une seule** image côté edge function.
+- **Edge function `zifek-client-chat`** : les annonces marketplace exposent désormais un **tableau `media`** (image principale + images additionnelles de `annonces_images`) et `videos` (tableau) ; les services classiques exposent aussi `media`/`videos` (`services.video`). Le composant `ChatMediaGallery` (déjà présent) affiche donc miniatures + visionneuse plein écran.
+
+#### B. Chat IA — contexte de réservation ✅
+- `ClientChatTab` : nouveau helper `findReferencedResult` (résolution du service cité à partir du **dernier message de résultats** de l'assistant). Si le client dit « réserve-moi le service X que je vois… » : si X est **réservable** → réservation directe ; sinon → message honnête invitant à contacter le commerce (au lieu d'une recherche hors-sujet).
+
+#### C. Chat IA — bouton « Ce n'est pas ce que je cherche » ✅
+- Sous chaque résultat : bouton qui **pré-remplit** le champ de saisie avec une consigne de correction et y place le focus — réajustement en un clic, contexte conservé.
+
+#### D. Accueil — compteur de services réel ✅
+- `usePlatformStats` : `services` (table historique vide) remplacé par `countServices()` = `nospartenairesservices` + `booking_services` + `annonce(type=services)`.
+
+#### E. Accueil — logos des commerces + avatars par défaut ✅
+- `usePlatformStats` récupère le **logo réel** des commerces depuis `users.image` (et le nom commercial), en plus du domaine cliquable.
+- `defaultImages.ts` : nouvel `DEFAULT_AVATAR` + `avatarOr()` ; affiché dans la navbar d'accueil et la navbar de l'espace client quand `user.image` est vide.
+
+#### F. Pages légales ✅
+- Nouvelle page `LegalPage` (Politique de confidentialité + Conditions générales d'utilisation), routes `/confidentialite` et `/conditions-utilisation`, liens du pied de page corrigés.
+
+#### G. Stats SuperAdmin — évolution des sources ✅
+- `useSuperStats` : nouvelle série quotidienne `sourceEvolution` (par provenance : Google, WhatsApp…). Nouveau composant `SourceEvolution` (courbe multi-lignes) affiché sur la page Statistiques.
+
+#### H. Stats marchand — période rapide étendue ✅
+- `dashboard/analytics` : filtre **7 j / 30 j / 90 j / 1 an** à la place de 7/30.
+
+- **Fichiers clés** : `supabase/functions/zifek-client-chat/index.ts`, `src/hooks/usePlatformStats.tsx`, `src/lib/defaultImages.ts`, `src/pages/home/components/{Navbar,Footer,Testimonials}.tsx`, `src/pages/client/dashboard/components/{ClientChatTab,ClientDashboardNavbar}.tsx`, `src/pages/public/{LegalPage,TestimonialsPage}.tsx`, `src/hooks/useTestimonials.ts`, `src/router/config.tsx`, `src/hooks/useSuperStats.ts`, `src/pages/superadmin/stats/components/SourceEvolution.tsx`, `src/pages/dashboard/analytics/page.tsx`.
+- **Vérifié** : code + **build ✅**, edge function `zifek-client-chat` **redéployée ✅**.
+- **Testimonials « Ils ont choisi ZIFEK » — vrais témoignages** ✅ : nouvelle table `merchant_testimonials` (name, role_function, business_name, message, rating, avatar, status) + RLS (SELECT/INSERT). Page publique `/temoignages` (formulaire de dépôt avec note étoilée, honeypot anti-spam, plafond 500 caractères, pré-remplissage si connecté + liste des témoignages). La section d'accueil affiche en priorité les **vrais témoignages** de la base (repli sur les témoignages éditoriaux) + bouton « Laissez votre témoignage ».
+
+### Phase 165 : Trafic des pages de contenu, notifications OneSignal, modération des témoignages & galerie boutique du chat ✅
+- **Objectif** : (A) compter le trafic des pages produit/service/hébergement/booking/formulaire et l'afficher dans les stats SuperAdmin (au lieu de « 0 »), (B) faire réellement délivrer les notifications OneSignal côté serveur (messages/commandes/réservations), (C) modérer les témoignages côté SuperAdmin, (D) afficher la galerie multi-images dans la fiche boutique du chat.
+
+#### A. Stats SuperAdmin — trafic des pages de contenu ✅
+- **Cause** : `useSuperStats` lisait les tables historiques legacy (`visiteproduitsiteweb`/`visiteservicesiteweb`) restées **vides**, alors que le vrai suivi est enregistré dans `theme_page_visits`. De plus, les pages services/réservation/formulaire/hébergement **ne déclenchaient aucun suivi**.
+- **Suivi ajouté** : `useThemePageTracking` sur `BookingPage` (`booking`), `FormPage` (`form`), `DetailHebergementPage` (`hebergement`) — les fiches produit/service/annonce étaient déjà suivies.
+- **`useSuperStats`** : `loadThemeVisits` récupère aussi `path` ; nouveau `parseVisitKind(path)` qui déduit la nature réelle de la page (`/produit|/product` → produit, `/service` → service, `/booking`, `/forms`, `/hebergement`). Les compteurs `productVisits`/`serviceVisits` intègrent le suivi de thème ; nouveaux KPI `bookingVisits`, `formVisits`, `hebergementVisits`. Les classements **Produits/Services les plus visités** fusionnent désormais `theme_page_visits` (noms résolus via `product_items`, `nospartenairesservices`, `annonce`).
+- **Page `superadmin/stats`** : nouvelle rangée de cartes KPI (réservations, formulaires, hébergements).
+
+#### B. Notifications OneSignal côté serveur ✅
+- **Cause** : l'edge function `send-push` n'envoyait QUE du Web Push (VAPID) et **jamais** via OneSignal — donc, même OneSignal activé, les messages/commandes/réservations ne partaient pas par ce canal.
+- **`send-push`** : si `zifek.onesignal_enabled` + `onesignal_app_id` + `onesignal_rest_api_key` sont présents, l'utilisateur est ciblé par `external_id` (via `OneSignal.login(userId)` fait côté client) par un POST à l'API OneSignal, en complément du Web Push natif. Best-effort (ne bloque jamais).
+- L'appareil (canal interne) reste enregistré dans `push_devices` (plateforme + user-agent + empreinte navigateur).
+
+#### C. Modération des témoignages ✅
+- `submitTestimonial` insère désormais en `status = 'pending'` (plus de publication directe).
+- Nouvelle page SuperAdmin `/superadmin/temoignages` (filtres en attente/publiés/masqués, approuver · masquer · remettre en attente · supprimer) + entrée de navigation. RLS `UPDATE`/`DELETE` ajoutées sur `merchant_testimonials`.
+- Page publique `/temoignages` : message de confirmation « publié après validation ».
+
+#### D. Fiche boutique du chat — galerie multi-images ✅
+- `MerchantCardModal` : les services exposent toutes leurs images (chaîne `|`), et les annonces marketplace récupèrent leurs images additionnelles (`annonces_images`) — la fiche détail affiche donc LA MÊME galerie multi-images que la fiche produit, dans le catalogue du commerce.
+
+- **Vérifié** : récupération de mot de passe — structure OK (`password_resets` + bcrypt + `send-password-reset`), mais **envoi d'email bloqué** tant que Resend n'est pas configuré (clé/domaine absents).
+- **URL webhook FeexPay** : `https://vpe2e6ibvgugvmg4gt26.helloreaddy.com/functions/v1/feexpay-callback` (à recopier dans le tableau de bord FeexPay).
+- **Fichiers clés** : `src/pages/public/{BookingPage,FormPage,DetailHebergementPage}.tsx`, `src/hooks/useSuperStats.ts`, `src/pages/superadmin/stats/page.tsx`, `supabase/functions/send-push/index.ts`, `src/pages/superadmin/temoignages/page.tsx`, `src/components/feature/SuperAdminLayout.tsx`, `src/router/config.tsx`, `src/pages/client/dashboard/components/MerchantCardModal.tsx`, `src/hooks/useTestimonials.ts`.
+- **Vérifié** : code + **build ✅**, edge function `send-push` **redéployée ✅**.

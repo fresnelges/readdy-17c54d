@@ -514,6 +514,8 @@ async function searchServices(supabase: any, terms: string[], location?: string)
       description: svc.description,
       price: svc.prix,
       image: svc.product_image,
+      media: svc.product_image,
+      videos: svc.video,
       ville: svc.ville,
       pays: svc.pays,
       boutique: ownerData ? {
@@ -717,6 +719,36 @@ async function searchMarketplaceContents(
     const rows = (data || []) as Array<Record<string, unknown>>;
     if (rows.length === 0) return [];
 
+    // 📸 Une annonce peut porter PLUSIEURS images (table annonces_images) :
+    // on les récupère d'un seul lot pour alimenter la galerie du chat IA.
+    const annonceIds = rows
+      .map((r) => Number(r.id))
+      .filter((n) => Number.isFinite(n) && n > 0);
+    const imagesMap: Record<number, string[]> = {};
+    if (annonceIds.length > 0) {
+      const { data: imgRows } = await supabase
+        .from('annonces_images')
+        .select('idannonce, image')
+        .in('idannonce', annonceIds);
+      (imgRows || []).forEach((im: Record<string, unknown>) => {
+        const aid = Number(im.idannonce);
+        const url = typeof im.image === 'string' ? im.image.trim() : '';
+        if (!Number.isFinite(aid) || !url) return;
+        if (!imagesMap[aid]) imagesMap[aid] = [];
+        if (!imagesMap[aid].includes(url)) imagesMap[aid].push(url);
+      });
+    }
+    // Média complet d'une annonce : image principale + images additionnelles.
+    const mediaOf = (a: Record<string, unknown>): string[] => {
+      const out: string[] = [];
+      const main = typeof a.image === 'string' ? a.image.trim() : '';
+      if (main) out.push(main);
+      for (const u of imagesMap[Number(a.id)] || []) {
+        if (!out.includes(u)) out.push(u);
+      }
+      return out;
+    };
+
     const vendorIds = Array.from(new Set(
       rows.map((r) => r.idvendeur).filter((v): v is number => typeof v === 'number' && v > 0),
     ));
@@ -774,8 +806,8 @@ async function searchMarketplaceContents(
           description: a.description,
           price: Number(a.prix) || 0,
           image: a.image,
-          media: a.image,
-          videos: a.video,
+          media: mediaOf(a),
+          videos: a.video ? [a.video] : null,
           ville: a.ville,
           pays: a.pays,
           category: categoryPathOf(a) || null,
@@ -796,8 +828,8 @@ async function searchMarketplaceContents(
           stock_tracking_enabled: a.disponible === false,
           product_type: 'physical',
           image: a.image,
-          media: a.image,
-          videos: a.video,
+          media: mediaOf(a),
+          videos: a.video ? [a.video] : null,
           ville: a.ville || null,
           pays: a.pays || null,
           category: categoryPathOf(a) || null,

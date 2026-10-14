@@ -2,6 +2,8 @@ import type { RouteObject } from "react-router-dom";
 import { Navigate } from "react-router-dom";
 import NotFound from "../pages/NotFound";
 import Home from "../pages/home/page";
+import LegalPage from "../pages/public/LegalPage";
+import TestimonialsPage from "../pages/public/TestimonialsPage";
 import LoginPage from "../pages/auth/login/page";
 import RegisterPage from "../pages/auth/register/page";
 import LoginClientPage from "../pages/auth/login-client/page";
@@ -122,6 +124,7 @@ import ExchangeRatesPage from "../pages/superadmin/rates/page";
 import TranslationsPage from "../pages/superadmin/translations/page";
 import SuperAdminSupport from "../pages/superadmin/support/page";
 import SuperAdminDomains from "../pages/superadmin/domains/page";
+import SuperAdminTestimonials from "../pages/superadmin/temoignages/page";
 import SuperAdminFormations from "../pages/superadmin/formations/page";
 import SuperAdminFormationDetail from "../pages/superadmin/formations/detail/page";
 import SuperAdminAiUsage from "../pages/superadmin/ai-usage/page";
@@ -171,6 +174,18 @@ const routes: RouteObject[] = [
   {
     path: "/",
     element: <Home />,
+  },
+  {
+    path: "/confidentialite",
+    element: <LegalPage doc="confidentialite" />,
+  },
+  {
+    path: "/conditions-utilisation",
+    element: <LegalPage doc="conditions" />,
+  },
+  {
+    path: "/temoignages",
+    element: <TestimonialsPage />,
   },
   // ── Accès via domaine personnalisé ──────────────────────────
   // https://nomdedomaine.com/admin  → dashboard du marchand
@@ -474,6 +489,7 @@ const routes: RouteObject[] = [
       { path: "team", element: <SuperAdminTeamPage /> },
       { path: "activity", element: <SuperAdminActivityPage /> },
       { path: "homepage", element: <SuperAdminHomepage /> },
+      { path: "temoignages", element: <SuperAdminTestimonials /> },
       { path: "storage", element: <SuperAdminStorage /> },
       { path: "rates", element: <ExchangeRatesPage /> },
       { path: "translations", element: <TranslationsPage /> },

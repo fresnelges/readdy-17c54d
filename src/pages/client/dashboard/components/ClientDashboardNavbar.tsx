@@ -8,6 +8,7 @@ import AccountQrModal from '@/components/feature/AccountQrModal';
 import QrScannerModal from '@/components/feature/QrScannerModal';
 import ClientNotificationsBell from './ClientNotificationsBell';
 import { buildAccountQrData, parseAccountQrData } from '@/lib/accountQr';
+import { avatarOr } from '@/lib/defaultImages';
 
 interface ClientDashboardNavbarProps {
   onMenuToggle?: () => void;
@@ -199,13 +200,7 @@ export default function ClientDashboardNavbar({ onMenuToggle, menuOpen, onOpenCa
               className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-background-100 transition-all cursor-pointer"
             >
               <div className="w-8 h-8 rounded-full bg-foreground-100 flex items-center justify-center overflow-hidden flex-shrink-0 ring-2 ring-background-50">
-                {user?.image ? (
-                  <img src={user.image} alt="" className="w-full h-full object-cover" />
-                ) : (
-                  <span className="text-foreground-700 font-semibold text-xs">
-                    {user?.name?.charAt(0)?.toUpperCase() || '?'}
-                  </span>
-                )}
+                <img src={avatarOr(user?.image)} alt="" className="w-full h-full object-cover" />
               </div>
               <span className="text-xs font-medium text-foreground-600 hidden md:block max-w-[100px] truncate">
                 {user?.name || 'Compte'}
@@ -218,11 +213,7 @@ export default function ClientDashboardNavbar({ onMenuToggle, menuOpen, onOpenCa
                 <div className="px-4 py-3 border-b border-background-200/50">
                   <div className="flex items-center gap-3">
                     <div className="w-10 h-10 rounded-full bg-foreground-100 flex items-center justify-center overflow-hidden flex-shrink-0">
-                      {user?.image ? (
-                        <img src={user.image} alt="" className="w-full h-full object-cover" />
-                      ) : (
-                        <span className="text-foreground-600 font-bold text-sm">{user?.name?.charAt(0)?.toUpperCase() || '?'}</span>
-                      )}
+                      <img src={avatarOr(user?.image)} alt="" className="w-full h-full object-cover" />
                     </div>
                     <div className="min-w-0">
                       <p className="text-sm font-semibold text-foreground-900 truncate">{user?.name}</p>

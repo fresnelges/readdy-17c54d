@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useTenant } from '@/hooks/useTenant';
+import { useThemePageTracking } from '@/hooks/useThemePageTracking';
 import { normalizeCurrency } from '@/lib/currency';
 import {
   propertyTypeMeta, bookableOptions, computeTotal, nightsBetween, formatMoney, todayISO, addDaysISO,
@@ -23,6 +24,9 @@ export default function DetailHebergementPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [activeMedia, setActiveMedia] = useState(0);
+
+  // Suivi de visite de la fiche hébergement publique (vues, IP, géo, provenance).
+  useThemePageTracking('hebergement', tenant?.id ?? null, isTenant && !!tenant && !!property);
 
   // Formulaire de réservation
   const [optionValue, setOptionValue] = useState('property');

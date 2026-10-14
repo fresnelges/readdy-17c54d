@@ -108,6 +108,36 @@ function countVideos(r: SearchResult): number {
   return resultMedia(r).filter((m) => m.type === 'video').length;
 }
 
+/** Normalise (minuscules, sans accents) pour comparer des libellés. */
+function foldText(value: string): string {
+  return (value || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+}
+
+/**
+ * Retrouve le résultat que le client vient de citer (« réserve-moi le service
+ * Manucure Pédicure que je vois… ») en comparant son message aux résultats
+ * affichés par le dernier message de l'assistant. Mémoire conversationnelle :
+ * on résout le service visé au lieu de relancer une recherche qui partirait
+ * dans une autre direction.
+ */
+function findReferencedResult(text: string, messages: ChatMessage[]): SearchResult | null {
+  const t = foldText(text);
+  if (!t) return null;
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const msg = messages[i];
+    if (msg.role !== 'assistant' || !msg.results || msg.results.length === 0) continue;
+    let best: { result: SearchResult; score: number } | null = null;
+    for (const r of msg.results) {
+      const words = foldText(r.name).split(/[^a-z0-9]+/).filter((w) => w.length >= 4);
+      let score = 0;
+      for (const w of words) if (t.includes(w)) score += 1;
+      if (score > 0 && (!best || score > best.score)) best = { result: r, score };
+    }
+    return best ? best.result : null;
+  }
+  return null;
+}
+
 /** Détecte une demande explicite de passage de commande (et non une recherche). */
 const ORDER_REQUEST_RE = /(passe|passes|passer|passez|pass\u00e9|pass\u00e9e|passent|passait|lance|lancent|lancer|lancez|valide|valides|valider|validez|finalise|finalises|finaliser|finalisez|confirme|confirmes|confirmer|confirmez|envoie|envoyes|envoyer|envoyez|effectue|effectues|effectuer|effectuez|place|places|placer|placez)(?:\s+(la|ma|mon|le|les|une|un|des|mes|nos))?\s*(commande|commandes|achats?|panier|cart)/i;
 function isOrderRequest(text: string): boolean {
@@ -588,6 +618,73 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
     if (isBookingRequest(text)) {
       try {
         const { date, time } = parseRequestedWhen(text);
+
+        // 🧠 Contexte conversationnel : si le client désigne un service qu'il
+        // vient de VOIR (« réserve-moi le service X… »), on résout CE service
+        // au lieu de relancer une recherche qui pourrait partir ailleurs.
+        const referenced = findReferencedResult(text, messages);
+        if (referenced) {
+          const placeRef = referenced.boutique?.name ? ` (${referenced.boutique.name})` : '';
+          if (referenced.type === 'service_réservation') {
+            if (!date || !time) {
+              setMessages((prev) => [...prev, {
+                role: 'assistant',
+                content: `Très bien, je note « ${referenced.name} »${placeRef}. Dites-moi un jour et une heure (ex. « mardi à 17h30 ») et je réserve pour vous.`,
+                results: [referenced],
+              }]);
+              setLoading(false);
+              return;
+            }
+            const bookable: BookableService = {
+              id: referenced.id,
+              name: referenced.name,
+              duration: referenced.duration || 30,
+              owner: referenced.boutique?.id ?? null,
+              merchantName: referenced.boutique?.name ?? null,
+            };
+            const outcome = await attemptBookingAcross([bookable], date, time, {
+              id: user.id, name: user.name, email: user.email, telephone: user.telephone,
+            });
+            if (outcome.ok) {
+              setMessages((prev) => [...prev, {
+                role: 'assistant',
+                content: `✅ C'est réservé ! ${outcome.time} le ${formatWhen(outcome.date)} — ${outcome.serviceName}${outcome.merchantName ? ` (${outcome.merchantName})` : ''}. Vous recevrez une confirmation.`,
+                results: [referenced],
+              }]);
+            } else if (outcome.reason === 'no_slot' && outcome.alternatives && outcome.alternatives.length > 0) {
+              setMessages((prev) => [...prev, {
+                role: 'assistant',
+                content: `Le créneau ${time} du ${formatWhen(date)} n'est pas libre chez ${outcome.serviceName}. Créneaux les plus proches : ${outcome.alternatives.join(', ')}. Dites-moi lequel vous convient.`,
+                results: [referenced],
+              }]);
+            } else if (outcome.reason === 'no_alternative' && outcome.nextDates && outcome.nextDates.length > 0) {
+              const lines = outcome.nextDates.map((n) => `${formatWhen(n.date)} : ${n.slots.join(', ')}`).join(' — ');
+              setMessages((prev) => [...prev, {
+                role: 'assistant',
+                content: `Aucun créneau le ${formatWhen(date)} chez ${outcome.serviceName}. Prochaines disponibilités : ${lines}. Indiquez-moi votre choix.`,
+                results: [referenced],
+              }]);
+            } else {
+              setMessages((prev) => [...prev, {
+                role: 'assistant',
+                content: `Je n'ai pas pu finaliser la réservation de « ${referenced.name} » à ce créneau. Proposez-moi un autre jour ou une autre heure.`,
+                results: [referenced],
+              }]);
+            }
+            setLoading(false);
+            return;
+          }
+          // Service / produit non réservable en ligne (pas de calendrier ZCalendar).
+          const contact = referenced.boutique?.telephone ? ` (${referenced.boutique.telephone})` : '';
+          setMessages((prev) => [...prev, {
+            role: 'assistant',
+            content: `« ${referenced.name} » n'est pas réservable en ligne directement.${referenced.boutique?.name ? ` Contactez ${referenced.boutique.name}${contact}` : ' Contactez le commerçant'} pour fixer un rendez-vous.`,
+            results: [referenced],
+          }]);
+          setLoading(false);
+          return;
+        }
+
         const voiceAudioUrl = await ensureVoiceUrl();
         const { data } = await supabase.functions.invoke('zifek-client-chat', {
           body: {
@@ -894,6 +991,18 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
     }
     setSelected(r);
   }, [user]);
+
+  /**
+   * « Ce n'est pas ce que je cherche » : réajuste la recherche en un clic.
+   * On prépare une consigne de correction dans le champ de saisie et on place
+   * le curseur au bon endroit, pour que le client précise sa recherche sans
+   * tout retaper — et que l'IA garde le fil de la conversation.
+   */
+  const handleNotWhatISearch = useCallback((r: SearchResult) => {
+    setSelected(null);
+    setInput(`Ce n'est pas ce que je cherche (« ${r.name} »). Je cherche plutôt : `);
+    window.setTimeout(() => inputRef.current?.focus(), 60);
+  }, []);
 
   const handleAction = (r: SearchResult) => {
     if (r.type === 'service_réservation') navigate(`/booking/${r.id}`);
@@ -1235,6 +1344,15 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
                           )}
                         </div>
                       </div>
+                      <button
+                        type="button"
+                        onClick={(e) => { e.stopPropagation(); handleNotWhatISearch(result); }}
+                        className="mt-2 inline-flex items-center gap-1 text-[10px] font-medium text-foreground-400 hover:text-primary-600 transition-colors cursor-pointer"
+                        title="Réajuster la recherche"
+                      >
+                        <i className="ri-loop-left-line text-xs"></i>
+                        Ce n'est pas ce que je cherche
+                      </button>
                     </div>
                   ))}
                 </div>

@@ -20,7 +20,19 @@ interface VisitData {
   count: number;
 }
 
-type Period = '7' | '30';
+type Period = '7' | '30' | '90' | '365';
+
+/** Libellés lisibles des périodes rapides du marchand. */
+const PERIOD_OPTIONS: { value: Period; label: string }[] = [
+  { value: '7', label: '7 j' },
+  { value: '30', label: '30 j' },
+  { value: '90', label: '90 j' },
+  { value: '365', label: '1 an' },
+];
+
+function periodLabel(period: Period): string {
+  return period === '365' ? '1 an' : `${period} jours`;
+}
 
 export default function AnalyticsPage() {
   const { user } = useAuth();
@@ -188,21 +200,21 @@ export default function AnalyticsPage() {
               Évolution des visites
             </h3>
             <p className="text-xs text-foreground-400 mt-0.5">
-              {totalVisitsPeriod} visites sur {visitPeriod} jours — {visitsToday} aujourd&apos;hui
+              {totalVisitsPeriod} visites sur {periodLabel(visitPeriod)} — {visitsToday} aujourd&apos;hui
             </p>
           </div>
           <div className="flex items-center gap-0.5 bg-background-100 rounded-full p-0.5 self-start">
-            {(['7', '30'] as Period[]).map((p) => (
+            {PERIOD_OPTIONS.map((p) => (
               <button
-                key={p}
-                onClick={() => setVisitPeriod(p)}
+                key={p.value}
+                onClick={() => setVisitPeriod(p.value)}
                 className={`px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
-                  visitPeriod === p
+                  visitPeriod === p.value
                     ? 'bg-background-50 text-foreground-900 shadow-sm'
                     : 'text-foreground-500 hover:text-foreground-700'
                 }`}
               >
-                {p} jours
+                {p.label}
               </button>
             ))}
           </div>

@@ -62,6 +62,31 @@ async function countTable(table: string): Promise<number> {
   return count || 0;
 }
 
+/**
+ * Compte les services réellement proposés sur la plateforme.
+ * La table historique `services` est restée vide : les services vivent
+ * désormais dans `nospartenairesservices`, `booking_services` (réservations)
+ * et dans les annonces marketplace de type « services ». On additionne les
+ * trois pour refléter la réalité (évite un « 0 services » trompeur).
+ */
+async function countServices(): Promise<number> {
+  const [siteServices, bookingServices] = await Promise.all([
+    countTable('nospartenairesservices'),
+    countTable('booking_services'),
+  ]);
+  let marketplaceServices = 0;
+  try {
+    const { count } = await supabase
+      .from('annonce')
+      .select('id', { count: 'exact', head: true })
+      .eq('type', 'services');
+    marketplaceServices = count || 0;
+  } catch {
+    marketplaceServices = 0;
+  }
+  return siteServices + bookingServices + marketplaceServices;
+}
+
 export function PlatformStatsProvider({ children }: { children: ReactNode }) {
   const [stats, setStats] = useState<PlatformStatsData>(EMPTY_STATS);
   const [loading, setLoading] = useState(true);
@@ -74,7 +99,7 @@ export function PlatformStatsProvider({ children }: { children: ReactNode }) {
       const [visitCounts, products, services, sites, brandRows] = await Promise.all([
         Promise.all(VISIT_TABLES.map(countTable)),
         countTable('product_items'),
-        countTable('services'),
+        countServices(),
         countTable('userwebsite'),
         supabase
           .from('userwebsite')
@@ -92,25 +117,39 @@ export function PlatformStatsProvider({ children }: { children: ReactNode }) {
       }[];
 
       // Récupère les domaines personnalisés des marchands pour rendre
-      // les logos cliquables vers leur vrai site.
+      // les logos cliquables vers leur vrai site, ainsi que le LOGO réel du
+      // commerce (il vit dans `users.image`, pas dans `userwebsite`).
       const userIds = rawBrands.map((r) => r.iduser).filter((v): v is number => typeof v === 'number');
       const domainMap = new Map<number, string>();
+      const brandLogoMap = new Map<number, string>();
+      const brandNameMap = new Map<number, string>();
       if (userIds.length > 0) {
-        const { data: domains } = await supabase
-          .from('websitedomain')
-          .select('user_id, domaine')
-          .in('user_id', userIds);
-        (domains || []).forEach((d: { user_id?: number | null; domaine?: string | null }) => {
+        const [domainsRes, usersRes] = await Promise.all([
+          supabase
+            .from('websitedomain')
+            .select('user_id, domaine')
+            .in('user_id', userIds),
+          supabase
+            .from('users')
+            .select('id, image, name, nomcommerce')
+            .in('id', userIds),
+        ]);
+        (domainsRes.data || []).forEach((d: { user_id?: number | null; domaine?: string | null }) => {
           if (typeof d.user_id === 'number' && d.domaine) {
             domainMap.set(d.user_id, d.domaine);
           }
+        });
+        (usersRes.data || []).forEach((u: { id: number; image?: string | null; name?: string | null; nomcommerce?: string | null }) => {
+          if (u.image && u.image.trim()) brandLogoMap.set(u.id, u.image.trim());
+          const label = (u.nomcommerce || u.name || '').trim();
+          if (label) brandNameMap.set(u.id, label);
         });
       }
 
       const brands: TrustedBrand[] = rawBrands
         .map((row) => ({
-          name: row.user_name || '',
-          logo: row.image || null,
+          name: (row.iduser != null ? brandNameMap.get(row.iduser) : '') || row.user_name || '',
+          logo: (row.image && row.image.trim()) || (row.iduser != null ? brandLogoMap.get(row.iduser) : '') || null,
           url: row.iduser != null && domainMap.has(row.iduser) ? `https://${domainMap.get(row.iduser)}` : null,
         }))
         .filter((b) => b.name || b.logo);

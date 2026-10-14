@@ -155,7 +155,54 @@ Deno.serve(async (req) => {
       await admin.from('push_subscriptions').delete().in('id', deadIds);
     }
 
-    return json({ sent, total: list.length });
+    // ── OneSignal (si activé côté SuperAdmin) ──
+    // Le client s'enregistre auprès de OneSignal via OneSignal.login(userId) :
+    // on cible donc l'utilisateur par son `external_id`. C'est CE chemin qui
+    // fait arriver les notifications (messages privés, commandes, réservations,
+    // formulaires…) sur le téléphone même application fermée, en complément du
+    // Web Push natif. Best-effort : n'échoue jamais l'envoi global.
+    let oneSignalSent = 0;
+    let oneSignalReason = 'disabled';
+    try {
+      const { data: z } = await admin
+        .from('zifek')
+        .select('onesignal_enabled, onesignal_app_id, onesignal_rest_api_key')
+        .order('id', { ascending: true })
+        .limit(1)
+        .maybeSingle();
+      const osAppId = z?.onesignal_app_id ? String(z.onesignal_app_id) : '';
+      const osKey = z?.onesignal_rest_api_key ? String(z.onesignal_rest_api_key) : '';
+      if (z?.onesignal_enabled && osAppId && osKey) {
+        const osRes = await fetch('https://api.onesignal.com/notifications', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Key ${osKey}`,
+          },
+          body: JSON.stringify({
+            app_id: osAppId,
+            include_aliases: { external_id: [String(userId)] },
+            target_channel: 'push',
+            headings: { en: title },
+            contents: { en: bodyMsg },
+            ...(tag ? { collapse_id: tag } : {}),
+            ...(url ? { url } : {}),
+            ...(icon ? { chrome_web_icon: icon } : {}),
+          }),
+        });
+        if (osRes.ok) {
+          oneSignalSent = 1;
+          oneSignalReason = 'sent';
+        } else {
+          oneSignalReason = `http_${osRes.status}`;
+        }
+      }
+    } catch (e) {
+      oneSignalReason = `error`;
+      console.error('[send-push] onesignal', e);
+    }
+
+    return json({ sent, total: list.length, oneSignalSent, oneSignalReason });
   } catch (err) {
     return json({ error: String(err) }, 500);
   }

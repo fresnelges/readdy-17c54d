@@ -3,6 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { trackEvent } from '@/lib/facebookPixel';
 import { pushNotification } from '@/lib/notifications';
+import { useThemePageTracking } from '@/hooks/useThemePageTracking';
 
 interface FormFieldDef {
   id: number;
@@ -82,6 +83,9 @@ export default function PublicFormPage() {
   const [captcha, setCaptcha] = useState<MathChallenge>(() => genMathChallenge());
   const [captchaAnswer, setCaptchaAnswer] = useState('');
   const [captchaError, setCaptchaError] = useState('');
+
+  // Suivi de visite du formulaire public (vues, IP, géo, provenance).
+  useThemePageTracking('form', form?.commerceid ?? null, !!form);
 
   useEffect(() => {
     if (!formId) {

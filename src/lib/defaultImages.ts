@@ -17,3 +17,13 @@ export function storeLogoOr(url?: string | null): string {
   const value = (url || '').trim();
   return value.length > 0 ? value : DEFAULT_STORE_LOGO;
 }
+
+/** Photo de profil par défaut (utilisateur sans image renseignée). */
+export const DEFAULT_AVATAR =
+  'https://readdy.ai/api/search-image?query=Minimalist%20flat%20vector%20user%20avatar%20portrait%20silhouette%20of%20a%20smiling%20person%20with%20soft%20neutral%20warm%20beige%20and%20terracotta%20tones%2C%20simple%20clean%20circular%20profile%20icon%20on%20plain%20light%20cream%20background%2C%20modern%20friendly%20style%2C%20no%20text&width=120&height=120&seq=zifek-default-avatar-v1&orientation=squarish';
+
+/** Renvoie l'avatar fourni s'il est valide, sinon la photo de profil par défaut. */
+export function avatarOr(url?: string | null): string {
+  const value = (url || '').trim();
+  return value.length > 0 ? value : DEFAULT_AVATAR;
+}

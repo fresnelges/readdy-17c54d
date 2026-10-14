@@ -86,6 +86,13 @@ export interface AcquisitionPoint {
   accountsLastYear: number;
 }
 
+/** Série quotidienne d'une source de trafic (Google, WhatsApp…). */
+export interface SourceEvolutionPoint {
+  date: string;
+  total: number;
+  [source: string]: number | string;
+}
+
 export type AccountTypeKey = 'Boutique' | 'Services' | 'Mixte' | 'Restauration' | 'Autres';
 
 /** Normalise le libellé du type de compte en une catégorie lisible. */
@@ -117,6 +124,10 @@ export interface SuperStats {
   siteVisits: number;
   productVisits: number;
   serviceVisits: number;
+  /** Pages publiques de contenu également suivies via `theme_page_visits`. */
+  bookingVisits: number;
+  formVisits: number;
+  hebergementVisits: number;
   siteUsers: number;
   sites: number;
   products: number;
@@ -138,6 +149,7 @@ export interface SuperStats {
   marketplace: MarketplaceStats;
   accountTypes: AccountTypeStat[];
   acquisition: AcquisitionPoint[];
+  sourceEvolution: SourceEvolutionPoint[];
   traction: TractionStats;
   deltas: DeltaBundle;
 }
@@ -186,6 +198,9 @@ const EMPTY_STATS: SuperStats = {
   siteVisits: 0,
   productVisits: 0,
   serviceVisits: 0,
+  bookingVisits: 0,
+  formVisits: 0,
+  hebergementVisits: 0,
   siteUsers: 0,
   sites: 0,
   products: 0,
@@ -215,6 +230,7 @@ const EMPTY_STATS: SuperStats = {
   },
   accountTypes: [],
   acquisition: [],
+  sourceEvolution: [],
   traction: {
     growth7d: null,
     growth30d: null,
@@ -248,6 +264,28 @@ function maskIp(ip: string | null | undefined): string {
   const parts = ip.split('.');
   if (parts.length === 4) return `${parts[0]}.${parts[1]}.•••.•••`;
   return ip.length > 6 ? `${ip.slice(0, 6)}…` : ip;
+}
+
+/**
+ * Nature d'une visite de page publique à partir de son chemin. Les fiches
+ * produits / services / annonces passent toutes par le suivi de thème
+ * (`theme_page_visits`) : c'est le CHEMIN qui distingue la nature réelle de la
+ * page (une fiche /service/:id est un service, /product/:id un produit, etc.).
+ */
+type VisitKind = 'product' | 'service' | 'booking' | 'form' | 'hebergement' | 'other';
+
+function parseVisitKind(path: string | null | undefined): { kind: VisitKind; id: number | null } {
+  const p = (path || '').toLowerCase().split('?')[0];
+  const m = p.match(/^\/(product|produit|service|annonce|hebergement|booking|forms)(?:\/(\d+))?/);
+  if (!m) return { kind: 'other', id: null };
+  const seg = m[1];
+  const id = m[2] ? Number(m[2]) : null;
+  if (seg === 'product' || seg === 'produit' || seg === 'annonce') return { kind: 'product', id };
+  if (seg === 'service') return { kind: 'service', id };
+  if (seg === 'hebergement') return { kind: 'hebergement', id };
+  if (seg === 'booking') return { kind: 'booking', id };
+  if (seg === 'forms') return { kind: 'form', id };
+  return { kind: 'other', id: null };
 }
 
 function toDateInput(date: Date): string {
@@ -405,6 +443,8 @@ interface ThemeVisitRow {
   boutique_id: number | null;
   source: string | null;
   event: string | null;
+  created_at: string | null;
+  path: string | null;
 }
 
 /**
@@ -420,7 +460,7 @@ async function loadThemeVisits(
 ): Promise<ThemeVisitRow[]> {
   let query = supabase
     .from('theme_page_visits')
-    .select('ip, boutique_id, source, event');
+    .select('ip, boutique_id, source, event, created_at, path');
   if (startIso && endIso) query = query.gte('created_at', startIso).lte('created_at', endIso);
   if (siteIds && siteIds.length > 0) query = query.in('boutique_id', siteIds);
   const { data, error } = await query.limit(100000);
@@ -633,12 +673,19 @@ export function useSuperStats(params: Params, commerces: CommerceOption[]) {
       });
 
       // ── Contenus & publications (marketplace / boutique) ───
-      const annoncesRes = await supabase.from('annonce').select('id, type, created').limit(50000);
+      const annoncesRes = await supabase.from('annonce').select('id, titre, type, created').limit(50000);
       const annonceRows = (annoncesRes.data || []) as {
         id: number;
+        titre: string | null;
         type: string | null;
         created: string | null;
       }[];
+      // Résolution des noms de contenus marketplace (produits/services de la
+      // table `annonce`) pour les classements « les plus visités ».
+      const annonceNameById = new Map<number, string>();
+      annonceRows.forEach((a) => {
+        annonceNameById.set(a.id, a.titre || `Contenu #${a.id}`);
+      });
       const digitalProducts = ((prodItemsRes.data || []) as { product_type?: string | null }[])
         .filter((p) => p.product_type === 'digital').length;
       const marketplace: MarketplaceStats = {
@@ -677,6 +724,34 @@ export function useSuperStats(params: Params, commerces: CommerceOption[]) {
         loadThemeVisits(siteIds, null, null),
       ]);
       const themePeriodViews = themePeriodRows.filter((r) => (r.event || 'view') === 'view');
+
+      // ── Visites des pages de contenu (produit / service / réservation /
+      //    formulaire / hébergement) depuis le suivi de thème ──
+      // C'est LA source fiable : les tables historiques legacy sont restées
+      // vides alors que les vues réelles sont enregistrées ici.
+      const themeKindCount: Record<VisitKind, number> = {
+        product: 0, service: 0, booking: 0, form: 0, hebergement: 0, other: 0,
+      };
+      const themeProductAgg = new Map<number, { total: number; ips: Set<string> }>();
+      const themeServiceAgg = new Map<number, { total: number; ips: Set<string> }>();
+      themePeriodViews.forEach((r) => {
+        const { kind, id } = parseVisitKind(r.path);
+        themeKindCount[kind] += 1;
+        if (id == null) return;
+        const ip = (r.ip || '').trim();
+        if (kind === 'product') {
+          const e = themeProductAgg.get(id) || { total: 0, ips: new Set<string>() };
+          e.total += 1;
+          if (ip) e.ips.add(ip);
+          themeProductAgg.set(id, e);
+        } else if (kind === 'service') {
+          const e = themeServiceAgg.get(id) || { total: 0, ips: new Set<string>() };
+          e.total += 1;
+          if (ip) e.ips.add(ip);
+          themeServiceAgg.set(id, e);
+        }
+      });
+
       const themePeriodIpsBySite = new Map<number, Set<string>>();
       themePeriodViews.forEach((r) => {
         const ip = (r.ip || '').trim();
@@ -799,6 +874,47 @@ export function useSuperStats(params: Params, commerces: CommerceOption[]) {
         .sort((a, b) => b.value - a.value)
         .slice(0, 8);
 
+      // ── Évolution des sources dans le temps ──
+      // Série quotidienne par provenance (Google, WhatsApp, Instagram…), pour
+      // visualiser concrètement l'arrivée de chaque canal au fil des jours.
+      const topSourceKeys = sources.slice(0, 5).map((s) => s.name);
+      const evolutionColumns = [...topSourceKeys, 'Autres'];
+      const evolutionKeys: string[] = [];
+      {
+        const cursor = new Date(`${startDate}T00:00:00`);
+        const endD = new Date(`${endDate}T00:00:00`);
+        let guard = 0;
+        while (cursor <= endD && guard < 400) {
+          evolutionKeys.push(toDateInput(cursor));
+          cursor.setDate(cursor.getDate() + 1);
+          guard += 1;
+        }
+      }
+      const byDaySource = new Map<string, Record<string, number>>();
+      themePeriodViews.forEach((row) => {
+        const key = dayKey(row.created_at);
+        if (!key) return;
+        const src = normalizeSource(row.source);
+        const bucket = topSourceKeys.includes(src) ? src : 'Autres';
+        const rec = byDaySource.get(key) || {};
+        rec[bucket] = (rec[bucket] || 0) + 1;
+        byDaySource.set(key, rec);
+      });
+      const sourceEvolution: SourceEvolutionPoint[] = evolutionKeys.map((key) => {
+        const rec = byDaySource.get(key) || {};
+        const point: SourceEvolutionPoint = {
+          date: new Date(`${key}T00:00:00`).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' }),
+        };
+        let total = 0;
+        evolutionColumns.forEach((name) => {
+          const v = rec[name] || 0;
+          point[name] = v;
+          total += v;
+        });
+        point.total = total;
+        return point;
+      });
+
       // ── Top sites visités ──────────────────────────────────
       const siteAgg = new Map<number, { total: number; ips: Set<string>; name: string }>();
       siteRows.forEach((row) => {
@@ -846,6 +962,18 @@ export function useSuperStats(params: Params, commerces: CommerceOption[]) {
         entry.total += 1;
         if (row.ip) entry.ips.add(row.ip);
       });
+      // Fusion avec le suivi de thème (source réelle des vues des fiches produit).
+      themeProductAgg.forEach((data, id) => {
+        const entry = prodAgg.get(id) || {
+          total: 0,
+          ips: new Set<string>(),
+          name: productNameById.get(id) || annonceNameById.get(id) || `Produit #${id}`,
+          site: '',
+        };
+        entry.total += data.total;
+        data.ips.forEach((ip) => entry.ips.add(ip));
+        prodAgg.set(id, entry);
+      });
       const topProducts: RankItem[] = Array.from(prodAgg.entries())
         .map(([id, data]) => ({
           id: String(id),
@@ -871,6 +999,17 @@ export function useSuperStats(params: Params, commerces: CommerceOption[]) {
         const entry = servAgg.get(id)!;
         entry.total += 1;
         if (row.ip) entry.ips.add(row.ip);
+      });
+      // Fusion avec le suivi de thème (source réelle des vues des fiches service).
+      themeServiceAgg.forEach((data, id) => {
+        const entry = servAgg.get(id) || {
+          total: 0,
+          ips: new Set<string>(),
+          name: serviceNameById.get(id) || annonceNameById.get(id) || `Service #${id}`,
+        };
+        entry.total += data.total;
+        data.ips.forEach((ip) => entry.ips.add(ip));
+        servAgg.set(id, entry);
       });
       const topServices: RankItem[] = Array.from(servAgg.entries())
         .map(([id, data]) => ({
@@ -918,12 +1057,17 @@ export function useSuperStats(params: Params, commerces: CommerceOption[]) {
       setStats({
         visitsAllTime: siteAll + prodAll + servAll + landAll,
         uniqueAllTime: Math.min(allIps.size, siteAll + prodAll + servAll + landAll),
-        visitsPeriod: siteRows.length + prodRows.length + servRows.length + landRows.length,
+        visitsPeriod: siteRows.length + prodRows.length + servRows.length + landRows.length
+          + themeKindCount.product + themeKindCount.service + themeKindCount.booking
+          + themeKindCount.form + themeKindCount.hebergement,
         uniquePeriod: Math.min(periodIps.size, siteRows.length + prodRows.length + servRows.length + landRows.length),
         landingVisits: landRows.length,
         siteVisits: siteRows.length,
-        productVisits: prodRows.length,
-        serviceVisits: servRows.length,
+        productVisits: prodRows.length + themeKindCount.product,
+        serviceVisits: servRows.length + themeKindCount.service,
+        bookingVisits: themeKindCount.booking,
+        formVisits: themeKindCount.form,
+        hebergementVisits: themeKindCount.hebergement,
         siteUsers: userWebsiteRows.length,
         sites: sitesCount,
         products: prodCount,
@@ -945,6 +1089,7 @@ export function useSuperStats(params: Params, commerces: CommerceOption[]) {
         marketplace,
         accountTypes,
         acquisition,
+        sourceEvolution,
         traction,
         deltas: {
           visits: pctChange(siteRows.length + prodRows.length + servRows.length + landRows.length, prevVisits),
