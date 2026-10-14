@@ -396,21 +396,25 @@ export function buildZifekPresentation(stats: SuperStats, meta: PresentationMeta
   const acq = stats.acquisition || [];
   const acqEls: SlideElement[] = [
     ...slideHeader('Acquisition', 'Nouveaux sites & comptes par mois (12 mois)'),
-    text(4, 13, 40, 4, richText('■ Nouveaux sites', { size: 10, color: PRIMARY, bold: true })),
-    text(24, 13, 40, 4, richText('■ Nouveaux comptes', { size: 10, color: TERRACOTTA, bold: true })),
+    text(4, 13, 20, 4, richText('■ Sites', { size: 10, color: PRIMARY, bold: true })),
+    text(20, 13, 34, 4, richText('■ Sites an dernier', { size: 10, color: MUTED, bold: true })),
+    text(46, 13, 30, 4, richText('■ Comptes', { size: 10, color: TERRACOTTA, bold: true })),
   ];
   if (acq.length === 0) {
     acqEls.push(text(4, 22, 90, 8, richText("Aucune donnée d'acquisition disponible.", { size: 13, color: MUTED })));
   } else {
-    const maxAcq = Math.max(1, ...acq.map((a) => Math.max(a.sites, a.accounts)));
+    const maxAcq = Math.max(1, ...acq.map((a) => Math.max(a.sites, a.accounts, a.sitesLastYear)));
     const stepX = 92 / acq.length;
     const baseLine = 82;
+    const barW = stepX * 0.26;
     acq.forEach((a, i) => {
       const x = 4 + i * stepX;
       const h1 = (a.sites / maxAcq) * 52;
-      const h2 = (a.accounts / maxAcq) * 52;
-      acqEls.push(shape(x, baseLine - h1, stepX * 0.34, h1, PRIMARY, 3));
-      acqEls.push(shape(x + stepX * 0.4, baseLine - h2, stepX * 0.34, h2, TERRACOTTA, 3));
+      const h2 = (a.sitesLastYear / maxAcq) * 52;
+      const h3 = (a.accounts / maxAcq) * 52;
+      acqEls.push(shape(x, baseLine - h1, barW, h1, PRIMARY, 3));
+      acqEls.push(shape(x + barW, baseLine - h2, barW, h2, MUTED, 3));
+      acqEls.push(shape(x + barW * 2, baseLine - h3, barW, h3, TERRACOTTA, 3));
       acqEls.push(
         text(
           x - stepX * 0.1,

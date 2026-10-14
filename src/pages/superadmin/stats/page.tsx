@@ -133,6 +133,30 @@ export default function SuperAdminStatsPage() {
     saveFilter(next);
   };
 
+  // Filtre de période rapide (7j / 30j / 90j / année) : recalcule et applique
+  // immédiatement le périmètre en un seul clic.
+  const handleQuickRange = (days: number) => {
+    const end = new Date();
+    const start = new Date();
+    start.setDate(start.getDate() - days);
+    const s = isoDate(start);
+    const e = isoDate(end);
+    setStartInput(s);
+    setEndInput(e);
+    const next: AppliedFilter = { startDate: s, endDate: e, scopeId: scopeInput };
+    setApplied(next);
+    saveFilter(next);
+  };
+
+  // Période rapide active (pour mettre en surbrillance le bon bouton).
+  const activeQuickDays = useMemo(() => {
+    const start = new Date(`${applied.startDate}T00:00:00`);
+    const end = new Date(`${applied.endDate}T00:00:00`);
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return null;
+    const diff = Math.round((end.getTime() - start.getTime()) / 86400000);
+    return [7, 30, 90, 365].includes(diff) ? diff : null;
+  }, [applied]);
+
   const scopeLabel = applied.scopeId === 0
     ? 'Tout le SaaS'
     : commerces.find((c) => c.id === applied.scopeId)?.name || `Site #${applied.scopeId}`;
@@ -213,6 +237,8 @@ export default function SuperAdminStatsPage() {
         onScopeChange={setScopeInput}
         onStartChange={setStartInput}
         onEndChange={setEndInput}
+        onQuickRange={handleQuickRange}
+        activeQuickDays={activeQuickDays}
         onApply={handleApply}
         onExport={handleExport}
         onExportPdf={handleExportPdf}

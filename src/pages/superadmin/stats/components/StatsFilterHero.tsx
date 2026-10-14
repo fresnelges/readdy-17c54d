@@ -9,6 +9,8 @@ interface StatsFilterHeroProps {
   onScopeChange: (value: number) => void;
   onStartChange: (value: string) => void;
   onEndChange: (value: string) => void;
+  onQuickRange: (days: number) => void;
+  activeQuickDays: number | null;
   onApply: () => void;
   onExport: () => void;
   onExportPdf: () => void;
@@ -26,6 +28,14 @@ function formatDateFr(value: string): string {
   return d.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric' });
 }
 
+/** Périodes rapides : change tout le périmètre d'un clic. */
+const QUICK_RANGES: { label: string; days: number }[] = [
+  { label: '7 jours', days: 7 },
+  { label: '30 jours', days: 30 },
+  { label: '90 jours', days: 90 },
+  { label: 'Année', days: 365 },
+];
+
 /**
  * En-tête du Super Dashboard : présentation + filtre « commerce / site » et
  * plage de dates.
@@ -39,6 +49,8 @@ export default function StatsFilterHero({
   onScopeChange,
   onStartChange,
   onEndChange,
+  onQuickRange,
+  activeQuickDays,
   onApply,
   onExport,
   onExportPdf,
@@ -66,6 +78,29 @@ export default function StatsFilterHero({
         </div>
 
         <div className="rounded-lg bg-background-50/10 border border-background-50/20 p-4 md:p-5 backdrop-blur-sm">
+          <div className="flex flex-wrap items-center gap-2 mb-3">
+            <span className="text-xs font-medium text-background-50/80 mr-1 whitespace-nowrap">
+              Période rapide :
+            </span>
+            {QUICK_RANGES.map((qr) => {
+              const isActive = activeQuickDays === qr.days;
+              return (
+                <button
+                  key={qr.days}
+                  type="button"
+                  disabled={loading}
+                  onClick={() => onQuickRange(qr.days)}
+                  className={`px-3 py-1.5 rounded-full text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap disabled:opacity-60 ${
+                    isActive
+                      ? 'bg-background-50 text-foreground-950'
+                      : 'bg-background-50/15 text-background-50 hover:bg-background-50/25'
+                  }`}
+                >
+                  {qr.label}
+                </button>
+              );
+            })}
+          </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="sm:col-span-3">
               <label className="block text-xs font-medium text-background-50/80 mb-1.5">

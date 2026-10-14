@@ -4238,3 +4238,27 @@ Avant, seuls le CSS du thème était injecté ; la structure des pages restait d
 
 - **Fichiers clés** : `src/lib/voiceStorage.ts`, `src/hooks/useVoiceDictation.ts`, `src/components/feature/VoiceInputButton.tsx`, `src/pages/client/dashboard/components/ClientChatTab.tsx`, `src/pages/client/dashboard/components/ChatVoiceNote.tsx`, `src/lib/coreClientChat.ts`, `supabase/functions/zifek-client-chat/index.ts`.
 - **Vérifié** : code + **build ✅** + **edge function redéployée ✅**. Les notes vocales antérieures (avant cette phase) n'ont pas d'audio persisté ; seules les nouvelles sont réécoutables après refresh. Si l'upload échoue, repli transparent sur l'URL locale (réécoute pendant la session).
+
+### Phase 163 : Chat IA — classement par pertinence, période rapide des stats & comparatif YoY dans les exports ✅
+- **Objectif** : (A) rendre les recherches du chat IA **réellement précises** (une demande « manicure / soins du visage » ne doit plus renvoyer une prestation de coiffure), (B) ajouter un **filtre de période rapide** (7 j / 30 j / 90 j / année) au-dessus des statistiques, et (C) afficher le **comparatif « année précédente »** de la courbe d'acquisition dans le **rapport PDF** et la **présentation PowerPoint** investisseurs.
+
+#### A. Chat IA — classement par pertinence ✅
+- **Cause du problème** : la recherche filtrait avec un `or()` (n'importe quel mot-clé matche) mais **ne classait pas** les résultats → une prestation partageant un seul mot générique (« coiffeur ») remontait avant la vraie correspondance.
+- **Edge function `zifek-client-chat`** : nouveaux helpers `foldText` (minuscules + sans accents, « pédicure » ↔ « pedicure ») et `relevanceScore` (un mot trouvé dans le **titre** pèse 2 points, dans la **description/catégorie** 1 point). Après collecte complète, les résultats sont **triés par score décroissant** et ceux de **score 0** sont écartés dès qu'une correspondance réelle existe.
+- **Prompt IA durci** : nouvelle règle — quand le message contient plusieurs besoins, retenir le besoin **central le plus précis et le plus spécifique** (manicure, pédicure, soins du visage…) plutôt qu'un mot de métier voisin ou un mot de lieu (salon, coiffeur).
+- **Voix & tokens (confirmation)** : seul le **texte transcrit** est envoyé à l'IA (`message` + `history`) ; l'audio n'est joint que comme **référence de persistance** (URL dans les `attachments`) et **ne consomme aucun token** — c'est déjà une économie sur le mécanisme, validé sans changement de code.
+
+#### B. Filtre de période rapide ✅
+- `StatsFilterHero` : nouvelle rangée de puces **7 jours / 30 jours / 90 jours / Année** (état actif surligné), au-dessus des champs date.
+- `page.tsx` (SuperAdmin → Statistiques) : `handleQuickRange(days)` recalcule et **applique immédiatement** le périmètre (mémorisé comme le filtre classique) ; `activeQuickDays` met en évidence la puce correspondant au périmètre courant.
+
+#### C. Comparatif « année précédente » dans les exports ✅
+- **Rapport PDF** (`investorReport.ts`) : la courbe d'acquisition dessine désormais **3 barres par mois** — Sites (cette année), **Sites (an dernier)**, Comptes — avec légende mise à jour et maximum recalculé.
+- **Présentation PowerPoint** (`presentationExport.ts`) : la diapo « Acquisition » affiche la même **troisième série** (sites de l'année précédente) et la légende enrichie.
+
+#### D. Sources de trafic — vérification ✅
+- Vérification en base : 171 visites historiques ont `source = null` (colonne non renseignée avant l'implémentation) → elles retombent dans « Direct / inconnu » ; c'est **honnête**, pas un bug.
+- Le pipeline est **branché de bout en bout** (`detectTrafficSource()` côté client → `trackThemePageVisit` → Edge Function `theme-visit-track` → `theme_page_visits.source`) : chaque **nouvelle** visite arrive donc avec sa source réelle (Google, WhatsApp, Instagram…) et le camembert se remplit au fil du temps.
+
+- **Fichiers clés** : `supabase/functions/zifek-client-chat/index.ts` (scoring + prompt), `src/pages/superadmin/stats/components/StatsFilterHero.tsx`, `src/pages/superadmin/stats/page.tsx`, `src/lib/investorReport.ts`, `src/lib/presentationExport.ts`.
+- **Vérifié** : code + **build ✅**. Le rendu visuel final du camembert et des exports, c'est l'utilisateur qui le confirme.

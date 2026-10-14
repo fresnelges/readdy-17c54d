@@ -166,6 +166,7 @@ Règles :
 - Si l'utilisateur a déjà formulé une recherche (ex. « des baskets ») puis précise SEULEMENT un lieu (« je suis à Fès »), CONSERVE la recherche précédente et applique simplement la nouvelle ville : ne change JAMAIS de sujet ni de nature (produits ↔ services ↔ réservations).
 - Base-toi UNIQUEMENT sur les données réelles de la plateforme. N'invente jamais un service, un prix ou une boutique. Si rien ne correspond, dis-le honnêtement.
 - Si l'utilisateur cherche un OBJET, un article ou un accessoire (vêtement, chaussure, téléphone, perche à selfie, cosmétique, appareil, meuble...), le type est TOUJOURS products.
+- Quand le message contient PLUSIEURS besoins, retiens le besoin CENTRAL le plus précis et le plus spécifique (ex. « manicure », « pédicure », « soins du visage ») plutôt qu'un terme de métier voisin ou un simple mot de lieu (« salon », « coiffeur »). La catégorie renvoyée DOIT refléter ce besoin précis, pas le mot générique.
 - N'affiche JAMAIS spontanément une liste de boutiques/commerces de la plateforme. Après une réponse, ne termine JAMAIS en listant des établissements non demandés. Ne propose une liste de boutiques QUE si l'utilisateur le demande EXPLICITEMENT (ex. « montre-moi les boutiques », « quels commerces existe-t-il »).
 - Si l'utilisateur demande des boutiques/commerces SANS préciser de ville, ne cherche RIEN : demande-lui d'abord dans quelle ville, et n'utilise l'intention boutiques qu'après sa réponse précisant la ville.
 - Le champ « catégorie » doit reprendre les MOTS-CLÉS UTILES de l'objet recherché (ex: « perche selfie », « robe rouge », « coiffure homme »). N'utilise « none » que si vraiment aucun mot-clé utile ne se dégage.
@@ -306,6 +307,38 @@ function buildOrFilterWithIds(terms: string[], columns: string[], ids: number[])
     }
   }
   return parts.join(",");
+}
+
+/**
+ * Normalise une chaîne (minuscules + sans accents) pour comparer les mots.
+ * Permet à « pédicure » de correspondre à « pedicure » et inversement.
+ */
+function foldText(value: unknown): string {
+  return String(value || "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
+}
+
+/**
+ * Score de pertinence d'un résultat : combien de mots-clés de la requête il
+ * contient VRAIMENT. Un mot trouvé dans le titre pèse plus lourd que dans la
+ * description. C'est ce score qui classe les résultats — et qui écarte ceux
+ * ne partageant qu'un terme faible (ex. une prestation de coiffure renvoyée
+ * pour une recherche de manicure / soins du visage).
+ */
+function relevanceScore(row: Record<string, unknown>, terms: string[]): number {
+  const name = foldText(row.name);
+  const rest = foldText([row.description, row.category].filter(Boolean).join(" "));
+  if (!name && !rest) return 0;
+  let score = 0;
+  for (const t of terms) {
+    const term = foldText(t);
+    if (term.length < 3) continue;
+    if (name.includes(term)) score += 2;
+    else if (rest.includes(term)) score += 1;
+  }
+  return score;
 }
 
 /**
@@ -1403,6 +1436,24 @@ Deno.serve(async (req: Request) => {
         results.push(...boutiqueResults);
         const place = location.charAt(0).toUpperCase() + location.slice(1);
         replyText = `Voici ${boutiqueResults.length} commerce${boutiqueResults.length > 1 ? "s" : ""} et prestataire${boutiqueResults.length > 1 ? "s" : ""} à ${place}. Ouvrez une fiche pour découvrir ses produits, ses services et ses coordonnées.`;
+      }
+    }
+
+    // ── Classement par pertinence ──
+    // Les résultats qui correspondent au PLUS de mots-clés de la requête
+    // remontent en premier. Dès qu'une correspondance réelle existe, on écarte
+    // les résultats sans aucun mot-clé commun (score 0) — c'est ce qui évite
+    // qu'une recherche « manicure / soins du visage » renvoie une prestation de
+    // coiffure qui ne partageait qu'un mot générique.
+    if (results.length > 1 && searchTerms.length > 0) {
+      const scored = results.map((r) => ({ r, s: relevanceScore(r, searchTerms) }));
+      const best = scored.reduce((max, x) => (x.s > max ? x.s : max), 0);
+      if (best > 0) {
+        scored.sort((a, b) => b.s - a.s);
+        results.splice(0, results.length);
+        for (const { r, s } of scored) {
+          if (s > 0) results.push(r);
+        }
       }
     }
 

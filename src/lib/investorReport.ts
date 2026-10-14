@@ -273,28 +273,36 @@ export function generateInvestorReport(stats: SuperStats, meta: ReportMeta): voi
   } else {
     const chartH = 32;
     ensureSpace(chartH + 16);
-    const maxAcq = Math.max(1, ...acq.map((a) => Math.max(a.sites, a.accounts)));
+    const maxAcq = Math.max(1, ...acq.map((a) => Math.max(a.sites, a.accounts, a.sitesLastYear)));
     const stepX = contentW / acq.length;
+    // Légende : sites (année en cours), sites (année précédente), nouveaux comptes.
     doc.setFillColor(...ACCENT);
     doc.rect(MARGIN, y - 2.2, 2.6, 2.6, 'F');
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(7.5);
     doc.setTextColor(...SECONDARY);
-    doc.text('Nouveaux sites', MARGIN + 4, y);
+    doc.text('Sites (cette année)', MARGIN + 4, y);
+    doc.setFillColor(...SECONDARY);
+    doc.rect(MARGIN + 40, y - 2.2, 2.6, 2.6, 'F');
+    doc.text('Sites (an dernier)', MARGIN + 44, y);
     doc.setFillColor(...ZIFEK_TERRACOTTA);
-    doc.rect(MARGIN + 34, y - 2.2, 2.6, 2.6, 'F');
-    doc.text('Nouveaux comptes', MARGIN + 38, y);
+    doc.rect(MARGIN + 76, y - 2.2, 2.6, 2.6, 'F');
+    doc.text('Comptes', MARGIN + 80, y);
     const chartTop = y + 4;
     const baseY = chartTop + chartH;
     acq.forEach((a, i) => {
       const x = MARGIN + i * stepX;
-      const barW = Math.max(2, stepX * 0.28);
+      const barW = Math.max(1.6, stepX * 0.2);
+      const x0 = x + stepX * 0.18;
       const h1 = (a.sites / maxAcq) * chartH;
-      const h2 = (a.accounts / maxAcq) * chartH;
+      const h2 = (a.sitesLastYear / maxAcq) * chartH;
+      const h3 = (a.accounts / maxAcq) * chartH;
       doc.setFillColor(...ACCENT);
-      doc.rect(x + stepX * 0.12, baseY - h1, barW, h1, 'F');
+      doc.rect(x0, baseY - h1, barW, h1, 'F');
+      doc.setFillColor(...SECONDARY);
+      doc.rect(x0 + barW + 1, baseY - h2, barW, h2, 'F');
       doc.setFillColor(...ZIFEK_TERRACOTTA);
-      doc.rect(x + stepX * 0.12 + barW + 1, baseY - h2, barW, h2, 'F');
+      doc.rect(x0 + (barW + 1) * 2, baseY - h3, barW, h3, 'F');
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(6);
       doc.setTextColor(...MUTED);
