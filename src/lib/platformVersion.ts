@@ -1,10 +1,11 @@
 // ─────────────────────────────────────────────────────────────
 // ZIFEK — Version de la plateforme
-// La version majeure est définie ici. L'identifiant de build est
-// injecté au moment de la construction (variable d'environnement) :
-// il change automatiquement à chaque mise à jour déployée depuis le
-// conteneur (récupération du code GitHub puis rebuild). Le dashboard
-// affiche donc la version courante de la plateforme en temps réel.
+// La version est incrémentée AUTOMATIQUEMENT à chaque push GitHub
+// (workflow .github/workflows/version-bump.yml → scripts/bump-version.mjs) :
+//   v1.0 → v1.1 → … → v1.9 → v2.0 → v2.1 …
+// Le script met à jour le fichier VERSION ET la constante ci-dessous,
+// affichée dans les tableaux de bord de tous les utilisateurs.
+// L'identifiant de build est injecté au moment de la construction.
 // ─────────────────────────────────────────────────────────────
 
 declare const __READDY_VERSION_ID__: string;

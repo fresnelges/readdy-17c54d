@@ -9,7 +9,7 @@ import ClientSidebar from './components/ClientSidebar';
 import ClosetTab from './components/ClosetTab';
 import OutfitBuilderTab from './components/OutfitBuilderTab';
 import ClientChatTab from './components/ClientChatTab';
-import ClientMessagesTab from './components/ClientMessagesTab';
+import ClientPrivateMessagesTab from './components/ClientPrivateMessagesTab';
 import LookDuJour from './components/LookDuJour';
 import OverviewTab from './components/OverviewTab';
 import DownloadsTab from './components/DownloadsTab';
@@ -404,7 +404,7 @@ export default function ClientDashboardPage() {
 
             {activeTab === 'chat' && <ClientChatTab openCartSignal={cartSignal} />}
 
-            {activeTab === 'messages' && <ClientMessagesTab />}
+            {activeTab === 'messages' && <ClientPrivateMessagesTab />}
 
             {activeTab === 'profile' && (
               <div className="max-w-3xl xl:max-w-4xl mx-auto">

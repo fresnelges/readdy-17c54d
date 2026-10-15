@@ -17,6 +17,8 @@ export default function OneSignalSettings() {
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState<{ ok: boolean; msg: string } | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -50,6 +52,11 @@ export default function OneSignalSettings() {
       setSaving(false);
       return;
     }
+    if (enabled && !restKey.trim()) {
+      setError('La clé REST est requise pour l\u2019envoi serveur (notifications application fermée).');
+      setSaving(false);
+      return;
+    }
     try {
       const { error: rpcError } = await supabase.rpc('save_zifek_onesignal', {
         os_enabled: enabled,
@@ -67,7 +74,35 @@ export default function OneSignalSettings() {
     }
   };
 
+  /** Vérifie réellement la clé REST auprès d'OneSignal (côté serveur). */
+  const testKey = async () => {
+    setTesting(true);
+    setTestResult(null);
+    try {
+      const { data, error: invokeErr } = await supabase.functions.invoke('send-push', {
+        body: { action: 'onesignal-status' },
+      });
+      if (invokeErr) throw invokeErr;
+      const d = data as { configured?: boolean; valid?: boolean; enabled?: boolean; reason?: string } | null;
+      if (!d?.configured) {
+        setTestResult({
+          ok: false,
+          msg: d?.reason === 'no_rest_key' ? 'Clé REST manquante.' : 'App ID manquant.',
+        });
+      } else if (d.valid) {
+        setTestResult({ ok: true, msg: 'Clé REST valide — l\u2019envoi serveur fonctionne.' });
+      } else {
+        setTestResult({ ok: false, msg: `Clé refusée par OneSignal (${d.reason || 'inconnu'}).` });
+      }
+    } catch {
+      setTestResult({ ok: false, msg: 'Test impossible (fonction serveur injoignable).' });
+    } finally {
+      setTesting(false);
+    }
+  };
+
   const configured = !!appId.trim();
+  const hasRestKey = !!restKey.trim();
   const statusLabel = loading ? '…' : enabled ? 'Activé' : 'Désactivé';
 
   return (
@@ -87,7 +122,12 @@ export default function OneSignalSettings() {
             <span className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${
               configured ? 'bg-accent-100 text-accent-700' : 'bg-background-100 text-foreground-500'
             }`}>
-              {configured ? 'Clé configurée' : 'Non configuré'}
+              {configured ? 'App ID OK' : 'App ID manquant'}
+            </span>
+            <span className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${
+              hasRestKey ? 'bg-accent-100 text-accent-700' : 'bg-amber-100 text-amber-700'
+            }`}>
+              {hasRestKey ? 'Envoi serveur prêt' : 'Clé REST manquante'}
             </span>
           </div>
           <p className="text-xs text-foreground-500 mb-4">
@@ -169,6 +209,18 @@ export default function OneSignalSettings() {
               <i className="ri-shield-check-line text-accent-500"></i>
               La REST API Key reste stockée côté plateforme et n&apos;est jamais exposée à l&apos;utilisateur final.
             </p>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={testKey}
+                disabled={testing}
+                className="flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold whitespace-nowrap cursor-pointer bg-background-100 text-foreground-700 hover:bg-background-200/70 transition-colors disabled:opacity-50"
+              >
+                {testing ? (
+                  <><i className="ri-loader-4-line animate-spin"></i>Test…</>
+                ) : (
+                  <><i className="ri-flask-line"></i>Tester la clé</>
+                )}
+              </button>
             <button
               onClick={save}
               disabled={saving}
@@ -182,7 +234,21 @@ export default function OneSignalSettings() {
                 <><i className="ri-save-line"></i>Enregistrer</>
               )}
             </button>
+            </div>
           </div>
+
+          {testResult && (
+            <p className={`text-xs mt-3 flex items-center gap-1.5 ${testResult.ok ? 'text-green-600' : 'text-red-600'}`}>
+              <i className={testResult.ok ? 'ri-checkbox-circle-line' : 'ri-error-warning-line'}></i>
+              {testResult.msg}
+            </p>
+          )}
+          {!enabled && hasRestKey && (
+            <p className="text-[11px] text-amber-600 mt-2 flex items-center gap-1.5">
+              <i className="ri-information-line"></i>
+              OneSignal est désactivé : l&apos;envoi serveur ne partira pas tant que l&apos;interrupteur ci-dessus reste off.
+            </p>
+          )}
         </div>
       </div>
     </section>

@@ -19,25 +19,37 @@ interface ZCallMeeting {
 type TabKey = 'instant' | 'schedule' | 'list';
 
 const DURATION_OPTIONS = [
-  { value: 30, label: '30 min' },
-  { value: 60, label: '1h' },
   { value: 90, label: '1h30' },
   { value: 120, label: '2h' },
   { value: 180, label: '3h' },
   { value: 240, label: '4h' },
+  { value: 360, label: '6h' },
 ];
+
+/** Durée MINIMALE d'une réunion ZCall (1h30). */
+const MIN_DURATION_MIN = 90;
 
 /** Durée maximale d'une réunion avant fermeture automatique (5 heures). */
 const AUTO_CLOSE_MS = 5 * 60 * 60 * 1000;
 
+/**
+ * Génère l'identifiant de salle — UNIQUE et imprévisible.
+ * On utilise le générateur cryptographique du navigateur (`crypto.getRandomValues`) :
+ * la probabilité de collision (et donc de lien identique entre deux réunions)
+ * est négligeable, sinon nulle.
+ */
 function generateRoomId(): string {
   const chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
-  const segments = [
-    Array.from({ length: 4 }, () => chars[Math.floor(Math.random() * chars.length)]).join(''),
-    Array.from({ length: 4 }, () => chars[Math.floor(Math.random() * chars.length)]).join(''),
-    Array.from({ length: 4 }, () => chars[Math.floor(Math.random() * chars.length)]).join(''),
-  ];
-  return `zc-${segments.join('-')}`;
+  const seg = (len: number): string => {
+    const bytes = new Uint8Array(len);
+    if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+      crypto.getRandomValues(bytes);
+    } else {
+      for (let i = 0; i < len; i += 1) bytes[i] = Math.floor(Math.random() * 256);
+    }
+    return Array.from(bytes, (b) => chars[b % chars.length]).join('');
+  };
+  return `zc-${seg(6)}-${seg(6)}-${seg(6)}-${seg(4)}`;
 }
 
 /** Génère un slug lisible et unique à partir du titre de la réunion. */
@@ -122,7 +134,7 @@ export default function ZCallPage() {
 
   // Instant form
   const [instantTitle, setInstantTitle] = useState('');
-  const [instantDuration, setInstantDuration] = useState(60);
+  const [instantDuration, setInstantDuration] = useState(MIN_DURATION_MIN);
   const [instantRoomId, setInstantRoomId] = useState<string | null>(null);
   const [instantSlug, setInstantSlug] = useState<string | null>(null);
   const [instantMeetingId, setInstantMeetingId] = useState<number | null>(null);
@@ -131,7 +143,7 @@ export default function ZCallPage() {
   const [schedTitle, setSchedTitle] = useState('');
   const [schedDate, setSchedDate] = useState('');
   const [schedTime, setSchedTime] = useState('10:00');
-  const [schedDuration, setSchedDuration] = useState(60);
+  const [schedDuration, setSchedDuration] = useState(MIN_DURATION_MIN);
 
   // Copy feedback
   const [copiedId, setCopiedId] = useState<number | null>(null);
@@ -174,7 +186,7 @@ export default function ZCallPage() {
       room_id: roomId,
       slug,
       scheduled_at: null,
-      duration_minutes: instantDuration,
+      duration_minutes: Math.max(MIN_DURATION_MIN, instantDuration),
       status: 'active',
     }).select('id').single();
     if (error || !data) {
@@ -206,7 +218,7 @@ export default function ZCallPage() {
       room_id: roomId,
       slug,
       scheduled_at: scheduledAt,
-      duration_minutes: schedDuration,
+      duration_minutes: Math.max(MIN_DURATION_MIN, schedDuration),
       status: 'scheduled',
     });
     if (error) {
@@ -217,7 +229,7 @@ export default function ZCallPage() {
     setSchedTitle('');
     setSchedDate('');
     setSchedTime('10:00');
-    setSchedDuration(60);
+    setSchedDuration(MIN_DURATION_MIN);
     fetchMeetings();
   };
 

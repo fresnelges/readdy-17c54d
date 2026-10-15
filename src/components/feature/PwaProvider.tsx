@@ -306,11 +306,13 @@ export function PwaProvider({ children }: { children: ReactNode }) {
   }, [user]);
 
   // ── Web Push : abonnement réel aux notifications (reçues même app fermée) ──
-  // Le polling ci-dessus ne fonctionne que lorsque l'app est ouverte. L'abonnement
-  // Web Push permet au service worker d'être réveillé par le serveur, même quand
-  // le téléphone a fermé l'application.
+  // On maintient TOUJOURS l'abonnement Web Push natif, même quand OneSignal est
+  // activé : les deux moteurs fonctionnent en parallèle. Ainsi, si OneSignal est
+  // mal configuré (clé REST absente, external_id non associé…), les
+  // notifications continuent d'arriver par le Web Push natif — plus de
+  // dépendance à un seul canal.
   useEffect(() => {
-    if (!user?.id || nsEngine) return;
+    if (!user?.id) return;
     const sync = () => {
       if (notificationPermission() === 'granted') {
         void ensureWebPushSubscription(user.id);
@@ -321,7 +323,7 @@ export function PwaProvider({ children }: { children: ReactNode }) {
     const onVisible = () => { if (document.visibilityState === 'visible') sync(); };
     document.addEventListener('visibilitychange', onVisible);
     return () => document.removeEventListener('visibilitychange', onVisible);
-  }, [user, nsEngine]);
+  }, [user]);
 
   // Messages du service worker : ré-abonnement push / vérification périodique.
   useEffect(() => {

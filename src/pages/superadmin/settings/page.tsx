@@ -6,6 +6,7 @@ import PaymentProvidersSettings from './components/PaymentProvidersSettings';
 import BrandingColorsSettings from './components/BrandingColorsSettings';
 import CloudflareSettings from './components/CloudflareSettings';
 import OneSignalSettings from './components/OneSignalSettings';
+import SfuSettings from './components/SfuSettings';
 import WhisperSettings from './components/WhisperSettings';
 
 interface ApiKeys {
@@ -573,6 +574,18 @@ export default function SuperAdminSettingsPage() {
           Diffusez les notifications push des utilisateurs via OneSignal pour toute la plateforme.
         </p>
         <OneSignalSettings />
+      </div>
+
+      {/* Serveur média (SFU) — Lives & grandes visio */}
+      <div className="mt-8 max-w-3xl">
+        <h3 className="text-base font-semibold text-foreground-950 mb-3 flex items-center gap-2">
+          <i className="ri-broadcast-line text-foreground-500"></i>
+          Serveur média (ZCall — Lives)
+        </h3>
+        <p className="text-xs text-foreground-500 mb-4">
+          Branchement du serveur média (SFU) pour les diffusions en direct et les visioconférences à grande échelle.
+        </p>
+        <SfuSettings />
       </div>
 
       {/* Google Analytics */}

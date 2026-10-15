@@ -102,6 +102,7 @@ export async function pushNotification(input: PushNotificationInput): Promise<vo
       title: notificationTitle(input.type),
       body: message.slice(0, 180),
       tag: `zifek-${Date.now()}`,
+      type: String(input.type),
       url: recipientOrigin ? `${recipientOrigin}${path}` : notificationTargetUrl(input.type, { publicationId: input.publicationId }),
     });
   } catch {

@@ -945,6 +945,10 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
   // Ouverture d'un résultat depuis le chat → stat « consultation » ou fiche commerce.
   // Le marchand n'est notifié QUE maintenant (clic réel), plus à l'affichage.
   const openResult = useCallback((r: SearchResult) => {
+    // Résultat porteur d'un lien direct (ex. hébergement → fiche du logement) :
+    // on ouvre la page concernée plutôt que la fiche générique du commerce.
+    const direct = (r as { href?: string }).href;
+    if (direct) { navigate(direct); return; }
     if (r.type === 'produit') {
       trackAiChatEvent({
         clientUserId: user?.id ?? null,
@@ -1005,6 +1009,8 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
   }, []);
 
   const handleAction = (r: SearchResult) => {
+    const direct = (r as { href?: string }).href;
+    if (direct) { navigate(direct); return; }
     if (r.type === 'service_réservation') navigate(`/booking/${r.id}`);
     else if (r.type === 'produit') void addProductToCart(r);
     else if (r.boutique) setMerchant(r.boutique); // service → fiche boutique DANS le modal

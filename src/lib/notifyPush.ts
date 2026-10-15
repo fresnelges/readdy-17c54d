@@ -15,6 +15,9 @@ export interface PushPayload {
   body?: string;
   tag?: string;
   url?: string;
+  /** Type métier (order/message/booking…) : permet au serveur de déduire la
+   *  page cible même si `url` n'est pas fourni. */
+  type?: string;
 }
 
 export async function triggerPushForUser(
@@ -28,6 +31,7 @@ export async function triggerPushForUser(
   if (payload?.body) body.body = payload.body;
   if (payload?.tag) body.tag = payload.tag;
   if (payload?.url) body.url = payload.url;
+  if (payload?.type) body.type = payload.type;
   try {
     await supabase.functions.invoke('send-push', { body });
   } catch {

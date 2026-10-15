@@ -128,6 +128,37 @@ Deno.serve(async (req) => {
 
     if (action === 'get-key') return json({ publicKey });
 
+    // ── Vérification de la configuration OneSignal (envoi serveur) ──
+    // Renvoie si l'App ID et la clé REST sont présents, si OneSignal est
+    // activé, et si la clé est acceptée par l'API OneSignal. Utilisé par le
+    // bouton « Tester la clé » du SuperAdmin (Paramètres → IA).
+    if (action === 'onesignal-status') {
+      const { data: z } = await admin
+        .from('zifek')
+        .select('onesignal_enabled, onesignal_app_id, onesignal_rest_api_key')
+        .order('id', { ascending: true })
+        .limit(1)
+        .maybeSingle();
+      const appId = z?.onesignal_app_id ? String(z.onesignal_app_id).trim() : '';
+      const key = z?.onesignal_rest_api_key ? String(z.onesignal_rest_api_key).trim() : '';
+      const enabled = !!z?.onesignal_enabled;
+      if (!appId) return json({ ok: true, enabled, configured: false, valid: false, reason: 'no_app_id' });
+      if (!key) return json({ ok: true, enabled, configured: false, valid: false, reason: 'no_rest_key' });
+      let valid = false;
+      let reason = 'unknown';
+      try {
+        const res = await fetch(
+          `https://api.onesignal.com/notifications?app_id=${encodeURIComponent(appId)}&limit=1`,
+          { headers: { Authorization: `Key ${key}` } },
+        );
+        valid = res.ok;
+        reason = res.ok ? 'valid' : `http_${res.status}`;
+      } catch {
+        reason = 'network_error';
+      }
+      return json({ ok: true, enabled, configured: true, valid, reason });
+    }
+
     const userId = Number(payload.userId);
     if (!Number.isFinite(userId) || userId <= 0) {
       return json({ sent: 0, reason: 'no_user' });

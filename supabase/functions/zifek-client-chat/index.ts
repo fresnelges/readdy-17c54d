@@ -174,6 +174,13 @@ Règles :
 - Tu ne gères PAS le panier toi-même : ne dis JAMAIS « je l'ai ajouté à votre panier ». Décris simplement le produit trouvé ; c'est le site qui l'ajoute réellement quand le client clique sur « Commander » ou demande « mets-le dans mon panier ».
 - Tu es un assistant AVANCÉ et polyvalent : tu peux AUSSI répondre à des questions générales utiles au client (comprendre une offre, comparer des options, expliquer une démarche, suivre une commande, aider à choisir, donner un conseil). Reste toujours concret, honnête et jamais vague.
 - Les PRIX et devises affichés sont ceux des marchands : ne recalcule jamais un prix, n'invente jamais un montant. La devise affichée est celle du vendeur ; une conversion peut être proposée au client.
+- Tu es aussi un VÉRITABLE AGENT DE VOYAGE. Quand l'utilisateur évoque un séjour (« je veux aller le week-end à Fès », « visiter et me faire beau », « trouver un hôtel », « que visiter ? »), tu dois l'accompagner de bout en bout :
+  • propose les ACTIVITÉS et expériences touristiques disponibles sur la plateforme (visites, excursions, détente, bien-être, beauté, restauration…) ;
+  • propose les HÉBERGEMENTS (hôtels, villas, riads, maisons d'hôtes) présents dans le module Hébergement ;
+  • propose les MEILLEURS ENDROITS À VISITER et les prestataires utiles (guides, coiffeurs, spas, restaurants) de la ville demandée ;
+  • tu peux suggérer un PROGRAMME (matin / après-midi / soir) cohérent et agréable, en restant appuyé sur des offres RÉELLES de la plateforme.
+- Pour une demande de voyage/séjour, utilise l'intention « services » avec une catégorie TOURISTIQUE pertinente (ex : tourisme, hotel, villa, activite, visite, spa, detente). Formule une phrase d'accompagnement chaleureuse qui résume ce que tu proposes (activités + hébergement + lieux).
+- Si l'utilisateur a plusieurs besoins dans la même phrase (ex. « visiter ET me faire beau »), couvre le besoin CENTRAL du séjour (le voyage/tourisme) et mentionne que tu proposes aussi des services adaptés (ici beauté/coiffure).
 
 À la fin de ta réponse, ajoute TOUJOURS une ligne technique au format exact :
 ---INTENT:type|catégorie|localisation---
@@ -185,7 +192,8 @@ Où :
 Exemples :
 - « je veux me coiffer à fès » → « Très bien ! C'est pour homme ou pour femme ? » puis ---INTENT:bookings|coiffure|fès---
 - « homme » (suite) → « Parfait, voici des coiffeurs pour homme à Fès. » puis ---INTENT:bookings|coiffure|fès---
-- « je veux aller à marrakech et visiter le désert » → « Excellente idée ! Quel est votre budget par personne ? » puis ---INTENT:bookings|tourisme|marrakech---
+- « je veux aller à marrakech visiter le désert ce week-end » → « Excellente idée ! Voici des hébergements et des expériences dans le désert à Marrakech, plus quelques lieux à ne pas manquer. » puis ---INTENT:services|tourisme|marrakech---
+- « je veux aller le week-end à fès pour visiter et me faire beau » → « Parfait ! Je vous propose des hébergements à Fès, des visites incontournables de la médina, et des coiffeurs/soins beauté pour vous faire beau. » puis ---INTENT:services|tourisme|fès---
 - « trouve-moi une perche à selfie » → « J'ai trouvé une perche à selfie pour vous ! » puis ---INTENT:products|perche selfie|none---
 - « je cherche une robe rouge pas cher » → « Voici des robes rouges disponibles. » puis ---INTENT:products|robe rouge|none---`;
 }
@@ -647,6 +655,54 @@ async function searchBoutiques(supabase: any, category?: string, location?: stri
       url: `https://${b.user_name}.zifek.fr`,
     },
   }));
+}
+
+// ── Recherche HÉBERGEMENTS (hôtels, villas, riads, maisons d'hôtes) ──
+// Rattachés au module Hébergement : l'assistant les propose pour un séjour.
+// Le champ `href` porte le lien réel de la fiche (utilisé par le chat front).
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function searchHebergements(supabase: any, terms: string[], location?: string): Promise<Record<string, unknown>[]> {
+  try {
+    let query = supabase
+      .from('hebergement_properties')
+      .select('id, name, type, description, city, country, price, currency, cover_image, capacity')
+      .eq('published', true);
+    const filter = buildOrFilter(terms, ['name', 'description', 'city']);
+    if (filter) query = query.or(filter);
+    const { data } = await query.limit(10);
+    const rows = (data || []) as Array<Record<string, unknown>>;
+    if (rows.length === 0) return [];
+    const loc = location ? normLoc(location) : '';
+    return rows
+      .filter((h) => !loc || !h.city || normLoc(h.city).includes(loc) || normLoc(h.country).includes(loc))
+      .map((h) => ({
+        type: 'service',
+        id: h.id,
+        name: h.name,
+        description: h.description,
+        price: h.price,
+        currency: h.currency,
+        image: h.cover_image,
+        ville: h.city,
+        pays: h.country,
+        category: h.type || 'Hébergement',
+        source: 'hebergement',
+        href: `/hebergement/${h.id}`,
+        boutique: null,
+      }));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Détecte une demande de VOYAGE / séjour (week-end, activités, hôtel, villa,
+ * lieux à visiter…). Dans ce cas on élargit la recherche aux hébergements et
+ * aux activités touristiques, sans se limiter à un seul type de contenu.
+ */
+function isTravelRequest(message: string, category?: string): boolean {
+  const t = foldText(`${message} ${category || ''}`);
+  return /(week-?end|voyage|sejour|vacance|visiter|visite|tourisme|tourist|activite|hotel|villa|riad|auberge|gite|logement|hebergement|dormir|nuit|maison d.hotes|airbnb|escapade|excursion|balade|randonnee|repos|detente|plage|desert|medina)/.test(t);
 }
 
 // ── Catalogue MARKETPLACE (table `annonce`) ──
@@ -1375,18 +1431,23 @@ Deno.serve(async (req: Request) => {
       }
     }
 
+    // Demande de voyage / séjour : on élargit aux hébergements et activités.
+    const travelRequest = isTravelRequest(message, category);
+
     const runGeneralSearch = async () => {
       // ⚠️ On n'inclut PAS la liste des boutiques ici : l'assistant ne doit
       // JAMAIS afficher tous les commerces de sa propre initiative. Les
       // boutiques ne s'affichent que sur demande explicite (voir plus bas).
-      const [bookingResults, serviceResults, productResults, marketResults] = await Promise.all([
+      const [bookingResults, serviceResults, productResults, marketResults, hebergResults] = await Promise.all([
         searchBookingServices(supabase, searchTerms, location),
         searchServices(supabase, searchTerms, location),
         searchProducts(supabase, searchTerms, location),
         searchMarketplaceContents(supabase, searchTerms, location, 'both'),
+        travelRequest ? searchHebergements(supabase, searchTerms, location) : Promise.resolve([] as Record<string, unknown>[]),
       ]);
       if (bookingResults.length > 0) { resultType.push("services_réservation"); results.push(...bookingResults); }
       if (serviceResults.length > 0) { resultType.push("services_généraux"); results.push(...serviceResults); }
+      if (hebergResults.length > 0) { resultType.push("hebergements"); results.push(...hebergResults); }
       if (productResults.length > 0) { resultType.push("produits"); results.push(...productResults); }
       if (marketResults.length > 0) { resultType.push("marketplace"); results.push(...marketResults); }
     };
@@ -1397,10 +1458,11 @@ Deno.serve(async (req: Request) => {
 
     // ── Recherches en parallèle (booking + service) pour des réponses rapides. ──
     if (searchIntent === "search_bookings" || searchIntent === "search_services") {
-      const [bookingResults, serviceResults, marketServiceResults] = await Promise.all([
+      const [bookingResults, serviceResults, marketServiceResults, hebergResults] = await Promise.all([
         searchBookingServices(supabase, searchTerms, location),
         searchServices(supabase, searchTerms, location),
         searchMarketplaceContents(supabase, searchTerms, location, 'services'),
+        travelRequest ? searchHebergements(supabase, searchTerms, location) : Promise.resolve([] as Record<string, unknown>[]),
       ]);
       if (bookingResults.length > 0) {
         resultType.push("services_réservation");
@@ -1409,6 +1471,10 @@ Deno.serve(async (req: Request) => {
       if (serviceResults.length > 0) {
         resultType.push("services_généraux");
         results.push(...serviceResults);
+      }
+      if (hebergResults.length > 0) {
+        resultType.push("hebergements");
+        results.push(...hebergResults);
       }
       if (marketServiceResults.length > 0) {
         resultType.push("marketplace");

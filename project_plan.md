@@ -4359,3 +4359,68 @@ Avant, seuls le CSS du thème était injecté ; la structure des pages restait d
 - **Fichiers clés** : `src/lib/{pushDevices,notifications,chatOrder,contentStudio}.ts`, `src/components/feature/{PwaProvider,DashboardLayout,SuperAdminLayout,MobileBottomNav}.tsx`, `src/pages/public/CommandePage.tsx`, `supabase/functions/{send-push,product-ai-fill,content-studio}/index.ts`, `src/hooks/useSuperStats.ts`, `src/pages/superadmin/stats/{page.tsx,components/TopListCard.tsx}`, `src/pages/dashboard/apps/content-studio/project/page.tsx`.
 - **Vérifié** : code + **build ✅**, edge functions `send-push`, `product-ai-fill` et `content-studio` **redéployées ✅**.
 - **À savoir** : la récupération de mot de passe reste **inopérante tant que Resend n'est pas connecté** (clé API + domaine vérifié).
+
+### Phase 167 : Notifications multi-moteurs, chat IA agent de voyage, séparation Messages/Chat IA, auto-versioning GitHub & ZCall WebRTC maison ✅
+- **Objectif** : (A) réparer l'arrivée des notifications, (B) transformer le chat IA de `mon-compte` en **agent de voyage** (activités, hôtels/villas, lieux à visiter), (C) séparer la page **Messages** (privé) de la page **Chat IA**, (D) **incrémenter automatiquement la version** à chaque push GitHub et l'afficher sur tous les dashboards, (E) fixer la **durée minimale de ZCall à 1h30** et garantir un **lien unique**, (F) remplacer Jitsi par **notre propre système de visioconférence WebRTC**, avec (G) session utilisateur, bloc-notes persisté et dossier de fichiers partagés.
+
+#### A. Notifications — plus de dépendance à un seul moteur ✅
+- **Cause** : quand OneSignal était activé, tout le **Web Push natif était désactivé** (`if (!user?.id || nsEngine) return;`). Si OneSignal était mal configuré (clé REST absente, `external_id` non associé), **plus rien ne partait**.
+- `PwaProvider` : l'abonnement **Web Push natif tourne désormais TOUJOURS**, en parallèle d'OneSignal → repli garanti.
+- `notifyPush.ts` / `notifications.ts` : le `type` métier est transmis à `send-push` (le serveur déduit la page cible même sans `url`).
+- Vérifié : RLS permissive sur `notifications` / `push_devices` / `push_subscriptions` (aucun blocage côté base).
+
+#### B. Chat IA `mon-compte` → agent de voyage ✅
+- `zifek-client-chat` : prompt enrichi — pour un séjour, l'assistant propose **activités**, **hébergements** (hôtels/villas/riads) et **lieux à visiter**, et peut suggérer un **programme** (matin/après-midi/soir) appuyé sur des offres réelles.
+- Nouvelle recherche `searchHebergements` (module Hébergement) déclenchée pour les requêtes de voyage (`isTravelRequest`), renvoyant un lien direct `href` vers la fiche du bien.
+- `ClientChatTab` : les résultats porteurs d'un `href` (hébergement) ouvrent la **fiche hébergement** au lieu de la fiche commerce générique.
+
+#### C. Séparation Messages ↔ Chat IA ✅
+- Nouveau `ClientPrivateMessagesTab` : la page **Messages** ne contient plus que les **échanges privés** avec les boutiques. Le **Chat IA** garde sa propre page.
+- `ClientMessagesTab` (mixte) n'est plus monté ; la barre latérale et le menu mobile pointaient déjà vers deux entrées distinctes (« Chat IA » / « Messages »).
+
+#### D. Auto-versioning GitHub ✅
+- Fichier `VERSION` + script `scripts/bump-version.mjs` (v1.0 → v1.1 → … → v1.9 → **v2.0**) qui met à jour `VERSION` **et** la constante `ZIFEK_VERSION` de `src/lib/platformVersion.ts`.
+- Workflow `.github/workflows/version-bump.yml` : à chaque push sur `main`/`master`, incrément puis commit `[skip ci]`.
+- La version reste affichée au pied des menus via `PlatformVersionBadge` (dashboards marchand, SuperAdmin, espace client).
+
+#### E. ZCall — durée minimale & lien unique ✅
+- Durée minimale **1h30** : options à partir de 90 min, défauts 90, `duration_minutes` forcé à `max(90, choisi)`.
+- Identifiant de salle généré par **`crypto.getRandomValues`** (6-6-6-4 caractères) → probabilité de collision négligeable, aucun lien réutilisable.
+
+#### F. ZCall — notre propre visioconférence WebRTC ✅
+- **Fini Jitsi** : `ZCallRoomPage` utilise désormais notre moteur `useZCallWebRTC` (WebRTC natif, topologie mesh, signalisation par **broadcast temps réel du Backend**). Aucune page ni serveur tiers.
+- Salle complète : vignettes vidéo, couper micro/caméra, **partage d'écran**, statut de connexion, compteur de participants.
+- Colonne `zcall_meetings.kind` (`meeting`/`live`) pour préparer les **lives** ; structure prête pour un SFU média ultérieur (le transport seul changera).
+
+#### G. ZCall — session, bloc-notes & dossier partagé ✅
+- **Session** : le nom est pré-rempli depuis la session ; connecté → bloc-notes rattaché au compte.
+- **Bloc-notes** (`zcall_notes`, auto-sauvegarde) : persistant par participant (compte ou appareil).
+- **Dossier partagé** (`zcall_files`) : chaque participant dépose des fichiers (dossier préparé à l'avance inclus) visibles par tous, en temps réel.
+
+- **Fichiers clés** : `src/components/feature/PwaProvider.tsx`, `src/lib/{notifyPush,notifications,zcall}.ts`, `src/pages/client/dashboard/components/{ClientPrivateMessagesTab,ClientChatTab}.tsx`, `src/pages/client/dashboard/page.tsx`, `supabase/functions/zifek-client-chat/index.ts`, `src/lib/platformVersion.ts`, `VERSION`, `scripts/bump-version.mjs`, `.github/workflows/version-bump.yml`, `src/pages/dashboard/apps/zcall/page.tsx`, `src/pages/public/ZCallRoomPage.tsx`, `src/pages/public/zcall/useZCallWebRTC.ts`, `src/pages/public/zcall/components/{VideoTile,CallControls,NotepadPanel,SharedFilesPanel}.tsx`.
+- **Migration** : `CREATE TABLE zcall_notes / zcall_files` (+ RLS publique par lien), `ALTER TABLE zcall_meetings ADD COLUMN kind`.
+- **Vérifié** : code + **build ✅**, edge function `zifek-client-chat` **redéployée ✅**.
+- **Limites honnêtes** : le mesh WebRTC est idéal jusqu'à ~4-6 participants ; au-delà (lives), un serveur média (SFU : LiveKit / mediasoup) sera nécessaire. La signalisation utilise le temps réel du Backend (à valider en live sur `zifek.fr`).
+
+### Phase 168 : SFU média (Lives à grande échelle) & fiabilisation de la clé REST OneSignal ✅
+- **Objectif** : (A) préparer le **branchement d'un serveur média (SFU)** pour ouvrir les **lives vidéo** et les grandes visioconférences, (B) **vérifier/renseigner la clé REST OneSignal** (SuperAdmin → Paramètres IA) pour l'envoi serveur.
+
+#### A. Serveur média (SFU) — LiveKit auto-hébergé ✅
+- **Colonnes ajoutées à `zifek`** (non destructif) : `sfu_enabled`, `sfu_provider` (défaut `livekit`), `sfu_url`, `sfu_api_key`, `sfu_api_secret`. La **clé et le secret restent côté plateforme** (jamais exposés aux participants).
+- **Edge Function `zcall-token`** (nouvelle, `verify_jwt=false`) : valide que la salle existe (`zcall_meetings`), lit la config SFU côté serveur, puis **signe un jeton d'accès LiveKit** (JWT HS256, claims `video.roomJoin/canPublish/canSubscribe`) — aucune dépendance SDK, signature via Web Crypto (`crypto.subtle`, HMAC-SHA256). Le navigateur ne reçoit qu'un **jeton éphémère** (6 h).
+- **Client lib `src/lib/zcallSfu.ts`** : `fetchSfuConfig()` (lecture publique `sfu_enabled`/`sfu_url`) et `requestSfuToken(room, identity, name)` (appel de l'edge function).
+- **Hook `useZCallSfu`** (`src/pages/public/zcall/useZCallSfu.ts`) : transport **SFU** via `livekit-client` (import **dynamique**, code-splitté → non téléchargé si SFU inactif). Il expose **exactement la même interface** que le moteur mesh (`UseZCallResult`) : même salle, mêmes composants (`VideoTile`, `CallControls`, `NotepadPanel`, `SharedFilesPanel`). Gestion : souscription/désouscription des pistes distantes (reconstruit un `MediaStream` à partir des `mediaStreamTrack`), micro/caméra, **partage d'écran**, déconnexion.
+- **Bascule automatique** dans `ZCallRoomPage` : `mesh` par défaut, `sfu` si configuré et activé, avec **repli automatique sur le mesh** si le SFU échoue. Badge d'état (`SFU` / `Direct`) dans la barre supérieure.
+- **Carte SuperAdmin « Serveur média (SFU) »** (`SfuSettings.tsx`, montée dans `/superadmin/settings`) : activation, URL WebSocket (`wss://…`), clé API, secret API (masqués), validation, enregistrement (RLS `zifek_auth_update` pour utilisateurs authentifiés).
+- **Dépendance** : `livekit-client` ajouté à `package.json` (chunk séparé).
+- **Structure Lives déjà prête** : `zcall_meetings.kind` (`meeting`/`live`) — le transport seul change.
+
+#### B. Clé REST OneSignal — vérification serveur ✅
+- **Constat base** : l'App ID et la clé REST étaient **déjà renseignés**, mais `onesignal_enabled = false` → l'envoi serveur OneSignal était **coupé**.
+- **Action `onesignal-status` ajoutée à `send-push`** : renvoie `{ configured, enabled, valid, reason }` et **vérifie réellement la clé** auprès de l'API OneSignal (`GET /notifications?app_id=…`, en-tête `Authorization: Key …`) → `valid`/`http_403`/`no_rest_key`…
+- **UI `OneSignalSettings`** : badges **« App ID OK »** et **« Envoi serveur prêt »** / « Clé REST manquante », **validation** (clé REST requise à l'activation), bouton **« Tester la clé »** (appel `send-push` action `onesignal-status`) avec résultat en direct, et avertissement lorsque OneSignal est désactivé.
+
+- **Fichiers clés** : `supabase/functions/zcall-token/index.ts` (nouvelle), `supabase/functions/send-push/index.ts` (action `onesignal-status`), `src/lib/zcallSfu.ts`, `src/pages/public/zcall/useZCallSfu.ts`, `src/pages/public/ZCallRoomPage.tsx`, `src/pages/superadmin/settings/components/{SfuSettings,OneSignalSettings}.tsx`, `src/pages/superadmin/settings/page.tsx`, `package.json`.
+- **Migration** : `ALTER TABLE zifek ADD COLUMN sfu_enabled/sfu_provider/sfu_url/sfu_api_key/sfu_api_secret`.
+- **Vérifié** : **build ✅**, edge functions `zcall-token` et `send-push` **déployées ✅**.
+- **Non testé en live** : nécessite un **SFU LiveKit auto-hébergé** (URL + clé/secret) saisi dans Paramètres ; la bascule SFU ↔ mesh, le jeton et le partage d'écran restent à confirmer en conditions réelles.

@@ -1,0 +1,41 @@
+name: Bump platform version
+
+# À chaque push sur la branche principale, la version de la plateforme est
+# incrémentée automatiquement (v1.0 → v1.1 … v1.9 → v2.0) et la nouvelle
+# version est affichée dans les tableaux de bord de tous les utilisateurs.
+on:
+  push:
+    branches: [main, master]
+
+permissions:
+  contents: write
+
+jobs:
+  bump:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Increment version
+        run: node scripts/bump-version.mjs
+
+      - name: Commit & push
+        run: |
+          git config user.name "zifek-version-bot"
+          git config user.email "bot@zifek.fr"
+          git add VERSION src/lib/platformVersion.ts
+          if git diff --staged --quiet; then
+            echo "Aucun changement de version."
+          else
+            git commit -m "chore(version): bump platform version [skip ci]"
+            git push
+          fi
