@@ -246,6 +246,12 @@ export default function SceneCard({ scene, project, onChanged }: Props) {
 
       {/* Aperçu vidéo */}
       <div className="relative aspect-video bg-black/90 flex items-center justify-center overflow-hidden">
+        {processing && (
+          <span className="absolute top-2 left-2 z-10 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-primary-500 text-background-50 text-[10px] font-bold shadow-sm">
+            <i className="ri-loader-4-line animate-spin"></i>
+            Scène en génération…
+          </span>
+        )}
         {activeVersion?.video_url ? (
           <video src={activeVersion.video_url} controls playsInline className="w-full h-full object-contain bg-black" />
         ) : processing ? (

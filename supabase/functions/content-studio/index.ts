@@ -123,7 +123,10 @@ async function callAi(providers: AiProvider[], systemPrompt: string, userMessage
     // a non-2xx status code » (504). On échoue vite et on passe au moteur
     // suivant, ou on renvoie un message clair.
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 40000);
+    // ⏱️ Délai allongé (90s) : le modèle xAI peut mettre du temps à rédiger un
+    // script long ou un découpage détaillé. 40s était trop court et provoquait
+    // des échecs « délai dépassé » sur des demandes tout à fait normales.
+    const timer = setTimeout(() => controller.abort(), 90000);
     try {
       const body = provider.bodyBuilder(provider.model, systemPrompt, userMessage, maxTokens);
       const res = await fetch(provider.endpoint, {

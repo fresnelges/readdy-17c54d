@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import { pushNotification } from '@/lib/notifications';
+import { useAuth } from '@/hooks/useAuth';
 import {
   uploadMessageAttachment,
   isImageAttachment,
@@ -36,6 +37,8 @@ interface Props {
 export default function ClientPrivateThread({
   userId, merchantId, merchantName, merchantImage, onBack,
 }: Props) {
+  const { user: authUser } = useAuth();
+  const senderName = authUser?.name || authUser?.user_name || 'Client';
   const [messages, setMessages] = useState<ClientMsgRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -119,15 +122,15 @@ export default function ClientPrivateThread({
       setInput('');
       setAttachment(null);
 
-      // 🔔 Cloche du marchand : nouveau message privé reçu.
+      // 🔔 Cloche du marchand : nouveau message privé reçu (avec le nom de l'expéditeur).
       void pushNotification({
         userId: merchantId,
         senderId: userId,
         publicationId: userId,
         type: 'message',
         message: text
-          ? `Nouveau message : ${text.slice(0, 120)}`
-          : `Nouveau message (pièce jointe : ${attachment?.name || 'fichier'})`,
+          ? `Nouveau message de ${senderName} : ${text.slice(0, 120)}`
+          : `Nouveau message de ${senderName} (pièce jointe : ${attachment?.name || 'fichier'})`,
       });
 
       try {

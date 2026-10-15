@@ -349,7 +349,7 @@ export default function MerchantCardModal({
         senderId: clientUserId,
         publicationId: clientUserId,
         type: 'message',
-        message: `Nouveau message : ${text.slice(0, 120)}`,
+        message: `Nouveau message de ${clientName || 'un client'} : ${text.slice(0, 120)}`,
       });
 
       // Notification Core (best-effort) pour que le marchand soit alerté.

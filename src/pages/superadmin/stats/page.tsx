@@ -110,6 +110,8 @@ export default function SuperAdminStatsPage() {
   const [accountTypeFilter, setAccountTypeFilter] = useState<AccountTypeKey | null>(null);
   // Filtre par source de trafic du classement des produits (Google / WhatsApp…).
   const [productSourceFilter, setProductSourceFilter] = useState<string | null>(null);
+  // Filtre par source de trafic du classement des services (Google / WhatsApp…).
+  const [serviceSourceFilter, setServiceSourceFilter] = useState<string | null>(null);
   const [toast, setToast] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   useEffect(() => {
@@ -360,6 +362,17 @@ export default function SuperAdminStatsPage() {
         />
       </div>
 
+      {/* ── Conversion fiche produit → commande (symétrique de service → réservation) ── */}
+      <div className="grid grid-cols-1 lg:grid-cols-4 gap-3 md:gap-4 mb-5 md:mb-6">
+        <KpiCard
+          icon="ri-shopping-bag-3-line"
+          label="Conversion fiche produit → commande"
+          value={stats.productConversion == null ? '—' : `${stats.productConversion.toFixed(1)} %`}
+          iconClass="bg-primary-100 text-primary-700"
+          sub={`${num(stats.orders)} commande(s) / ${num(stats.productVisits)} vue(s)`}
+        />
+      </div>
+
       {/* ── KPI plateforme ───────────────────────────────────── */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4 mb-5 md:mb-6">
         <KpiCard
@@ -465,9 +478,14 @@ export default function SuperAdminStatsPage() {
           title="Services les plus visités"
           icon="ri-briefcase-4-line"
           iconClass="text-accent-600"
-          items={stats.topServices}
+          items={serviceSourceFilter ? (stats.topServicesBySource[serviceSourceFilter] || []) : stats.topServices}
           loading={inProgress}
-          emptyText="Aucun service visité sur cette période"
+          emptyText={serviceSourceFilter
+            ? `Aucun service vu depuis « ${serviceSourceFilter} » sur cette période`
+            : 'Aucun service visité sur cette période'}
+          filters={stats.serviceSources.slice(0, 5).map((s) => ({ key: s.name, label: s.name }))}
+          activeFilter={serviceSourceFilter}
+          onFilterChange={setServiceSourceFilter}
         />
       </div>
 

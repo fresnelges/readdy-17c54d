@@ -148,6 +148,12 @@ export interface SuperStats {
   /** Sources ayant apporté des vues produit (pour le filtre). */
   productSources: SourceItem[];
   topServices: RankItem[];
+  /** Classement des services filtré par source de trafic (clé = libellé de source). */
+  topServicesBySource: Record<string, RankItem[]>;
+  /** Sources ayant apporté des vues service (pour le filtre). */
+  serviceSources: SourceItem[];
+  /** Taux de conversion fiche produit → commande (%). null si aucune vue. */
+  productConversion: number | null;
   recentVisits: RecentVisit[];
   geoCountries: GeoItem[];
   geoCities: GeoItem[];
@@ -211,6 +217,7 @@ const EMPTY_STATS: SuperStats = {
   hebergementVisits: 0,
   bookings: 0,
   serviceConversion: null,
+  productConversion: null,
   siteUsers: 0,
   sites: 0,
   products: 0,
@@ -225,6 +232,8 @@ const EMPTY_STATS: SuperStats = {
   topProductsBySource: {},
   productSources: [],
   topServices: [],
+  topServicesBySource: {},
+  serviceSources: [],
   recentVisits: [],
   geoCountries: [],
   geoCities: [],
@@ -747,8 +756,9 @@ export function useSuperStats(params: Params, commerces: CommerceOption[]) {
       const themeProductAgg = new Map<number, { total: number; ips: Set<string> }>();
       const themeServiceAgg = new Map<number, { total: number; ips: Set<string> }>();
       // Regroupement PAR SOURCE (Google / WhatsApp / Instagram…) pour pouvoir
-      // filtrer le classement des produits les plus visités.
+      // filtrer le classement des produits ET des services les plus visités.
       const themeProductBySource = new Map<string, Map<number, { total: number; ips: Set<string> }>>();
+      const themeServiceBySource = new Map<string, Map<number, { total: number; ips: Set<string> }>>();
       themePeriodViews.forEach((r) => {
         const { kind, id } = parseVisitKind(r.path);
         themeKindCount[kind] += 1;
@@ -771,6 +781,13 @@ export function useSuperStats(params: Params, commerces: CommerceOption[]) {
           e.total += 1;
           if (ip) e.ips.add(ip);
           themeServiceAgg.set(id, e);
+          const src = normalizeSource(r.source);
+          if (!themeServiceBySource.has(src)) themeServiceBySource.set(src, new Map());
+          const bySrc = themeServiceBySource.get(src)!;
+          const se = bySrc.get(id) || { total: 0, ips: new Set<string>() };
+          se.total += 1;
+          if (ip) se.ips.add(ip);
+          bySrc.set(id, se);
         }
       });
 
@@ -1091,6 +1108,28 @@ export function useSuperStats(params: Params, commerces: CommerceOption[]) {
         .sort((a, b) => b.value - a.value)
         .slice(0, 12);
 
+      // ── Services les plus visités PAR SOURCE (filtre Google / WhatsApp…) ──
+      const serviceSources: SourceItem[] = Array.from(themeServiceBySource.keys())
+        .map((name) => ({
+          name,
+          value: Array.from(themeServiceBySource.get(name)!.values())
+            .reduce((sum, e) => sum + e.total, 0),
+        }))
+        .sort((a, b) => b.value - a.value);
+      const topServicesBySource: Record<string, RankItem[]> = {};
+      themeServiceBySource.forEach((bySrc, srcName) => {
+        topServicesBySource[srcName] = Array.from(bySrc.entries())
+          .map(([id, data]) => ({
+            id: String(id),
+            title: serviceNameById.get(id) || annonceNameById.get(id) || `Service #${id}`,
+            sub: `${data.ips.size} unique(s)`,
+            value: data.total,
+            extra: 0,
+          }))
+          .sort((a, b) => b.value - a.value)
+          .slice(0, 12);
+      });
+
       // ── Derniers visiteurs ─────────────────────────────────
       const recentVisits: RecentVisit[] = (allRows as (VisitRow & { __kind: string })[])
         .filter((row) => row.date)
@@ -1141,6 +1180,9 @@ export function useSuperStats(params: Params, commerces: CommerceOption[]) {
         serviceConversion: (servRows.length + themeKindCount.service) > 0
           ? (bookings / (servRows.length + themeKindCount.service)) * 100
           : null,
+        productConversion: (prodRows.length + themeKindCount.product) > 0
+          ? (orderRows.length / (prodRows.length + themeKindCount.product)) * 100
+          : null,
         siteUsers: userWebsiteRows.length,
         sites: sitesCount,
         products: prodCount,
@@ -1155,6 +1197,8 @@ export function useSuperStats(params: Params, commerces: CommerceOption[]) {
         topProductsBySource,
         productSources,
         topServices,
+        topServicesBySource,
+        serviceSources,
         recentVisits,
         geoCountries: geo.countries,
         geoCities: geo.cities,

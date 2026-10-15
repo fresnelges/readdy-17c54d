@@ -1,6 +1,7 @@
 import { supabase } from '@/lib/supabase';
 import { triggerPushForUser } from '@/lib/notifyPush';
-import { notificationTitle, notificationTargetUrl } from '@/lib/pushDevices';
+import { notificationTitle, notificationTargetUrl, notificationTargetPath } from '@/lib/pushDevices';
+import { buildSubdomain } from '@/lib/domain';
 
 // ─────────────────────────────────────────────────────────────
 // Notifications de la cloche d'en-tête (table `notifications`).
@@ -38,6 +39,39 @@ function toInt(value: number | null | undefined): number {
 }
 
 /**
+ * Résout l'ORIGINE RÉELLE du destinataire (son propre sous-domaine ou son
+ * domaine personnalisé vérifié) — jamais celle de la personne qui déclenche
+ * la notification. Sans cela, un client qui écrit depuis son propre espace
+ * envoyait un lien de notification construit sur SON origine à lui, ce qui
+ * renvoyait le marchand vers une page inexistante / le mauvais domaine au
+ * clic. Best-effort : chaîne vide si indéterminable (repli sur l'origine
+ * courante dans notificationTargetUrl).
+ */
+async function resolveRecipientOrigin(userId: number): Promise<string> {
+  try {
+    const { data: domainRow } = await supabase
+      .from('websitedomain')
+      .select('domaine')
+      .eq('user_id', userId)
+      .or('is_active.eq.true,verified.eq.true')
+      .limit(1)
+      .maybeSingle();
+    const domaine = (domainRow?.domaine as string | undefined) || '';
+    if (domaine.trim()) return `https://${domaine.trim()}`;
+  } catch {
+    /* best-effort */
+  }
+  try {
+    const { data: userRow } = await supabase.from('users').select('user_name').eq('id', userId).maybeSingle();
+    const userName = (userRow?.user_name as string | undefined) || '';
+    if (userName.trim()) return buildSubdomain(userName);
+  } catch {
+    /* best-effort */
+  }
+  return '';
+}
+
+/**
  * Insère une notification pour la cloche d'en-tête. Best-effort :
  * silencieux en cas d'erreur (l'action métier reste valide).
  */
@@ -58,11 +92,17 @@ export async function pushNotification(input: PushNotificationInput): Promise<vo
     // On transmet explicitement le titre, le contenu ET la cible : cliquer sur
     // la notification ouvre directement la page concernée (commande, message,
     // réservation…) au lieu de retomber sur le tableau de bord.
+    // ⚠️ L'URL doit pointer vers le sous-domaine / domaine du DESTINATAIRE,
+    // jamais vers l'origine de la personne qui déclenche la notification
+    // (ex : un client qui écrit depuis son espace ne doit pas construire le
+    // lien avec SON origine à lui).
+    const recipientOrigin = await resolveRecipientOrigin(userId);
+    const path = notificationTargetPath(input.type, { publicationId: input.publicationId });
     void triggerPushForUser(userId, {
       title: notificationTitle(input.type),
       body: message.slice(0, 180),
       tag: `zifek-${Date.now()}`,
-      url: notificationTargetUrl(input.type, { publicationId: input.publicationId }),
+      url: recipientOrigin ? `${recipientOrigin}${path}` : notificationTargetUrl(input.type, { publicationId: input.publicationId }),
     });
   } catch {
     /* best-effort : on ignore les erreurs de notification */
