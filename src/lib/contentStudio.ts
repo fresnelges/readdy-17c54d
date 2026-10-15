@@ -158,6 +158,54 @@ export function timeAgoShort(dateStr: string): string {
   return new Date(dateStr).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
 }
 
+/**
+ * Extrait le VRAI message d'erreur renvoyé par la fonction Content Studio.
+ * Sans cela, l'utilisateur ne voit que le message générique
+ * « Edge Function returned a non-2xx status code ».
+ */
+async function studioErrorDetail(error: unknown): Promise<string> {
+  let detail = error instanceof Error ? error.message : 'Erreur Content Studio';
+  try {
+    const ctx = (error as { context?: Response } | null)?.context;
+    if (ctx && typeof ctx.json === 'function') {
+      const parsed = (await ctx.json()) as { error?: string; message?: string };
+      detail = parsed?.message || parsed?.error || detail;
+    }
+  } catch { /* on garde le message par défaut */ }
+  if (/non-2xx|timed?\s*out|timeout|504|502/i.test(detail)) {
+    return 'Le moteur IA met trop de temps à répondre. Réessayez dans un instant.';
+  }
+  return detail;
+}
+
+/** Forme (partielle) de la réponse renvoyée par la fonction Content Studio. */
+interface StudioPayload {
+  error?: string;
+  message?: string;
+  title?: string;
+  hook?: string;
+  script?: string;
+  wordCount?: number;
+  estimatedDuration?: number;
+  provider?: string;
+  scenes?: GeneratedScene[];
+  request_id?: string;
+  status?: string;
+  videoUrl?: string | null;
+  duration?: number | null;
+  url?: string;
+  [key: string]: unknown;
+}
+
+/** Appelle le moteur Content Studio avec remontée d'erreur lisible. */
+async function invokeStudio(body: Record<string, unknown>): Promise<StudioPayload> {
+  const { data, error } = await supabase.functions.invoke('content-studio', { body });
+  if (error) throw new Error(await studioErrorDetail(error));
+  const payload = (data || {}) as StudioPayload;
+  if (payload.error) throw new Error(String(payload.message || payload.error));
+  return payload;
+}
+
 /** Appelle le moteur de génération (script + scènes). */
 export async function generateStudio(params: {
   prompt?: string;
@@ -204,11 +252,7 @@ export async function generateScript(params: {
   narration?: boolean;
   targetAudience?: string;
 }): Promise<GeneratedStudio> {
-  const { data, error } = await supabase.functions.invoke('content-studio', {
-    body: { action: 'generate_script', ...params },
-  });
-  if (error) throw error;
-  if (data?.error) throw new Error(data?.message || data.error);
+  const data = await invokeStudio({ action: 'generate_script', ...params });
   return {
     title: data?.title || '',
     hook: data?.hook || '',
@@ -229,18 +273,14 @@ export async function generateScenes(params: {
   style?: string;
   sceneLength?: number;
 }): Promise<GeneratedScene[]> {
-  const { data, error } = await supabase.functions.invoke('content-studio', {
-    body: {
-      action: 'generate_scenes',
-      existingScript: params.script,
-      language: params.language,
-      style: params.style,
-      sceneLength: params.sceneLength,
-    },
+  const data = await invokeStudio({
+    action: 'generate_scenes',
+    existingScript: params.script,
+    language: params.language,
+    style: params.style,
+    sceneLength: params.sceneLength,
   });
-  if (error) throw error;
-  if (data?.error) throw new Error(data?.message || data.error);
-  return Array.isArray(data?.scenes) ? (data.scenes as GeneratedScene[]) : [];
+  return Array.isArray(data.scenes) ? data.scenes : [];
 }
 
 // ── Projets ──
@@ -1152,26 +1192,18 @@ export async function startSceneVideo(params: {
   resolution?: string;
   image?: string;
 }): Promise<{ requestId: string; provider: string }> {
-  const { data, error } = await supabase.functions.invoke('content-studio', {
-    body: { action: 'generate_scene_video', ...params },
-  });
-  if (error) throw error;
-  if (data?.error) throw new Error(data?.message || data.error);
+  const data = await invokeStudio({ action: 'generate_scene_video', ...params });
   return { requestId: String(data?.request_id || ''), provider: String(data?.provider || 'xAI') };
 }
 
 /** Interroge l'état d'une génération vidéo. */
 export async function pollSceneVideo(requestId: string): Promise<VideoPollState> {
-  const { data, error } = await supabase.functions.invoke('content-studio', {
-    body: { action: 'poll_video', request_id: requestId },
-  });
-  if (error) throw error;
-  if (data?.error) throw new Error(data?.message || data.error);
+  const data = await invokeStudio({ action: 'poll_video', request_id: requestId });
   return {
     status: String(data?.status || 'pending'),
-    videoUrl: data?.videoUrl ?? null,
-    duration: data?.duration ?? null,
-    error: data?.error ?? null,
+    videoUrl: (data?.videoUrl as string | null) ?? null,
+    duration: (data?.duration as number | null) ?? null,
+    error: (data?.error as string | null) ?? null,
   };
 }
 

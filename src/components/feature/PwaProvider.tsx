@@ -25,6 +25,7 @@ import {
   setAppBadge,
   touchPushDevice,
   notificationTitle,
+  notificationTargetUrl,
   type NotifRow,
 } from '@/lib/pushDevices';
 import { fetchOneSignalConfig, initOneSignal, loginOneSignal, logoutOneSignal, requestOneSignalPermission } from '@/lib/onesignal';
@@ -214,7 +215,8 @@ export function PwaProvider({ children }: { children: ReactNode }) {
             || 'Vous avez une nouvelle notification.';
           await showLocalNotification(notificationTitle(n.type), body, {
             tag: `zifek-${n.id}`,
-            url: `${import.meta.env.BASE_URL || '/'}`,
+            // Ouvre directement la page concernée (commande, message, réservation…).
+            url: notificationTargetUrl(n.type),
           });
         }
       }

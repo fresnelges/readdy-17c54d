@@ -4322,3 +4322,40 @@ Avant, seuls le CSS du thème était injecté ; la structure des pages restait d
 - **URL webhook FeexPay** : `https://vpe2e6ibvgugvmg4gt26.helloreaddy.com/functions/v1/feexpay-callback` (à recopier dans le tableau de bord FeexPay).
 - **Fichiers clés** : `src/pages/public/{BookingPage,FormPage,DetailHebergementPage}.tsx`, `src/hooks/useSuperStats.ts`, `src/pages/superadmin/stats/page.tsx`, `supabase/functions/send-push/index.ts`, `src/pages/superadmin/temoignages/page.tsx`, `src/components/feature/SuperAdminLayout.tsx`, `src/router/config.tsx`, `src/pages/client/dashboard/components/MerchantCardModal.tsx`, `src/hooks/useTestimonials.ts`.
 - **Vérifié** : code + **build ✅**, edge function `send-push` **redéployée ✅**.
+
+### Phase 166 : Deep-link des notifications, IA produit fiabilisée, PWA responsive, Content Studio réparé & stats (conversion + filtres) ✅
+- **Objectif** : (A) faire ouvrir la BONNE page au clic d'une notification OS (commande → commandes, réservation → réservations, message → messages), (B) réparer le remplissage IA de `/dashboard/products/new`, (C) rendre la barre mobile du PWA responsive + afficher la photo de profil (ou par défaut), (D) réparer la génération vidéo du Content Studio + afficher les étapes, (E) afficher le taux de conversion fiche service → réservation et (F) filtrer les produits les plus visités par source.
+
+#### A. Deep-link des notifications (OneSignal + Web Push + locales) ✅
+- **Cause** : les push partaient **sans URL cible** → OneSignal/service worker ouvraient la racine (`/dashboard`).
+- `pushDevices.ts` : nouveaux helpers `notificationTargetPath(type, { publicationId })` (commande → `/dashboard/orders`, message → `/dashboard/messages`, réservation → `/dashboard/apps/zcalendar`, contact, stock, formulaire, transfert, fidélité…) et `notificationTargetUrl()` (URL absolue via `window.location.origin`).
+- `notifications.ts` : `pushNotification` transmet désormais `url` (absolue) à `triggerPushForUser`.
+- `PwaProvider` : les notifications locales utilisent la cible réelle par type (au lieu de `BASE_URL`).
+- `chatOrder.ts` / `CommandePage.tsx` : push de commande avec titre, corps et `url` vers la page des commandes (+ numéro de commande).
+- `send-push` (serveur) : repli — si aucun `url` n'est fourni, il est **déduit du type** (`notifPath`) et rendu absolu via l'host de la fonction. Appliqué au Web Push **et** à OneSignal.
+
+#### B. Remplissage IA produit (`/dashboard/products/new`) ✅
+- `product-ai-fill` renvoie désormais **HTTP 200** pour toutes les erreurs gérées (au lieu de 400/500/502) → le client n'affiche plus l'opaque « Edge Function returned a non-2xx status code » mais le vrai message (clé IA absente, image manquante, moteur lent…).
+- Délais resserrés (`PER_CALL_TIMEOUT_MS` 24 s, `TOTAL_DEADLINE_MS` 44 s) pour rester sous la limite de la passerelle.
+
+#### C. PWA responsive & photo de profil ✅
+- `DashboardLayout` (en-tête) et `SuperAdminLayout` (barre latérale) affichent la **photo de profil réelle** (`users.image`) via `avatarOr()` avec repli sur l'avatar par défaut — plus de simple lettre.
+- `MobileBottomNav` fiabilisé : items `flex-1 min-w-0`, labels `truncate` sur toute la largeur, icônes 18 px, safe-area conservée, `aria-label` — la barre ne déborde plus sur petits écrans.
+
+#### D. Content Studio — génération réparée + étapes ✅
+- **Cause principale** : `callAi` n'avait **aucun timeout** → un moteur lent bloquait la requête au-delà de la limite passerelle (504 → « non-2xx »).
+- `content-studio` : `AbortController` de **40 s par appel** dans `callAi`, avec repli sur le moteur suivant et message de délai explicite.
+- `contentStudio.ts` : helper `invokeStudio` + `studioErrorDetail` qui remontent le **vrai message** de la fonction (lecture du corps d'erreur) au lieu du message générique ; repli « Le moteur IA met trop de temps à répondre ».
+- Page projet : nouveau panneau de **progression par scène** (« Scène N — en génération / terminée / échec ») pendant la génération vidéo séquentielle, avec compteur `n/total`.
+
+#### E. Stats — conversion fiche service → réservation ✅
+- `useSuperStats` : nouveau compteur `bookings` (réservations créées sur la période, filtrées par les services de réservation des sites concernés) et `serviceConversion` (`réservations / vues de fiches service × 100`).
+- Nouvelle carte KPI « Conversion fiche service → réservation » (+ sous-titre `X réservation(s) / Y vue(s)`) sur `/superadmin/stats`.
+
+#### F. Stats — filtre par source des produits les plus visités ✅
+- `useSuperStats` : agrégation des vues produit **par source** → `productSources` (Google / WhatsApp / Instagram…) et `topProductsBySource` (classement par source).
+- `TopListCard` : rangée de filtres optionnels (pastilles « Toutes sources » + une par source). Sur la carte **Produits les plus visités**, le classement se filtre en un clic (filtrage local, sans re-requête).
+
+- **Fichiers clés** : `src/lib/{pushDevices,notifications,chatOrder,contentStudio}.ts`, `src/components/feature/{PwaProvider,DashboardLayout,SuperAdminLayout,MobileBottomNav}.tsx`, `src/pages/public/CommandePage.tsx`, `supabase/functions/{send-push,product-ai-fill,content-studio}/index.ts`, `src/hooks/useSuperStats.ts`, `src/pages/superadmin/stats/{page.tsx,components/TopListCard.tsx}`, `src/pages/dashboard/apps/content-studio/project/page.tsx`.
+- **Vérifié** : code + **build ✅**, edge functions `send-push`, `product-ai-fill` et `content-studio` **redéployées ✅**.
+- **À savoir** : la récupération de mot de passe reste **inopérante tant que Resend n'est pas connecté** (clé API + domaine vérifié).

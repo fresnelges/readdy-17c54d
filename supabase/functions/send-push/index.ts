@@ -39,6 +39,50 @@ function notifTitle(type: string | null | undefined): string {
   }
 }
 
+/**
+ * Chemin interne (page) vers lequel ouvrir l'app au clic sur une notification.
+ * Repli quand le client n'a pas transmis d'URL : chaque type mène à SA page.
+ */
+function notifPath(type: string | null | undefined, publicationId?: number | null): string {
+  const id = Number(publicationId) || 0;
+  switch (type) {
+    case 'order':
+    case 'payment':
+      return id > 0 ? `/dashboard/orders?order=${id}` : '/dashboard/orders';
+    case 'message':
+      return '/dashboard/messages';
+    case 'contact':
+      return '/dashboard/apps/customer-support';
+    case 'booking':
+      return '/dashboard/apps/zcalendar';
+    case 'stock':
+      return '/dashboard/gestion-stock';
+    case 'form':
+      return '/dashboard/apps/forms/responses';
+    case 'vendor':
+      return '/dashboard/marketplace';
+    case 'store_transfer':
+    case 'money_request':
+      return '/dashboard/wallet';
+    case 'loyalty_points':
+      return '/dashboard/apps/ma-fidelite';
+    default:
+      return '/dashboard';
+  }
+}
+
+/** Base absolue du site (depuis l'appelant ou depuis l'URL de la fonction). */
+function resolveBaseUrl(payload: Record<string, unknown>, req: Request): string {
+  const given = String(payload.origin || payload.baseUrl || '').trim();
+  if (given) return given.replace(/\/+$/, '');
+  try {
+    const u = new URL(req.url);
+    return `${u.protocol}//${u.host}`;
+  } catch {
+    return '';
+  }
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
 
@@ -106,12 +150,14 @@ Deno.serve(async (req) => {
     let title = payload.title ? String(payload.title) : '';
     let bodyMsg = payload.body ? String(payload.body) : '';
     let tag = payload.tag ? String(payload.tag) : '';
-    const url = payload.url ? String(payload.url) : undefined;
+    let type = payload.type ? String(payload.type) : '';
+    let publicationId = Number(payload.publicationId) || 0;
+    let rawUrl = payload.url ? String(payload.url) : '';
 
-    if (!title || !bodyMsg) {
+    if (!title || !bodyMsg || !rawUrl) {
       const { data: rows } = await admin
         .from('notifications')
-        .select('id, type, message')
+        .select('id, type, message, publication_id')
         .eq('user_id', userId)
         .eq('is_read', 0)
         .order('id', { ascending: false })
@@ -121,9 +167,22 @@ Deno.serve(async (req) => {
         title = title || notifTitle(latest.type as string | null);
         bodyMsg = bodyMsg || String(latest.message || '');
         tag = tag || `zifek-${latest.id}`;
+        type = type || String(latest.type || '');
+        publicationId = publicationId || Number(latest.publication_id) || 0;
       }
     }
     if (!title && !bodyMsg) return json({ sent: 0, reason: 'empty' });
+
+    // URL absolue de la cible : celle fournie, sinon déduite du type de
+    // notification (commande → /dashboard/orders, message → /dashboard/messages…).
+    let url: string | undefined;
+    if (rawUrl) {
+      url = rawUrl.startsWith('http') ? rawUrl : `${resolveBaseUrl(payload, req)}${rawUrl.startsWith('/') ? '' : '/'}${rawUrl}`;
+    } else {
+      const path = notifPath(type, publicationId);
+      const base = resolveBaseUrl(payload, req);
+      url = base ? `${base}${path}` : path;
+    }
 
     const { data: subs } = await admin
       .from('push_subscriptions')

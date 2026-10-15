@@ -33,26 +33,28 @@ export default function MobileBottomNav({ items, onMore, moreLabel = 'Plus', onQ
     <nav
       className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-background-50/95 backdrop-blur-md border-t border-background-200/70"
       style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
+      aria-label="Navigation principale"
     >
-      <div className="flex items-stretch justify-around h-14">
+      <div className="flex items-stretch justify-around h-14 w-full overflow-hidden">
         {items.map((item) => (
           <Link
             key={item.to}
             to={item.to}
-            className={`relative flex-1 flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors cursor-pointer no-underline ${
+            aria-label={item.label}
+            className={`relative flex-1 min-w-0 flex flex-col items-center justify-center gap-0.5 px-0.5 text-[10px] font-medium transition-colors cursor-pointer no-underline ${
               item.active ? 'text-primary-600' : 'text-foreground-500 hover:text-foreground-800'
             }`}
           >
-            {item.active && <span className="absolute top-0 h-0.5 w-8 rounded-full bg-primary-500"></span>}
+            {item.active && <span className="absolute top-0 h-0.5 w-6 rounded-full bg-primary-500"></span>}
             <span className="relative w-6 h-6 flex items-center justify-center">
-              <i className={`${item.icon} text-lg`}></i>
+              <i className={`${item.icon} text-[18px]`}></i>
               {item.badge && item.badge > 0 ? (
-                <span className="absolute -top-1 -right-1 min-w-[15px] h-[15px] px-1 flex items-center justify-center rounded-full bg-primary-500 text-white text-[9px] font-semibold leading-none">
+                <span className="absolute -top-1 -right-1.5 min-w-[15px] h-[15px] px-1 flex items-center justify-center rounded-full bg-primary-500 text-white text-[9px] font-semibold leading-none">
                   {item.badge > 99 ? '99+' : item.badge}
                 </span>
               ) : null}
             </span>
-            <span className="leading-none truncate max-w-[64px]">{t(item.tkey || item.label, { defaultValue: item.label })}</span>
+            <span className="block w-full text-center leading-none truncate">{t(item.tkey || item.label, { defaultValue: item.label })}</span>
           </Link>
         ))}
 
@@ -60,25 +62,26 @@ export default function MobileBottomNav({ items, onMore, moreLabel = 'Plus', onQ
           <button
             type="button"
             onClick={onQr}
-            className="relative flex-1 flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium text-foreground-500 hover:text-foreground-800 transition-colors cursor-pointer"
-            title="Mon QR Zifek"
+            aria-label="Mon QR Zifek"
+            className="relative flex-1 min-w-0 flex flex-col items-center justify-center gap-0.5 px-0.5 text-[10px] font-medium text-foreground-500 hover:text-foreground-800 transition-colors cursor-pointer"
           >
             <span className="w-6 h-6 flex items-center justify-center">
-              <i className="ri-qr-scan-2-line text-lg"></i>
+              <i className="ri-qr-scan-2-line text-[18px]"></i>
             </span>
-            <span className="leading-none">QR</span>
+            <span className="block w-full text-center leading-none truncate">QR</span>
           </button>
         )}
 
         <button
           type="button"
           onClick={onMore}
-          className="relative flex-1 flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium text-foreground-500 hover:text-foreground-800 transition-colors cursor-pointer"
+          aria-label={moreLabel}
+          className="relative flex-1 min-w-0 flex flex-col items-center justify-center gap-0.5 px-0.5 text-[10px] font-medium text-foreground-500 hover:text-foreground-800 transition-colors cursor-pointer"
         >
           <span className="w-6 h-6 flex items-center justify-center">
-            <i className="ri-menu-2-line text-lg"></i>
+            <i className="ri-menu-2-line text-[18px]"></i>
           </span>
-          <span className="leading-none">{moreLabel}</span>
+          <span className="block w-full text-center leading-none truncate">{moreLabel}</span>
         </button>
       </div>
     </nav>

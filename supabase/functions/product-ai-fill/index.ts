@@ -9,9 +9,10 @@ const corsHeaders = {
 interface Provider { id: string; name: string; apiKey: string; endpoint: string; model: string; }
 
 // Budget serré pour rester SOUS la limite de la passerelle : on préfère
-// renvoyer un message clair plutôt que laisser la requête expirer.
-const PER_CALL_TIMEOUT_MS = 30000;
-const TOTAL_DEADLINE_MS = 52000;
+// renvoyer un message clair plutôt que laisser la requête expirer (l'erreur
+// opaque « Edge Function returned a non-2xx status code »).
+const PER_CALL_TIMEOUT_MS = 24000;
+const TOTAL_DEADLINE_MS = 44000;
 const MAX_IMAGES = 2;
 
 async function logAiUsage(
@@ -142,7 +143,7 @@ Deno.serve(async (req: Request) => {
 
     if (images.length === 0 && inlineImages.length === 0 && !name.trim()) {
       return new Response(JSON.stringify({ error: "Ajoutez d'abord une image du produit (ou un nom)." }), {
-        status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
     }
 
@@ -172,7 +173,7 @@ Deno.serve(async (req: Request) => {
 
     if (providers.length === 0) {
       return new Response(JSON.stringify({ error: "Aucune clé IA configurée. Ajoutez une clé xAI (Grok) dans les paramètres." }), {
-        status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
     }
 
@@ -275,7 +276,7 @@ Deno.serve(async (req: Request) => {
         ? "Le service IA met trop de temps à répondre. Réessayez dans un instant."
         : "L'IA n'a pas réussi à analyser l'image. Vérifiez que la clé IA est configurée, puis réessayez.";
       return new Response(JSON.stringify({ error: friendly }), {
-        status: 502, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
     }
 
@@ -301,7 +302,7 @@ Deno.serve(async (req: Request) => {
     const message = err instanceof Error ? err.message : 'Erreur inconnue';
     console.error('[product-ai-fill]', message);
     return new Response(JSON.stringify({ error: message }), {
-      status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
   }
 });

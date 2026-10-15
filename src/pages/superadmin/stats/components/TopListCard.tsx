@@ -8,6 +8,10 @@ interface TopListCardProps {
   loading: boolean;
   emptyText: string;
   valueSuffix?: string;
+  /** Filtres optionnels affichés sous le titre (ex. par source de trafic). */
+  filters?: { key: string; label: string }[];
+  activeFilter?: string | null;
+  onFilterChange?: (key: string | null) => void;
 }
 
 /**
@@ -22,12 +26,15 @@ export default function TopListCard({
   loading,
   emptyText,
   valueSuffix = 'vues',
+  filters,
+  activeFilter = null,
+  onFilterChange,
 }: TopListCardProps) {
   const max = items[0]?.value || 1;
 
   return (
     <div className="bg-background-50 border border-background-200/70 rounded-lg p-5 h-full flex flex-col">
-      <h3 className="text-sm font-semibold text-foreground-900 flex items-center gap-2 mb-4">
+      <h3 className="text-sm font-semibold text-foreground-900 flex items-center gap-2 mb-3">
         <i className={`${icon} ${iconClass}`}></i>
         {title}
         {items.length > 0 && (
@@ -36,6 +43,36 @@ export default function TopListCard({
           </span>
         )}
       </h3>
+
+      {filters && filters.length > 0 && (
+        <div className="flex items-center gap-1.5 flex-wrap mb-3">
+          <button
+            type="button"
+            onClick={() => onFilterChange?.(null)}
+            className={`px-2.5 py-1 rounded-full text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
+              activeFilter == null
+                ? 'bg-primary-500 text-background-50'
+                : 'bg-background-100 text-foreground-500 hover:bg-background-200/70'
+            }`}
+          >
+            Toutes sources
+          </button>
+          {filters.map((f) => (
+            <button
+              key={f.key}
+              type="button"
+              onClick={() => onFilterChange?.(activeFilter === f.key ? null : f.key)}
+              className={`px-2.5 py-1 rounded-full text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                activeFilter === f.key
+                  ? 'bg-primary-500 text-background-50'
+                  : 'bg-background-100 text-foreground-500 hover:bg-background-200/70'
+              }`}
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
+      )}
 
       {loading ? (
         <div className="flex items-center justify-center h-40">

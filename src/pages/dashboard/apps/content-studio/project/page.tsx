@@ -53,6 +53,10 @@ const TABS: { key: TabKey; label: string; icon: string }[] = [
 
 type Phase = 'loading' | 'understanding' | 'scripting' | 'splitting' | 'done' | 'error';
 
+/** Statut d'une scène pendant la génération séquentielle des vidéos. */
+type SceneStepStatus = 'pending' | 'running' | 'ready' | 'error';
+interface SceneStep { id: number; number: number; status: SceneStepStatus; }
+
 const STEPS: { key: Phase; label: string; icon: string }[] = [
   { key: 'understanding', label: 'Compréhension du besoin', icon: 'ri-brain-line' },
   { key: 'scripting', label: 'Génération du script', icon: 'ri-file-text-line' },
@@ -77,6 +81,7 @@ export default function ContentStudioProjectPage() {
   const [progressPct, setProgressPct] = useState(0);
   const [savingScript, setSavingScript] = useState(false);
   const [bulkRunning, setBulkRunning] = useState(false);
+  const [videoSteps, setVideoSteps] = useState<SceneStep[]>([]);
   const [savedFlash, setSavedFlash] = useState(false);
   const [tab, setTab] = useState<TabKey>('storyboard');
   const ranRef = useRef(false);
@@ -223,7 +228,10 @@ export default function ContentStudioProjectPage() {
     setError(null);
     try {
       const pending = scenes.filter((s) => !s.locked && s.status !== 'ready');
+      // État de progression : une ligne par scène (en génération / terminée…).
+      setVideoSteps(pending.map((s) => ({ id: s.id, number: s.number, status: 'pending' })));
       for (const s of pending) {
+        setVideoSteps((prev) => prev.map((v) => (v.id === s.id ? { ...v, status: 'running' } : v)));
         // eslint-disable-next-line no-await-in-loop
         const current = await listSceneVersions(s.id);
         const nextVersion = (current[0]?.version || 0) + 1;
@@ -234,7 +242,10 @@ export default function ContentStudioProjectPage() {
           status: 'processing',
           media_kind: 'video',
         });
-        if (!v) continue;
+        if (!v) {
+          setVideoSteps((prev) => prev.map((x) => (x.id === s.id ? { ...x, status: 'error' } : x)));
+          continue;
+        }
         // eslint-disable-next-line no-await-in-loop
         await updateScene(s.id, { status: 'generating', active_version_id: v.id });
         // eslint-disable-next-line no-await-in-loop
@@ -266,12 +277,14 @@ export default function ContentStudioProjectPage() {
             await updateSceneVersion(v.id, { video_url: finalUrl, status: 'ready' });
             // eslint-disable-next-line no-await-in-loop
             await updateScene(s.id, { status: 'ready' });
+            setVideoSteps((prev) => prev.map((x) => (x.id === s.id ? { ...x, status: 'ready' } : x)));
             finished = true;
           } else if (state.status === 'failed' || state.status === 'expired') {
             // eslint-disable-next-line no-await-in-loop
             await updateSceneVersion(v.id, { status: 'error', error: state.error || 'Échec de la génération' });
             // eslint-disable-next-line no-await-in-loop
             await updateScene(s.id, { status: 'error' });
+            setVideoSteps((prev) => prev.map((x) => (x.id === s.id ? { ...x, status: 'error' } : x)));
             finished = true;
           }
         }
@@ -513,6 +526,56 @@ export default function ContentStudioProjectPage() {
           </button>
         )}
       </div>
+
+      {/* Progression de la génération vidéo : une étape visible par scène */}
+      {(bulkRunning || videoSteps.length > 0) && (
+        <div className="mb-5 bg-background-50 border border-accent-200/60 rounded-xl p-4">
+          <div className="flex items-center justify-between mb-3">
+            <p className="text-sm font-semibold text-foreground-800 flex items-center gap-2">
+              <i className={`ri-loader-4-line text-accent-600 ${bulkRunning ? 'animate-spin' : ''}`}></i>
+              Génération des vidéos {bulkRunning ? 'en cours…' : 'terminée'}
+            </p>
+            <span className="text-xs font-bold text-accent-700">
+              {videoSteps.filter((v) => v.status === 'ready').length}/{videoSteps.length}
+            </span>
+          </div>
+          <div className="space-y-1.5 max-h-64 overflow-y-auto pr-1">
+            {videoSteps.map((v) => (
+              <div
+                key={v.id}
+                className={`flex items-center gap-2 px-3 py-2 rounded-lg text-xs ${
+                  v.status === 'ready' ? 'bg-accent-50 text-accent-700'
+                    : v.status === 'running' ? 'bg-primary-50 text-primary-700'
+                      : v.status === 'error' ? 'bg-red-50 text-red-600'
+                        : 'bg-background-100 text-foreground-500'
+                }`}
+              >
+                <i
+                  className={
+                    v.status === 'ready' ? 'ri-checkbox-circle-line'
+                      : v.status === 'running' ? 'ri-loader-4-line animate-spin'
+                        : v.status === 'error' ? 'ri-error-warning-line'
+                          : 'ri-time-line'
+                  }
+                ></i>
+                <span className="font-medium">Scène {v.number}</span>
+                <span className="ml-auto">
+                  {v.status === 'ready' ? 'terminée'
+                    : v.status === 'running' ? 'en génération…'
+                      : v.status === 'error' ? 'échec'
+                        : 'en attente'}
+                </span>
+              </div>
+            ))}
+          </div>
+          {bulkRunning && (
+            <p className="text-[11px] text-foreground-400 mt-3 flex items-center gap-1.5">
+              <i className="ri-time-line"></i>
+              Chaque scène est générée l&apos;une après l&apos;autre puis assemblée. Ne fermez pas cette page.
+            </p>
+          )}
+        </div>
+      )}
 
       {scenes.length === 0 ? (
         <div className="flex flex-col items-center justify-center py-14 bg-background-50 border border-background-200/70 rounded-xl text-center">

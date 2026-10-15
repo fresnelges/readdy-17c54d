@@ -16,6 +16,7 @@ import MobileBottomNav from '@/components/feature/MobileBottomNav';
 import DomainAlertBanner from '@/components/feature/DomainAlertBanner';
 import useDomainMonitor from '@/hooks/useDomainMonitor';
 import { buildAccountQrData, parseAccountQrData } from '@/lib/accountQr';
+import { avatarOr } from '@/lib/defaultImages';
 import { usePwa } from '@/components/feature/PwaProvider';
 import ErrorBoundary from '@/components/feature/ErrorBoundary';
 import SortableNavApp from '@/components/feature/SortableNavApp';
@@ -1040,8 +1041,8 @@ export default function DashboardLayout() {
                   title="Mon compte"
                 >
                   <div className="relative flex-shrink-0">
-                    <div className="w-8 h-8 rounded-full bg-accent-100 flex items-center justify-center flex-shrink-0">
-                      <span className="text-accent-700 font-bold text-xs">{user.name.charAt(0)}</span>
+                    <div className="w-8 h-8 rounded-full bg-accent-100 flex items-center justify-center flex-shrink-0 overflow-hidden">
+                      <img src={avatarOr(user.image)} alt={user.name} className="w-full h-full object-cover" />
                     </div>
                     {totalUnreadCount > 0 && (
                       <span className={`absolute -top-1 -right-1 min-w-[16px] h-4 px-1 flex items-center justify-center rounded-full bg-primary-500 text-white text-[10px] font-semibold leading-none ring-2 ring-background-50 ${badgeBlink ? 'animate-badge-blink' : ''}`}>

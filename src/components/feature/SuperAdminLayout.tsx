@@ -12,6 +12,7 @@ import MobileBottomNav from '@/components/feature/MobileBottomNav';
 import PlatformPermissionGuard from '@/components/feature/PlatformPermissionGuard';
 import { usePlatformPermissions } from '@/hooks/usePlatformPermissions';
 import { logPlatformActivity } from '@/lib/platformActivity';
+import { avatarOr } from '@/lib/defaultImages';
 
 interface NavItem {
   icon: string;
@@ -180,8 +181,8 @@ export default function SuperAdminLayout() {
           {/* User section - fixed at bottom */}
           <div className="flex-shrink-0 p-5 pt-3 border-t border-background-200/70">
             <div className="flex items-center gap-3 mb-4">
-              <div className="w-9 h-9 rounded-full bg-foreground-100 flex items-center justify-center flex-shrink-0">
-                <span className="text-foreground-700 font-bold text-xs">{user.name.charAt(0)}</span>
+              <div className="w-9 h-9 rounded-full bg-foreground-100 flex items-center justify-center flex-shrink-0 overflow-hidden">
+                <img src={avatarOr(user.image)} alt={user.name} className="w-full h-full object-cover" />
               </div>
               <div className="min-w-0">
                 <div className="text-sm font-semibold text-foreground-950 truncate">{user.name}</div>

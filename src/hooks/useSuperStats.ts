@@ -128,6 +128,10 @@ export interface SuperStats {
   bookingVisits: number;
   formVisits: number;
   hebergementVisits: number;
+  /** Réservations créées sur la période (rendez-vous). */
+  bookings: number;
+  /** Taux de conversion fiche service → réservation (%). null si aucune vue. */
+  serviceConversion: number | null;
   siteUsers: number;
   sites: number;
   products: number;
@@ -139,6 +143,10 @@ export interface SuperStats {
   sources: SourceItem[];
   topSites: RankItem[];
   topProducts: RankItem[];
+  /** Classement des produits filtré par source de trafic (clé = libellé de source). */
+  topProductsBySource: Record<string, RankItem[]>;
+  /** Sources ayant apporté des vues produit (pour le filtre). */
+  productSources: SourceItem[];
   topServices: RankItem[];
   recentVisits: RecentVisit[];
   geoCountries: GeoItem[];
@@ -201,6 +209,8 @@ const EMPTY_STATS: SuperStats = {
   bookingVisits: 0,
   formVisits: 0,
   hebergementVisits: 0,
+  bookings: 0,
+  serviceConversion: null,
   siteUsers: 0,
   sites: 0,
   products: 0,
@@ -212,6 +222,8 @@ const EMPTY_STATS: SuperStats = {
   sources: [],
   topSites: [],
   topProducts: [],
+  topProductsBySource: {},
+  productSources: [],
   topServices: [],
   recentVisits: [],
   geoCountries: [],
@@ -734,6 +746,9 @@ export function useSuperStats(params: Params, commerces: CommerceOption[]) {
       };
       const themeProductAgg = new Map<number, { total: number; ips: Set<string> }>();
       const themeServiceAgg = new Map<number, { total: number; ips: Set<string> }>();
+      // Regroupement PAR SOURCE (Google / WhatsApp / Instagram…) pour pouvoir
+      // filtrer le classement des produits les plus visités.
+      const themeProductBySource = new Map<string, Map<number, { total: number; ips: Set<string> }>>();
       themePeriodViews.forEach((r) => {
         const { kind, id } = parseVisitKind(r.path);
         themeKindCount[kind] += 1;
@@ -744,6 +759,13 @@ export function useSuperStats(params: Params, commerces: CommerceOption[]) {
           e.total += 1;
           if (ip) e.ips.add(ip);
           themeProductAgg.set(id, e);
+          const src = normalizeSource(r.source);
+          if (!themeProductBySource.has(src)) themeProductBySource.set(src, new Map());
+          const bySrc = themeProductBySource.get(src)!;
+          const se = bySrc.get(id) || { total: 0, ips: new Set<string>() };
+          se.total += 1;
+          if (ip) se.ips.add(ip);
+          bySrc.set(id, se);
         } else if (kind === 'service') {
           const e = themeServiceAgg.get(id) || { total: 0, ips: new Set<string>() };
           e.total += 1;
@@ -802,6 +824,31 @@ export function useSuperStats(params: Params, commerces: CommerceOption[]) {
           - (order.discount_price || 0);
         if (order.currency) currency = order.currency;
       });
+
+      // ── Réservations créées sur la période (conversion fiche service → RDV) ──
+      let bookings = 0;
+      try {
+        let bookingServiceIds: number[] | null = null;
+        if (siteIds && siteIds.length > 0) {
+          const { data: svcOwners } = await supabase
+            .from('booking_services')
+            .select('id')
+            .in('owner', siteIds);
+          bookingServiceIds = ((svcOwners || []) as { id: number }[]).map((r) => r.id);
+        }
+        let bQuery = supabase
+          .from('booking_appointments')
+          .select('id', { count: 'exact', head: true })
+          .gte('created_at', startIso)
+          .lte('created_at', endIso);
+        if (bookingServiceIds) {
+          bQuery = bookingServiceIds.length > 0
+            ? bQuery.in('service_id', bookingServiceIds)
+            : bQuery.eq('service_id', -1);
+        }
+        const { count } = await bQuery;
+        bookings = count || 0;
+      } catch { bookings = 0; }
 
       // ── Comparatif période précédente (traction) ───────────
       const prev = previousPeriod(startDate, endDate);
@@ -985,6 +1032,28 @@ export function useSuperStats(params: Params, commerces: CommerceOption[]) {
         .sort((a, b) => b.value - a.value)
         .slice(0, 12);
 
+      // ── Produits les plus visités PAR SOURCE (filtre Google / WhatsApp…) ──
+      const productSources: SourceItem[] = Array.from(themeProductBySource.keys())
+        .map((name) => ({
+          name,
+          value: Array.from(themeProductBySource.get(name)!.values())
+            .reduce((sum, e) => sum + e.total, 0),
+        }))
+        .sort((a, b) => b.value - a.value);
+      const topProductsBySource: Record<string, RankItem[]> = {};
+      themeProductBySource.forEach((bySrc, srcName) => {
+        topProductsBySource[srcName] = Array.from(bySrc.entries())
+          .map(([id, data]) => ({
+            id: String(id),
+            title: productNameById.get(id) || annonceNameById.get(id) || `Produit #${id}`,
+            sub: `${data.ips.size} unique(s)`,
+            value: data.total,
+            extra: 0,
+          }))
+          .sort((a, b) => b.value - a.value)
+          .slice(0, 12);
+      });
+
       // ── Top services visités ───────────────────────────────
       const servAgg = new Map<number, { total: number; ips: Set<string>; name: string }>();
       servRows.forEach((row) => {
@@ -1068,6 +1137,10 @@ export function useSuperStats(params: Params, commerces: CommerceOption[]) {
         bookingVisits: themeKindCount.booking,
         formVisits: themeKindCount.form,
         hebergementVisits: themeKindCount.hebergement,
+        bookings,
+        serviceConversion: (servRows.length + themeKindCount.service) > 0
+          ? (bookings / (servRows.length + themeKindCount.service)) * 100
+          : null,
         siteUsers: userWebsiteRows.length,
         sites: sitesCount,
         products: prodCount,
@@ -1079,6 +1152,8 @@ export function useSuperStats(params: Params, commerces: CommerceOption[]) {
         sources,
         topSites,
         topProducts,
+        topProductsBySource,
+        productSources,
         topServices,
         recentVisits,
         geoCountries: geo.countries,

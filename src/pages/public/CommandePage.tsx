@@ -12,6 +12,7 @@ import { emitCoreActivity } from '@/lib/coreEventHooks';
 import { dispatchCoreAction, newIdempotencyKey } from '@/lib/coreActionBridge';
 import { notifyMerchantNewOrder } from '@/lib/orderNotify';
 import { triggerPushForUser } from '@/lib/notifyPush';
+import { notificationTargetUrl } from '@/lib/pushDevices';
 
 export default function CommandePublic() {
   const navigate = useNavigate();
@@ -201,7 +202,12 @@ export default function CommandePublic() {
         currency,
       });
       // 📲 Notification PWA (Web Push) au marchand, même app fermée.
-      void triggerPushForUser(tenant?.id ?? null);
+      // Cliquer dessus ouvre directement la page des commandes.
+      void triggerPushForUser(tenant?.id ?? null, {
+        title: 'Nouvelle commande',
+        body: `Commande — ${totalCount} article${totalCount > 1 ? 's' : ''} — ${grandTotal.toLocaleString()} ${currency}`,
+        url: notificationTargetUrl('order', { publicationId: createdId }),
+      });
 
       // Suivi Facebook Pixel : achat réalisé
       trackPurchase({

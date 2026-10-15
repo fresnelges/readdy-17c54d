@@ -260,3 +260,52 @@ export function notificationTitle(type: string | null | undefined, fallback = 'Z
     default: return fallback;
   }
 }
+
+/**
+ * Chemin interne vers lequel ouvrir l'application quand on clique sur une
+ * notification. Chaque type mène à SA page réelle (commandes, messages,
+ * réservations, stock…) au lieu de retomber sur le tableau de bord.
+ */
+export function notificationTargetPath(
+  type: string | null | undefined,
+  options: { publicationId?: number | null } = {},
+): string {
+  const id = Number(options.publicationId) || 0;
+  switch (type) {
+    case 'order':
+    case 'payment':
+      return id > 0 ? `/dashboard/orders?order=${id}` : '/dashboard/orders';
+    case 'message':
+      return '/dashboard/messages';
+    case 'contact':
+      return '/dashboard/apps/customer-support';
+    case 'booking':
+      return '/dashboard/apps/zcalendar';
+    case 'stock':
+      return '/dashboard/gestion-stock';
+    case 'form':
+      return '/dashboard/apps/forms/responses';
+    case 'vendor':
+      return '/dashboard/marketplace';
+    case 'store_transfer':
+    case 'money_request':
+      return '/dashboard/wallet';
+    case 'loyalty_points':
+      return '/dashboard/apps/ma-fidelite';
+    default:
+      return '/dashboard';
+  }
+}
+
+/**
+ * URL ABSOLUE de la cible (nécessaire pour OneSignal et le service worker).
+ * Retombe sur le chemin relatif hors navigateur.
+ */
+export function notificationTargetUrl(
+  type: string | null | undefined,
+  options: { publicationId?: number | null } = {},
+): string {
+  const path = notificationTargetPath(type, options);
+  if (typeof window === 'undefined') return path;
+  return `${window.location.origin}${path}`;
+}

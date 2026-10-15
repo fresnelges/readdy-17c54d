@@ -117,12 +117,20 @@ async function resolveProviders(supabase: any): Promise<AiProvider[]> {
 async function callAi(providers: AiProvider[], systemPrompt: string, userMessage: string, maxTokens = 2200): Promise<string> {
   let lastError: unknown = null;
   for (const provider of providers) {
+    if (!provider.endpoint) continue;
+    // ⚠️ Timeout PAR APPEL : sans cela, un moteur lent pouvait bloquer la
+    // requête au-delà de la limite de la passerelle → « Edge Function returned
+    // a non-2xx status code » (504). On échoue vite et on passe au moteur
+    // suivant, ou on renvoie un message clair.
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 40000);
     try {
       const body = provider.bodyBuilder(provider.model, systemPrompt, userMessage, maxTokens);
       const res = await fetch(provider.endpoint, {
         method: "POST",
         headers: provider.headers(provider.apiKey || ""),
         body: JSON.stringify(body),
+        signal: controller.signal,
       });
       if (!res.ok) {
         lastError = new Error(`AI ${provider.name} error ${res.status}`);
@@ -135,7 +143,11 @@ async function callAi(providers: AiProvider[], systemPrompt: string, userMessage
       if (msg?.content) return msg.content;
       lastError = new Error(`AI ${provider.name} : réponse vide`);
     } catch (e) {
-      lastError = e;
+      lastError = e instanceof Error && e.name === 'AbortError'
+        ? new Error(`AI ${provider.name} : délai dépassé`)
+        : e;
+    } finally {
+      clearTimeout(timer);
     }
   }
   throw lastError instanceof Error ? lastError : new Error("Aucun moteur IA disponible");

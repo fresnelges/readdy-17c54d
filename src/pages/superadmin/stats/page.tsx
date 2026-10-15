@@ -108,6 +108,8 @@ export default function SuperAdminStatsPage() {
   const [exportingPptx, setExportingPptx] = useState(false);
   const [savedDocName, setSavedDocName] = useState<string | null>(null);
   const [accountTypeFilter, setAccountTypeFilter] = useState<AccountTypeKey | null>(null);
+  // Filtre par source de trafic du classement des produits (Google / WhatsApp…).
+  const [productSourceFilter, setProductSourceFilter] = useState<string | null>(null);
   const [toast, setToast] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   useEffect(() => {
@@ -330,7 +332,7 @@ export default function SuperAdminStatsPage() {
       </div>
 
       {/* ── KPI des pages de contenu publiques ───────────────── */}
-      <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 md:gap-4 mb-5 md:mb-6">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4 mb-5 md:mb-6">
         <KpiCard
           icon="ri-calendar-check-line"
           label="Visites des pages de réservation"
@@ -348,6 +350,13 @@ export default function SuperAdminStatsPage() {
           label="Visites des hébergements"
           value={num(stats.hebergementVisits)}
           iconClass="bg-primary-100 text-primary-700"
+        />
+        <KpiCard
+          icon="ri-focus-3-line"
+          label="Conversion fiche service → réservation"
+          value={stats.serviceConversion == null ? '—' : `${stats.serviceConversion.toFixed(1)} %`}
+          iconClass="bg-accent-100 text-accent-700"
+          sub={`${num(stats.bookings)} réservation(s) / ${num(stats.serviceVisits)} vue(s)`}
         />
       </div>
 
@@ -443,9 +452,14 @@ export default function SuperAdminStatsPage() {
           title="Produits les plus visités"
           icon="ri-shopping-bag-3-line"
           iconClass="text-primary-500"
-          items={stats.topProducts}
+          items={productSourceFilter ? (stats.topProductsBySource[productSourceFilter] || []) : stats.topProducts}
           loading={inProgress}
-          emptyText="Aucun produit visité sur cette période"
+          emptyText={productSourceFilter
+            ? `Aucun produit vu depuis « ${productSourceFilter} » sur cette période`
+            : 'Aucun produit visité sur cette période'}
+          filters={stats.productSources.slice(0, 5).map((s) => ({ key: s.name, label: s.name }))}
+          activeFilter={productSourceFilter}
+          onFilterChange={setProductSourceFilter}
         />
         <TopListCard
           title="Services les plus visités"

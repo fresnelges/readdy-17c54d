@@ -2,6 +2,7 @@ import { supabase } from '@/lib/supabase';
 import { emitCoreActivity } from '@/lib/coreEventHooks';
 import { notifyMerchantNewOrder } from '@/lib/orderNotify';
 import { triggerPushForUser } from '@/lib/notifyPush';
+import { notificationTargetUrl } from '@/lib/pushDevices';
 import type { CartItem } from '@/hooks/useCart';
 
 // ─────────────────────────────────────────────────────────────
@@ -188,7 +189,12 @@ export async function placeOrderFromCart(params: {
         currency: orderCurrency,
       });
       // 📲 Notification PWA (Web Push) au marchand, même app fermée.
-      void triggerPushForUser(ownerId);
+      // Cible la page des commandes (et la commande concernée) au clic.
+      void triggerPushForUser(ownerId, {
+        title: 'Nouvelle commande',
+        body: `Commande via l'assistant IA — ${totalCount} article${totalCount > 1 ? 's' : ''} — ${subtotal.toLocaleString()} ${orderCurrency}`,
+        url: notificationTargetUrl('order', { publicationId: orderId }),
+      });
 
       // Journalisation Core (Event Bus + Timeline) — best-effort : un échec ne
       // doit jamais faire échouer la commande, déjà créée en base.
