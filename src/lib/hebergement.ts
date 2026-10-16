@@ -90,18 +90,28 @@ export interface HebergementAmenity {
 }
 
 /**
- * Catégorie (type) d'hébergement — hébergée en base pour être personnalisable
- * par chaque marchand. `merchant_id = null` désigne une catégorie globale par
- * défaut (Appartement, Villa, Riad…), utilisable par tout le monde.
+ * Type d'hébergement — hébergé dans la table `typehebergement` pour être
+ * entièrement personnalisable par chaque marchand. `idcommerce = null` désigne
+ * un type global par défaut (Appartement, Villa, Riad…), utilisable par tout le
+ * monde. `parent_id` permet de créer des sous-types (ex. Villa → Villa vue mer).
  */
 export interface HebergementCategory {
   id: number;
-  merchant_id: number | null;
+  idcommerce: number | null;
+  nom: string;
   slug: string;
-  label: string;
   icon: string | null;
+  image_couverture: string | null;
+  parent_id: number | null;
   sort_order: number;
   created_at: string;
+}
+
+export interface CategoryInput {
+  nom: string;
+  parent_id?: number | null;
+  icon?: string | null;
+  image_couverture?: string | null;
 }
 
 export interface HebergementBlock {
@@ -234,9 +244,31 @@ export function categoryMeta(
   slug: string | null | undefined,
 ): { slug: string; label: string; icon: string } {
   const fromDb = slug ? categories.find((c) => c.slug === slug) : undefined;
-  if (fromDb) return { slug: fromDb.slug, label: fromDb.label, icon: fromDb.icon || 'ri-building-4-line' };
+  if (fromDb) return { slug: fromDb.slug, label: fromDb.nom, icon: fromDb.icon || 'ri-building-4-line' };
   const fallback = propertyTypeMeta(slug);
   return { slug: fallback.value, label: fallback.label, icon: fallback.icon };
+}
+
+/**
+ * Ordonne les types d'hébergement : parents d'abord puis leurs sous-types,
+ * pour un affichage en liste (déroulante, filtres…).
+ */
+export function orderedCategories(categories: HebergementCategory[]): { cat: HebergementCategory; isChild: boolean }[] {
+  const roots = categories.filter((c) => !c.parent_id || c.parent_id === 0);
+  const used = new Set<number>();
+  const list: { cat: HebergementCategory; isChild: boolean }[] = [];
+  const byOrder = (a: HebergementCategory, b: HebergementCategory) =>
+    (Number(a.sort_order) || 0) - (Number(b.sort_order) || 0);
+  roots.sort(byOrder).forEach((r) => {
+    list.push({ cat: r, isChild: false });
+    used.add(r.id);
+    categories
+      .filter((c) => c.parent_id === r.id)
+      .sort(byOrder)
+      .forEach((k) => { list.push({ cat: k, isChild: true }); used.add(k.id); });
+  });
+  categories.filter((c) => !used.has(c.id)).sort(byOrder).forEach((c) => list.push({ cat: c, isChild: false }));
+  return list;
 }
 
 /** Transforme un libellé en slug hostname-safe (pour une catégorie custom). */

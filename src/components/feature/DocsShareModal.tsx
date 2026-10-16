@@ -18,6 +18,8 @@ interface Props {
   roomId?: string | null;
   /** Dossier présélectionné (partage d'un dossier précis). */
   initialFolderId?: number | null;
+  /** Fichiers (documents) présélectionnés (partage de fichiers précis). */
+  initialDocIds?: number[];
   onClose: () => void;
 }
 
@@ -82,13 +84,15 @@ function shareItemFromDoc(doc: DocDocument): ShareItem {
  * documents / dossiers. Le contenu est figé au moment du partage : n'importe
  * qui possédant le lien peut le consulter, avec ou sans compte Zifek.
  */
-export default function DocsShareModal({ userId, userName, title, roomId, initialFolderId, onClose }: Props) {
+export default function DocsShareModal({ userId, userName, title, roomId, initialFolderId, initialDocIds, onClose }: Props) {
   const [folders, setFolders] = useState<DocFolder[]>([]);
   const [documents, setDocuments] = useState<DocDocument[]>([]);
   const [selectedFolders, setSelectedFolders] = useState<Set<number>>(
     new Set(initialFolderId != null ? [initialFolderId] : []),
   );
-  const [selectedDocs, setSelectedDocs] = useState<Set<number>>(new Set());
+  const [selectedDocs, setSelectedDocs] = useState<Set<number>>(
+    new Set(initialDocIds || []),
+  );
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);

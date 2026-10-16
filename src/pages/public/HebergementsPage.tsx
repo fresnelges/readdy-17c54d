@@ -4,7 +4,7 @@ import { supabase } from '@/lib/supabase';
 import { useTenant } from '@/hooks/useTenant';
 import { normalizeCurrency } from '@/lib/currency';
 import {
-  PROPERTY_TYPES, categoryMeta, bookingModeMeta, nightsBetween, bookableOptions,
+  PROPERTY_TYPES, categoryMeta, bookingModeMeta, nightsBetween, bookableOptions, orderedCategories,
   type HebergementProperty, type HebergementUnit, type HebergementCategory,
 } from '@/lib/hebergement';
 
@@ -56,7 +56,7 @@ export default function HebergementsPage() {
             .select('property_id, url, type, is_cover, sort_order')
             .eq('merchant_id', tenant.id)
             .order('sort_order', { ascending: true }),
-          supabase.from('hebergement_categories').select('*').order('sort_order', { ascending: true }),
+          supabase.from('typehebergement').select('*').order('sort_order', { ascending: true }),
         ]);
         if (propRes.error) throw propRes.error;
         if (unitRes.error) throw unitRes.error;
@@ -68,7 +68,7 @@ export default function HebergementsPage() {
         setUnits((unitRes.data || []) as HebergementUnit[]);
         setCategories(
           ((catRes.data || []) as HebergementCategory[]).filter(
-            (c) => c.merchant_id == null || Number(c.merchant_id) === Number(tenant.id),
+            (c) => c.idcommerce == null || Number(c.idcommerce) === Number(tenant.id),
           ),
         );
 
@@ -88,10 +88,15 @@ export default function HebergementsPage() {
     return () => { cancelled = true; };
   }, [isTenant, tenant]);
 
-  const typeOptions: { value: string; label: string; icon: string }[] =
+  const typeOptions: { value: string; label: string; icon: string; isChild: boolean }[] =
     categories.length > 0
-      ? categories.map((c) => ({ value: c.slug, label: c.label, icon: c.icon || 'ri-building-4-line' }))
-      : PROPERTY_TYPES.map((t) => ({ value: t.value, label: t.label, icon: t.icon }));
+      ? orderedCategories(categories).map(({ cat, isChild }) => ({
+          value: cat.slug,
+          label: cat.nom,
+          icon: cat.icon || 'ri-building-4-line',
+          isChild,
+        }))
+      : PROPERTY_TYPES.map((t) => ({ value: t.value, label: t.label, icon: t.icon, isChild: false }));
 
   // Filtrage de base (texte, type, capacité)
   const baseFiltered = useMemo(() => {
@@ -197,7 +202,9 @@ export default function HebergementsPage() {
               <select value={type} onChange={(e) => setType(e.target.value)}
                 className="w-full px-3 py-2.5 rounded-lg border border-background-200/70 bg-background-50 text-sm text-foreground-950 focus:outline-none focus:border-primary-300 cursor-pointer">
                 <option value="">Tous les types</option>
-                {typeOptions.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
+                {typeOptions.map((t) => (
+                  <option key={t.value} value={t.value}>{t.isChild ? '\u00a0\u00a0\u2014 ' : ''}{t.label}</option>
+                ))}
               </select>
             </div>
             <div>
@@ -218,6 +225,38 @@ export default function HebergementsPage() {
               </div>
             </div>
           </div>
+          {/* Filtre rapide par catégorie */}
+          {typeOptions.length > 0 && (
+            <div className="flex items-center gap-2 mt-3 overflow-x-auto pb-1">
+              <span className="text-[11px] font-semibold text-foreground-500 whitespace-nowrap flex items-center gap-1">
+                <i className="ri-price-tag-3-line"></i>Catégorie
+              </span>
+              <button
+                onClick={() => setType('')}
+                className={`px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition-colors cursor-pointer border ${
+                  type === ''
+                    ? 'bg-primary-500 text-background-50 border-primary-500'
+                    : 'bg-background-50 text-foreground-600 border-background-200/70 hover:bg-background-100'
+                }`}
+              >
+                Tous
+              </button>
+              {typeOptions.map((t) => (
+                <button
+                  key={t.value}
+                  onClick={() => setType(t.value)}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition-colors cursor-pointer border ${
+                    type === t.value
+                      ? 'bg-primary-500 text-background-50 border-primary-500'
+                      : 'bg-background-50 text-foreground-600 border-background-200/70 hover:bg-background-100'
+                  }`}
+                >
+                  <i className={t.icon}></i>{t.label}
+                </button>
+              ))}
+            </div>
+          )}
+
           <div className="flex items-center justify-between mt-3 gap-3 flex-wrap">
             <span className="text-xs text-foreground-500">
               {checking ? (

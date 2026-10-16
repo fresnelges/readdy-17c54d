@@ -7,6 +7,7 @@ import UnitsView from './components/UnitsView';
 import CalendarView from './components/CalendarView';
 import ReservationsView from './components/ReservationsView';
 import ReservationFormModal, { type ReservationPrefill } from './components/ReservationFormModal';
+import HebergementCategoriesModal from './components/HebergementCategoriesModal';
 
 type Tab = 'overview' | 'properties' | 'units' | 'calendar' | 'reservations';
 
@@ -23,6 +24,7 @@ function HebergementInner() {
   const [tab, setTab] = useState<Tab>('overview');
   const [selectedPropertyId, setSelectedPropertyId] = useState<number | null>(null);
   const [reservationModal, setReservationModal] = useState<{ prefill: ReservationPrefill | null } | null>(null);
+  const [categoriesOpen, setCategoriesOpen] = useState(false);
 
   const openReservation = (prefill: ReservationPrefill | null) => setReservationModal({ prefill });
 
@@ -43,12 +45,20 @@ function HebergementInner() {
             Propriétés, unités, disponibilités et réservations — connectées à votre site Zifek.
           </p>
         </div>
-        <button
-          onClick={() => openReservation(null)}
-          className="flex items-center gap-2 px-4 py-2.5 bg-primary-500 text-background-50 rounded-full text-sm font-semibold whitespace-nowrap hover:bg-primary-600 transition-colors cursor-pointer"
-        >
-          <i className="ri-add-line"></i>Nouvelle réservation
-        </button>
+        <div className="flex items-center gap-2 flex-wrap">
+          <button
+            onClick={() => setCategoriesOpen(true)}
+            className="flex items-center gap-2 px-4 py-2.5 bg-background-50 border border-background-200/70 text-foreground-700 rounded-full text-sm font-medium whitespace-nowrap hover:bg-background-100 transition-colors cursor-pointer"
+          >
+            <i className="ri-price-tag-3-line"></i>Catégories
+          </button>
+          <button
+            onClick={() => openReservation(null)}
+            className="flex items-center gap-2 px-4 py-2.5 bg-primary-500 text-background-50 rounded-full text-sm font-semibold whitespace-nowrap hover:bg-primary-600 transition-colors cursor-pointer"
+          >
+            <i className="ri-add-line"></i>Nouvelle réservation
+          </button>
+        </div>
       </div>
 
       {/* Tabs */}
@@ -151,6 +161,16 @@ function HebergementInner() {
           createReservation={h.createReservation}
           onClose={() => setReservationModal(null)}
           onCreated={() => { /* reload déjà fait par le hook */ }}
+        />
+      )}
+
+      {categoriesOpen && (
+        <HebergementCategoriesModal
+          categories={h.categories}
+          createCategory={h.createCategory}
+          updateCategory={h.updateCategory}
+          deleteCategory={h.deleteCategory}
+          onClose={() => setCategoriesOpen(false)}
         />
       )}
     </div>

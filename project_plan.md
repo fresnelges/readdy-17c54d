@@ -4509,3 +4509,30 @@ Avant, seuls le CSS du thème était injecté ; la structure des pages restait d
 - **Migration** : `CREATE TABLE hebergement_categories` (+ RLS permissive + seed des 10 types globaux) ; `CREATE POLICY zcall_meetings_public_select/insert/update`.
 - **Vérifié** : **build ✅**, table `hebergement_categories` créée et semée, politiques ZCall ajoutées.
 - **Non testé au clic** : accès d'un invité depuis le lien principal, création d'un type personnalisé et filtrage public restent à confirmer depuis un navigateur réel.
+
+### Phase 172 : Hébergement — table `typehebergement` + sous-types, filtres publics combinés, partage Documents & clic notification dans le PWA ✅
+- **Objectif** : aligner les types d'hébergement sur un **vrai système de catégories** (table `typehebergement`, gestion identique aux catégories produits/services, avec sous-types), enrichir la recherche publique, permettre le **partage public des dossiers/fichiers** de Documents, et faire qu'un clic sur une notification **ouvre la page dans le PWA** installé.
+
+#### A. Type d'hébergement — table `typehebergement` + sous-types ✅
+- **Nouvelle table `typehebergement`** : `idcommerce` (nullable = type global), `nom`, `slug`, `icon`, `image_couverture`, `parent_id` (sous-types), `sort_order` + RLS permissive. **10 types par défaut** semés (Appartement, Villa, Maison, Riad, Hôtel, Maison d'hôtes, Studio, Chambre, Résidence, Autre) ; **migration** des catégories marchand existantes depuis `hebergement_categories`.
+- Le modèle `HebergementCategory` (`nom`, `idcommerce`, `parent_id`, `image_couverture`) et `categoryMeta`/`orderedCategories` suivent la nouvelle table. Le hook `useHebergement` charge `typehebergement` et gère `createCategory(input)` / `updateCategory` / `deleteCategory` (uniquement les types du marchand ; les types globaux restent intacts).
+- **Modal « Nouveau bien »** : le **type d'hébergement est une liste déroulante** alimentée par la base (sous-types en retrait).
+
+#### B. Gestion des catégories d'hébergement (comme Produits/Services) ✅
+- **Bouton « Catégories »** ajouté dans l'en-tête de `/dashboard/hebergement`, à côté de « Nouvelle réservation ».
+- **Nouveau modal `HebergementCategoriesModal`** : création / édition / suppression, **choix d'un parent (sous-type)**, **icône** (IconPicker) ou **image de couverture** (ImagePicker), badges « Par défaut » pour les types globaux.
+
+#### C. Page publique `/hebergements` — filtres combinés ✅
+- **Filtre par catégorie** (rangée de puces + liste déroulante) issu de `typehebergement`, **combiné** au nombre de voyageurs et aux dates (disponibilité vérifiée en temps réel via `hebergement_check_availability`).
+
+#### D. Documents — partage public des dossiers & fichiers ✅
+- Bouton **Partager** sur **chaque dossier** et **chaque fichier** de `/dashboard/documents` → `DocsShareModal` (nouveau prop `initialDocIds` pour présélectionner un ou plusieurs fichiers).
+- Génère un **lien public** consultable **sans compte Zifek** (mot de passe facultatif), avec **téléchargement** (PDF en PDF, autres documents en HTML autonome) et **« Tout télécharger »** sur la page de partage (`/partage/:token`).
+
+#### E. Notifications — clic dans le PWA ✅
+- Le service worker (`public/sw.js`, `notificationclick`) **conserve l'origine du PWA** : navigation vers le **chemin** de la cible sur l'origine du service worker, focalisation de la fenêtre existante (le PWA installé), sinon repli sur `openWindow` (navigateur où la notification a été activée).
+
+- **Fichiers clés** : `src/lib/hebergement.ts`, `src/hooks/useHebergement.ts`, `src/pages/dashboard/apps/hebergement/components/{PropertyFormModal,HebergementCategoriesModal,PropertiesView}.tsx`, `src/pages/dashboard/apps/hebergement/page.tsx`, `src/pages/public/HebergementsPage.tsx`, `src/components/feature/DocsShareModal.tsx`, `src/pages/dashboard/apps/documents/page.tsx`, `src/pages/public/PartagePage.tsx`, `public/sw.js`.
+- **Migration** : `CREATE TABLE typehebergement` (+ RLS permissive + seed des 10 types globaux + migration depuis `hebergement_categories`).
+- **Vérifié** : **build ✅**, table `typehebergement` créée et semée.
+- **Non testé au clic** : création d'un sous-type + filtrage public combiné, lien de partage ouvert sans compte, et ouverture d'une notification dans le PWA installé restent à confirmer depuis un appareil réel.

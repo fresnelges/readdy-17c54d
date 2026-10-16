@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import {
-  PROPERTY_TYPES, BOOKING_MODES, formatMoney, DEFAULT_AMENITIES,
+  PROPERTY_TYPES, BOOKING_MODES, formatMoney, DEFAULT_AMENITIES, orderedCategories,
   type HebergementProperty, type PropertyType, type BookingMode,
-  type HebergementCategory,
+  type HebergementCategory, type CategoryInput,
 } from '@/lib/hebergement';
 import { uploadMediaFile, MEDIA_LIMITS } from '@/hooks/useUpload';
 
@@ -13,7 +13,7 @@ interface Props {
   initialAmenities?: string[];
   currency: string;
   categories: HebergementCategory[];
-  onCreateCategory: (label: string) => Promise<HebergementCategory | null>;
+  onCreateCategory: (input: CategoryInput) => Promise<HebergementCategory | null>;
   onClose: () => void;
   onSubmit: (
     data: Partial<HebergementProperty>,
@@ -74,11 +74,17 @@ export default function PropertyFormModal({
   const [newCatLabel, setNewCatLabel] = useState('');
   const [creatingCat, setCreatingCat] = useState(false);
 
-  // Options de type : catégories de la base, sinon repli sur les types par défaut.
-  const typeOptions: { value: string; label: string; icon: string }[] =
+  // Options de type : types de la base (table `typehebergement`), sinon repli
+  // sur les types par défaut. Les sous-types sont affichés en retrait.
+  const typeOptions: { value: string; label: string; icon: string; isChild: boolean }[] =
     categories.length > 0
-      ? categories.map((c) => ({ value: c.slug, label: c.label, icon: c.icon || 'ri-building-4-line' }))
-      : PROPERTY_TYPES.map((t) => ({ value: t.value, label: t.label, icon: t.icon }));
+      ? orderedCategories(categories).map(({ cat, isChild }) => ({
+          value: cat.slug,
+          label: cat.nom,
+          icon: cat.icon || 'ri-building-4-line',
+          isChild,
+        }))
+      : PROPERTY_TYPES.map((t) => ({ value: t.value, label: t.label, icon: t.icon, isChild: false }));
 
   // Chargement initial des pays + villes du pays sélectionné
   useEffect(() => {
@@ -134,7 +140,7 @@ export default function PropertyFormModal({
     if (!label) return;
     setCreatingCat(true);
     try {
-      const created = await onCreateCategory(label);
+      const created = await onCreateCategory({ nom: label });
       if (created) {
         setType(created.slug);
         setNewCatLabel('');
@@ -266,21 +272,26 @@ export default function PropertyFormModal({
                 </button>
               </div>
             )}
-            <div className="flex flex-wrap gap-2">
-              {typeOptions.map((t) => (
-                <button
-                  key={t.value}
-                  type="button"
-                  onClick={() => setType(t.value)}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition-colors cursor-pointer border ${
-                    type === t.value
-                      ? 'bg-primary-500 text-background-50 border-primary-500'
-                      : 'bg-background-50 text-foreground-600 border-background-200/70 hover:bg-background-100'
-                  }`}
-                >
-                  <i className={t.icon}></i>{t.label}
-                </button>
-              ))}
+            <div className="relative">
+              <select
+                value={type}
+                onChange={(e) => setType(e.target.value)}
+                className={selectClass}
+              >
+                {typeOptions.map((t) => (
+                  <option key={t.value} value={t.value}>
+                    {t.isChild ? '\u00a0\u00a0\u2014 ' : ''}{t.label}
+                  </option>
+                ))}
+                {type && !typeOptions.some((t) => t.value === type) && (
+                  <option value={type}>{type}</option>
+                )}
+              </select>
+              <i
+                className={`${
+                  typeOptions.find((t) => t.value === type)?.icon || 'ri-building-4-line'
+                } absolute right-8 top-1/2 -translate-y-1/2 text-foreground-400 pointer-events-none text-sm`}
+              ></i>
             </div>
           </div>
 

@@ -21,6 +21,7 @@ import {
   type HebergementMedia,
   type HebergementAmenity,
   type HebergementCategory,
+  type CategoryInput,
   type ReservationStatus,
   type PaymentStatus,
   type PropertyStatus,
@@ -90,7 +91,7 @@ export function useHebergement() {
         supabase.from('hebergement_reservations').select('*').eq('merchant_id', merchantId).order('created_at', { ascending: false }),
         supabase.from('hebergement_media').select('*').eq('merchant_id', merchantId).order('sort_order', { ascending: true }),
         supabase.from('hebergement_amenities').select('*').eq('merchant_id', merchantId).order('name', { ascending: true }),
-        supabase.from('hebergement_categories').select('*').order('sort_order', { ascending: true }),
+        supabase.from('typehebergement').select('*').order('sort_order', { ascending: true }),
       ]);
       if (propRes.error) throw propRes.error;
       if (unitRes.error) throw unitRes.error;
@@ -105,10 +106,10 @@ export function useHebergement() {
       setReservations((resaRes.data || []) as HebergementReservation[]);
       setMedia((mediaRes.data || []) as HebergementMedia[]);
       setAmenities((amenityRes.data || []) as HebergementAmenity[]);
-      // Catégories : globales (merchant_id null) + celles du marchand.
+      // Types d'hébergement : globaux (idcommerce null) + ceux du marchand.
       setCategories(
         ((catRes.data || []) as HebergementCategory[]).filter(
-          (c) => c.merchant_id == null || Number(c.merchant_id) === Number(merchantId),
+          (c) => c.idcommerce == null || Number(c.idcommerce) === Number(merchantId),
         ),
       );
     } catch (err) {
@@ -343,20 +344,22 @@ export function useHebergement() {
     await load();
   }, [merchantId, load]);
 
-  // ── Catégories (types d'hébergement personnalisables) ──────
-  const createCategory = useCallback(async (label: string): Promise<HebergementCategory | null> => {
+  // ── Types d'hébergement (catégories + sous-types personnalisables) ──
+  const createCategory = useCallback(async (input: CategoryInput): Promise<HebergementCategory | null> => {
     if (!merchantId) throw new Error('Non connecté');
-    const clean = label.trim();
+    const clean = (input?.nom || '').trim();
     if (!clean) return null;
     const slug = `c-${slugifyCategory(clean)}-${Math.random().toString(36).slice(2, 6)}`;
     const maxOrder = categories.reduce((m, c) => Math.max(m, Number(c.sort_order) || 0), 100);
     const { data, error: insErr } = await supabase
-      .from('hebergement_categories')
+      .from('typehebergement')
       .insert({
-        merchant_id: merchantId,
+        idcommerce: merchantId,
+        nom: clean,
         slug,
-        label: clean,
-        icon: 'ri-building-4-line',
+        icon: input?.icon || 'ri-building-4-line',
+        image_couverture: input?.image_couverture || null,
+        parent_id: input?.parent_id || 0,
         sort_order: maxOrder + 1,
       })
       .select('*')
@@ -367,11 +370,25 @@ export function useHebergement() {
     return created;
   }, [merchantId, categories]);
 
-  /** Supprime une catégorie personnalisée du marchand (jamais une catégorie globale). */
+  /** Met à jour un type personnalisé du marchand (jamais un type global). */
+  const updateCategory = useCallback(async (id: number, patch: Partial<CategoryInput>) => {
+    const target = categories.find((c) => c.id === id);
+    if (!target || target.idcommerce == null) return;
+    const row: Record<string, unknown> = { updated_at: new Date().toISOString() };
+    if (patch.nom !== undefined) row.nom = patch.nom.trim();
+    if (patch.icon !== undefined) row.icon = patch.icon;
+    if (patch.image_couverture !== undefined) row.image_couverture = patch.image_couverture;
+    if (patch.parent_id !== undefined) row.parent_id = patch.parent_id || 0;
+    const { error: updErr } = await supabase.from('typehebergement').update(row).eq('id', id);
+    if (updErr) throw updErr;
+    setCategories((prev) => prev.map((c) => (c.id === id ? { ...c, ...patch } as HebergementCategory : c)));
+  }, [categories]);
+
+  /** Supprime un type personnalisé du marchand (jamais un type global). */
   const deleteCategory = useCallback(async (id: number) => {
     const target = categories.find((c) => c.id === id);
-    if (!target || target.merchant_id == null) return;
-    const { error: delErr } = await supabase.from('hebergement_categories').delete().eq('id', id);
+    if (!target || target.idcommerce == null) return;
+    const { error: delErr } = await supabase.from('typehebergement').delete().eq('id', id);
     if (delErr) throw delErr;
     setCategories((prev) => prev.filter((c) => c.id !== id));
   }, [categories]);
@@ -614,6 +631,7 @@ export function useHebergement() {
     savePropertyMedia,
     savePropertyAmenities,
     createCategory,
+    updateCategory,
     deleteCategory,
     propertyName,
     unitName,

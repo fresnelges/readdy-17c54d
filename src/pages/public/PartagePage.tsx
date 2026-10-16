@@ -56,6 +56,65 @@ export default function PartagePage() {
     );
   };
 
+  /** Télécharge le document courant (PDF en PDF, sinon en fichier HTML autonome). */
+  const downloadCurrent = () => {
+    if (!current) return;
+    const safe = (current.name || 'document').replace(/[^a-zA-Z0-9._ -]/g, '_').slice(0, 80) || 'document';
+    let blob: Blob;
+    let ext: string;
+    if (current.type === 'pdf' && current.pdfBase64) {
+      const binary = atob(current.pdfBase64);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+      blob = new Blob([bytes], { type: 'application/pdf' });
+      ext = 'pdf';
+    } else {
+      const html = `<meta charset="utf-8"><title>${safe}</title>${current.html || ''}`;
+      blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+      ext = 'html';
+    }
+    const objectUrl = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = objectUrl;
+    a.download = `${safe}.${ext}`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
+  };
+
+  const downloadAll = () => {
+    items.forEach((_, i) => {
+      setTimeout(() => {
+        setActive(i);
+        const it = items[i];
+        if (!it) return;
+        // Rendu direct du document ciblé (indépendant de l'état `active`).
+        const safe = (it.name || 'document').replace(/[^a-zA-Z0-9._ -]/g, '_').slice(0, 80) || 'document';
+        let blob: Blob;
+        let ext: string;
+        if (it.type === 'pdf' && it.pdfBase64) {
+          const binary = atob(it.pdfBase64);
+          const bytes = new Uint8Array(binary.length);
+          for (let j = 0; j < binary.length; j += 1) bytes[j] = binary.charCodeAt(j);
+          blob = new Blob([bytes], { type: 'application/pdf' });
+          ext = 'pdf';
+        } else {
+          blob = new Blob([`<meta charset="utf-8"><title>${safe}</title>${it.html || ''}`], { type: 'text/html;charset=utf-8' });
+          ext = 'html';
+        }
+        const objectUrl = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = objectUrl;
+        a.download = `${safe}.${ext}`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
+      }, i * 400);
+    });
+  };
+
   if (loading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-background-50">
@@ -139,7 +198,26 @@ export default function PartagePage() {
 
         <main className="flex-1 min-w-0">
           <div className="bg-background-50 border border-background-200/70 rounded-xl p-5 md:p-6">
-            <h2 className="text-base font-semibold text-foreground-900 mb-4">{current?.name}</h2>
+            <div className="flex items-start justify-between gap-3 mb-4">
+              <h2 className="text-base font-semibold text-foreground-900 min-w-0 break-words">{current?.name}</h2>
+              <div className="flex items-center gap-2 flex-shrink-0">
+                <button
+                  onClick={downloadCurrent}
+                  className="flex items-center gap-1.5 px-3 py-2 rounded-full bg-primary-500 text-background-50 text-xs font-semibold whitespace-nowrap cursor-pointer hover:bg-primary-600 transition-colors"
+                >
+                  <i className="ri-download-2-line"></i>Télécharger
+                </button>
+                {items.length > 1 && (
+                  <button
+                    onClick={downloadAll}
+                    className="flex items-center gap-1.5 px-3 py-2 rounded-full bg-secondary-100 text-secondary-700 text-xs font-semibold whitespace-nowrap cursor-pointer hover:bg-secondary-200 transition-colors"
+                    title="Télécharger tous les documents"
+                  >
+                    <i className="ri-download-cloud-2-line"></i>Tout
+                  </button>
+                )}
+              </div>
+            </div>
             {renderDoc()}
           </div>
         </main>

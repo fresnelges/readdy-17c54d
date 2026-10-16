@@ -2,7 +2,7 @@ import { useState } from 'react';
 import {
   categoryMeta, bookingModeMeta, formatMoney,
   type HebergementProperty, type HebergementUnit,
-  type HebergementMedia, type HebergementAmenity, type HebergementCategory,
+  type HebergementMedia, type HebergementAmenity, type HebergementCategory, type CategoryInput,
 } from '@/lib/hebergement';
 import PropertyFormModal from './PropertyFormModal';
 
@@ -13,7 +13,7 @@ interface Props {
   amenitiesFor: (propertyId: number) => HebergementAmenity[];
   currency: string;
   categories: HebergementCategory[];
-  createCategory: (label: string) => Promise<HebergementCategory | null>;
+  createCategory: (input: CategoryInput) => Promise<HebergementCategory | null>;
   createProperty: (data: Partial<HebergementProperty>) => Promise<HebergementProperty>;
   updateProperty: (id: number, patch: Partial<HebergementProperty>) => Promise<void>;
   deleteProperty: (id: number) => Promise<void>;

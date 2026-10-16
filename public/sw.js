@@ -267,18 +267,50 @@ async function showNotificationFrom(data) {
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const targetUrl = (event.notification.data && event.notification.data.url) || BASE;
+  const raw = (event.notification.data && event.notification.data.url) || BASE;
+
+  // On privilégie TOUJOURS une navigation sur l'origine du service worker
+  // (celle du PWA installé). Ainsi, si l'application est installée, le clic
+  // ouvre la page DANS le PWA plutôt que dans un nouvel onglet navigateur.
+  let targetPath = raw;
+  try {
+    const u = new URL(raw, self.location.origin);
+    targetPath = u.origin === self.location.origin ? `${u.pathname}${u.search}${u.hash}` : raw;
+  } catch (e) {
+    targetPath = raw;
+  }
+
   event.waitUntil(
     (async () => {
       const all = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+
+      // 1) Fenêtre de la MÊME origine (le PWA installé) : on la focalise et on
+      //    y navigue directement vers la page concernée.
       for (const client of all) {
-        if (client.url.startsWith(SCOPE) && 'focus' in client) {
-          client.focus();
-          if ('navigate' in client) client.navigate(targetUrl);
+        let sameOrigin = false;
+        try { sameOrigin = new URL(client.url).origin === self.location.origin; } catch (e) { sameOrigin = false; }
+        if (sameOrigin && 'focus' in client) {
+          await client.focus();
+          if (targetPath.startsWith('/') && 'navigate' in client) {
+            try { await client.navigate(targetPath); } catch (e) { /* ignore */ }
+          } else if ('navigate' in client) {
+            try { await client.navigate(targetPath); } catch (e) { /* ignore */ }
+          }
           return;
         }
       }
-      if (self.clients.openWindow) await self.clients.openWindow(targetUrl);
+
+      // 2) Une autre fenêtre ouverte : on la focalise.
+      if (all.length > 0 && 'focus' in all[0]) {
+        await all[0].focus();
+        return;
+      }
+
+      // 3) Aucune fenêtre ouverte : on ouvre la cible (PWA si installée, sinon
+      //    le navigateur où la notification a été activée).
+      if (self.clients.openWindow) {
+        await self.clients.openWindow(targetPath.startsWith('/') ? self.location.origin + targetPath : targetPath);
+      }
     })(),
   );
 });

@@ -17,6 +17,7 @@ import {
   type DocType,
 } from '@/lib/documents';
 import DocumentEditorModal from '../file-manager/components/DocumentEditorModal';
+import DocsShareModal from '@/components/feature/DocsShareModal';
 
 type SortKey = 'updated_desc' | 'name_asc' | 'name_desc' | 'created_desc' | 'type_asc';
 
@@ -68,6 +69,9 @@ export default function DocumentsPage() {
   // Éditeur
   const [activeDocument, setActiveDocument] = useState<DocDocument | null>(null);
   const [savingDoc, setSavingDoc] = useState(false);
+
+  // Partage public (lien accessible sans compte)
+  const [shareTarget, setShareTarget] = useState<{ folderId: number | null; docIds: number[]; title: string } | null>(null);
 
   const loadData = useCallback(async () => {
     if (!user) return;
@@ -397,15 +401,24 @@ export default function DocumentsPage() {
                         </p>
                       </div>
                     </button>
-                    <button
-                      onClick={() =>
-                        setConfirmDelete({ kind: 'folder', id: folder.id, name: folder.name })
-                      }
-                      className="absolute top-2 right-2 w-7 h-7 rounded-full flex items-center justify-center text-foreground-400 hover:text-red-500 hover:bg-red-50 opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
-                      title="Supprimer le dossier"
-                    >
-                      <i className="ri-delete-bin-line text-sm"></i>
-                    </button>
+                    <div className="absolute top-2 right-2 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                      <button
+                        onClick={() => setShareTarget({ folderId: folder.id, docIds: [], title: folder.name })}
+                        className="w-7 h-7 rounded-full flex items-center justify-center text-foreground-400 hover:text-primary-600 hover:bg-primary-50 cursor-pointer"
+                        title="Partager le dossier"
+                      >
+                        <i className="ri-share-line text-sm"></i>
+                      </button>
+                      <button
+                        onClick={() =>
+                          setConfirmDelete({ kind: 'folder', id: folder.id, name: folder.name })
+                        }
+                        className="w-7 h-7 rounded-full flex items-center justify-center text-foreground-400 hover:text-red-500 hover:bg-red-50 cursor-pointer"
+                        title="Supprimer le dossier"
+                      >
+                        <i className="ri-delete-bin-line text-sm"></i>
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -463,6 +476,13 @@ export default function DocumentsPage() {
                         </div>
                       </button>
                       <div className="absolute top-2 right-2 flex flex-col gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                        <button
+                          onClick={() => setShareTarget({ folderId: null, docIds: [doc.id], title: doc.name })}
+                          className="w-7 h-7 rounded-full bg-background-50/90 border border-background-200/70 flex items-center justify-center text-foreground-500 hover:text-primary-600 cursor-pointer"
+                          title="Partager"
+                        >
+                          <i className="ri-share-line text-xs"></i>
+                        </button>
                         <button
                           onClick={() => { setRenameDoc(doc); setRenameName(doc.name); }}
                           className="w-7 h-7 rounded-full bg-background-50/90 border border-background-200/70 flex items-center justify-center text-foreground-500 hover:text-foreground-800 cursor-pointer"
@@ -759,6 +779,18 @@ export default function DocumentsPage() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Partage public (lien + mot de passe facultatif) */}
+      {shareTarget && user && (
+        <DocsShareModal
+          userId={user.id}
+          userName={user.name || ''}
+          title={shareTarget.title || 'Documents partagés'}
+          initialFolderId={shareTarget.folderId}
+          initialDocIds={shareTarget.docIds}
+          onClose={() => setShareTarget(null)}
+        />
       )}
     </div>
   );
