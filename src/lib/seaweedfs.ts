@@ -125,6 +125,28 @@ export interface SeaweedFile {
   filename: string;
   extension: string;
   type: "image" | "video" | "other";
+  /** Marqueur interne de dossier (objet `.keep` servant à matérialiser un dossier vide). */
+  placeholder?: boolean;
+}
+
+/** Nom du marqueur qui matérialise un dossier vide (jamais affiché). */
+const FOLDER_MARKER = '.keep';
+
+/**
+ * Crée un dossier (virtuel) dans le bucket. S3 ne connaît pas les dossiers :
+ * on dépose un objet marqueur `.keep` pour que le dossier existe même vide,
+ * et apparaisse donc immédiatement dans la liste.
+ */
+export async function createFolder(folder: string): Promise<boolean> {
+  const clean = folder.replace(/^\/+|\/+$/g, '');
+  if (!clean) return false;
+  const objectPath = `${clean}/${FOLDER_MARKER}`;
+  const s3Path = `/${SEAWEEDFS_BUCKET}/${objectPath}`;
+  const resp = await signedFetch("PUT", s3Path, "", {
+    "Content-Type": "application/octet-stream",
+    "x-amz-acl": "public-read",
+  }, new Uint8Array(0));
+  return resp.ok;
 }
 
 export function formatFileSize(bytes: number): string {
@@ -228,10 +250,14 @@ export async function listFiles(prefix: string): Promise<{
   }
 
   const xmlBody = await resp.text();
-  const files = parseXmlListResponse(xmlBody);
+  const allEntries = parseXmlListResponse(xmlBody);
 
+  // Un marqueur `.keep` matérialise un dossier : on réserve son dossier dans la
+  // liste mais on ne l'affiche JAMAIS comme fichier.
   const folderSet = new Set<string>();
-  files.forEach((f) => { if (f.folder) folderSet.add(f.folder); });
+  allEntries.forEach((f) => { if (f.folder) folderSet.add(f.folder); });
+
+  const files = allEntries.filter((f) => !f.placeholder);
   const folders = Array.from(folderSet).sort();
   const totalSize = files.reduce((sum, f) => sum + f.size, 0);
 
@@ -284,6 +310,7 @@ function parseXmlListResponse(xml: string): SeaweedFile[] {
       filename,
       extension: ext,
       type,
+      placeholder: filename === FOLDER_MARKER,
     });
   }
 

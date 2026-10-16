@@ -3,20 +3,29 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 import { getBrowserId } from '@/lib/pushDevices';
-import { buildSessionKey } from '@/lib/zcall';
+import { buildSessionKey, startLiveView, endLiveView, updateLivePeak } from '@/lib/zcall';
+import { triggerLivePush } from '@/lib/notifyPush';
 import { fetchSfuConfig, type SfuConfig } from '@/lib/zcallSfu';
 import { useZCallWebRTC } from './zcall/useZCallWebRTC';
 import { useZCallSfu } from './zcall/useZCallSfu';
+import { useRoomControl, youtubeEmbedUrl } from './zcall/useRoomControl';
+import { useZCallRecorder } from './zcall/useZCallRecorder';
 import VideoTile from './zcall/components/VideoTile';
 import CallControls from './zcall/components/CallControls';
 import NotepadPanel from './zcall/components/NotepadPanel';
 import SharedFilesPanel from './zcall/components/SharedFilesPanel';
+import PeoplePanel from './zcall/components/PeoplePanel';
+import VotePanel from './zcall/components/VotePanel';
+import YoutubePanel from './zcall/components/YoutubePanel';
+import HostControls from './zcall/components/HostControls';
+import SignupModal from './zcall/components/SignupModal';
 
 // ─── Logo de marque ZIFEK ───────────────────────────────────────────────
 const BRAND_LOGO = 'https://storage.helloreaddy.io/project_files/59392c9e-e303-496e-bac1-59ba5941cf65/07452721-5131-4b23-922e-acc73d68a0a9_compressed_zifek.webp';
 
 interface MeetingInfo {
   id: number;
+  user_id: number;
   title: string;
   room_id: string;
   slug: string | null;
@@ -27,8 +36,17 @@ interface MeetingInfo {
   created_at: string;
 }
 
-/** Durée maximale d'une réunion avant fermeture automatique (6 heures). */
-const AUTO_CLOSE_MS = 6 * 60 * 60 * 1000;
+type Panel = 'none' | 'notes' | 'files' | 'people';
+
+/** Fin attendue d'une réunion : début (planifié ou création) + durée. */
+function meetingEndMs(m: MeetingInfo): number {
+  const start = m.scheduled_at ? new Date(m.scheduled_at).getTime() : new Date(m.created_at).getTime();
+  const dur = (m.duration_minutes || 90) * 60_000;
+  return start + dur;
+}
+
+/** Marge avant fermeture automatique (minutes) au-delà de la durée prévue. */
+const AUTO_END_GRACE_MS = 10 * 60_000;
 
 export default function ZCallRoomPage() {
   const { slug, roomId } = useParams<{ slug?: string; roomId?: string }>();
@@ -42,9 +60,24 @@ export default function ZCallRoomPage() {
   const [joined, setJoined] = useState(false);
   const [joinedName, setJoinedName] = useState('Participant');
   const [displayName, setDisplayName] = useState('');
-  const [panel, setPanel] = useState<'none' | 'notes' | 'files'>('none');
+  const [panel, setPanel] = useState<Panel>('none');
+  const [showSignup, setShowSignup] = useState(false);
+  const [recordMsg, setRecordMsg] = useState<string | null>(null);
 
-  // Nom pré-rempli depuis la session de l'utilisateur connecté.
+  // Sondage (hôte)
+  const [voteOpen, setVoteOpen] = useState(false);
+  const [voteQuestion, setVoteQuestion] = useState('');
+  const [voteOptions, setVoteOptions] = useState<string[]>(['', '']);
+  // YouTube (hôte)
+  const [ytOpen, setYtOpen] = useState(false);
+  const [ytInput, setYtInput] = useState('');
+
+  const isHost = !!(user && meeting && Number(user.id) === Number(meeting.user_id));
+  const isLive = meeting?.kind === 'live';
+  // En direct (live) : seul l'hôte diffuse ; les autres sont spectateurs.
+  const publish = !isLive || isHost;
+
+  // Nom pré-rempli depuis la session.
   useEffect(() => {
     if (user?.name) setDisplayName(user.name);
     else if (user?.user_name) setDisplayName(user.user_name);
@@ -60,7 +93,7 @@ export default function ZCallRoomPage() {
     const fetchMeeting = async () => {
       const { data, error: fetchErr } = await supabase
         .from('zcall_meetings')
-        .select('id, title, room_id, slug, scheduled_at, duration_minutes, status, kind, created_at')
+        .select('id, user_id, title, room_id, slug, scheduled_at, duration_minutes, status, kind, created_at')
         .or(`slug.eq.${identifier},room_id.eq.${identifier}`)
         .maybeSingle();
 
@@ -70,7 +103,11 @@ export default function ZCallRoomPage() {
         setError('Cette réunion a été annulée.');
       } else if (data.status === 'ended') {
         setError('Cette réunion est terminée.');
-      } else if (data.status === 'active' && Date.now() - new Date(data.created_at).getTime() > AUTO_CLOSE_MS) {
+      } else if (
+        data.status === 'active' &&
+        Date.now() > meetingEndMs(data as MeetingInfo) + AUTO_END_GRACE_MS
+      ) {
+        // Fermeture AUTOMATIQUE : la réunion a dépassé sa durée prévue.
         await supabase.from('zcall_meetings').update({ status: 'ended' }).eq('id', data.id);
         setError('Cette réunion est terminée.');
       } else {
@@ -83,9 +120,7 @@ export default function ZCallRoomPage() {
 
   const sessionKey = useMemo(() => buildSessionKey(user?.id ?? null, getBrowserId()), [user?.id]);
 
-  // ─── Choix du transport média ────────────────────────────────────────────
-  // Serveur média (SFU) si activé dans les Paramètres de la plateforme, sinon
-  // WebRTC « maillage » direct dont la signalisation passe par le Backend.
+  // ─── Transport média (SFU si activé, sinon maillage direct) ──────────────
   const [sfuConfig, setSfuConfig] = useState<SfuConfig>({ enabled: false, provider: 'livekit', url: '' });
   const [transport, setTransport] = useState<'mesh' | 'sfu'>('mesh');
   const fellBackRef = useRef(false);
@@ -101,10 +136,9 @@ export default function ZCallRoomPage() {
   }, [sfuConfig]);
 
   const callActive = joined && !!meeting && !!meeting.room_id;
-  const mesh = useZCallWebRTC(meeting?.room_id || '', joinedName, callActive && transport === 'mesh');
-  const sfu = useZCallSfu(meeting?.room_id || '', joinedName, callActive && transport === 'sfu', sfuConfig.url);
+  const mesh = useZCallWebRTC(meeting?.room_id || '', joinedName, callActive && transport === 'mesh', publish);
+  const sfu = useZCallSfu(meeting?.room_id || '', joinedName, callActive && transport === 'sfu', sfuConfig.url, publish);
 
-  // Repli automatique sur la connexion directe si le serveur média échoue.
   useEffect(() => {
     if (transport === 'sfu' && sfu.status === 'error' && !fellBackRef.current) {
       fellBackRef.current = true;
@@ -114,14 +148,122 @@ export default function ZCallRoomPage() {
 
   const call = transport === 'sfu' ? sfu : mesh;
 
-  const participantsCount = call.remotes.length + 1;
+  // ─── Couche temps réel (participants, modération, vote, YouTube) ────────
+  const rc = useRoomControl({
+    roomId: meeting?.room_id || '',
+    selfName: joinedName,
+    active: callActive,
+    isHost,
+    publishing: publish,
+    presenting: call.screenSharing,
+  });
+
+  const recorder = useZCallRecorder();
+
+  // L'hôte a coupé tous les micros → on force le micro des autres à l'arrêt.
+  useEffect(() => {
+    if (!callActive) return;
+    if (rc.mutedAll && !rc.isGranted && call.micOn) call.setMicEnabled(false);
+  }, [callActive, rc.mutedAll, rc.isGranted, call.micOn, call]);
+
+  // ─── Notification push automatique quand un LIVE démarre ────────────────
+  const livePushSentRef = useRef(false);
+  useEffect(() => {
+    if (isHost && isLive && joined && meeting && !livePushSentRef.current) {
+      livePushSentRef.current = true;
+      void triggerLivePush(meeting.title, meeting.room_id);
+    }
+  }, [isHost, isLive, joined, meeting]);
+
+  const participantsCount = rc.participants.length || call.remotes.length + 1;
+
+  // ─── Statistiques de spectateurs du live ────────────────────────────────
+  // Un spectateur (hors animateur) ouvre une session de vue, clôturée au
+  // départ avec son temps de visionnage ; l'animateur enregistre le pic.
+  const liveViewIdRef = useRef<number | null>(null);
+  const liveWatchStartRef = useRef<number>(0);
+  const liveMeetingId = meeting?.id ?? null;
+  const liveRoomId = meeting?.room_id || '';
+  useEffect(() => {
+    if (!joined || !isLive || isHost || !liveMeetingId || !liveRoomId) return undefined;
+    liveWatchStartRef.current = Date.now();
+    void startLiveView(liveMeetingId, liveRoomId, user?.id ?? null, getBrowserId())
+      .then((id) => { liveViewIdRef.current = id; });
+    return () => {
+      const watched = Math.round((Date.now() - liveWatchStartRef.current) / 1000);
+      void endLiveView(liveViewIdRef.current, watched);
+      liveViewIdRef.current = null;
+    };
+  }, [joined, isLive, isHost, liveMeetingId, liveRoomId, user?.id]);
+
+  useEffect(() => {
+    if (!joined || !isLive || !isHost || !liveMeetingId) return;
+    void updateLivePeak(liveMeetingId, Math.max(0, participantsCount - 1));
+  }, [joined, isLive, isHost, liveMeetingId, participantsCount]);
+
+  const activePresenter = rc.participants.find((p) => p.presenting);
+
+  const acceptPresenter = async () => {
+    rc.acknowledgePresenter();
+    try {
+      await call.startScreenShare();
+    } catch {
+      /* partage refusé */
+    }
+  };
 
   const handleJoin = () => {
     setJoinedName(displayName.trim() || 'Participant');
     setJoined(true);
   };
 
-  const leave = () => navigate('/');
+  const leave = () => {
+    void recorder.stop();
+    navigate('/');
+  };
+
+  // ─── Enregistrement de la réunion ───────────────────────────────────────
+  const toggleRecord = async () => {
+    if (!recorder.recording) {
+      const sources = [
+        { stream: call.localStream, name: `${joinedName} (vous)` },
+        ...call.remotes.map((r) => ({ stream: r.stream, name: r.name })),
+      ];
+      recorder.start(sources);
+      setRecordMsg(null);
+    } else {
+      const duration = recorder.elapsed;
+      const blob = await recorder.stop();
+      if (!blob) return;
+      if (user?.id) {
+        setRecordMsg('Envoi de l\u2019enregistrement…');
+        const url = await recorder.upload(blob, user.id, meeting?.title || 'ZCall', {
+          roomId: meeting?.room_id,
+          meetingId: meeting?.id ?? null,
+          durationSeconds: duration,
+        });
+        setRecordMsg(url ? 'Enregistrement sauvegardé dans Médias (dossier ZCall).' : "Échec de l'enregistrement.");
+      } else {
+        setRecordMsg('Connectez-vous pour sauvegarder l\u2019enregistrement.');
+      }
+      window.setTimeout(() => setRecordMsg(null), 5000);
+    }
+  };
+
+  const launchVote = () => {
+    rc.startVote(voteQuestion, voteOptions);
+    setVoteOpen(false);
+    setVoteQuestion('');
+    setVoteOptions(['', '']);
+  };
+
+  const launchYoutube = () => {
+    const embed = youtubeEmbedUrl(ytInput);
+    if (!embed) return;
+    rc.setYoutube({ url: embed, playing: true });
+    setYtOpen(false);
+    setYtInput('');
+  };
 
   // ─── Chargement ─────────────────────────────────────────────────────────
   if (loading) {
@@ -137,7 +279,7 @@ export default function ZCallRoomPage() {
     );
   }
 
-  // ─── Erreur ──────────────────────────────────────────────────────────────
+  // ─── Erreur ─────────────────────────────────────────────────────────────
   if (error) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-background-50 p-4">
@@ -170,7 +312,7 @@ export default function ZCallRoomPage() {
             </div>
             <p className="text-sm font-heading font-bold text-accent-600 mb-0.5">ZCall</p>
             <p className="text-xs font-medium text-foreground-500 uppercase tracking-widest mb-3">
-              {meeting.kind === 'live' ? 'Diffusion en direct' : 'Visioconférence'}
+              {isLive ? 'Diffusion en direct' : 'Visioconférence'}
             </p>
             <h1 className="text-lg font-semibold text-foreground-900 mb-1">{meeting.title}</h1>
             {meeting.scheduled_at ? (
@@ -185,6 +327,15 @@ export default function ZCallRoomPage() {
               <p className="text-xs text-foreground-500 mb-6">Réunion instantanée · {meeting.duration_minutes} min</p>
             )}
 
+            {isLive && (
+              <div className="mb-5 px-3 py-2.5 rounded-xl bg-accent-50 border border-accent-200/60 text-left">
+                <p className="text-xs text-accent-700 flex items-center gap-1.5">
+                  <i className="ri-live-line"></i>
+                  {isHost ? 'Vous êtes l\u2019animateur : vous diffusez le live.' : 'Vous rejoignez en tant que spectateur (sans caméra ni micro).'}
+                </p>
+              </div>
+            )}
+
             <div className="text-left mb-6">
               <label className="block text-xs font-medium text-foreground-600 mb-1.5">Votre nom</label>
               <input
@@ -195,10 +346,15 @@ export default function ZCallRoomPage() {
                 maxLength={40}
                 className="w-full px-4 py-2.5 text-sm border border-background-200/70 rounded-xl bg-background-50 text-foreground-800 focus:outline-none focus:border-accent-300 transition-colors"
               />
-              {user && (
+              {user ? (
                 <p className="text-[11px] text-accent-600 mt-1.5 flex items-center gap-1">
                   <i className="ri-account-circle-line"></i>
-                  Connecté — votre bloc-notes sera enregistré dans votre compte.
+                  Connecté — votre bloc-notes sera enregistré dans vos documents.
+                </p>
+              ) : (
+                <p className="text-[11px] text-foreground-400 mt-1.5 flex items-center gap-1">
+                  <i className="ri-user-line"></i>
+                  Sans compte, vous restez anonyme.
                 </p>
               )}
             </div>
@@ -207,11 +363,21 @@ export default function ZCallRoomPage() {
               onClick={handleJoin}
               className="w-full py-3 bg-accent-500 text-background-50 rounded-full text-sm font-semibold cursor-pointer hover:bg-accent-600 transition-colors flex items-center justify-center gap-2 whitespace-nowrap"
             >
-              <i className="ri-vidicon-line"></i>
-              Rejoindre la réunion
+              <i className={isLive && !isHost ? 'ri-live-line' : 'ri-vidicon-line'}></i>
+              {isLive && !isHost ? 'Rejoindre le live' : 'Rejoindre la réunion'}
             </button>
+            {!user && (
+              <button
+                onClick={() => { setJoinedName(displayName.trim() || 'Participant'); setJoined(true); }}
+                className="mt-2 w-full py-2.5 bg-background-100 text-foreground-700 rounded-full text-xs font-medium cursor-pointer hover:bg-background-200/70 transition-colors whitespace-nowrap"
+              >
+                Rejoindre sans compte
+              </button>
+            )}
             <p className="text-[10px] text-foreground-400 mt-3">
-              En rejoignant, vous acceptez que votre caméra et votre microphone soient activés.
+              {isLive && !isHost
+                ? 'En tant que spectateur, vous ne diffusez ni caméra ni micro.'
+                : 'En rejoignant, vous acceptez que votre caméra et votre microphone soient activés.'}
             </p>
           </div>
         </div>
@@ -219,7 +385,9 @@ export default function ZCallRoomPage() {
     );
   }
 
-  // ─── Salle de visioconférence (WebRTC maison) ───────────────────────────
+  // ─── Salle de visioconférence ───────────────────────────────────────────
+  const ytEmbed = rc.youtube ? youtubeEmbedUrl(rc.youtube.url) || rc.youtube.url : null;
+
   return (
     <div className="fixed inset-0 z-50 bg-foreground-950 flex flex-col">
       {/* Barre supérieure */}
@@ -243,6 +411,11 @@ export default function ZCallRoomPage() {
             >
               {transport === 'sfu' ? 'SFU' : 'Direct'}
             </span>
+            {isLive && (
+              <span className="text-[9px] px-1.5 py-0.5 rounded-full font-semibold bg-red-500 text-white flex items-center gap-1">
+                <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse"></span>LIVE
+              </span>
+            )}
             <span className="w-1 h-1 rounded-full bg-white/30"></span>
             <span className="text-white/80 text-xs font-medium truncate max-w-[200px]">{meeting?.title}</span>
           </div>
@@ -250,6 +423,9 @@ export default function ZCallRoomPage() {
         <div className="flex items-center gap-3 flex-shrink-0">
           <span className="text-white/60 text-[11px] flex items-center gap-1">
             <i className="ri-group-line"></i>{participantsCount}
+          </span>
+          <span className="hidden sm:inline text-white/50 text-[11px] tabular-nums flex items-center gap-1">
+            <i className="ri-pulse-line"></i>{rc.latencyMs != null ? `${rc.latencyMs} ms` : '—'}
           </span>
           <span className="hidden sm:inline text-white/50 text-[11px] tabular-nums">
             <i className="ri-time-line mr-1"></i>{meeting?.duration_minutes} min
@@ -259,8 +435,33 @@ export default function ZCallRoomPage() {
               <i className="ri-loader-4-line animate-spin"></i>Connexion…
             </span>
           )}
+          {recorder.recording && (
+            <span className="text-red-400 text-[11px] flex items-center gap-1 font-semibold">
+              <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse"></span>REC
+            </span>
+          )}
         </div>
       </div>
+
+      {/* Barre d'outils de l'hôte */}
+      {isHost && (
+        <HostControls
+          mutedAll={rc.mutedAll}
+          onToggleMuteAll={() => rc.setMutedAll(!rc.mutedAll)}
+          recording={recorder.recording}
+          elapsed={recorder.elapsed}
+          onToggleRecord={toggleRecord}
+          handsRaised={rc.handsRaised}
+          onGrant={rc.grant}
+          onGrantAll={rc.grantEveryone}
+          onOpenVote={() => setVoteOpen(true)}
+          onOpenYoutube={() => setYtOpen(true)}
+          youtubeActive={!!rc.youtube}
+          onStopYoutube={() => rc.setYoutube(null)}
+          presenterName={rc.presenterName}
+          onStopPresenter={() => rc.designatePresenter(null)}
+        />
+      )}
 
       {/* Corps */}
       <div className="flex-1 flex flex-col lg:flex-row min-h-0">
@@ -279,32 +480,80 @@ export default function ZCallRoomPage() {
               <VideoTile key={p.id} stream={p.stream} name={p.name} videoOff={!p.stream} />
             ))}
           </div>
+          {!publish && (
+            <div className="mt-4 px-4 py-2.5 rounded-lg bg-accent-500/10 border border-accent-500/30 text-accent-200 text-xs flex items-center gap-2">
+              <i className="ri-live-line"></i>Mode spectateur — vous regardez le live sans diffuser.
+            </div>
+          )}
+          {activePresenter && (
+            <div className="mt-4 px-4 py-2.5 rounded-lg bg-accent-500/15 border border-accent-500/30 text-accent-100 text-xs flex items-center gap-2">
+              <i className="ri-presentation-line"></i>
+              <span><strong>{activePresenter.name}</strong> présente son écran.</span>
+            </div>
+          )}
           {call.error && (
             <div className="mt-4 px-4 py-2.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs flex items-center gap-2">
               <i className="ri-error-warning-line"></i>{call.error}
+            </div>
+          )}
+          {recordMsg && (
+            <div className="mt-4 px-4 py-2.5 rounded-lg bg-white/10 border border-white/20 text-white text-xs flex items-center gap-2">
+              <i className="ri-movie-line"></i>{recordMsg}
             </div>
           )}
         </div>
 
         {panel !== 'none' && (
           <aside className="w-full lg:w-80 flex-shrink-0 bg-foreground-950 border-t lg:border-t-0 lg:border-l border-white/10 max-h-[45vh] lg:max-h-none flex flex-col">
-            {panel === 'notes' ? (
+            {panel === 'notes' && (
               <NotepadPanel
                 roomId={meeting?.room_id || ''}
                 sessionKey={sessionKey}
                 userId={user?.id ?? null}
                 userName={joinedName}
+                meetingTitle={meeting?.title || 'Réunion ZCall'}
+                onRequireAccount={() => setShowSignup(true)}
               />
-            ) : (
-              <SharedFilesPanel
-                roomId={meeting?.room_id || ''}
-                userId={user?.id ?? null}
-                userName={joinedName}
+            )}
+            {panel === 'files' && (
+              <SharedFilesPanel roomId={meeting?.room_id || ''} userId={user?.id ?? null} userName={joinedName} />
+            )}
+            {panel === 'people' && (
+              <PeoplePanel
+                participants={rc.participants}
+                selfId={rc.selfId}
+                latencyMs={rc.latencyMs}
+                isHost={isHost}
+                presenterName={rc.presenterName}
+                onDesignate={(p) => rc.designatePresenter(p)}
               />
             )}
           </aside>
         )}
       </div>
+
+      {/* Overlays flottants : sondage + vidéo YouTube */}
+      {(rc.vote || ytEmbed) && (
+        <div className="pointer-events-none fixed bottom-24 right-4 z-[60] flex flex-col gap-3 items-end">
+          {rc.vote && (
+            <div className="pointer-events-auto">
+              <VotePanel
+                vote={rc.vote}
+                counts={rc.voteCounts}
+                myVote={rc.myVote}
+                isHost={isHost}
+                onVote={rc.castVote}
+                onClose={rc.closeVote}
+              />
+            </div>
+          )}
+          {ytEmbed && (
+            <div className="pointer-events-auto">
+              <YoutubePanel embedUrl={ytEmbed} isHost={isHost} onClose={() => rc.setYoutube(null)} />
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Contrôles */}
       <div className="border-t border-white/10 flex-shrink-0">
@@ -318,8 +567,121 @@ export default function ZCallRoomPage() {
           onToggleScreen={() => { void (call.screenSharing ? call.stopScreenShare() : call.startScreenShare()); }}
           onTogglePanel={setPanel}
           onLeave={leave}
+          showHand={rc.mutedAll && !isHost}
+          handRaised={rc.handsRaised.some((h) => h.id === rc.selfId)}
+          onToggleHand={() => rc.setOwnHand(!rc.handsRaised.some((h) => h.id === rc.selfId))}
         />
       </div>
+
+      {/* Modal sondage (hôte) */}
+      {voteOpen && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center p-4">
+          <div className="absolute inset-0 bg-black/70 backdrop-blur-sm" onClick={() => setVoteOpen(false)}></div>
+          <div className="relative w-full max-w-md bg-background-50 rounded-2xl p-6">
+            <h3 className="text-lg font-semibold font-heading text-foreground-950 mb-4">Lancer un sondage</h3>
+            <label className="block text-xs font-medium text-foreground-600 mb-1.5">Question</label>
+            <input
+              value={voteQuestion}
+              onChange={(e) => setVoteQuestion(e.target.value)}
+              placeholder="Ex: Quel thème préférez-vous ?"
+              className="w-full px-4 py-2.5 text-sm border border-background-200/70 rounded-xl bg-background-50 text-foreground-800 focus:outline-none focus:border-accent-300 mb-4"
+            />
+            <label className="block text-xs font-medium text-foreground-600 mb-1.5">Réponses</label>
+            <div className="space-y-2 mb-3">
+              {voteOptions.map((opt, i) => (
+                <input
+                  key={i}
+                  value={opt}
+                  onChange={(e) => setVoteOptions((prev) => prev.map((o, j) => (j === i ? e.target.value : o)))}
+                  placeholder={`Réponse ${i + 1}`}
+                  className="w-full px-4 py-2.5 text-sm border border-background-200/70 rounded-xl bg-background-50 text-foreground-800 focus:outline-none focus:border-accent-300"
+                />
+              ))}
+            </div>
+            {voteOptions.length < 4 && (
+              <button
+                onClick={() => setVoteOptions((p) => [...p, ''])}
+                className="text-xs text-accent-600 hover:text-accent-700 cursor-pointer mb-4"
+              >
+                <i className="ri-add-line mr-1"></i>Ajouter une réponse
+              </button>
+            )}
+            <div className="flex justify-end gap-2 mt-2">
+              <button onClick={() => setVoteOpen(false)} className="px-4 py-2 rounded-full text-sm text-foreground-600 hover:bg-background-100 cursor-pointer">Annuler</button>
+              <button
+                onClick={launchVote}
+                disabled={!voteQuestion.trim() || voteOptions.filter((o) => o.trim()).length < 2}
+                className="px-5 py-2 rounded-full bg-accent-500 text-background-50 text-sm font-medium hover:bg-accent-600 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+              >
+                Lancer
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal YouTube (hôte) */}
+      {ytOpen && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center p-4">
+          <div className="absolute inset-0 bg-black/70 backdrop-blur-sm" onClick={() => setYtOpen(false)}></div>
+          <div className="relative w-full max-w-md bg-background-50 rounded-2xl p-6">
+            <h3 className="text-lg font-semibold font-heading text-foreground-950 mb-4">Partager une vidéo YouTube</h3>
+            <label className="block text-xs font-medium text-foreground-600 mb-1.5">Lien YouTube</label>
+            <input
+              value={ytInput}
+              onChange={(e) => setYtInput(e.target.value)}
+              placeholder="https://www.youtube.com/watch?v=..."
+              className="w-full px-4 py-2.5 text-sm border border-background-200/70 rounded-xl bg-background-50 text-foreground-800 focus:outline-none focus:border-accent-300 mb-2"
+            />
+            <p className="text-[11px] text-foreground-400 mb-4">La vidéo sera lue dans la salle par tous les participants.</p>
+            <div className="flex justify-end gap-2">
+              <button onClick={() => setYtOpen(false)} className="px-4 py-2 rounded-full text-sm text-foreground-600 hover:bg-background-100 cursor-pointer">Annuler</button>
+              <button
+                onClick={launchYoutube}
+                disabled={!youtubeEmbedUrl(ytInput)}
+                className="px-5 py-2 rounded-full bg-accent-500 text-background-50 text-sm font-medium hover:bg-accent-600 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+              >
+                Diffuser
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Invitation à présenter : l'hôte a désigné ce participant */}
+      {rc.presenterRequested && (
+        <div className="fixed inset-0 z-[75] flex items-center justify-center p-4">
+          <div className="absolute inset-0 bg-black/70 backdrop-blur-sm"></div>
+          <div className="relative w-full max-w-sm bg-background-50 rounded-2xl p-6 text-center">
+            <div className="w-14 h-14 mx-auto mb-4 rounded-2xl bg-accent-100 flex items-center justify-center">
+              <i className="ri-presentation-line text-2xl text-accent-600"></i>
+            </div>
+            <h3 className="text-base font-semibold font-heading text-foreground-950 mb-1">Vous êtes désigné présentateur</h3>
+            <p className="text-xs text-foreground-500 mb-5">L&apos;hôte vous invite à partager votre écran avec les participants.</p>
+            <div className="flex flex-col gap-2">
+              <button
+                onClick={acceptPresenter}
+                className="w-full py-2.5 bg-accent-500 text-background-50 rounded-full text-sm font-semibold cursor-pointer hover:bg-accent-600 whitespace-nowrap flex items-center justify-center gap-2"
+              >
+                <i className="ri-computer-line"></i>Partager mon écran
+              </button>
+              <button
+                onClick={() => rc.acknowledgePresenter()}
+                className="w-full py-2.5 bg-background-100 text-foreground-600 rounded-full text-sm font-medium cursor-pointer hover:bg-background-200/70 whitespace-nowrap"
+              >
+                Plus tard
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Création de compte sans quitter la salle */}
+      <SignupModal
+        open={showSignup}
+        onClose={() => setShowSignup(false)}
+        onCreated={() => { setShowSignup(false); setPanel('notes'); }}
+      />
     </div>
   );
 }

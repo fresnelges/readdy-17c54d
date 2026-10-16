@@ -44,6 +44,7 @@ export function useZCallSfu(
   userName: string,
   active: boolean,
   serverUrl: string,
+  publish = true,
 ): UseZCallResult {
   const [localStream, setLocalStream] = useState<MediaStream | null>(null);
   const [remotes, setRemotes] = useState<RemotePeer[]>([]);
@@ -87,6 +88,13 @@ export function useZCallSfu(
     });
   }, []);
 
+  const setMicEnabled = useCallback((on: boolean) => {
+    const room = roomRef.current;
+    setMicOn(on);
+    if (!room) return;
+    void room.localParticipant.setMicrophoneEnabled(on).catch(() => { /* ignoré */ });
+  }, []);
+
   const toggleCam = useCallback(() => {
     const room = roomRef.current;
     if (!room) return;
@@ -95,6 +103,13 @@ export function useZCallSfu(
       void room.localParticipant.setCameraEnabled(next).catch(() => { /* ignoré */ });
       return next;
     });
+  }, []);
+
+  const setCamEnabled = useCallback((on: boolean) => {
+    const room = roomRef.current;
+    setCamOn(on);
+    if (!room) return;
+    void room.localParticipant.setCameraEnabled(on).catch(() => { /* ignoré */ });
   }, []);
 
   const startScreenShare = useCallback(async () => {
@@ -207,17 +222,23 @@ export function useZCallSfu(
       if (cancelled) return;
 
       setStatus('connected');
-      try {
-        await room.localParticipant.setCameraEnabled(true);
-      } catch {
-        if (!cancelled) setCamOn(false);
+      if (publish) {
+        try {
+          await room.localParticipant.setCameraEnabled(true);
+        } catch {
+          if (!cancelled) setCamOn(false);
+        }
+        try {
+          await room.localParticipant.setMicrophoneEnabled(true);
+        } catch {
+          if (!cancelled) setMicOn(false);
+        }
+        if (!cancelled) rebuildLocalStream(room.localParticipant);
+      } else {
+        // Spectateur (live) : aucune publication locale.
+        setCamOn(false);
+        setMicOn(false);
       }
-      try {
-        await room.localParticipant.setMicrophoneEnabled(true);
-      } catch {
-        if (!cancelled) setMicOn(false);
-      }
-      if (!cancelled) rebuildLocalStream(room.localParticipant);
     };
 
     void start();
@@ -241,7 +262,7 @@ export function useZCallSfu(
         }
       }
     };
-  }, [active, roomId, userName, serverUrl, pushRemotes, rebuildLocalStream]);
+  }, [active, roomId, userName, serverUrl, publish, pushRemotes, rebuildLocalStream]);
 
   return {
     clientId: identityRef.current,
@@ -254,6 +275,8 @@ export function useZCallSfu(
     error,
     toggleMic,
     toggleCam,
+    setMicEnabled,
+    setCamEnabled,
     startScreenShare,
     stopScreenShare,
   };

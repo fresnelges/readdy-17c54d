@@ -38,3 +38,26 @@ export async function triggerPushForUser(
     /* best-effort */
   }
 }
+
+/**
+ * Annonce « un live ZCall vient de démarrer » à TOUS les abonnés push
+ * (Web Push natif + OneSignal). Déclenché quand l'hôte lance une diffusion
+ * en direct. Best-effort : n'échoue jamais l'action métier.
+ */
+export async function triggerLivePush(title: string, roomId: string): Promise<void> {
+  const basePath = (typeof __BASE_PATH__ !== 'undefined' ? __BASE_PATH__ : '').replace(/\/$/, '');
+  const url = `${window.location.origin}${basePath}/zcall/${roomId}`;
+  try {
+    await supabase.functions.invoke('send-push', {
+      body: {
+        action: 'broadcast-live',
+        title: 'Live ZCall en direct',
+        body: `${title || 'Une diffusion'} vient de commencer. Rejoignez le live !`,
+        url,
+        tag: `zcall-live-${roomId}`,
+      },
+    });
+  } catch {
+    /* best-effort */
+  }
+}

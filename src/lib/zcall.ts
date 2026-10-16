@@ -1,4 +1,5 @@
 import { supabase } from '@/lib/supabase';
+import { getMainSiteUrl } from '@/lib/domain';
 
 // ─────────────────────────────────────────────────────────────
 // ZCall — socle de notre PROPRE système de visioconférence WebRTC.
@@ -40,6 +41,7 @@ export interface ZCallNote {
   user_id: number | null;
   user_name: string | null;
   content: string;
+  document_id: number | null;
   updated_at: string;
 }
 
@@ -70,7 +72,7 @@ export async function loadNote(roomId: string, sessionKey: string): Promise<ZCal
   try {
     const { data } = await supabase
       .from(TABLE_NOTES)
-      .select('id, room_id, session_key, user_id, user_name, content, updated_at')
+      .select('id, room_id, session_key, user_id, user_name, content, document_id, updated_at')
       .eq('room_id', roomId)
       .eq('session_key', sessionKey)
       .maybeSingle();
@@ -84,20 +86,19 @@ export async function loadNote(roomId: string, sessionKey: string): Promise<ZCal
 export async function saveNote(
   roomId: string,
   sessionKey: string,
-  payload: { userId: number | null; userName: string | null; content: string },
+  payload: { userId: number | null; userName: string | null; content: string; documentId?: number | null },
 ): Promise<boolean> {
   try {
-    const { error } = await supabase.from(TABLE_NOTES).upsert(
-      {
-        room_id: roomId,
-        session_key: sessionKey,
-        user_id: payload.userId,
-        user_name: payload.userName,
-        content: payload.content,
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: 'room_id,session_key' },
-    );
+    const row: Record<string, unknown> = {
+      room_id: roomId,
+      session_key: sessionKey,
+      user_id: payload.userId,
+      user_name: payload.userName,
+      content: payload.content,
+      updated_at: new Date().toISOString(),
+    };
+    if (payload.documentId !== undefined) row.document_id = payload.documentId;
+    const { error } = await supabase.from(TABLE_NOTES).upsert(row, { onConflict: 'room_id,session_key' });
     return !error;
   } catch {
     return false;
@@ -155,13 +156,237 @@ export async function deleteRoomFile(fileId: number): Promise<boolean> {
   }
 }
 
-/** Construit l'URL d'invitation publique sur le domaine de la boutique. */
+// ─────────────────────────────────────────────────────────────
+// Enregistrements de réunion (table zcall_recordings).
+//
+// Chaque enregistrement produit dans une salle ZCall est déposé dans le
+// dossier « ZCall » de Mes médias (/dashboard/media) ET son historique
+// (durée, taille) est conservé ici pour l'affichage.
+// ─────────────────────────────────────────────────────────────
+
+export interface ZCallRecording {
+  id: number;
+  user_id: number | null;
+  room_id: string | null;
+  meeting_id: number | null;
+  title: string | null;
+  url: string;
+  storage_key: string | null;
+  duration_seconds: number;
+  size_bytes: number;
+  created_at: string;
+}
+
+/** Liste l'historique des enregistrements ZCall d'un utilisateur. */
+export async function listRecordings(userId: number, limit = 200): Promise<ZCallRecording[]> {
+  try {
+    const { data } = await supabase
+      .from('zcall_recordings')
+      .select('id, user_id, room_id, meeting_id, title, url, storage_key, duration_seconds, size_bytes, created_at')
+      .eq('user_id', userId)
+      .order('created_at', { ascending: false })
+      .limit(limit);
+    return (data as ZCallRecording[]) || [];
+  } catch {
+    return [];
+  }
+}
+
+/** Supprime une ligne d'historique d'enregistrement. */
+export async function deleteRecording(id: number): Promise<boolean> {
+  try {
+    const { error } = await supabase.from('zcall_recordings').delete().eq('id', id);
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
+/** Formate une durée en secondes → « 12:34 » ou « 1:02:34 ». */
+export function formatDuration(totalSeconds: number): string {
+  const s = Math.max(0, Math.floor(totalSeconds || 0));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = s % 60;
+  const pad = (n: number) => n.toString().padStart(2, '0');
+  return h > 0 ? `${h}:${pad(m)}:${pad(sec)}` : `${m}:${pad(sec)}`;
+}
+
+// ─────────────────────────────────────────────────────────────
+// Statistiques de spectateurs des LIVES (table zcall_live_views).
+// ─────────────────────────────────────────────────────────────
+
+/** Début de session d'un spectateur de live : renvoie l'id de la vue. */
+export async function startLiveView(
+  meetingId: number | null,
+  roomId: string,
+  userId: number | null,
+  viewerKey: string,
+): Promise<number | null> {
+  if (!roomId) return null;
+  try {
+    const { data } = await supabase
+      .from('zcall_live_views')
+      .insert({ meeting_id: meetingId, room_id: roomId, user_id: userId, viewer_key: viewerKey })
+      .select('id')
+      .maybeSingle();
+    return data?.id ? Number(data.id) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Fin de session d'un spectateur : enregistre le temps de visionnage. */
+export async function endLiveView(viewId: number | null, watchSeconds: number): Promise<void> {
+  if (!viewId) return;
+  try {
+    await supabase.from('zcall_live_views').update({ watch_seconds: Math.max(0, Math.round(watchSeconds)) }).eq('id', viewId);
+  } catch {
+    /* best-effort */
+  }
+}
+
+/** Enregistre le pic de spectateurs simultanés atteint pour un live. */
+export async function updateLivePeak(meetingId: number, peak: number): Promise<void> {
+  if (!meetingId || peak <= 0) return;
+  try {
+    const { data } = await supabase.from('zcall_meetings').select('live_peak_viewers').eq('id', meetingId).maybeSingle();
+    const current = Number(data?.live_peak_viewers) || 0;
+    if (peak > current) await supabase.from('zcall_meetings').update({ live_peak_viewers: peak }).eq('id', meetingId);
+  } catch {
+    /* best-effort */
+  }
+}
+
+export interface ZCallLiveView {
+  id: number;
+  meeting_id: number | null;
+  room_id: string | null;
+  user_id: number | null;
+  viewer_key: string | null;
+  watch_seconds: number;
+  joined_at: string;
+}
+
+/** Liste les diffusions (lives) d'un utilisateur. */
+export async function listLiveMeetings(userId: number): Promise<ZCallMeeting[]> {
+  try {
+    const { data } = await supabase
+      .from('zcall_meetings')
+      .select('id, user_id, title, room_id, slug, scheduled_at, duration_minutes, status, kind, created_at')
+      .eq('user_id', userId)
+      .eq('kind', 'live')
+      .order('created_at', { ascending: false });
+    return (data as ZCallMeeting[]) || [];
+  } catch {
+    return [];
+  }
+}
+
+/** Liste les sessions de spectateurs pour un ensemble de lives. */
+export async function listLiveViews(meetingIds: number[]): Promise<ZCallLiveView[]> {
+  if (!meetingIds.length) return [];
+  try {
+    const { data } = await supabase
+      .from('zcall_live_views')
+      .select('id, meeting_id, room_id, user_id, viewer_key, watch_seconds, joined_at')
+      .in('meeting_id', meetingIds);
+    return (data as ZCallLiveView[]) || [];
+  } catch {
+    return [];
+  }
+}
+
+// ─────────────────────────────────────────────────────────────
+// Partage public de documents / dossiers (table zcall_shares).
+//
+// Un partage est un INSTANTANÉ du contenu au moment de la création : il est
+// donc consultable par n'importe qui possédant le lien (avec mot de passe
+// facultatif) SANS compte Zifek, sans dépendre des règles d'accès de la table
+// `documents`.
+// ─────────────────────────────────────────────────────────────
+
+export interface ShareItem {
+  name: string;
+  type: string;
+  html?: string;
+  pdfBase64?: string;
+}
+
+export interface ShareRow {
+  id: number;
+  user_id: number | null;
+  token: string;
+  title: string | null;
+  password_hash: string | null;
+  content: ShareItem[];
+}
+
+/** Jeton de partage unique et imprévisible (cryptographique si disponible). */
+export function generateShareToken(): string {
+  const chars = 'abcdefghijkmnpqrstuvwxyz23456789';
+  const bytes = new Uint8Array(16);
+  try {
+    crypto.getRandomValues(bytes);
+  } catch {
+    for (let i = 0; i < bytes.length; i += 1) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  return Array.from(bytes, (b) => chars[b % chars.length]).join('');
+}
+
+/** Crée un partage public et renvoie son jeton. */
+export async function createShare(
+  userId: number | null,
+  title: string,
+  items: ShareItem[],
+  passwordHash: string | null,
+): Promise<{ token: string; url: string } | null> {
+  try {
+    const token = generateShareToken();
+    const { error } = await supabase.from('zcall_shares').insert({
+      user_id: userId,
+      token,
+      title,
+      password_hash: passwordHash,
+      content: items,
+    });
+    if (error) throw error;
+    const basePath = (typeof __BASE_PATH__ !== 'undefined' ? __BASE_PATH__ : '').replace(/\/$/, '');
+    return { token, url: `${basePath}/partage/${token}` };
+  } catch {
+    return null;
+  }
+}
+
+/** Charge un partage public par son jeton. */
+export async function getShareByToken(token: string): Promise<ShareRow | null> {
+  try {
+    const { data } = await supabase
+      .from('zcall_shares')
+      .select('id, user_id, token, title, password_hash, content')
+      .eq('token', token)
+      .maybeSingle();
+    return (data as ShareRow) || null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Construit l'URL d'invitation publique d'une réunion.
+ *
+ * Le lien est bâti sur le DOMAINE PRINCIPAL de la plateforme
+ * (ex: https://zifek.fr/zcall/xxx) et non sur le sous-domaine de la boutique :
+ * sur le domaine principal la salle s'ouvre directement, alors qu'un
+ * sous-domaine boutique déclenche le chargement de toute la vitrine — ce qui
+ * provoquait un « site inaccessible / délai dépassé » pour les invités.
+ */
 export function getMeetingUrl(
-  inviteDomain: string,
+  _inviteDomain: string,
   meeting: { slug: string | null; room_id: string },
 ): string {
   const basePath = (typeof __BASE_PATH__ !== 'undefined' ? __BASE_PATH__ : '').replace(/\/$/, '');
   const segment = meeting.slug || meeting.room_id;
   const path = meeting.slug ? 'zcall' : 'call';
-  return `${inviteDomain}${basePath}/${path}/${segment}`;
+  return `${getMainSiteUrl()}${basePath}/${path}/${segment}`;
 }

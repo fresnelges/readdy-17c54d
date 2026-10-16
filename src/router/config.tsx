@@ -150,6 +150,7 @@ import PublicFormPage from "../pages/public/FormPage";
 import BookingPage from "../pages/public/BookingPage";
 import BusinessProfilePage from "../pages/public/BusinessProfilePage";
 import ZCallRoomPage from "../pages/public/ZCallRoomPage";
+import PartagePage from "../pages/public/PartagePage";
 import LookbookPage from "../pages/public/LookbookPage";
 import PlanningPage from "../pages/client/dashboard/planning/page";
 import AbonnementPage from "../pages/AbonnementPage";
@@ -330,6 +331,10 @@ const routes: RouteObject[] = [
   {
     path: "/zcall/:slug",
     element: <ZCallRoomPage />,
+  },
+  {
+    path: "/partage/:token",
+    element: <PartagePage />,
   },
   {
     path: "/lookbook/:outfitId",

@@ -4424,3 +4424,63 @@ Avant, seuls le CSS du thème était injecté ; la structure des pages restait d
 - **Migration** : `ALTER TABLE zifek ADD COLUMN sfu_enabled/sfu_provider/sfu_url/sfu_api_key/sfu_api_secret`.
 - **Vérifié** : **build ✅**, edge functions `zcall-token` et `send-push` **déployées ✅**.
 - **Non testé en live** : nécessite un **SFU LiveKit auto-hébergé** (URL + clé/secret) saisi dans Paramètres ; la bascule SFU ↔ mesh, le jeton et le partage d'écran restent à confirmer en conditions réelles.
+
+### Phase 169 : ZCall — lien joignable, salle complète (droits hôte, live, vote, YouTube, réseau, enregistrement), bloc-notes Word, partages publics, dossiers Médias & fin auto par durée ✅
+- **Objectif** : finaliser la grande vague ZCall — rendre le **lien d'invitation joignable**, transformer la salle en véritable **visioconférence pilotée par l'hôte** (avec lives), persister le **bloc-notes comme fichier Word**, offrir le **partage public** de documents/dossiers, créer des **dossiers dans Médias** et calculer la **fin de réunion automatiquement** selon la durée.
+
+#### A. Lien ZCall joignable ✅
+- **Cause** : un lien du type `maboutique.zifek.fr/zcall/xxx` chargeait **toute la vitrine du tenant** (lourde) au lieu de la salle → « site inaccessible / délai dépassé ».
+- **Correctif** : les routes `zcall`, `call`, `partage` sont reconnues comme **routes applicatives** même sur un sous-domaine boutique (`APP_PATH_RE` dans `App.tsx`), et le **lien d'invitation est toujours généré sur le domaine principal** (`getMainSiteUrl()` → `https://zifek.fr/zcall/xxx`).
+- **Fichiers clés** : `src/App.tsx`, `src/lib/zcall.ts` (`getMeetingUrl`), `src/pages/dashboard/apps/zcall/page.tsx`.
+
+#### B. Salle ZCall pilotée par l'hôte ✅
+- Nouvelle couche temps réel `useRoomControl` : **participants en direct**, **qualité réseau (latence ping ms)**, **couper le micro de tout le monde**, **lever la main / autoriser à présenter** (accord de l'hôte).
+- **Sondage (vote)** lancé par l'hôte, votable en direct ; **vidéo YouTube** partagée par l'hôte et lue par tous.
+- **Mode Live** : l'hôte diffuse seul, les autres en **spectateurs** (aucune caméra/micro publiés). Les deux moteurs média (`useZCallWebRTC`, `useZCallSfu`) exposent `setMicEnabled`/`setCamEnabled` et un mode publication/spectateur.
+- **Notification push automatique** (Web Push + OneSignal) au démarrage d'un **live** (action `broadcast-live` de `send-push`).
+- **Enregistrement** (`useZCallRecorder`) : grille vidéo (canvas) + audio mixés, encodage WebM compressé (~2,5 Mbps), **envoyé dans `/dashboard/media`**.
+- **Fichiers clés** : `src/pages/public/zcall/useRoomControl.ts`, `useZCallRecorder.ts`, `components/{PeoplePanel,VotePanel,YoutubePanel,HostControls,SignupModal}.tsx`, `src/pages/public/ZCallRoomPage.tsx`.
+
+#### C. Bloc-notes = vrai fichier Word ✅
+- Au clic sur le bloc-notes, si l'utilisateur est connecté, création d'un **document Word dans `/dashboard/documents`** (auto-sauvegardé, lié via `zcall_notes.document_id`). Sinon, **notice + création de compte en ligne** (modal `SignupModal` dans la salle, **sans recharger la page**).
+- **Fichiers clés** : `src/lib/zcall.ts`, `src/pages/public/zcall/components/{NotepadPanel,SignupModal}.tsx`.
+
+#### D. Partage public de documents / dossiers ✅
+- Table `zcall_shares` (instantané `content` + `password_hash`) : lien public **consultable sans compte**, **mot de passe facultatif**. Modal `DocsShareModal` + page publique `/partage/:token`.
+- **Fichiers clés** : `src/components/feature/DocsShareModal.tsx`, `src/pages/public/PartagePage.tsx`, `src/router/config.tsx`.
+
+#### E. Dashboard ZCall — dossiers de réunion, fin auto par durée ✅
+- Après création d'une réunion, bouton **« Préparer les documents de la réunion »** (et bouton **Docs** sur chaque carte) → `DocsShareModal` alimenté par les **dossiers/fichiers de `/dashboard/documents`**, ajoutés au **dossier partagé de la réunion** (`zcall_files`).
+- **Fin automatique par durée + date de début** : une réunion `active` est clôturée quand `début + durée + marge (15 min)` est dépassée (le début = heure programmée sinon date de création) — remplace l'ancien plafond fixe de 5 h.
+- **Fichiers clés** : `src/pages/dashboard/apps/zcall/page.tsx`.
+
+#### F. Médias — création de dossiers & prise en charge Word/Excel/PDF ✅
+- Bouton **« Nouveau dossier »** dans `/dashboard/media` (marqueur `.keep` dans le stockage → le dossier apparaît même vide ; nom assaini).
+- **Upload élargi** : `image/*`, `video/*`, `.pdf/.doc/.docx/.xls/.xlsx/.csv/.ppt/.pptx/.txt/.rtf/.odt/.ods`. Icônes et couleurs **par type de document** (Word, Excel, PDF, PowerPoint, texte).
+- **Fichiers clés** : `src/lib/seaweedfs.ts` (`createFolder`, `placeholder`), `src/pages/dashboard/media/page.tsx`.
+
+- **Migration** : `CREATE TABLE zcall_notes / zcall_files / zcall_shares` (+ index d'unicité `room_id,session_key` pour l'upsert du bloc-notes) ; `ALTER TABLE zcall_notes ADD COLUMN document_id bigint` ; `ALTER TABLE zcall_meetings ADD COLUMN kind text DEFAULT 'meeting'`.
+- **Vérifié** : **build ✅**, edge functions `send-push` (actions `broadcast-live`, `onesignal-status`) et `zcall-token` **déployées ✅**, tables `zcall_shares`/`zcall_notes.document_id` **présentes**.
+- **Non testé en live** : visio multi-appareils, arrivée réelle des push, enregistrement long et partage public restent à confirmer depuis un navigateur réel.
+
+### Phase 170 : ZCall — rôle « présentateur » (partage d'écran à distance), historique des enregistrements dans Médias & tableau de bord Live ✅
+- **Objectif** : désigner à distance un **présentateur** (partage d'écran piloté par l'hôte), centraliser l'**historique des enregistrements ZCall** (durée + taille) dans `/dashboard/media` (dossier « ZCall »), et doter les lives d'un **tableau de bord** (lives passés/à venir + statistiques de spectateurs).
+
+#### A. Rôle « présentateur » (partage d'écran forcé à distance) ✅
+- `useRoomControl` gère désormais un **présentateur** : l'hôte désigne un participant → un évènement `presenter` est diffusé dans la salle ; le participant désigné reçoit une **invitation** (« Vous êtes désigné présentateur ») et lance le partage d'écran en un clic (le partage nécessite une action utilisateur du navigateur).
+- La **présence** porte un champ `presenting` → la liste des participants affiche **qui présente** (badge « Présente », ligne surlignée, bandeau « X présente son écran »), et le rôle peut être **retiré** par l'hôte.
+- **Fichiers clés** : `src/pages/public/zcall/useRoomControl.ts`, `components/{PeoplePanel,HostControls}.tsx`, `src/pages/public/ZCallRoomPage.tsx`.
+
+#### B. Historique des enregistrements dans Médias (dossier « ZCall ») ✅
+- Les enregistrements sont désormais déposés dans le dossier **`users/{id}/ZCall`** (visible dans `/dashboard/media`) **et** leurs métadonnées (**durée**, **taille**) sont conservées dans la table **`zcall_recordings`**.
+- Nouveau panneau **« Enregistrements ZCall »** sur `/dashboard/media` (affiché à la racine et dans le dossier « ZCall ») : titre, date, **durée** (`mm:ss`/`h:mm:ss`), **taille**, lecture, copie du lien, suppression.
+- **Fichiers clés** : `src/pages/public/zcall/useZCallRecorder.ts`, `src/lib/zcall.ts` (`listRecordings`, `deleteRecording`, `formatDuration`), `src/pages/dashboard/media/components/ZCallRecordingsPanel.tsx`, `src/pages/dashboard/media/page.tsx`.
+
+#### C. Tableau de bord « Live » ✅
+- Nouvel onglet **Live** dans `/dashboard/zcall` : création d'un live (instantané ou programmé, `kind = 'live'`), KPI (**lives diffusés, à venir, spectateurs uniques, pic de spectateurs**, temps de visionnage cumulé), listes **lives à venir** et **lives passés** avec, pour chacun, spectateurs uniques, pic simultané et visionnage cumulé.
+- **Comptage des spectateurs** : un spectateur (hors animateur) ouvre une session de vue dans `zcall_live_views` (clôturée au départ avec son temps de visionnage) ; l'animateur enregistre le **pic de spectateurs simultanés** (`zcall_meetings.live_peak_viewers`).
+- **Fichiers clés** : `src/pages/dashboard/apps/zcall/LiveDashboard.tsx`, `src/pages/dashboard/apps/zcall/page.tsx`, `src/lib/zcall.ts` (`startLiveView`, `endLiveView`, `updateLivePeak`, `listLiveMeetings`, `listLiveViews`), `src/pages/public/ZCallRoomPage.tsx`.
+
+- **Migration** : `ALTER TABLE zcall_meetings ADD COLUMN live_peak_viewers integer DEFAULT 0, live_unique_viewers integer DEFAULT 0` ; `CREATE TABLE zcall_recordings` (user_id, room_id, meeting_id, title, url, storage_key, duration_seconds, size_bytes) ; `CREATE TABLE zcall_live_views` (meeting_id, room_id, user_id, viewer_key, watch_seconds, joined_at) (+ RLS permissive alignée sur les tables ZCall).
+- **Vérifié** : **build ✅**, tables et politiques créées.
+- **Non testé en live** : désignation d'un présentateur sur 2 appareils, remontée d'un enregistrement avec durée dans Médias, et comptage réel des spectateurs restent à confirmer depuis un navigateur réel.

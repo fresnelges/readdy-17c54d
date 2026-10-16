@@ -26,7 +26,7 @@ import { loadAccountCapabilities } from "@/lib/accountCapabilities";
 // ⚠️ Les routes `/login-client` et `/register-client` sont VOLONTAIREMENT
 // exclues : sur un sous-domaine / domaine de boutique, elles sont servies par
 // le site public du tenant afin que le client reste SUR la marketplace.
-const APP_PATH_RE = /^\/(admin|client|dashboard|superadmin|developpeur|mon-compte|mon-planning|abonnement|credit|mot-de-passe-oublie|reinitialiser-mot-de-passe)(\/|$)/;
+const APP_PATH_RE = /^\/(admin|client|dashboard|superadmin|developpeur|mon-compte|mon-planning|abonnement|credit|mot-de-passe-oublie|reinitialiser-mot-de-passe|zcall|call|partage)(\/|$)/;
 
 function AppShell() {
   const { isTenant, loading, unknownDomain } = useTenant();

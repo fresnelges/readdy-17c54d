@@ -1,7 +1,9 @@
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
-import { buildSubdomain } from '@/lib/domain';
+import { getMainSiteUrl } from '@/lib/domain';
+import DocsShareModal from '@/components/feature/DocsShareModal';
+import LiveDashboard from './LiveDashboard';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 interface ZCallMeeting {
@@ -16,7 +18,7 @@ interface ZCallMeeting {
   created_at: string;
 }
 
-type TabKey = 'instant' | 'schedule' | 'list';
+type TabKey = 'instant' | 'schedule' | 'live' | 'list';
 
 const DURATION_OPTIONS = [
   { value: 90, label: '1h30' },
@@ -29,81 +31,33 @@ const DURATION_OPTIONS = [
 /** Durée MINIMALE d'une réunion ZCall (1h30). */
 const MIN_DURATION_MIN = 90;
 
-/** Durée maximale d'une réunion avant fermeture automatique (5 heures). */
-const AUTO_CLOSE_MS = 5 * 60 * 60 * 1000;
+/**
+ * Marge de tolérance avant fermeture automatique (minutes) : quand l'hôte a
+ * oublié de cliquer sur « Terminer », la réunion se clôture automatiquement
+ * une fois DURÉE + MARGE écoulées depuis le début.
+ */
+const AUTO_CLOSE_GRACE_MIN = 15;
+
+/** Détermine le début effectif d'une réunion (heure programmée sinon création). */
+function meetingStartMs(m: { scheduled_at: string | null; created_at: string }): number {
+  const raw = m.scheduled_at || m.created_at;
+  const t = new Date(raw).getTime();
+  return Number.isFinite(t) ? t : Date.now();
+}
 
 /**
- * Génère l'identifiant de salle — UNIQUE et imprévisible.
- * On utilise le générateur cryptographique du navigateur (`crypto.getRandomValues`) :
- * la probabilité de collision (et donc de lien identique entre deux réunions)
- * est négligeable, sinon nulle.
+ * Domaine public de la salle ZCall.
+ *
+ * ⚠️ Important : le lien d'invitation est TOUJOURS construit sur le domaine
+ * principal de la plateforme (ex: https://zifek.fr/zcall/xxx) et non sur le
+ * sous-domaine de la boutique. Auparavant, un lien du type
+ * `https://maboutique.zifek.fr/zcall/xxx` chargeait la vitrine complète du
+ * tenant (très lourde) au lieu de la salle, ce qui aboutissait à un
+ * « site inaccessible / délai dépassé » pour les invités. Sur le domaine
+ * principal, la salle ZCall s'ouvre directement, sans chargement de vitrine.
  */
-function generateRoomId(): string {
-  const chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
-  const seg = (len: number): string => {
-    const bytes = new Uint8Array(len);
-    if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
-      crypto.getRandomValues(bytes);
-    } else {
-      for (let i = 0; i < len; i += 1) bytes[i] = Math.floor(Math.random() * 256);
-    }
-    return Array.from(bytes, (b) => chars[b % chars.length]).join('');
-  };
-  return `zc-${seg(6)}-${seg(6)}-${seg(6)}-${seg(4)}`;
-}
-
-/** Génère un slug lisible et unique à partir du titre de la réunion. */
-function generateSlug(title: string): string {
-  const base = title
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 40);
-  const suffix = Math.random().toString(36).slice(2, 8);
-  return `${base || 'reunion'}-${suffix}`;
-}
-
-function formatDateTime(iso: string | null): string {
-  if (!iso) return '—';
-  const d = new Date(iso);
-  return d.toLocaleDateString('fr-FR', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-}
-
-/** Construit l'URL d'invitation publique sur le domaine de la boutique. */
-function getMeetingUrl(
-  inviteDomain: string,
-  meeting: { slug: string | null; room_id: string },
-): string {
-  const basePath = (typeof __BASE_PATH__ !== 'undefined' ? __BASE_PATH__ : '').replace(/\/$/, '');
-  const segment = meeting.slug || meeting.room_id;
-  const path = meeting.slug ? 'zcall' : 'call';
-  return `${inviteDomain}${basePath}/${path}/${segment}`;
-}
-
-/** Résout le domaine public de la boutique : domaine personnalisé vérifié sinon sous-domaine. */
-async function resolveInviteDomain(userId: number, userName: string): Promise<string> {
-  try {
-    const { data } = await supabase
-      .from('websitedomain')
-      .select('domaine')
-      .eq('user_id', userId)
-      .eq('verified', true)
-      .limit(1);
-    if (data && data.length > 0 && data[0]?.domaine) {
-      return `https://${String(data[0].domaine).replace(/\/+$/, '')}`;
-    }
-  } catch {
-    // on retombe sur le sous-domaine en cas d'erreur
-  }
-  return buildSubdomain(userName);
+async function resolveInviteDomain(): Promise<string> {
+  return getMainSiteUrl();
 }
 
 const STATUS_STYLES: Record<string, string> = {
@@ -149,6 +103,9 @@ export default function ZCallPage() {
   const [copiedId, setCopiedId] = useState<number | null>(null);
   const [copiedInstant, setCopiedInstant] = useState(false);
 
+  // Partage de documents (dossier d'accès de la réunion)
+  const [shareRoom, setShareRoom] = useState<{ roomId: string; title: string } | null>(null);
+
   const domain = inviteDomain || window.location.origin;
 
   // ──────────────────────────────────────────────────────────────────────────
@@ -169,10 +126,10 @@ export default function ZCallPage() {
     if (userId) fetchMeetings();
   }, [userId, fetchMeetings]);
 
-  // Résout le domaine public de la boutique au chargement
+  // Résout le domaine public de la salle au chargement
   useEffect(() => {
     if (!user) return;
-    resolveInviteDomain(user.id, user.user_name).then((d) => setInviteDomain(d));
+    resolveInviteDomain().then((d) => setInviteDomain(d));
   }, [user]);
 
   // ─── Instant Meeting ────────────────────────────────────────────────────
@@ -294,19 +251,26 @@ export default function ZCallPage() {
     fetchMeetings();
   };
 
-  // ─── Fermeture automatique après 5 heures ───────────────────────────────
+  // ─── Fermeture automatique (durée + date de début) ──────────────────────
+  // Si l'hôte a oublié de cliquer sur « Terminer », on clôture dès que
+  // DÉBUT + DURÉE + MARGE est dépassé. Le début = heure programmée si la
+  // réunion était planifiée, sinon la date de création.
   useEffect(() => {
     if (!userId) return;
     const autoCloseExpired = async () => {
       const { data } = await supabase
         .from('zcall_meetings')
-        .select('id, status, created_at')
+        .select('id, status, created_at, scheduled_at, duration_minutes')
         .eq('user_id', userId)
         .eq('status', 'active');
       if (!data) return;
       const now = Date.now();
-      const expiredIds = (data as { id: number; created_at: string }[])
-        .filter((m) => now - new Date(m.created_at).getTime() > AUTO_CLOSE_MS)
+      const expiredIds = (data as Pick<ZCallMeeting, 'id' | 'created_at' | 'scheduled_at' | 'duration_minutes'>[])
+        .filter((m) => {
+          const end = meetingStartMs(m) + (m.duration_minutes || MIN_DURATION_MIN) * 60 * 1000
+            + AUTO_CLOSE_GRACE_MIN * 60 * 1000;
+          return now > end;
+        })
         .map((m) => m.id);
       if (expiredIds.length > 0) {
         await supabase
@@ -353,6 +317,7 @@ export default function ZCallPage() {
         {([
           { key: 'instant' as TabKey, icon: 'ri-flashlight-line', label: 'Instantanée' },
           { key: 'schedule' as TabKey, icon: 'ri-calendar-event-line', label: 'Programmer' },
+          { key: 'live' as TabKey, icon: 'ri-live-line', label: 'Live' },
           { key: 'list' as TabKey, icon: 'ri-list-check-2', label: `Mes réunions${meetings.length > 0 ? ` (${meetings.length})` : ''}` },
         ]).map((tab) => (
           <button
@@ -481,6 +446,17 @@ export default function ZCallPage() {
                   Nouvelle réunion
                 </button>
               </div>
+
+              <button
+                onClick={() => instantRoomId && setShareRoom({ roomId: instantRoomId, title: instantTitle || 'Documents de la réunion' })}
+                className="w-full py-3 bg-secondary-50 text-secondary-700 rounded-full text-sm font-semibold cursor-pointer hover:bg-secondary-100 transition-colors flex items-center justify-center gap-2 whitespace-nowrap"
+              >
+                <i className="ri-folder-shared-line"></i>
+                Préparer les documents de la réunion
+              </button>
+              <p className="text-[11px] text-foreground-400 text-center -mt-2">
+                Sélectionnez des dossiers/fichiers de vos Documents : ils seront accessibles et projetables pendant la conférence.
+              </p>
             </div>
           )}
 
@@ -583,6 +559,9 @@ export default function ZCallPage() {
         </div>
       )}
 
+      {/* ─── Tab: Live ──────────────────────────────────────────────────── */}
+      {activeTab === 'live' && user && <LiveDashboard userId={user.id} />}
+
       {/* ─── Tab: List ──────────────────────────────────────────────────── */}
       {activeTab === 'list' && (
         <div className="space-y-6">
@@ -620,6 +599,7 @@ export default function ZCallPage() {
                         deleteMeeting={deleteMeeting}
                         endMeeting={endMeeting}
                         copiedId={copiedId}
+                        onShare={setShareRoom}
                       />
                     ))}
                   </div>
@@ -644,6 +624,7 @@ export default function ZCallPage() {
                         deleteMeeting={deleteMeeting}
                         endMeeting={endMeeting}
                         copiedId={copiedId}
+                        onShare={setShareRoom}
                       />
                     ))}
                   </div>
@@ -652,6 +633,16 @@ export default function ZCallPage() {
             </>
           )}
         </div>
+      )}
+
+      {shareRoom && user && (
+        <DocsShareModal
+          userId={user.id}
+          userName={user.name || user.user_name || 'Utilisateur'}
+          title={shareRoom.title}
+          roomId={shareRoom.roomId}
+          onClose={() => setShareRoom(null)}
+        />
       )}
     </div>
   );
@@ -666,6 +657,7 @@ function MeetingCard({
   deleteMeeting,
   endMeeting,
   copiedId,
+  onShare,
 }: {
   meeting: ZCallMeeting;
   inviteDomain: string;
@@ -674,6 +666,7 @@ function MeetingCard({
   deleteMeeting: (meetingId: number) => void;
   endMeeting: (meetingId: number) => void;
   copiedId: number | null;
+  onShare: (room: { roomId: string; title: string }) => void;
 }) {
   const isScheduled = meeting.status === 'scheduled';
   const isActive = meeting.status === 'active';
@@ -738,6 +731,13 @@ function MeetingCard({
           )}
           <div className="flex items-center gap-1.5 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
             <button
+              onClick={() => onShare({ roomId: meeting.room_id, title: meeting.title })}
+              className="px-3 py-1.5 bg-accent-50 text-accent-700 rounded-full text-xs font-medium cursor-pointer hover:bg-accent-100 transition-colors whitespace-nowrap"
+              title="Documents de la réunion"
+            >
+              <i className="ri-folder-shared-line mr-1"></i>Docs
+            </button>
+            <button
               onClick={() => copyLink(meeting)}
               className="px-3 py-1.5 bg-secondary-50 text-secondary-700 rounded-full text-xs font-medium cursor-pointer hover:bg-secondary-100 transition-colors whitespace-nowrap"
             >
@@ -770,4 +770,55 @@ function MeetingCard({
       </div>
     </div>
   );
+}
+
+// ─── Helpers ───────────────────────────────────────────────────────────────────
+function generateRoomId(): string {
+  const chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
+  const seg = (len: number): string => {
+    const bytes = new Uint8Array(len);
+    if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+      crypto.getRandomValues(bytes);
+    } else {
+      for (let i = 0; i < len; i += 1) bytes[i] = Math.floor(Math.random() * 256);
+    }
+    return Array.from(bytes, (b) => chars[b % chars.length]).join('');
+  };
+  return `zc-${seg(6)}-${seg(6)}-${seg(6)}-${seg(4)}`;
+}
+
+/** Génère un slug lisible et unique à partir du titre de la réunion. */
+function generateSlug(title: string): string {
+  const base = title
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 40);
+  const suffix = Math.random().toString(36).slice(2, 8);
+  return `${base || 'reunion'}-${suffix}`;
+}
+
+function formatDateTime(iso: string | null): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  return d.toLocaleDateString('fr-FR', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+/** Construit l'URL d'invitation publique sur le domaine de la boutique. */
+function getMeetingUrl(
+  inviteDomain: string,
+  meeting: { slug: string | null; room_id: string },
+): string {
+  const basePath = (typeof __BASE_PATH__ !== 'undefined' ? __BASE_PATH__ : '').replace(/\/$/, '');
+  const segment = meeting.slug || meeting.room_id;
+  const path = meeting.slug ? 'zcall' : 'call';
+  return `${inviteDomain}${basePath}/${path}/${segment}`;
 }

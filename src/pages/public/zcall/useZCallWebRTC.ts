@@ -74,11 +74,18 @@ export interface UseZCallResult {
   error: string | null;
   toggleMic: () => void;
   toggleCam: () => void;
+  setMicEnabled: (on: boolean) => void;
+  setCamEnabled: (on: boolean) => void;
   startScreenShare: () => Promise<void>;
   stopScreenShare: () => Promise<void>;
 }
 
-export function useZCallWebRTC(roomId: string, userName: string, active: boolean): UseZCallResult {
+export function useZCallWebRTC(
+  roomId: string,
+  userName: string,
+  active: boolean,
+  publish = true,
+): UseZCallResult {
   const [localStream, setLocalStream] = useState<MediaStream | null>(null);
   const [remotes, setRemotes] = useState<RemotePeer[]>([]);
   const [micOn, setMicOn] = useState(true);
@@ -262,6 +269,18 @@ export function useZCallWebRTC(roomId: string, userName: string, active: boolean
     });
   }, [screenSharing]);
 
+  /** Force l'état du micro (utilisé par « couper tout le monde » de l'hôte). */
+  const setMicEnabled = useCallback((on: boolean) => {
+    localStreamRef.current?.getAudioTracks().forEach((t) => { t.enabled = on; });
+    setMicOn(on);
+  }, []);
+
+  /** Force l'état de la caméra. */
+  const setCamEnabled = useCallback((on: boolean) => {
+    if (!screenSharing) localStreamRef.current?.getVideoTracks().forEach((t) => { t.enabled = on; });
+    setCamOn(on);
+  }, [screenSharing]);
+
   // ── Cycle de vie : média local + signalisation + nettoyage ──
   useEffect(() => {
     if (!active || !roomId) return;
@@ -269,6 +288,12 @@ export function useZCallWebRTC(roomId: string, userName: string, active: boolean
     if (!clientIdRef.current) clientIdRef.current = randomId();
 
     const setupMedia = async (): Promise<MediaStream | null> => {
+      // Mode SPECTATEUR (live) : on ne publie rien, on ne fait que recevoir.
+      if (!publish) {
+        setCamOn(false);
+        setMicOn(false);
+        return null;
+      }
       try {
         return await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
       } catch {
@@ -333,7 +358,7 @@ export function useZCallWebRTC(roomId: string, userName: string, active: boolean
       setRemotes([]);
       setScreenSharing(false);
     };
-  }, [active, roomId, userName, createOffer, handleOffer, handleAnswer, handleIce, removePeer]);
+  }, [active, roomId, userName, publish, createOffer, handleOffer, handleAnswer, handleIce, removePeer]);
 
   return {
     clientId: clientIdRef.current,
@@ -346,6 +371,8 @@ export function useZCallWebRTC(roomId: string, userName: string, active: boolean
     error,
     toggleMic,
     toggleCam,
+    setMicEnabled,
+    setCamEnabled,
     startScreenShare,
     stopScreenShare,
   };

@@ -159,6 +159,77 @@ Deno.serve(async (req) => {
       return json({ ok: true, enabled, configured: true, valid, reason });
     }
 
+    // ── Annonce « live ZCall » à TOUS les abonnés ──
+    // Envoyée quand un hôte démarre une diffusion en direct. Best-effort :
+    // on diffuse vers le Web Push natif (tous les abonnements) ET OneSignal
+    // (segment des abonnés), sans jamais faire échouer l'appel.
+    if (action === 'broadcast-live') {
+      const title = payload.title ? String(payload.title) : 'Live ZCall';
+      const bodyMsg = payload.body ? String(payload.body) : 'Une diffusion vient de commencer.';
+      const url = payload.url ? String(payload.url) : '';
+      const tag = payload.tag ? String(payload.tag) : 'zcall-live';
+
+      let icon: string | undefined;
+      try {
+        const { data: z } = await admin.from('zifek').select('pwa_logo, lienimg').limit(1).maybeSingle();
+        icon = (z?.pwa_logo || z?.lienimg) || undefined;
+      } catch { /* optionnel */ }
+
+      const { data: subs } = await admin
+        .from('push_subscriptions')
+        .select('id, endpoint, p256dh, auth');
+      const list = subs || [];
+      let sent = 0;
+      const deadIds: number[] = [];
+      for (const s of list) {
+        try {
+          const subscription = {
+            endpoint: String(s.endpoint),
+            keys: { p256dh: String(s.p256dh), auth: String(s.auth) },
+          };
+          await webpush.sendNotification(
+            subscription as unknown as Parameters<typeof webpush.sendNotification>[0],
+            JSON.stringify({ title, body: bodyMsg, tag, url: url || undefined, icon }),
+          );
+          sent += 1;
+        } catch (err) {
+          const code = (err as { statusCode?: number }).statusCode;
+          if (code === 404 || code === 410) deadIds.push(Number(s.id));
+        }
+      }
+      if (deadIds.length > 0) await admin.from('push_subscriptions').delete().in('id', deadIds);
+
+      let oneSignalSent = 0;
+      try {
+        const { data: z } = await admin
+          .from('zifek')
+          .select('onesignal_enabled, onesignal_app_id, onesignal_rest_api_key')
+          .order('id', { ascending: true })
+          .limit(1)
+          .maybeSingle();
+        const osAppId = z?.onesignal_app_id ? String(z.onesignal_app_id) : '';
+        const osKey = z?.onesignal_rest_api_key ? String(z.onesignal_rest_api_key) : '';
+        if (z?.onesignal_enabled && osAppId && osKey) {
+          const osRes = await fetch('https://api.onesignal.com/notifications', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Key ${osKey}` },
+            body: JSON.stringify({
+              app_id: osAppId,
+              included_segments: ['Subscribed Users'],
+              headings: { en: title, fr: title },
+              contents: { en: bodyMsg, fr: bodyMsg },
+              ...(url ? { url } : {}),
+              ...(icon ? { chrome_web_icon: icon } : {}),
+              ...(tag ? { collapse_id: tag } : {}),
+            }),
+          });
+          if (osRes.ok) oneSignalSent = 1;
+        }
+      } catch { /* best-effort */ }
+
+      return json({ ok: true, sent, total: list.length, oneSignalSent });
+    }
+
     const userId = Number(payload.userId);
     if (!Number.isFinite(userId) || userId <= 0) {
       return json({ sent: 0, reason: 'no_user' });

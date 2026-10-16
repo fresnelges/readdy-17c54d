@@ -1,7 +1,8 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useAuth } from '@/hooks/useAuth';
-import { listFiles, deleteFile, uploadToSeaweedFS, formatFileSize, getUserMediaFolder } from '@/lib/seaweedfs';
+import { listFiles, deleteFile, uploadToSeaweedFS, createFolder, formatFileSize, getUserMediaFolder } from '@/lib/seaweedfs';
 import type { SeaweedFile } from '@/lib/seaweedfs';
+import ZCallRecordingsPanel from './components/ZCallRecordingsPanel';
 
 export default function MediaPage() {
   const { user } = useAuth();
@@ -20,6 +21,9 @@ export default function MediaPage() {
   const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [showNewFolder, setShowNewFolder] = useState(false);
+  const [newFolderName, setNewFolderName] = useState('');
+  const [folderBusy, setFolderBusy] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const stripRoot = useCallback((path: string): string => {
@@ -129,6 +133,35 @@ export default function MediaPage() {
     fetchFiles();
   };
 
+  /** Crée un dossier (marqueur `.keep`) sous le dossier courant. */
+  const createNewFolder = async () => {
+    const raw = newFolderName.trim();
+    if (!raw) return;
+    // Segments valides : lettres minuscules, chiffres, tirets, underscores.
+    const safe = raw
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9-_]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 60);
+    if (!safe) return;
+    setFolderBusy(true);
+    try {
+      const base = userRoot
+        ? (currentFolder ? `${userRoot}/${currentFolder}` : userRoot)
+        : (currentFolder || 'uploads');
+      await createFolder(`${base}/${safe}`);
+      setNewFolderName('');
+      setShowNewFolder(false);
+      fetchFiles();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erreur lors de la création du dossier');
+    } finally {
+      setFolderBusy(false);
+    }
+  };
+
   const navigateToFolder = (folder: string) => {
     setCurrentFolder(folder);
     setSelectedItems(new Set());
@@ -156,7 +189,13 @@ export default function MediaPage() {
     }
   };
 
-  const getIconForType = (type: SeaweedFile['type']) => {
+  const getIconForType = (type: SeaweedFile['type'], ext = '') => {
+    const e = ext.toLowerCase();
+    if (e === 'pdf') return 'ri-file-pdf-2-line';
+    if (['doc', 'docx', 'odt', 'rtf'].includes(e)) return 'ri-file-word-2-line';
+    if (['xls', 'xlsx', 'ods', 'csv'].includes(e)) return 'ri-file-excel-2-line';
+    if (['ppt', 'pptx'].includes(e)) return 'ri-file-ppt-2-line';
+    if (e === 'txt') return 'ri-file-text-line';
     switch (type) {
       case 'image': return 'ri-image-line';
       case 'video': return 'ri-video-line';
@@ -164,7 +203,12 @@ export default function MediaPage() {
     }
   };
 
-  const getColorForType = (type: SeaweedFile['type']) => {
+  const getColorForType = (type: SeaweedFile['type'], ext = '') => {
+    const e = ext.toLowerCase();
+    if (e === 'pdf') return 'bg-red-50 text-red-600';
+    if (['doc', 'docx', 'odt', 'rtf'].includes(e)) return 'bg-secondary-100 text-secondary-700';
+    if (['xls', 'xlsx', 'ods', 'csv'].includes(e)) return 'bg-emerald-50 text-emerald-600';
+    if (['ppt', 'pptx'].includes(e)) return 'bg-amber-50 text-amber-600';
     switch (type) {
       case 'image': return 'bg-accent-100 text-accent-700';
       case 'video': return 'bg-secondary-100 text-secondary-700';
@@ -208,10 +252,17 @@ export default function MediaPage() {
             ref={fileInputRef}
             type="file"
             multiple
-            accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm"
+            accept="image/*,video/*,.pdf,.doc,.docx,.xls,.xlsx,.csv,.ppt,.pptx,.txt,.rtf,.odt,.ods"
             onChange={handleUpload}
             className="hidden"
           />
+          <button
+            onClick={() => setShowNewFolder((v) => !v)}
+            className="flex items-center gap-2 px-4 py-2.5 bg-background-50 border border-background-200/70 text-foreground-700 rounded-full text-sm font-medium whitespace-nowrap hover:border-primary-300 hover:text-primary-600 transition-colors cursor-pointer"
+          >
+            <i className="ri-folder-add-line"></i>
+            Nouveau dossier
+          </button>
           <button
             onClick={() => fileInputRef.current?.click()}
             disabled={uploading}
@@ -222,6 +273,34 @@ export default function MediaPage() {
           </button>
         </div>
       </div>
+
+      {showNewFolder && (
+        <div className="flex items-center gap-2 mb-4 p-3 bg-background-50 border border-background-200/70 rounded-xl">
+          <i className="ri-folder-3-line text-accent-500"></i>
+          <input
+            type="text"
+            autoFocus
+            value={newFolderName}
+            onChange={(e) => setNewFolderName(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter') createNewFolder(); }}
+            placeholder="Nom du dossier (ex : Contrats 2026)"
+            className="flex-1 px-3 py-2 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300"
+          />
+          <button
+            onClick={createNewFolder}
+            disabled={folderBusy || !newFolderName.trim()}
+            className="px-4 py-2 bg-primary-500 text-background-50 rounded-full text-xs font-semibold cursor-pointer hover:bg-primary-600 disabled:opacity-50 whitespace-nowrap"
+          >
+            {folderBusy ? 'Création…' : 'Créer'}
+          </button>
+          <button
+            onClick={() => { setShowNewFolder(false); setNewFolderName(''); }}
+            className="w-8 h-8 flex items-center justify-center rounded-full text-foreground-500 hover:bg-background-100 cursor-pointer"
+          >
+            <i className="ri-close-line"></i>
+          </button>
+        </div>
+      )}
 
       {/* Stats bar */}
       <div className="flex flex-wrap items-center gap-4 mb-6">
@@ -288,6 +367,11 @@ export default function MediaPage() {
           </button>
         </div>
       </div>
+
+      {/* Enregistrements ZCall (durée + taille) — dossier « ZCall » */}
+      {(!currentFolder || currentFolder === 'ZCall') && user && (
+        <ZCallRecordingsPanel userId={user.id} alwaysShow={currentFolder === 'ZCall'} />
+      )}
 
       {/* Folders */}
       {folders.length > 0 && !currentFolder && (
@@ -383,8 +467,8 @@ export default function MediaPage() {
                     />
                   ) : null}
                   <div className={`absolute inset-0 flex items-center justify-center ${file.type === 'image' ? 'hidden' : ''}`}>
-                    <div className={`w-12 h-12 rounded-full ${getColorForType(file.type)} flex items-center justify-center`}>
-                      <i className={`${getIconForType(file.type)} text-xl`}></i>
+                    <div className={`w-12 h-12 rounded-full ${getColorForType(file.type, file.extension)} flex items-center justify-center`}>
+                      <i className={`${getIconForType(file.type, file.extension)} text-xl`}></i>
                     </div>
                   </div>
 
@@ -416,7 +500,7 @@ export default function MediaPage() {
                     {file.filename}
                   </div>
                   <div className="flex items-center gap-2 mt-1">
-                    <span className={`text-[10px] px-1.5 py-0.5 rounded ${getColorForType(file.type)}`}>
+                    <span className={`text-[10px] px-1.5 py-0.5 rounded ${getColorForType(file.type, file.extension)}`}>
                       {file.extension.toUpperCase()}
                     </span>
                     <span className="text-[11px] text-foreground-400">{file.sizeFormatted}</span>
@@ -464,8 +548,8 @@ export default function MediaPage() {
                     {file.type === 'image' ? (
                       <img src={file.url} alt={file.filename} className="w-full h-full object-cover" loading="lazy" />
                     ) : (
-                      <div className={`w-6 h-6 rounded-full ${getColorForType(file.type)} flex items-center justify-center`}>
-                        <i className={`${getIconForType(file.type)} text-xs`}></i>
+                      <div className={`w-6 h-6 rounded-full ${getColorForType(file.type, file.extension)} flex items-center justify-center`}>
+                        <i className={`${getIconForType(file.type, file.extension)} text-xs`}></i>
                       </div>
                     )}
                   </div>
@@ -480,7 +564,7 @@ export default function MediaPage() {
 
                 {/* Type */}
                 <div className="md:col-span-2">
-                  <span className={`inline-block text-xs px-2 py-0.5 rounded ${getColorForType(file.type)}`}>
+                  <span className={`inline-block text-xs px-2 py-0.5 rounded ${getColorForType(file.type, file.extension)}`}>
                     {file.extension.toUpperCase()}
                   </span>
                 </div>
@@ -546,8 +630,8 @@ export default function MediaPage() {
             >
               <div className="flex items-center justify-between px-5 py-3 border-b border-background-200/70">
                 <div className="flex items-center gap-3 min-w-0">
-                  <div className={`w-8 h-8 rounded ${getColorForType(previewFile.type)} flex items-center justify-center flex-shrink-0`}>
-                    <i className={`${getIconForType(previewFile.type)} text-sm`}></i>
+                  <div className={`w-8 h-8 rounded ${getColorForType(previewFile.type, previewFile.extension)} flex items-center justify-center flex-shrink-0`}>
+                    <i className={`${getIconForType(previewFile.type, previewFile.extension)} text-sm`}></i>
                   </div>
                   <div className="min-w-0">
                     <h3 className="text-sm font-semibold text-foreground-900 truncate">{previewFile.filename}</h3>
@@ -595,8 +679,8 @@ export default function MediaPage() {
                   />
                 ) : (
                   <div className="flex flex-col items-center gap-3 py-12">
-                    <div className={`w-16 h-16 rounded-full ${getColorForType(previewFile.type)} flex items-center justify-center`}>
-                      <i className={`${getIconForType(previewFile.type)} text-2xl`}></i>
+                    <div className={`w-16 h-16 rounded-full ${getColorForType(previewFile.type, previewFile.extension)} flex items-center justify-center`}>
+                      <i className={`${getIconForType(previewFile.type, previewFile.extension)} text-2xl`}></i>
                     </div>
                     <p className="text-sm text-foreground-500">Aperçu non disponible pour ce type de fichier</p>
                     <a
