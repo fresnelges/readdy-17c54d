@@ -11,7 +11,7 @@
 declare const __READDY_VERSION_ID__: string;
 
 /** Version majeure de la plateforme Zifek. */
-export const ZIFEK_VERSION = '3.1.0';
+export const ZIFEK_VERSION = '3.2.0';
 
 /** Identifiant de build injecté par l'environnement (peut être vide). */
 export function getBuildId(): string {
