@@ -13,12 +13,14 @@ import {
   computeTotal,
   isAvailableClientSide,
   todayISO,
+  slugifyCategory,
   type HebergementProperty,
   type HebergementUnit,
   type HebergementBlock,
   type HebergementReservation,
   type HebergementMedia,
   type HebergementAmenity,
+  type HebergementCategory,
   type ReservationStatus,
   type PaymentStatus,
   type PropertyStatus,
@@ -69,6 +71,7 @@ export function useHebergement() {
   const [reservations, setReservations] = useState<HebergementReservation[]>([]);
   const [media, setMedia] = useState<HebergementMedia[]>([]);
   const [amenities, setAmenities] = useState<HebergementAmenity[]>([]);
+  const [categories, setCategories] = useState<HebergementCategory[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -80,13 +83,14 @@ export function useHebergement() {
     setLoading(true);
     setError(null);
     try {
-      const [propRes, unitRes, blockRes, resaRes, mediaRes, amenityRes] = await Promise.all([
+      const [propRes, unitRes, blockRes, resaRes, mediaRes, amenityRes, catRes] = await Promise.all([
         supabase.from('hebergement_properties').select('*').eq('merchant_id', merchantId).order('created_at', { ascending: false }),
         supabase.from('hebergement_units').select('*').eq('merchant_id', merchantId).order('name', { ascending: true }),
         supabase.from('hebergement_blocks').select('*').eq('merchant_id', merchantId).order('start_date', { ascending: true }),
         supabase.from('hebergement_reservations').select('*').eq('merchant_id', merchantId).order('created_at', { ascending: false }),
         supabase.from('hebergement_media').select('*').eq('merchant_id', merchantId).order('sort_order', { ascending: true }),
         supabase.from('hebergement_amenities').select('*').eq('merchant_id', merchantId).order('name', { ascending: true }),
+        supabase.from('hebergement_categories').select('*').order('sort_order', { ascending: true }),
       ]);
       if (propRes.error) throw propRes.error;
       if (unitRes.error) throw unitRes.error;
@@ -101,6 +105,12 @@ export function useHebergement() {
       setReservations((resaRes.data || []) as HebergementReservation[]);
       setMedia((mediaRes.data || []) as HebergementMedia[]);
       setAmenities((amenityRes.data || []) as HebergementAmenity[]);
+      // Catégories : globales (merchant_id null) + celles du marchand.
+      setCategories(
+        ((catRes.data || []) as HebergementCategory[]).filter(
+          (c) => c.merchant_id == null || Number(c.merchant_id) === Number(merchantId),
+        ),
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erreur de chargement du module hébergement');
     } finally {
@@ -333,6 +343,39 @@ export function useHebergement() {
     await load();
   }, [merchantId, load]);
 
+  // ── Catégories (types d'hébergement personnalisables) ──────
+  const createCategory = useCallback(async (label: string): Promise<HebergementCategory | null> => {
+    if (!merchantId) throw new Error('Non connecté');
+    const clean = label.trim();
+    if (!clean) return null;
+    const slug = `c-${slugifyCategory(clean)}-${Math.random().toString(36).slice(2, 6)}`;
+    const maxOrder = categories.reduce((m, c) => Math.max(m, Number(c.sort_order) || 0), 100);
+    const { data, error: insErr } = await supabase
+      .from('hebergement_categories')
+      .insert({
+        merchant_id: merchantId,
+        slug,
+        label: clean,
+        icon: 'ri-building-4-line',
+        sort_order: maxOrder + 1,
+      })
+      .select('*')
+      .single();
+    if (insErr) throw insErr;
+    const created = data as HebergementCategory;
+    setCategories((prev) => [...prev, created]);
+    return created;
+  }, [merchantId, categories]);
+
+  /** Supprime une catégorie personnalisée du marchand (jamais une catégorie globale). */
+  const deleteCategory = useCallback(async (id: number) => {
+    const target = categories.find((c) => c.id === id);
+    if (!target || target.merchant_id == null) return;
+    const { error: delErr } = await supabase.from('hebergement_categories').delete().eq('id', id);
+    if (delErr) throw delErr;
+    setCategories((prev) => prev.filter((c) => c.id !== id));
+  }, [categories]);
+
   // ── Réservations ───────────────────────────────────────────
   const createReservation = useCallback(async (
     draft: ReservationDraft,
@@ -559,6 +602,7 @@ export function useHebergement() {
     reservations,
     media,
     amenities,
+    categories,
     loading,
     error,
     reload: load,
@@ -569,6 +613,8 @@ export function useHebergement() {
     amenitiesFor,
     savePropertyMedia,
     savePropertyAmenities,
+    createCategory,
+    deleteCategory,
     propertyName,
     unitName,
     createProperty,

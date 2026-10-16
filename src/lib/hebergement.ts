@@ -89,6 +89,21 @@ export interface HebergementAmenity {
   created_at: string;
 }
 
+/**
+ * Catégorie (type) d'hébergement — hébergée en base pour être personnalisable
+ * par chaque marchand. `merchant_id = null` désigne une catégorie globale par
+ * défaut (Appartement, Villa, Riad…), utilisable par tout le monde.
+ */
+export interface HebergementCategory {
+  id: number;
+  merchant_id: number | null;
+  slug: string;
+  label: string;
+  icon: string | null;
+  sort_order: number;
+  created_at: string;
+}
+
 export interface HebergementBlock {
   id: number;
   property_id: number;
@@ -207,6 +222,34 @@ export const DEFAULT_AMENITIES: string[] = [
 
 export function propertyTypeMeta(type: string | null | undefined) {
   return PROPERTY_TYPES.find((t) => t.value === type) || PROPERTY_TYPES[PROPERTY_TYPES.length - 1];
+}
+
+/**
+ * Métadonnées d'une catégorie d'hébergement.
+ * Cherche d'abord dans la liste DB fournie (par slug), sinon retombe sur les
+ * types par défaut, sinon sur « Autre ».
+ */
+export function categoryMeta(
+  categories: HebergementCategory[],
+  slug: string | null | undefined,
+): { slug: string; label: string; icon: string } {
+  const fromDb = slug ? categories.find((c) => c.slug === slug) : undefined;
+  if (fromDb) return { slug: fromDb.slug, label: fromDb.label, icon: fromDb.icon || 'ri-building-4-line' };
+  const fallback = propertyTypeMeta(slug);
+  return { slug: fallback.value, label: fallback.label, icon: fallback.icon };
+}
+
+/** Transforme un libellé en slug hostname-safe (pour une catégorie custom). */
+export function slugifyCategory(label: string): string {
+  const base = label
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 40);
+  return base || 'type';
 }
 
 export function unitTypeLabel(type: string | null | undefined): string {

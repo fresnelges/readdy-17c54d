@@ -1,7 +1,9 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { supabase } from '@/lib/supabase';
 import {
   PROPERTY_TYPES, BOOKING_MODES, formatMoney, DEFAULT_AMENITIES,
   type HebergementProperty, type PropertyType, type BookingMode,
+  type HebergementCategory,
 } from '@/lib/hebergement';
 import { uploadMediaFile, MEDIA_LIMITS } from '@/hooks/useUpload';
 
@@ -10,6 +12,8 @@ interface Props {
   initialMedia?: { url: string; type: string; caption?: string | null }[];
   initialAmenities?: string[];
   currency: string;
+  categories: HebergementCategory[];
+  onCreateCategory: (label: string) => Promise<HebergementCategory | null>;
   onClose: () => void;
   onSubmit: (
     data: Partial<HebergementProperty>,
@@ -18,9 +22,27 @@ interface Props {
   ) => Promise<void>;
 }
 
-export default function PropertyFormModal({ initial, initialMedia, initialAmenities, currency, onClose, onSubmit }: Props) {
+interface PaysRow { id: number; nom_pays: string; codepays: number }
+interface VilleRow { id: number; id_pays: number; nom_ville: string }
+
+// Supprime les doublons de villes (même nom) et trie par ordre alphabétique
+function dedupeVilles(villes: VilleRow[]): VilleRow[] {
+  const seen = new Set<string>();
+  return villes
+    .filter((v) => {
+      const key = (v.nom_ville || '').trim().toLowerCase();
+      if (!key || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .sort((a, b) => a.nom_ville.localeCompare(b.nom_ville, 'fr'));
+}
+
+export default function PropertyFormModal({
+  initial, initialMedia, initialAmenities, currency, categories, onCreateCategory, onClose, onSubmit,
+}: Props) {
   const [name, setName] = useState(initial?.name || '');
-  const [type, setType] = useState<PropertyType>((initial?.type as PropertyType) || 'apartment');
+  const [type, setType] = useState<string>(initial?.type || 'apartment');
   const [description, setDescription] = useState(initial?.description || '');
   const [address, setAddress] = useState(initial?.address || '');
   const [city, setCity] = useState(initial?.city || '');
@@ -43,6 +65,88 @@ export default function PropertyFormModal({ initial, initialMedia, initialAmenit
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
+  // Localisation depuis la base (pays / ville)
+  const [paysList, setPaysList] = useState<PaysRow[]>([]);
+  const [villeList, setVilleList] = useState<VilleRow[]>([]);
+
+  // Création d'un type d'hébergement personnalisé
+  const [newCatOpen, setNewCatOpen] = useState(false);
+  const [newCatLabel, setNewCatLabel] = useState('');
+  const [creatingCat, setCreatingCat] = useState(false);
+
+  // Options de type : catégories de la base, sinon repli sur les types par défaut.
+  const typeOptions: { value: string; label: string; icon: string }[] =
+    categories.length > 0
+      ? categories.map((c) => ({ value: c.slug, label: c.label, icon: c.icon || 'ri-building-4-line' }))
+      : PROPERTY_TYPES.map((t) => ({ value: t.value, label: t.label, icon: t.icon }));
+
+  // Chargement initial des pays + villes du pays sélectionné
+  useEffect(() => {
+    let mounted = true;
+    (async () => {
+      try {
+        const { data } = await supabase.from('pays').select('id, nom_pays, codepays').order('nom_pays');
+        if (!mounted) return;
+        const list = (data || []) as PaysRow[];
+        setPaysList(list);
+        const initialCountry = initial?.country || '';
+        if (initialCountry) {
+          const p = list.find((x) => x.nom_pays === initialCountry);
+          if (p) {
+            const { data: villes } = await supabase
+              .from('ville')
+              .select('id, id_pays, nom_ville')
+              .eq('id_pays', p.codepays)
+              .order('nom_ville');
+            if (mounted) setVilleList(dedupeVilles((villes || []) as VilleRow[]));
+          }
+        }
+      } catch {
+        /* silencieux : la localisation reste facultative */
+      }
+    })();
+    return () => { mounted = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const handleCountryChange = async (paysNom: string) => {
+    setCountry(paysNom);
+    setCity('');
+    const p = paysList.find((x) => x.nom_pays === paysNom);
+    if (!p) {
+      setVilleList([]);
+      return;
+    }
+    try {
+      const { data: villes } = await supabase
+        .from('ville')
+        .select('id, id_pays, nom_ville')
+        .eq('id_pays', p.codepays)
+        .order('nom_ville');
+      setVilleList(dedupeVilles((villes || []) as VilleRow[]));
+    } catch {
+      setVilleList([]);
+    }
+  };
+
+  const createType = async () => {
+    const label = newCatLabel.trim();
+    if (!label) return;
+    setCreatingCat(true);
+    try {
+      const created = await onCreateCategory(label);
+      if (created) {
+        setType(created.slug);
+        setNewCatLabel('');
+        setNewCatOpen(false);
+      }
+    } catch {
+      setUploadError("Impossible de créer le type d'hébergement.");
+    } finally {
+      setCreatingCat(false);
+    }
+  };
+
   const onPickFiles = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
     setUploadError('');
@@ -50,12 +154,11 @@ export default function PropertyFormModal({ initial, initialMedia, initialAmenit
     try {
       const added: { url: string; type: string }[] = [];
       for (const file of Array.from(files)) {
-        const type = file.type.startsWith('video/') ? 'video' : 'image';
+        const kind = file.type.startsWith('video/') ? 'video' : 'image';
         const url = await uploadMediaFile(file, 'hebergement');
-        added.push({ url, type });
+        added.push({ url, type: kind });
       }
       setMediaList((prev) => [...prev, ...added]);
-      // La première image sert de couverture si aucune n'est définie.
       if (!coverImage && added.length > 0 && added[0].type === 'image') setCoverImage(added[0].url);
     } catch (err) {
       setUploadError(err instanceof Error ? err.message : 'Erreur lors de l\u2019envoi du fichier.');
@@ -85,7 +188,7 @@ export default function PropertyFormModal({ initial, initialMedia, initialAmenit
     try {
       await onSubmit({
         name: name.trim(),
-        type,
+        type: type as PropertyType,
         description: description.trim() || null,
         address: address.trim() || null,
         city: city.trim() || null,
@@ -108,6 +211,8 @@ export default function PropertyFormModal({ initial, initialMedia, initialAmenit
     }
   };
 
+  const selectClass = 'w-full px-3 py-2.5 rounded-lg border border-background-200/70 bg-background-50 text-sm text-foreground-950 focus:outline-none focus:border-primary-300 cursor-pointer';
+
   return (
     <div className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center p-0 sm:p-4">
       <div className="absolute inset-0 bg-black/40" onClick={onClose}></div>
@@ -129,11 +234,40 @@ export default function PropertyFormModal({ initial, initialMedia, initialAmenit
             </div>
           )}
 
-          {/* Type */}
+          {/* Type d'hébergement */}
           <div>
-            <label className="block text-xs font-semibold text-foreground-600 mb-2">Type d&apos;hébergement</label>
+            <div className="flex items-center justify-between mb-2">
+              <label className="block text-xs font-semibold text-foreground-600">Type d&apos;hébergement</label>
+              <button
+                type="button"
+                onClick={() => setNewCatOpen((v) => !v)}
+                className="text-[11px] font-medium text-primary-600 hover:text-primary-700 flex items-center gap-1 cursor-pointer whitespace-nowrap"
+              >
+                <i className="ri-add-circle-line"></i>Nouveau type
+              </button>
+            </div>
+            {newCatOpen && (
+              <div className="flex items-center gap-2 mb-2">
+                <input
+                  type="text"
+                  value={newCatLabel}
+                  onChange={(e) => setNewCatLabel(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void createType(); } }}
+                  placeholder="Ex. Chalet, Bungalow, Ryad…"
+                  className="flex-1 px-3 py-2 rounded-lg border border-background-200/70 bg-background-50 text-sm text-foreground-950 focus:outline-none focus:border-primary-300"
+                />
+                <button
+                  type="button"
+                  onClick={createType}
+                  disabled={creatingCat || !newCatLabel.trim()}
+                  className="px-3 py-2 rounded-lg bg-primary-500 text-background-50 text-xs font-semibold whitespace-nowrap cursor-pointer hover:bg-primary-600 disabled:opacity-50"
+                >
+                  {creatingCat ? <i className="ri-loader-4-line animate-spin"></i> : 'Créer'}
+                </button>
+              </div>
+            )}
             <div className="flex flex-wrap gap-2">
-              {PROPERTY_TYPES.map((t) => (
+              {typeOptions.map((t) => (
                 <button
                   key={t.value}
                   type="button"
@@ -169,7 +303,7 @@ export default function PropertyFormModal({ initial, initialMedia, initialAmenit
             />
           </div>
 
-          {/* Localisation */}
+          {/* Localisation (pays / ville depuis la base) */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="sm:col-span-2">
               <label className="block text-xs font-semibold text-foreground-600 mb-1.5">Adresse</label>
@@ -177,18 +311,29 @@ export default function PropertyFormModal({ initial, initialMedia, initialAmenit
                 className="w-full px-3 py-2.5 rounded-lg border border-background-200/70 bg-background-50 text-sm text-foreground-950 focus:outline-none focus:border-primary-300" />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-foreground-600 mb-1.5">Ville</label>
-              <input type="text" value={city} onChange={(e) => setCity(e.target.value)} placeholder="Marrakech"
-                className="w-full px-3 py-2.5 rounded-lg border border-background-200/70 bg-background-50 text-sm text-foreground-950 focus:outline-none focus:border-primary-300" />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-foreground-600 mb-1.5">Région</label>
-              <input type="text" value={region} onChange={(e) => setRegion(e.target.value)} placeholder="Marrakech-Safi"
-                className="w-full px-3 py-2.5 rounded-lg border border-background-200/70 bg-background-50 text-sm text-foreground-950 focus:outline-none focus:border-primary-300" />
-            </div>
-            <div>
               <label className="block text-xs font-semibold text-foreground-600 mb-1.5">Pays</label>
-              <input type="text" value={country} onChange={(e) => setCountry(e.target.value)} placeholder="Maroc"
+              <select value={country} onChange={(e) => handleCountryChange(e.target.value)} className={selectClass}>
+                <option value="">Sélectionnez un pays</option>
+                {paysList.map((p) => <option key={p.id} value={p.nom_pays}>{p.nom_pays}</option>)}
+                {country && !paysList.some((p) => p.nom_pays === country) && <option value={country}>{country}</option>}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-foreground-600 mb-1.5">Ville</label>
+              <select
+                value={city}
+                onChange={(e) => setCity(e.target.value)}
+                disabled={!country}
+                className={`${selectClass} disabled:opacity-50 disabled:cursor-not-allowed`}
+              >
+                <option value="">{country ? 'Sélectionnez une ville' : 'Choisissez un pays d\u2019abord'}</option>
+                {villeList.map((v) => <option key={v.id} value={v.nom_ville}>{v.nom_ville}</option>)}
+                {city && !villeList.some((v) => v.nom_ville === city) && <option value={city}>{city}</option>}
+              </select>
+            </div>
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-semibold text-foreground-600 mb-1.5">Région</label>
+              <input type="text" value={region} onChange={(e) => setRegion(e.target.value)} placeholder="Ex. Marrakech-Safi"
                 className="w-full px-3 py-2.5 rounded-lg border border-background-200/70 bg-background-50 text-sm text-foreground-950 focus:outline-none focus:border-primary-300" />
             </div>
           </div>

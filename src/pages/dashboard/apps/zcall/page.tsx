@@ -106,7 +106,9 @@ export default function ZCallPage() {
   // Partage de documents (dossier d'accès de la réunion)
   const [shareRoom, setShareRoom] = useState<{ roomId: string; title: string } | null>(null);
 
-  const domain = inviteDomain || window.location.origin;
+  // Les liens d'invitation sont TOUJOURS sur le domaine principal (zifek.fr) :
+  // on n'attend pas la résolution asynchrone pour éviter tout lien de boutique.
+  const domain = inviteDomain || getMainSiteUrl();
 
   // ──────────────────────────────────────────────────────────────────────────
   const fetchMeetings = useCallback(async () => {

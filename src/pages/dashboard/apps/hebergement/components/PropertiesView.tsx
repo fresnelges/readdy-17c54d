@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import {
-  propertyTypeMeta, bookingModeMeta, formatMoney,
+  categoryMeta, bookingModeMeta, formatMoney,
   type HebergementProperty, type HebergementUnit,
-  type HebergementMedia, type HebergementAmenity,
+  type HebergementMedia, type HebergementAmenity, type HebergementCategory,
 } from '@/lib/hebergement';
 import PropertyFormModal from './PropertyFormModal';
 
@@ -12,6 +12,8 @@ interface Props {
   mediaFor: (propertyId: number) => HebergementMedia[];
   amenitiesFor: (propertyId: number) => HebergementAmenity[];
   currency: string;
+  categories: HebergementCategory[];
+  createCategory: (label: string) => Promise<HebergementCategory | null>;
   createProperty: (data: Partial<HebergementProperty>) => Promise<HebergementProperty>;
   updateProperty: (id: number, patch: Partial<HebergementProperty>) => Promise<void>;
   deleteProperty: (id: number) => Promise<void>;
@@ -21,7 +23,7 @@ interface Props {
 }
 
 export default function PropertiesView({
-  properties, unitsFor, mediaFor, amenitiesFor, currency,
+  properties, unitsFor, mediaFor, amenitiesFor, currency, categories, createCategory,
   createProperty, updateProperty, deleteProperty,
   savePropertyMedia, savePropertyAmenities, onAddUnit,
 }: Props) {
@@ -103,7 +105,7 @@ export default function PropertiesView({
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
           {properties.map((p) => {
-            const meta = propertyTypeMeta(p.type);
+            const meta = categoryMeta(categories, p.type);
             const mode = bookingModeMeta(p.booking_mode);
             const propertyUnits = unitsFor(p.id);
             return (
@@ -193,6 +195,8 @@ export default function PropertiesView({
           initialMedia={editing ? mediaFor(editing.id).map((m) => ({ url: m.url, type: m.type, caption: m.caption })) : []}
           initialAmenities={editing ? amenitiesFor(editing.id).map((a) => a.name) : []}
           currency={currency}
+          categories={categories}
+          onCreateCategory={createCategory}
           onClose={() => setModalOpen(false)}
           onSubmit={handleSubmit}
         />

@@ -63,6 +63,7 @@ export default function ZCallRoomPage() {
   const [panel, setPanel] = useState<Panel>('none');
   const [showSignup, setShowSignup] = useState(false);
   const [recordMsg, setRecordMsg] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
 
   // Sondage (hôte)
   const [voteOpen, setVoteOpen] = useState(false);
@@ -91,20 +92,42 @@ export default function ZCallRoomPage() {
       return;
     }
     const fetchMeeting = async () => {
-      const { data, error: fetchErr } = await supabase
-        .from('zcall_meetings')
-        .select('id, user_id, title, room_id, slug, scheduled_at, duration_minutes, status, kind, created_at')
-        .or(`slug.eq.${identifier},room_id.eq.${identifier}`)
-        .maybeSingle();
+      setLoading(true);
+      setError(null);
+      const MEETING_COLS =
+        'id, user_id, title, room_id, slug, scheduled_at, duration_minutes, status, kind, created_at';
+      const key = decodeURIComponent(identifier).trim();
+
+      // On cherche d'abord par slug (lien lisible), puis par room_id.
+      // Deux requêtes distinctes plutôt qu'un filtre `or` : plus robuste aux
+      // caractères spéciaux d'un identifiant d'invitation.
+      let data: MeetingInfo | null = null;
+      let fetchErr: unknown = null;
+      try {
+        const bySlug = await supabase.from('zcall_meetings').select(MEETING_COLS).eq('slug', key).maybeSingle();
+        if (bySlug.data) {
+          data = bySlug.data as MeetingInfo;
+        } else {
+          const byRoom = await supabase.from('zcall_meetings').select(MEETING_COLS).eq('room_id', key).maybeSingle();
+          data = (byRoom.data as MeetingInfo) || null;
+          fetchErr = byRoom.error || bySlug.error;
+        }
+      } catch (e) {
+        fetchErr = e;
+      }
 
       if (fetchErr || !data) {
-        setError("Cette réunion n'existe pas ou le lien est invalide.");
+        setError(
+          fetchErr
+            ? "Impossible de charger la réunion pour le moment. Vérifiez votre connexion puis réessayez."
+            : "Cette réunion n'existe pas ou le lien est invalide.",
+        );
       } else if (data.status === 'cancelled') {
         setError('Cette réunion a été annulée.');
       } else if (data.status === 'ended') {
         setError('Cette réunion est terminée.');
       } else if (
-        data.status === 'active' &&
+        (data.status === 'active' || data.status === 'scheduled') &&
         Date.now() > meetingEndMs(data as MeetingInfo) + AUTO_END_GRACE_MS
       ) {
         // Fermeture AUTOMATIQUE : la réunion a dépassé sa durée prévue.
@@ -116,7 +139,7 @@ export default function ZCallRoomPage() {
       setLoading(false);
     };
     fetchMeeting();
-  }, [identifier]);
+  }, [identifier, reloadKey]);
 
   const sessionKey = useMemo(() => buildSessionKey(user?.id ?? null, getBrowserId()), [user?.id]);
 
@@ -289,13 +312,22 @@ export default function ZCallRoomPage() {
           </div>
           <h1 className="text-lg font-semibold text-foreground-900 mb-2">Réunion indisponible</h1>
           <p className="text-sm text-foreground-500 mb-6">{error}</p>
-          <button
-            onClick={() => navigate('/')}
-            className="px-6 py-2.5 bg-background-100 text-foreground-700 rounded-full text-sm font-medium cursor-pointer hover:bg-background-200/70 transition-colors whitespace-nowrap"
-          >
-            <i className="ri-arrow-left-line mr-1.5"></i>
-            Retour à l'accueil
-          </button>
+          <div className="flex flex-col sm:flex-row items-center justify-center gap-2">
+            <button
+              onClick={() => { setError(null); setReloadKey((k) => k + 1); }}
+              className="px-6 py-2.5 bg-accent-500 text-background-50 rounded-full text-sm font-semibold cursor-pointer hover:bg-accent-600 transition-colors whitespace-nowrap"
+            >
+              <i className="ri-refresh-line mr-1.5"></i>
+              Réessayer
+            </button>
+            <button
+              onClick={() => navigate('/')}
+              className="px-6 py-2.5 bg-background-100 text-foreground-700 rounded-full text-sm font-medium cursor-pointer hover:bg-background-200/70 transition-colors whitespace-nowrap"
+            >
+              <i className="ri-arrow-left-line mr-1.5"></i>
+              Retour à l'accueil
+            </button>
+          </div>
         </div>
       </div>
     );

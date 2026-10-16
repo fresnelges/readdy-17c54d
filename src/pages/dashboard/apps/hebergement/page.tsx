@@ -96,6 +96,8 @@ function HebergementInner() {
           mediaFor={h.mediaFor}
           amenitiesFor={h.amenitiesFor}
           currency={h.currency}
+          categories={h.categories}
+          createCategory={h.createCategory}
           createProperty={h.createProperty}
           updateProperty={h.updateProperty}
           deleteProperty={h.deleteProperty}

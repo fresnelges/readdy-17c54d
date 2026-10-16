@@ -4484,3 +4484,28 @@ Avant, seuls le CSS du thème était injecté ; la structure des pages restait d
 - **Migration** : `ALTER TABLE zcall_meetings ADD COLUMN live_peak_viewers integer DEFAULT 0, live_unique_viewers integer DEFAULT 0` ; `CREATE TABLE zcall_recordings` (user_id, room_id, meeting_id, title, url, storage_key, duration_seconds, size_bytes) ; `CREATE TABLE zcall_live_views` (meeting_id, room_id, user_id, viewer_key, watch_seconds, joined_at) (+ RLS permissive alignée sur les tables ZCall).
 - **Vérifié** : **build ✅**, tables et politiques créées.
 - **Non testé en live** : désignation d'un présentateur sur 2 appareils, remontée d'un enregistrement avec durée dans Médias, et comptage réel des spectateurs restent à confirmer depuis un navigateur réel.
+
+### Phase 171 : ZCall (lien/accès invités), erreurs d'inscription claires & Hébergement (types + pays/villes en base) ✅
+- **Objectif** : rendre la salle ZCall réellement accessible aux invités (liens sur le domaine principal + chargement robuste), offrir des **messages d'erreur clairs** à l'inscription, et brancher le module Hébergement sur la **base de données** (types personnalisables + pays/villes réels).
+
+#### A. ZCall — lien & accès invités ✅
+- Les **liens d'invitation sont toujours construits sur le domaine principal** (`https://zifek.fr/zcall/...`) et jamais sur le sous-domaine boutique (qui chargeait toute la vitrine → « site inaccessible / délai dépassé »). Le domaine de repli du tableau de bord est forcé sur `getMainSiteUrl()` (plus de lien boutique possible).
+- **Chargement de la salle durci** : la réunion est recherchée par **deux requêtes distinctes** (slug puis `room_id`) au lieu d'un filtre `or` → plus robuste aux identifiants d'invitation ; écran d'erreur avec bouton **« Réessayer »** ; prise en charge des réunions `scheduled` dépassées (fermeture automatique).
+- **RLS** : politiques publiques (`SELECT`/`INSERT`/`UPDATE`) ajoutées sur `zcall_meetings` (en plus de la policy existante) pour garantir l'accès quel que soit le rôle.
+- **Fichiers clés** : `src/pages/public/ZCallRoomPage.tsx`, `src/pages/dashboard/apps/zcall/page.tsx`, `src/lib/zcall.ts`.
+
+#### B. Inscription — erreurs claires & mot de passe robuste ✅
+- Nouveau `src/lib/passwordPolicy.ts` : règles (8 caractères, majuscule, minuscule, chiffre), **score/barre de robustesse**, checklist en direct, et validation du couple mot de passe / confirmation.
+- Page `/register` : erreurs **par champ** (nom, email, nom d'utilisateur, mot de passe, confirmation, boutique, pays, ville) + **vérification du format email** + bannière récapitulative ; les champs en erreur se vident dès correction.
+- **Fichiers clés** : `src/lib/passwordPolicy.ts`, `src/pages/auth/register/page.tsx`.
+
+#### C. Hébergement — types d'hébergement & pays/villes en base ✅
+- **Nouvelle table `hebergement_categories`** (merchant_id nullable, slug, label, icon, sort_order) + RLS + **10 types par défaut** semés (Appartement, Villa, Maison, Riad, Hôtel, Maison d'hôtes, Studio, Chambre, Résidence, Autre).
+- **Modal « Nouveau bien »** : les **types viennent de la base** avec création **inline** (« Nouveau type ») ; **pays** et **ville** sont des **sélecteurs alimentés par les tables `pays`/`ville`** (la ville dépend du pays choisi, dédoublonnée et triée).
+- **Liste des biens (marchand)** : libellé/icône résolus depuis la base (`categoryMeta`).
+- **Page publique `/hebergements`** : le **filtre « Type »** et les badges proviennent des **catégories en base** (repli sur les types par défaut si vide) → le visiteur peut afficher par catégorie.
+- **Fichiers clés** : `src/lib/hebergement.ts` (`HebergementCategory`, `categoryMeta`, `slugifyCategory`), `src/hooks/useHebergement.ts` (`categories`, `createCategory`, `deleteCategory`), `src/pages/dashboard/apps/hebergement/components/{PropertyFormModal,PropertiesView}.tsx`, `src/pages/public/HebergementsPage.tsx`.
+
+- **Migration** : `CREATE TABLE hebergement_categories` (+ RLS permissive + seed des 10 types globaux) ; `CREATE POLICY zcall_meetings_public_select/insert/update`.
+- **Vérifié** : **build ✅**, table `hebergement_categories` créée et semée, politiques ZCall ajoutées.
+- **Non testé au clic** : accès d'un invité depuis le lien principal, création d'un type personnalisé et filtrage public restent à confirmer depuis un navigateur réel.

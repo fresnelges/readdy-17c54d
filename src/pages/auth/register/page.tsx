@@ -4,6 +4,7 @@ import { useAuth, isSuperAdmin, type RegisterData } from '@/hooks/useAuth';
 import { supabase } from '@/lib/supabase';
 import { APP_DOMAIN, buildSubdomainHost } from '@/lib/domain';
 import { validateUsername } from '@/lib/username';
+import { passwordChecks, passwordStrength, validatePasswordPair, isValidEmail } from '@/lib/passwordPolicy';
 import { useUsernameAvailability } from '@/hooks/useUsernameAvailability';
 import Navbar from '@/pages/home/components/Navbar';
 import Footer from '@/pages/home/components/Footer';
@@ -68,6 +69,7 @@ export default function RegisterPage() {
     code_parrainage: '',
   });
   const [error, setError] = useState('');
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [showPassword, setShowPassword] = useState(false);
   const [step, setStep] = useState(1);
   const [humanOk, setHumanOk] = useState(false);
@@ -139,6 +141,12 @@ export default function RegisterPage() {
 
   const updateField = (field: string, value: string) => {
     setFormData((prev) => ({ ...prev, [field]: value }));
+    setFieldErrors((prev) => {
+      if (!prev[field]) return prev;
+      const next = { ...prev };
+      delete next[field];
+      return next;
+    });
   };
 
   const usernameValidation = validateUsername(formData.user_name);
@@ -146,25 +154,35 @@ export default function RegisterPage() {
 
   const handleNext = () => {
     setError('');
-    if (step === 1) {
-      if (!formData.name || !formData.email || !formData.user_name) {
-        setError('Veuillez remplir tous les champs obligatoires.');
-        return;
-      }
-      if (!usernameValidation.valid) {
-        setError(usernameValidation.error || 'Nom d\u2019utilisateur invalide.');
-        return;
-      }
-      if (formData.password.length < 6) {
-        setError('Le mot de passe doit contenir au moins 6 caractères.');
-        return;
-      }
-      if (formData.password !== formData.confirmPassword) {
-        setError('Les mots de passe ne correspondent pas.');
-        return;
-      }
-      setStep(2);
+    const errs: Record<string, string> = {};
+
+    if (!formData.name.trim()) errs.name = 'Veuillez saisir votre nom complet.';
+    if (!formData.email.trim()) {
+      errs.email = 'Veuillez saisir votre adresse e-mail.';
+    } else if (!isValidEmail(formData.email)) {
+      errs.email = "Cette adresse e-mail n'est pas valide (ex. nom@exemple.com).";
     }
+    if (!formData.user_name.trim()) {
+      errs.user_name = 'Veuillez choisir un nom d\u2019utilisateur.';
+    } else if (!usernameValidation.valid) {
+      errs.user_name = usernameValidation.error || 'Nom d\u2019utilisateur invalide.';
+    } else if (usernameStatus === 'taken') {
+      errs.user_name = usernameStatusMessage || 'Ce nom d\u2019utilisateur est d\u00e9j\u00e0 pris.';
+    }
+
+    const pwErr = validatePasswordPair(formData.password, formData.confirmPassword);
+    if (pwErr) {
+      if (!formData.password) errs.password = pwErr;
+      else if (formData.password !== formData.confirmPassword) errs.confirmPassword = pwErr;
+      else errs.password = pwErr;
+    }
+
+    setFieldErrors(errs);
+    if (Object.keys(errs).length > 0) {
+      setError('Veuillez corriger les champs signal\u00e9s en rouge avant de continuer.');
+      return;
+    }
+    setStep(2);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -177,25 +195,30 @@ export default function RegisterPage() {
     }
 
     if (!formData.nomcommerce) {
+      setFieldErrors({ nomcommerce: 'Le nom de votre boutique est obligatoire.' });
       setError('Le nom de votre boutique est obligatoire.');
       return;
     }
     if (!formData.typecompte) {
-      setError('Veuillez selectionner un type de compte.');
+      setFieldErrors({ typecompte: 'Veuillez sélectionner un type de compte.' });
+      setError('Veuillez sélectionner un type de compte.');
       return;
     }
     if (!formData["Pays"]) {
-      setError('Veuillez selectionner votre pays.');
+      setFieldErrors({ Pays: 'Veuillez sélectionner votre pays.' });
+      setError('Veuillez sélectionner votre pays.');
       return;
     }
     if (!formData["Ville"]) {
-      setError('Veuillez selectionner votre ville.');
+      setFieldErrors({ Ville: 'Veuillez sélectionner votre ville.' });
+      setError('Veuillez sélectionner votre ville.');
       return;
     }
     if (!humanOk) {
       setError('Veuillez compléter la vérification anti-robot.');
       return;
     }
+    setFieldErrors({});
 
     const data: RegisterData = {
       user_name: formData.user_name,
@@ -373,6 +396,11 @@ export default function RegisterPage() {
                           required
                           className={inputClass}
                         />
+                        {fieldErrors.name && (
+                          <p className="text-xs text-red-500 mt-1.5 flex items-center gap-1">
+                            <i className="ri-error-warning-line"></i>{fieldErrors.name}
+                          </p>
+                        )}
                       </div>
 
                       <div>
@@ -389,6 +417,11 @@ export default function RegisterPage() {
                           required
                           className={inputClass}
                         />
+                        {fieldErrors.email && (
+                          <p className="text-xs text-red-500 mt-1.5 flex items-center gap-1">
+                            <i className="ri-error-warning-line"></i>{fieldErrors.email}
+                          </p>
+                        )}
                       </div>
 
                       <div>
@@ -448,7 +481,7 @@ export default function RegisterPage() {
                             name="password"
                             value={formData.password}
                             onChange={(e) => updateField('password', e.target.value)}
-                            placeholder="6 caract&egrave;res minimum"
+                            placeholder="8 caractères, majuscule et chiffre"
                             required
                             className={`${inputClass} pr-10`}
                           />
@@ -461,6 +494,32 @@ export default function RegisterPage() {
                             <i className={`text-lg ${showPassword ? 'ri-eye-off-line' : 'ri-eye-line'}`}></i>
                           </button>
                         </div>
+                        {formData.password && (() => {
+                          const st = passwordStrength(formData.password);
+                          const checks = passwordChecks(formData.password);
+                          return (
+                            <div className="mt-2">
+                              <div className="flex items-center gap-2">
+                                <div className="flex-1 h-1.5 rounded-full bg-background-200 overflow-hidden">
+                                  <div className={`h-full ${st.barClass} transition-all`} style={{ width: `${(st.level / 4) * 100}%` }}></div>
+                                </div>
+                                <span className={`text-[11px] font-medium ${st.className}`}>{st.label}</span>
+                              </div>
+                              <div className="flex flex-wrap gap-x-3 gap-y-1 mt-2">
+                                {checks.map((c) => (
+                                  <span key={c.id} className={`text-[11px] flex items-center gap-1 ${c.ok ? 'text-emerald-600' : 'text-foreground-400'}`}>
+                                    <i className={c.ok ? 'ri-checkbox-circle-line' : 'ri-checkbox-blank-circle-line'}></i>{c.label}
+                                  </span>
+                                ))}
+                              </div>
+                            </div>
+                          );
+                        })()}
+                        {fieldErrors.password && (
+                          <p className="text-xs text-red-500 mt-1.5 flex items-center gap-1">
+                            <i className="ri-error-warning-line"></i>{fieldErrors.password}
+                          </p>
+                        )}
                       </div>
 
                       <div>
@@ -477,6 +536,11 @@ export default function RegisterPage() {
                           required
                           className={inputClass}
                         />
+                        {fieldErrors.confirmPassword && (
+                          <p className="text-xs text-red-500 mt-1.5 flex items-center gap-1">
+                            <i className="ri-error-warning-line"></i>{fieldErrors.confirmPassword}
+                          </p>
+                        )}
                       </div>
                     </div>
                   )}

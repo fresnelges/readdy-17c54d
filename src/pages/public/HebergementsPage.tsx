@@ -4,8 +4,8 @@ import { supabase } from '@/lib/supabase';
 import { useTenant } from '@/hooks/useTenant';
 import { normalizeCurrency } from '@/lib/currency';
 import {
-  PROPERTY_TYPES, propertyTypeMeta, bookingModeMeta, nightsBetween, bookableOptions,
-  type HebergementProperty, type HebergementUnit,
+  PROPERTY_TYPES, categoryMeta, bookingModeMeta, nightsBetween, bookableOptions,
+  type HebergementProperty, type HebergementUnit, type HebergementCategory,
 } from '@/lib/hebergement';
 
 interface MediaRow { property_id: number | null; url: string; type: string; is_cover: boolean; sort_order: number }
@@ -15,6 +15,7 @@ export default function HebergementsPage() {
 
   const [properties, setProperties] = useState<HebergementProperty[]>([]);
   const [units, setUnits] = useState<HebergementUnit[]>([]);
+  const [categories, setCategories] = useState<HebergementCategory[]>([]);
   const [coverByProp, setCoverByProp] = useState<Record<number, string>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -41,7 +42,7 @@ export default function HebergementsPage() {
     setError(null);
     (async () => {
       try {
-        const [propRes, unitRes, mediaRes] = await Promise.all([
+        const [propRes, unitRes, mediaRes, catRes] = await Promise.all([
           supabase
             .from('hebergement_properties')
             .select('*')
@@ -55,6 +56,7 @@ export default function HebergementsPage() {
             .select('property_id, url, type, is_cover, sort_order')
             .eq('merchant_id', tenant.id)
             .order('sort_order', { ascending: true }),
+          supabase.from('hebergement_categories').select('*').order('sort_order', { ascending: true }),
         ]);
         if (propRes.error) throw propRes.error;
         if (unitRes.error) throw unitRes.error;
@@ -64,6 +66,11 @@ export default function HebergementsPage() {
         const list = (propRes.data || []) as HebergementProperty[];
         setProperties(list);
         setUnits((unitRes.data || []) as HebergementUnit[]);
+        setCategories(
+          ((catRes.data || []) as HebergementCategory[]).filter(
+            (c) => c.merchant_id == null || Number(c.merchant_id) === Number(tenant.id),
+          ),
+        );
 
         const covers: Record<number, string> = {};
         for (const m of (mediaRes.data || []) as MediaRow[]) {
@@ -80,6 +87,11 @@ export default function HebergementsPage() {
     })();
     return () => { cancelled = true; };
   }, [isTenant, tenant]);
+
+  const typeOptions: { value: string; label: string; icon: string }[] =
+    categories.length > 0
+      ? categories.map((c) => ({ value: c.slug, label: c.label, icon: c.icon || 'ri-building-4-line' }))
+      : PROPERTY_TYPES.map((t) => ({ value: t.value, label: t.label, icon: t.icon }));
 
   // Filtrage de base (texte, type, capacité)
   const baseFiltered = useMemo(() => {
@@ -185,7 +197,7 @@ export default function HebergementsPage() {
               <select value={type} onChange={(e) => setType(e.target.value)}
                 className="w-full px-3 py-2.5 rounded-lg border border-background-200/70 bg-background-50 text-sm text-foreground-950 focus:outline-none focus:border-primary-300 cursor-pointer">
                 <option value="">Tous les types</option>
-                {PROPERTY_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
+                {typeOptions.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
               </select>
             </div>
             <div>
@@ -246,7 +258,7 @@ export default function HebergementsPage() {
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
             {visible.map((p) => {
-              const meta = propertyTypeMeta(p.type);
+              const meta = categoryMeta(categories, p.type);
               const mode = bookingModeMeta(p.booking_mode);
               const cover = coverByProp[p.id] || p.cover_image || '';
               const propUnits = units.filter((u) => u.property_id === p.id);
