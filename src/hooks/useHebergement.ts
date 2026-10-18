@@ -370,10 +370,10 @@ export function useHebergement() {
     return created;
   }, [merchantId, categories]);
 
-  /** Met à jour un type personnalisé du marchand (jamais un type global). */
+  /** Met à jour un type d'hébergement — y compris les types par défaut (nom, icône, image, parent). */
   const updateCategory = useCallback(async (id: number, patch: Partial<CategoryInput>) => {
     const target = categories.find((c) => c.id === id);
-    if (!target || target.idcommerce == null) return;
+    if (!target) return;
     const row: Record<string, unknown> = { updated_at: new Date().toISOString() };
     if (patch.nom !== undefined) row.nom = patch.nom.trim();
     if (patch.icon !== undefined) row.icon = patch.icon;

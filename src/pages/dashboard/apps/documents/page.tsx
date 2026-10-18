@@ -18,6 +18,7 @@ import {
 } from '@/lib/documents';
 import DocumentEditorModal from '../file-manager/components/DocumentEditorModal';
 import DocsShareModal from '@/components/feature/DocsShareModal';
+import ShareLinksPanel from './components/ShareLinksPanel';
 
 type SortKey = 'updated_desc' | 'name_asc' | 'name_desc' | 'created_desc' | 'type_asc';
 
@@ -71,7 +72,8 @@ export default function DocumentsPage() {
   const [savingDoc, setSavingDoc] = useState(false);
 
   // Partage public (lien accessible sans compte)
-  const [shareTarget, setShareTarget] = useState<{ folderId: number | null; docIds: number[]; title: string } | null>(null);
+  const [shareTarget, setShareTarget] = useState<{ folderId: number | null; docIds: number[]; title: string; mode: 'select' | 'folder' | 'doc' } | null>(null);
+  const [sharesRefresh, setSharesRefresh] = useState(0);
 
   const loadData = useCallback(async () => {
     if (!user) return;
@@ -403,7 +405,7 @@ export default function DocumentsPage() {
                     </button>
                     <div className="absolute top-2 right-2 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
                       <button
-                        onClick={() => setShareTarget({ folderId: folder.id, docIds: [], title: folder.name })}
+                        onClick={() => setShareTarget({ folderId: folder.id, docIds: [], title: folder.name, mode: 'folder' })}
                         className="w-7 h-7 rounded-full flex items-center justify-center text-foreground-400 hover:text-primary-600 hover:bg-primary-50 cursor-pointer"
                         title="Partager le dossier"
                       >
@@ -477,7 +479,7 @@ export default function DocumentsPage() {
                       </button>
                       <div className="absolute top-2 right-2 flex flex-col gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
                         <button
-                          onClick={() => setShareTarget({ folderId: null, docIds: [doc.id], title: doc.name })}
+                          onClick={() => setShareTarget({ folderId: null, docIds: [doc.id], title: doc.name, mode: 'doc' })}
                           className="w-7 h-7 rounded-full bg-background-50/90 border border-background-200/70 flex items-center justify-center text-foreground-500 hover:text-primary-600 cursor-pointer"
                           title="Partager"
                         >
@@ -522,6 +524,29 @@ export default function DocumentsPage() {
           </div>
         </>
       )}
+
+      {/* Liens de partage & compteurs */}
+      <div className="mt-8">
+        <div className="flex items-center justify-between mb-3">
+          <div>
+            <h3 className="text-sm font-semibold text-foreground-900 flex items-center gap-2">
+              <i className="ri-share-line text-primary-500"></i>
+              Liens de partage
+            </h3>
+            <p className="text-xs text-foreground-400 mt-0.5">
+              Consultations et téléchargements de chaque lien public.
+            </p>
+          </div>
+          <button
+            onClick={() => setSharesRefresh((n) => n + 1)}
+            className="w-8 h-8 flex items-center justify-center rounded-md text-foreground-400 hover:text-foreground-800 hover:bg-background-100 cursor-pointer transition-colors"
+            title="Actualiser"
+          >
+            <i className="ri-refresh-line text-sm"></i>
+          </button>
+        </div>
+        {user && <ShareLinksPanel userId={user.id} refreshKey={sharesRefresh} />}
+      </div>
 
       {/* Éditeur */}
       {activeDocument && (
@@ -787,9 +812,10 @@ export default function DocumentsPage() {
           userId={user.id}
           userName={user.name || ''}
           title={shareTarget.title || 'Documents partagés'}
+          mode={shareTarget.mode}
           initialFolderId={shareTarget.folderId}
           initialDocIds={shareTarget.docIds}
-          onClose={() => setShareTarget(null)}
+          onClose={() => { setShareTarget(null); setSharesRefresh((n) => n + 1); }}
         />
       )}
     </div>

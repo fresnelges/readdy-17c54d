@@ -320,6 +320,10 @@ export interface ShareRow {
   title: string | null;
   password_hash: string | null;
   content: ShareItem[];
+  kind?: string | null;
+  view_count?: number | null;
+  download_count?: number | null;
+  created_at?: string | null;
 }
 
 /** Jeton de partage unique et imprévisible (cryptographique si disponible). */
@@ -340,21 +344,81 @@ export async function createShare(
   title: string,
   items: ShareItem[],
   passwordHash: string | null,
-): Promise<{ token: string; url: string } | null> {
+  kind: string = 'docs',
+): Promise<{ id: number; token: string; url: string } | null> {
   try {
     const token = generateShareToken();
-    const { error } = await supabase.from('zcall_shares').insert({
-      user_id: userId,
-      token,
-      title,
-      password_hash: passwordHash,
-      content: items,
-    });
+    const { data, error } = await supabase
+      .from('zcall_shares')
+      .insert({
+        user_id: userId,
+        token,
+        title,
+        password_hash: passwordHash,
+        content: items,
+        kind,
+        view_count: 0,
+        download_count: 0,
+      })
+      .select('id')
+      .maybeSingle();
     if (error) throw error;
     const basePath = (typeof __BASE_PATH__ !== 'undefined' ? __BASE_PATH__ : '').replace(/\/$/, '');
-    return { token, url: `${basePath}/partage/${token}` };
+    return { id: Number(data?.id) || 0, token, url: `${basePath}/partage/${token}` };
   } catch {
     return null;
+  }
+}
+
+/** URL absolue (domaine principal + chemin de partage). */
+export function shareAbsoluteUrl(token: string): string {
+  const basePath = (typeof __BASE_PATH__ !== 'undefined' ? __BASE_PATH__ : '').replace(/\/$/, '');
+  const site = getMainSiteUrl();
+  return `${site}${basePath}/partage/${token}`;
+}
+
+/** Liste les liens de partage créés par un marchand (du plus récent au plus ancien). */
+export async function listShares(userId: number): Promise<ShareRow[]> {
+  if (!userId) return [];
+  try {
+    const { data } = await supabase
+      .from('zcall_shares')
+      .select('id, user_id, token, title, password_hash, content, kind, view_count, download_count, created_at')
+      .eq('user_id', userId)
+      .order('created_at', { ascending: false })
+      .limit(100);
+    return (data as ShareRow[]) || [];
+  } catch {
+    return [];
+  }
+}
+
+/** Supprime un lien de partage. */
+export async function deleteShare(id: number): Promise<void> {
+  await supabase.from('zcall_shares').delete().eq('id', id);
+}
+
+/** Incrémente le compteur de consultations d'un partage (best-effort). */
+export async function incrementShareView(id: number): Promise<void> {
+  if (!id) return;
+  try {
+    const { data } = await supabase.from('zcall_shares').select('view_count').eq('id', id).maybeSingle();
+    const current = Number(data?.view_count) || 0;
+    await supabase.from('zcall_shares').update({ view_count: current + 1 }).eq('id', id);
+  } catch {
+    /* best-effort */
+  }
+}
+
+/** Incrémente le compteur de téléchargements d'un partage (best-effort). */
+export async function incrementShareDownload(id: number): Promise<void> {
+  if (!id) return;
+  try {
+    const { data } = await supabase.from('zcall_shares').select('download_count').eq('id', id).maybeSingle();
+    const current = Number(data?.download_count) || 0;
+    await supabase.from('zcall_shares').update({ download_count: current + 1 }).eq('id', id);
+  } catch {
+    /* best-effort */
   }
 }
 
@@ -363,7 +427,7 @@ export async function getShareByToken(token: string): Promise<ShareRow | null> {
   try {
     const { data } = await supabase
       .from('zcall_shares')
-      .select('id, user_id, token, title, password_hash, content')
+      .select('id, user_id, token, title, password_hash, content, kind, view_count, download_count, created_at')
       .eq('token', token)
       .maybeSingle();
     return (data as ShareRow) || null;

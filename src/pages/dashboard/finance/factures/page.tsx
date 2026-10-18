@@ -56,7 +56,6 @@ export default function FinanceFacturesPage() {
   // Clé d'idempotence mémorisée le temps d'un envoi (retry-safe, spec 47).
   const idemKeyRef = useRef<string>('');
 
-  const [prefix, setPrefix] = useState(settings?.invoice_prefix || 'FAC');
   const [defaultTax, setDefaultTax] = useState(String(settings?.default_tax_rate ?? 0));
 
   const filtered = statusFilter === 'all' ? invoices : invoices.filter((i) => i.status === statusFilter);
@@ -209,7 +208,7 @@ export default function FinanceFacturesPage() {
   const saveSettings = async () => {
     setBusy(true);
     try {
-      await finance.saveSettings({ invoice_prefix: prefix || 'FAC', default_tax_rate: parseFloat(defaultTax) || 0, currency: merchantCurrency });
+      await finance.saveSettings({ invoice_prefix: settings?.invoice_prefix || 'FAC', default_tax_rate: parseFloat(defaultTax) || 0, currency: merchantCurrency });
       setSettingsOpen(false);
     } catch (err) {
       setMsg(err instanceof Error ? err.message : 'Erreur');
@@ -461,7 +460,12 @@ export default function FinanceFacturesPage() {
       {settingsOpen && (
         <FinanceModal title="Paramètres de facturation" onClose={() => setSettingsOpen(false)}>
           <div className="grid grid-cols-2 gap-3">
-            <Field label="Préfixe des factures"><input value={prefix} onChange={(e) => setPrefix(e.target.value)} className={inputClass} placeholder="FAC" /></Field>
+            <Field label="Préfixe des factures (verrouillé)">
+              <div className={`${inputClass} flex items-center gap-2 bg-background-100 text-foreground-700`} title="Numérotation gérée automatiquement">
+                <i className="ri-lock-line text-foreground-400"></i>
+                <span className="font-medium">{settings?.invoice_prefix || 'FAC'}</span>
+              </div>
+            </Field>
             <Field label="TVA par défaut (%)"><input type="number" min="0" step="0.01" value={defaultTax} onChange={(e) => setDefaultTax(e.target.value)} className={inputClass} /></Field>
           </div>
           <Field label="Devise">

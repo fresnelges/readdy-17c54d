@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { getShareByToken, type ShareRow } from '@/lib/zcall';
+import { getShareByToken, incrementShareDownload, incrementShareView, type ShareRow } from '@/lib/zcall';
 import { md5 } from '@/lib/md5';
 
 const BRAND_LOGO = 'https://storage.helloreaddy.io/project_files/59392c9e-e303-496e-bac1-59ba5941cf65/07452721-5131-4b23-922e-acc73d68a0a9_compressed_zifek.webp';
@@ -17,6 +17,7 @@ export default function PartagePage() {
   const [password, setPassword] = useState('');
   const [wrong, setWrong] = useState(false);
   const [active, setActive] = useState(0);
+  const viewedRef = useRef(false);
 
   useEffect(() => {
     if (!token) { setLoading(false); return; }
@@ -33,6 +34,13 @@ export default function PartagePage() {
     if (md5(password.trim()) === share.password_hash) { setUnlocked(true); setWrong(false); }
     else setWrong(true);
   };
+
+  // Compteur de consultations : une seule fois par ouverture du lien.
+  useEffect(() => {
+    if (!unlocked || !share || viewedRef.current) return;
+    viewedRef.current = true;
+    void incrementShareView(share.id);
+  }, [unlocked, share]);
 
   const items = share?.content || [];
   const current = items[active];
@@ -81,6 +89,7 @@ export default function PartagePage() {
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
+    if (share) void incrementShareDownload(share.id);
   };
 
   const downloadAll = () => {
@@ -113,6 +122,7 @@ export default function PartagePage() {
         setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
       }, i * 400);
     });
+    if (share) void incrementShareDownload(share.id);
   };
 
   if (loading) {

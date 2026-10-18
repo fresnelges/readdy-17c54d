@@ -114,6 +114,25 @@ export default function HebergementCategoriesModal({
         <div className="flex-1 overflow-y-auto p-5 space-y-5">
           {/* Formulaire création / édition */}
           <div className="pb-5 border-b border-background-200/70">
+            <label className="block text-xs font-medium text-foreground-600 mb-1.5">Modifier un type existant</label>
+            <select
+              value={editing ? String(editing.id) : ''}
+              onChange={(e) => {
+                const id = Number(e.target.value);
+                if (!id) { resetForm(); return; }
+                const target = categories.find((c) => c.id === id);
+                if (target) startEdit(target);
+              }}
+              className="w-full mb-3 px-3 py-2.5 rounded-lg border border-background-200/70 bg-background-50 text-sm text-foreground-800 focus:outline-none focus:border-primary-300 cursor-pointer"
+            >
+              <option value="">— Nouveau type —</option>
+              {ordered.map(({ cat, isChild }) => (
+                <option key={cat.id} value={String(cat.id)}>
+                  {isChild ? '↳ ' : ''}{cat.nom}{cat.idcommerce == null ? ' (par défaut)' : ''}
+                </option>
+              ))}
+            </select>
+
             {editing && (
               <span className="inline-flex items-center gap-1 mb-3 px-2 py-0.5 rounded-full text-xs font-semibold bg-accent-50 text-accent-700">
                 <i className="ri-edit-line"></i> Modification
@@ -256,31 +275,31 @@ export default function HebergementCategoriesModal({
                       <p className="text-sm font-medium text-foreground-800 truncate">{cat.nom}</p>
                       {isChild && <p className="text-[11px] text-foreground-400">Sous-type</p>}
                     </div>
-                    {custom ? (
-                      confirmId === cat.id ? (
-                        <div className="flex items-center gap-1">
-                          <button
-                            onClick={() => remove(cat.id)}
-                            className="px-2 py-1 bg-red-500 text-white rounded text-xs font-medium cursor-pointer hover:bg-red-600"
-                          >
-                            Confirmer
-                          </button>
-                          <button
-                            onClick={() => setConfirmId(null)}
-                            className="px-2 py-1 bg-background-100 text-foreground-600 rounded text-xs cursor-pointer hover:bg-background-200/70"
-                          >
-                            Annuler
-                          </button>
-                        </div>
-                      ) : (
-                        <div className="flex items-center gap-0.5">
-                          <button
-                            onClick={() => startEdit(cat)}
-                            title="Modifier"
-                            className="w-7 h-7 flex items-center justify-center rounded-md text-foreground-400 hover:text-accent-600 hover:bg-accent-50 transition-colors cursor-pointer"
-                          >
-                            <i className="ri-edit-line text-sm"></i>
-                          </button>
+                    <div className="flex items-center gap-0.5">
+                      <button
+                        onClick={() => startEdit(cat)}
+                        title="Modifier"
+                        className="w-7 h-7 flex items-center justify-center rounded-md text-foreground-400 hover:text-accent-600 hover:bg-accent-50 transition-colors cursor-pointer"
+                      >
+                        <i className="ri-edit-line text-sm"></i>
+                      </button>
+                      {custom && (
+                        confirmId === cat.id ? (
+                          <div className="flex items-center gap-1">
+                            <button
+                              onClick={() => remove(cat.id)}
+                              className="px-2 py-1 bg-red-500 text-white rounded text-xs font-medium cursor-pointer hover:bg-red-600"
+                            >
+                              Confirmer
+                            </button>
+                            <button
+                              onClick={() => setConfirmId(null)}
+                              className="px-2 py-1 bg-background-100 text-foreground-600 rounded text-xs cursor-pointer hover:bg-background-200/70"
+                            >
+                              Annuler
+                            </button>
+                          </div>
+                        ) : (
                           <button
                             onClick={() => setConfirmId(cat.id)}
                             title="Supprimer"
@@ -288,13 +307,14 @@ export default function HebergementCategoriesModal({
                           >
                             <i className="ri-delete-bin-line text-sm"></i>
                           </button>
-                        </div>
-                      )
-                    ) : (
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-secondary-100 text-secondary-700 whitespace-nowrap">
-                        Par défaut
-                      </span>
-                    )}
+                        )
+                      )}
+                      {!custom && (
+                        <span className="ml-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-secondary-100 text-secondary-700 whitespace-nowrap">
+                          Par défaut
+                        </span>
+                      )}
+                    </div>
                   </div>
                 );
               })}

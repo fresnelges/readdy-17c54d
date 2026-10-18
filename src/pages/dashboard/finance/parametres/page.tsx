@@ -15,6 +15,7 @@ import {
 } from '@/lib/companyProfile';
 import { FinanceSection, Field, inputClass } from '../components/FinanceUI';
 import { useMerchantCurrency } from '@/hooks/useMerchantCurrency';
+import ImagePicker from '@/components/feature/ImagePicker';
 
 export default function FinanceParametresPage() {
   const { profile, loading, save } = useCompanyProfile();
@@ -27,6 +28,7 @@ export default function FinanceParametresPage() {
   const [prefs, setPrefs] = useState<FinanceAlertPrefs>(alertPrefs);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [logoPickerOpen, setLogoPickerOpen] = useState(false);
 
   useEffect(() => {
     setForm({ ...profile, currency: merchantCurrency });
@@ -79,7 +81,23 @@ export default function FinanceParametresPage() {
             </select>
           </Field>
         </div>
-        <Field label="Logo (URL)"><input value={form.logo_url} onChange={(e) => set('logo_url', e.target.value)} className={inputClass} placeholder="https://..." /></Field>
+        <Field label="Logo de l’entreprise">
+          <div className="flex items-center gap-2">
+            <input value={form.logo_url} onChange={(e) => set('logo_url', e.target.value)} className={inputClass} placeholder="https://..." />
+            <button
+              type="button"
+              onClick={() => setLogoPickerOpen(true)}
+              className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-primary-500 text-background-50 text-xs font-semibold whitespace-nowrap hover:bg-primary-600 transition-colors cursor-pointer flex-shrink-0"
+            >
+              <i className="ri-upload-2-line"></i>Téléverser
+            </button>
+          </div>
+          {form.logo_url && (
+            <div className="mt-2 w-24 h-16 rounded-lg border border-background-200/70 overflow-hidden bg-white flex items-center justify-center">
+              <img src={form.logo_url} alt="Logo" className="max-w-full max-h-full object-contain" />
+            </div>
+          )}
+        </Field>
       </FinanceSection>
 
       <FinanceSection title="Adresse" icon="ri-map-pin-line">
@@ -135,15 +153,30 @@ export default function FinanceParametresPage() {
 
       <FinanceSection title="Numérotation des factures" icon="ri-hashtag">
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-x-3">
-          <Field label="Préfixe"><input value={form.invoice_prefix} onChange={(e) => set('invoice_prefix', e.target.value)} className={inputClass} placeholder="FAC" /></Field>
-          <Field label="Format"><input value={form.invoice_number_format} onChange={(e) => set('invoice_number_format', e.target.value)} className={inputClass} placeholder="FAC-{YYYY}-{SEQ:5}" /></Field>
-          <Field label="Prochain numéro (séquence)"><input type="number" min="1" value={form.next_invoice_seq} onChange={(e) => set('next_invoice_seq', parseInt(e.target.value, 10) || 1)} className={inputClass} /></Field>
+          <Field label="Préfixe">
+            <div className={`${inputClass} flex items-center gap-2 bg-background-100 text-foreground-700`}>
+              <i className="ri-lock-line text-foreground-400"></i><span className="font-medium">{form.invoice_prefix || 'FAC'}</span>
+            </div>
+          </Field>
+          <Field label="Format">
+            <div className={`${inputClass} flex items-center gap-2 bg-background-100 text-foreground-700`}>
+              <i className="ri-lock-line text-foreground-400"></i><span className="font-medium truncate">{form.invoice_number_format || 'FAC-{YYYY}-{SEQ:5}'}</span>
+            </div>
+          </Field>
+          <Field label="Prochain numéro (séquence)">
+            <div className={`${inputClass} flex items-center gap-2 bg-background-100 text-foreground-700`}>
+              <i className="ri-lock-line text-foreground-400"></i><span className="font-medium">{form.next_invoice_seq || 1}</span>
+            </div>
+          </Field>
         </div>
         <div className="mt-1 flex items-center gap-2 text-xs text-foreground-500">
           <i className="ri-arrow-right-line text-primary-500"></i>
           Prochaine facture&nbsp;: <span className="font-semibold text-foreground-900">{nextNumberPreview}</span>
         </div>
-        <p className="text-[11px] text-foreground-400 mt-1.5">Jetons : {'{PREFIX} {YYYY} {YY} {MM} {SEQ:5}'}. La numérotation est continue et gérée automatiquement.</p>
+        <p className="text-[11px] text-foreground-400 mt-1.5 flex items-start gap-1">
+          <i className="ri-information-line mt-0.5"></i>
+          Jetons : {'{PREFIX} {YYYY} {YY} {MM} {SEQ:5}'}. La numérotation est continue et incrémentée automatiquement à chaque facture — elle n’est pas modifiable.
+        </p>
       </FinanceSection>
 
       <FinanceSection title="Conditions & modes de paiement" icon="ri-hand-coin-line">
@@ -207,6 +240,13 @@ export default function FinanceParametresPage() {
           Enregistrer les paramètres
         </button>
       </div>
+
+      <ImagePicker
+        isOpen={logoPickerOpen}
+        onClose={() => setLogoPickerOpen(false)}
+        onSelect={(url) => set('logo_url', url)}
+        selectedUrl={form.logo_url}
+      />
     </div>
   );
 }
