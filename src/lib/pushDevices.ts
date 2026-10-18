@@ -254,6 +254,7 @@ export function notificationTitle(type: string | null | undefined, fallback = 'Z
     case 'booking': return 'Rendez-vous';
     case 'vendor': return 'Nouveau vendeur';
     case 'stock': return 'Alerte stock';
+    case 'finance': return 'Alerte financière';
     case 'form': return 'Nouveau formulaire rempli';
     case 'store_transfer': return 'Transfert reçu';
     case 'loyalty_points': return 'Points de fidélité';
@@ -283,6 +284,8 @@ export function notificationTargetPath(
       return '/dashboard/apps/zcalendar';
     case 'stock':
       return '/dashboard/gestion-stock';
+    case 'finance':
+      return '/dashboard/finance';
     case 'form':
       return '/dashboard/apps/forms/responses';
     case 'vendor':

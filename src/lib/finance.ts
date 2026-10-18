@@ -59,13 +59,27 @@ export interface FinanceExpense {
   created_at: string;
 }
 
+export type InvoiceDocType = 'invoice' | 'quote';
+
 export interface FinanceInvoice {
   id: number;
   merchant_id: number;
   number: string;
+  /** Facture ou devis. */
+  doc_type?: InvoiceDocType | null;
   customer_name: string | null;
   customer_phone: string | null;
   customer_email: string | null;
+  customer_address?: string | null;
+  customer_ice?: string | null;
+  /** Date de la vente / de la prestation (si différente de l'émission). */
+  sale_date?: string | null;
+  /** Bon de commande ou devis rattaché. */
+  reference?: string | null;
+  payment_terms?: string | null;
+  payment_method?: string | null;
+  legal_mentions?: string | null;
+  source_quote_id?: number | null;
   status: InvoiceStatus;
   issue_date: string;
   due_date: string | null;
@@ -90,6 +104,11 @@ export interface FinanceInvoiceItem {
   quantity: number;
   unit_price: number;
   subtotal: number;
+  /** Origine de la ligne : produit du catalogue, service, ou saisie libre. */
+  item_type?: 'product' | 'service' | 'custom' | null;
+  /** Remise en montant appliquée à la ligne. */
+  discount?: number | null;
+  product_id?: number | null;
 }
 
 export interface FinanceSupplier {

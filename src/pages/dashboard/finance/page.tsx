@@ -3,7 +3,6 @@ import { Link } from 'react-router-dom';
 import { useFinance } from '@/hooks/useFinance';
 import { useMerchantClients } from '@/hooks/useMerchantClients';
 import {
-  computeFinanceAlerts,
   formatMoney,
   inRange,
   monthlySeries,
@@ -11,6 +10,7 @@ import {
   type FinanceAlert,
   type Period,
 } from '@/lib/finance';
+import { buildFinanceAlerts } from '@/lib/financeAlerts';
 import { REVENUE_SOURCE_META } from '@/lib/financeSync';
 import { FinanceStatCard, FinanceSection, FinanceEmpty, PeriodFilter } from './components/FinanceUI';
 
@@ -70,30 +70,20 @@ export default function FinanceOverviewPage() {
   const series = useMemo(() => monthlySeries(transactions, expenses, 6), [transactions, expenses]);
 
   const alerts = useMemo<FinanceAlert[]>(() => {
-    const supplierBalances = (finance.suppliers || []).map((s) => {
-      const txs = (finance.supplierTransactions || []).filter((t) => t.supplier_id === s.id && t.type === 'invoice' && t.due_date);
-      const dueDate = txs.length > 0 ? txs.map((t) => t.due_date as string).sort()[0] : null;
-      return { name: s.name, balance: Math.max(0, finance.supplierBalance(s.id)), dueDate };
-    });
-    const creditBalances = finance.credit?.balances || {};
-    const creditOverdue = (finance.credit?.customers || [])
-      .map((c) => ({ name: c.full_name, balance: creditBalances[c.id] || 0, limit: c.credit_limit }))
-      .filter((c) => c.balance > 0);
-    return computeFinanceAlerts(
+    return buildFinanceAlerts(
       {
         invoices: finance.invoices,
-        supplierBalances,
+        suppliers: finance.suppliers,
+        supplierTransactions: finance.supplierTransactions,
         recurring: finance.recurring,
-        accountBalances: Object.values(accountBalances),
-        creditOverdue,
+        accountBalances,
+        credit: finance.credit ? { customers: finance.credit.customers, balances: finance.credit.balances } : null,
         expenses,
-        currency,
+        supplierBalance: finance.supplierBalance,
+        alertPrefs: finance.alertPrefs,
       },
-      finance.alertPrefs
-    ).sort((a, b) => {
-      const order = { danger: 0, warning: 1, info: 2 } as const;
-      return order[a.severity] - order[b.severity];
-    });
+      currency,
+    );
   }, [finance, expenses, currency, accountBalances]);
 
   const pendingPayments = useMemo(
@@ -120,6 +110,34 @@ export default function FinanceOverviewPage() {
     () => Object.values(monthRevenueBySource).reduce((s, v) => s + v, 0),
     [monthRevenueBySource]
   );
+
+  // Facturation : total émis vs réellement encaissé sur la période choisie.
+  const billing = useMemo(() => {
+    const list = finance.invoices.filter(
+      (i) => (i.doc_type || 'invoice') === 'invoice' && i.status !== 'cancelled' && inRange(i.issue_date, range),
+    );
+    const total = list.reduce((s, i) => s + Number(i.total), 0);
+    const collected = list.reduce((s, i) => s + Number(i.amount_paid), 0);
+    const pending = Math.max(0, total - collected);
+    const byClient = new Map<string, { name: string; billed: number; collected: number }>();
+    list.forEach((i) => {
+      const name = (i.customer_name || 'Client sans nom').trim();
+      const key = name.toLowerCase();
+      const row = byClient.get(key) || { name, billed: 0, collected: 0 };
+      row.billed += Number(i.total);
+      row.collected += Number(i.amount_paid);
+      byClient.set(key, row);
+    });
+    const topClients = Array.from(byClient.values()).sort((a, b) => b.billed - a.billed).slice(0, 5);
+    return {
+      total,
+      collected,
+      pending,
+      rate: total > 0 ? (collected / total) * 100 : 0,
+      count: list.length,
+      topClients,
+    };
+  }, [finance.invoices, range]);
 
   if (loading) {
     return (
@@ -194,6 +212,114 @@ export default function FinanceOverviewPage() {
         <FinanceStatCard label="Paiements en attente" value={formatMoney(pendingPayments, currency)} icon="ri-time-line" tone="secondary" hint="Factures non soldées" />
         <FinanceStatCard label="Trésorerie prévue" value={formatMoney(totalCash + pendingPayments + receivables - payables, currency)} icon="ri-funds-line" tone="primary" hint="Projection simple" />
       </div>
+
+      {/* Facturé vs encaissé */}
+      <FinanceSection
+        title="Facturé vs réellement encaissé"
+        icon="ri-file-text-line"
+        action={
+          <Link to="/dashboard/finance/factures" className="text-xs text-primary-600 hover:text-primary-700 font-medium cursor-pointer whitespace-nowrap">
+            Voir les factures
+          </Link>
+        }
+      >
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+          <div>
+            <div className="grid grid-cols-3 gap-2.5 mb-4">
+              <div className="rounded-lg bg-background-100 p-3">
+                <p className="text-[11px] text-foreground-500">Total facturé</p>
+                <p className="text-sm font-bold text-foreground-950 mt-0.5 truncate">{formatMoney(billing.total, currency)}</p>
+              </div>
+              <div className="rounded-lg bg-primary-50 p-3">
+                <p className="text-[11px] text-primary-700">Encaissé</p>
+                <p className="text-sm font-bold text-primary-800 mt-0.5 truncate">{formatMoney(billing.collected, currency)}</p>
+              </div>
+              <div className="rounded-lg bg-accent-50 p-3">
+                <p className="text-[11px] text-accent-700">Reste à encaisser</p>
+                <p className="text-sm font-bold text-accent-800 mt-0.5 truncate">{formatMoney(billing.pending, currency)}</p>
+              </div>
+            </div>
+
+            <div className="space-y-3">
+              <div>
+                <div className="flex items-center justify-between text-xs mb-1.5">
+                  <span className="text-foreground-600">Total facturé</span>
+                  <span className="font-semibold text-foreground-900">{formatMoney(billing.total, currency)}</span>
+                </div>
+                <div className="h-2.5 rounded-full bg-background-100 overflow-hidden">
+                  <div className="h-full rounded-full bg-secondary-500" style={{ width: billing.total > 0 ? '100%' : '0%' }}></div>
+                </div>
+              </div>
+              <div>
+                <div className="flex items-center justify-between text-xs mb-1.5">
+                  <span className="text-foreground-600">Réellement encaissé</span>
+                  <span className="font-semibold text-primary-700">
+                    {formatMoney(billing.collected, currency)} · {Math.round(billing.rate)} %
+                  </span>
+                </div>
+                <div className="h-2.5 rounded-full bg-background-100 overflow-hidden">
+                  <div className="h-full rounded-full bg-primary-500" style={{ width: `${Math.min(100, Math.max(0, billing.rate))}%` }}></div>
+                </div>
+              </div>
+              <div>
+                <div className="flex items-center justify-between text-xs mb-1.5">
+                  <span className="text-foreground-600">Reste à encaisser</span>
+                  <span className="font-semibold text-accent-700">
+                    {formatMoney(billing.pending, currency)} · {Math.round(100 - billing.rate)} %
+                  </span>
+                </div>
+                <div className="h-2.5 rounded-full bg-background-100 overflow-hidden">
+                  <div className="h-full rounded-full bg-accent-500" style={{ width: `${Math.min(100, Math.max(0, 100 - billing.rate))}%` }}></div>
+                </div>
+              </div>
+            </div>
+            <p className="text-[11px] text-foreground-400 mt-3 flex items-start gap-1">
+              <i className="ri-information-line mt-0.5"></i>
+              {billing.count === 0
+                ? 'Aucune facture émise sur cette période.'
+                : `${billing.count} facture(s) sur la période sélectionnée. L’encaissé correspond aux factures marquées payées.`}
+            </p>
+          </div>
+
+          <div>
+            <p className="text-xs font-semibold text-foreground-700 mb-2 flex items-center gap-1.5">
+              <i className="ri-trophy-line text-accent-500"></i>
+              Clients les plus facturés
+            </p>
+            {billing.topClients.length === 0 ? (
+              <FinanceEmpty
+                icon="ri-user-line"
+                title="Aucun client facturé"
+                hint="Créez une facture depuis l’onglet Factures pour voir le classement."
+              />
+            ) : (
+              <div className="divide-y divide-background-200/70">
+                {billing.topClients.map((c, index) => {
+                  const rate = c.billed > 0 ? (c.collected / c.billed) * 100 : 0;
+                  return (
+                    <div key={`${c.name}-${index}`} className="flex items-center gap-3 py-2.5">
+                      <span className="w-4 text-xs font-bold text-foreground-400">{index + 1}</span>
+                      <span className="w-8 h-8 rounded-full bg-accent-100 text-accent-700 flex items-center justify-center text-xs font-bold flex-shrink-0">
+                        {c.name.charAt(0).toUpperCase()}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm text-foreground-800 truncate">{c.name}</p>
+                        <div className="flex items-center gap-1.5 mt-1">
+                          <div className="h-1.5 flex-1 rounded-full bg-background-100 overflow-hidden">
+                            <div className="h-full rounded-full bg-primary-500" style={{ width: `${Math.min(100, Math.max(0, rate))}%` }}></div>
+                          </div>
+                          <span className="text-[10px] text-foreground-400 whitespace-nowrap">{Math.round(rate)} % payé</span>
+                        </div>
+                      </div>
+                      <span className="text-sm font-semibold text-foreground-950 whitespace-nowrap">{formatMoney(c.billed, currency)}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      </FinanceSection>
 
       {/* Revenus du mois par source */}
       <FinanceSection

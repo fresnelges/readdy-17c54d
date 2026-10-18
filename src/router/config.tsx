@@ -164,6 +164,9 @@ import FinanceRevenusPage from "../pages/dashboard/finance/revenus/page";
 import FinanceDepensesPage from "../pages/dashboard/finance/depenses/page";
 import FinanceTresoreriePage from "../pages/dashboard/finance/tresorerie/page";
 import FinanceFacturesPage from "../pages/dashboard/finance/factures/page";
+import NewInvoicePage from "../pages/dashboard/finance/factures/nouvelle/page";
+import FinanceDevisPage from "../pages/dashboard/finance/devis/page";
+import NewQuotePage from "../pages/dashboard/finance/devis/nouvelle/page";
 import FinanceClientsPage from "../pages/dashboard/finance/clients/page";
 import FinanceCreditPage from "../pages/dashboard/finance/credit/page";
 import FinanceFournisseursPage from "../pages/dashboard/finance/fournisseurs/page";
@@ -379,6 +382,9 @@ const routes: RouteObject[] = [
           { path: "depenses", element: <FinanceDepensesPage /> },
           { path: "tresorerie", element: <FinanceTresoreriePage /> },
           { path: "factures", element: <FinanceFacturesPage /> },
+          { path: "factures/nouvelle", element: <NewInvoicePage /> },
+          { path: "devis", element: <FinanceDevisPage /> },
+          { path: "devis/nouvelle", element: <NewQuotePage /> },
           { path: "clients", element: <FinanceClientsPage /> },
           { path: "credit", element: <FinanceCreditPage /> },
           { path: "fournisseurs", element: <FinanceFournisseursPage /> },

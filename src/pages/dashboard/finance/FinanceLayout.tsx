@@ -1,6 +1,7 @@
 import { NavLink, Outlet } from 'react-router-dom';
 import ErrorBoundary from '@/components/feature/ErrorBoundary';
 import AppGate from '@/components/feature/AppGate';
+import FinanceAlertWatcher from '@/pages/dashboard/finance/components/FinanceAlertWatcher';
 
 const TABS: { to: string; label: string; icon: string; end?: boolean }[] = [
   { to: '/dashboard/finance', label: "Vue d'ensemble", icon: 'ri-dashboard-3-line', end: true },
@@ -8,6 +9,7 @@ const TABS: { to: string; label: string; icon: string; end?: boolean }[] = [
   { to: '/dashboard/finance/depenses', label: 'Dépenses', icon: 'ri-shopping-bag-3-line' },
   { to: '/dashboard/finance/tresorerie', label: 'Trésorerie', icon: 'ri-bank-line' },
   { to: '/dashboard/finance/factures', label: 'Factures', icon: 'ri-file-text-line' },
+  { to: '/dashboard/finance/devis', label: 'Devis', icon: 'ri-file-list-3-line' },
   { to: '/dashboard/finance/clients', label: 'Clients', icon: 'ri-user-line' },
   { to: '/dashboard/finance/credit', label: 'Crédit', icon: 'ri-book-2-line' },
   { to: '/dashboard/finance/fournisseurs', label: 'Fournisseurs', icon: 'ri-truck-line' },
@@ -55,6 +57,7 @@ export default function FinanceLayout() {
         ))}
       </div>
 
+      <FinanceAlertWatcher />
       <ErrorBoundary scope="Finance">
         <Outlet />
       </ErrorBoundary>

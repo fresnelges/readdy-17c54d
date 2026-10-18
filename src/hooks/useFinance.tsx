@@ -76,9 +76,19 @@ function orderAmount(v: string | number | null | undefined): number {
 
 export interface NewInvoiceInput {
   number?: string;
+  doc_type?: 'invoice' | 'quote';
   customer_name: string;
   customer_phone?: string | null;
   customer_email?: string | null;
+  customer_address?: string | null;
+  customer_ice?: string | null;
+  sale_date?: string | null;
+  reference?: string | null;
+  /** Devis d'origine quand une facture est générée depuis un devis. */
+  source_quote_id?: number | null;
+  payment_terms?: string | null;
+  payment_method?: string | null;
+  legal_mentions?: string | null;
   status?: InvoiceStatus;
   issue_date?: string;
   due_date?: string | null;
@@ -342,7 +352,11 @@ export function useFinance() {
     async (input: NewInvoiceInput): Promise<FinanceInvoice> => {
       if (!merchantId) throw new Error('Non connecté');
       const number = input.number?.trim() || (await nextInvoiceNumber());
-      const subtotal = input.items.reduce((s, it) => s + (Number(it.quantity) || 0) * (Number(it.unit_price) || 0), 0);
+      // Total HT = somme des lignes nettes (quantité × prix − remise ligne).
+      const subtotal = input.items.reduce((s, it) => {
+        const gross = (Number(it.quantity) || 0) * (Number(it.unit_price) || 0);
+        return s + Math.max(0, gross - (Number(it.discount) || 0));
+      }, 0);
       const discount = input.discount || 0;
       const taxRate = input.tax_rate || 0;
       const taxable = Math.max(0, subtotal - discount);
@@ -353,9 +367,18 @@ export function useFinance() {
         .insert({
           merchant_id: merchantId,
           number,
+          doc_type: input.doc_type || 'invoice',
           customer_name: input.customer_name,
           customer_phone: input.customer_phone ?? null,
           customer_email: input.customer_email ?? null,
+          customer_address: input.customer_address ?? null,
+          customer_ice: input.customer_ice ?? null,
+          sale_date: input.sale_date ?? null,
+          reference: input.reference ?? null,
+          source_quote_id: input.source_quote_id ?? null,
+          payment_terms: input.payment_terms ?? null,
+          payment_method: input.payment_method ?? null,
+          legal_mentions: input.legal_mentions ?? null,
           status: input.status || 'draft',
           issue_date: input.issue_date || new Date().toISOString().slice(0, 10),
           due_date: input.due_date ?? null,
@@ -380,7 +403,10 @@ export function useFinance() {
           description: it.description,
           quantity: Number(it.quantity) || 1,
           unit_price: Number(it.unit_price) || 0,
-          subtotal: (Number(it.quantity) || 1) * (Number(it.unit_price) || 0),
+          item_type: it.item_type || 'custom',
+          discount: Number(it.discount) || 0,
+          product_id: it.product_id ?? null,
+          subtotal: Math.max(0, (Number(it.quantity) || 1) * (Number(it.unit_price) || 0) - (Number(it.discount) || 0)),
         }));
       if (items.length > 0) {
         await supabase.from('finance_invoice_items').insert(items);
