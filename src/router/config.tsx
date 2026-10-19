@@ -87,6 +87,7 @@ import ContentStudioProjectPage from "../pages/dashboard/apps/content-studio/pro
 import ContentStudioMediaPage from "../pages/dashboard/apps/content-studio/media/page";
 import ContentStudioCalendarPage from "../pages/dashboard/apps/content-studio/calendar/page";
 import ContentStudioSeriesPage from "../pages/dashboard/apps/content-studio/series/page";
+import ContentStudioVoicePage from "../pages/dashboard/apps/content-studio/voice/page";
 import ZStudioHomePage from "../pages/dashboard/apps/zstudio/page";
 import ZStudioWizardPage from "../pages/dashboard/apps/zstudio/wizard/page";
 import ZStudioCreationsPage from "../pages/dashboard/apps/zstudio/creations/page";
@@ -173,6 +174,13 @@ import FinanceFournisseursPage from "../pages/dashboard/finance/fournisseurs/pag
 import FinanceRapportsPage from "../pages/dashboard/finance/rapports/page";
 import FinanceAiPage from "../pages/dashboard/finance/ai/page";
 import FinanceParametresPage from "../pages/dashboard/finance/parametres/page";
+import BlogPage from "../pages/public/BlogPage";
+import BlogArticlePage from "../pages/public/BlogArticlePage";
+import DocumentationPage from "../pages/public/DocumentationPage";
+import ApiPage from "../pages/public/ApiPage";
+import CommunityPage from "../pages/public/CommunityPage";
+import StatusPage from "../pages/public/StatusPage";
+import SuperAdminBlogPage from "../pages/superadmin/blog/page";
 
 const routes: RouteObject[] = [
   {
@@ -190,6 +198,30 @@ const routes: RouteObject[] = [
   {
     path: "/temoignages",
     element: <TestimonialsPage />,
+  },
+  {
+    path: "/blog",
+    element: <BlogPage />,
+  },
+  {
+    path: "/blog/:slug",
+    element: <BlogArticlePage />,
+  },
+  {
+    path: "/documentation",
+    element: <DocumentationPage />,
+  },
+  {
+    path: "/api",
+    element: <ApiPage />,
+  },
+  {
+    path: "/communaute",
+    element: <CommunityPage />,
+  },
+  {
+    path: "/status",
+    element: <StatusPage />,
   },
   // ── Accès via domaine personnalisé ──────────────────────────
   // https://nomdedomaine.com/admin  → dashboard du marchand
@@ -370,6 +402,8 @@ const routes: RouteObject[] = [
       { path: "orders", element: <OrdersPage /> },
       { path: "customers/:clientId", element: <CustomerDetailPage /> },
       { path: "customers", element: <CustomersPage /> },
+      { path: "customer/credit/:id", element: <CreditCustomerPage /> },
+      { path: "customer/:clientId", element: <CustomerDetailPage /> },
       { path: "messages", element: <MerchantMessagesPage /> },
       { path: "credit", element: <CreditPage /> },
       { path: "credit/customer/:id", element: <CreditCustomerPage /> },
@@ -447,6 +481,7 @@ const routes: RouteObject[] = [
       { path: "content-studio/media", element: <ContentStudioMediaPage /> },
       { path: "content-studio/calendar", element: <ContentStudioCalendarPage /> },
       { path: "content-studio/series", element: <ContentStudioSeriesPage /> },
+      { path: "content-studio/voice", element: <ContentStudioVoicePage /> },
       { path: "content-studio/project/:id", element: <ContentStudioProjectPage /> },
       { path: "zstudio", element: <ZStudioHomePage /> },
       { path: "zstudio/wizard", element: <ZStudioWizardPage /> },
@@ -498,6 +533,7 @@ const routes: RouteObject[] = [
       { path: "settings", element: <SuperAdminSettings /> },
       { path: "pwa", element: <SuperAdminPwaPage /> },
       { path: "team", element: <SuperAdminTeamPage /> },
+      { path: "blog", element: <SuperAdminBlogPage /> },
       { path: "activity", element: <SuperAdminActivityPage /> },
       { path: "homepage", element: <SuperAdminHomepage /> },
       { path: "temoignages", element: <SuperAdminTestimonials /> },

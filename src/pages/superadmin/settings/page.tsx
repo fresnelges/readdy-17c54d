@@ -8,6 +8,7 @@ import CloudflareSettings from './components/CloudflareSettings';
 import OneSignalSettings from './components/OneSignalSettings';
 import SfuSettings from './components/SfuSettings';
 import WhisperSettings from './components/WhisperSettings';
+import TtsSettings from './components/TtsSettings';
 
 interface ApiKeys {
   xai: string;
@@ -562,6 +563,18 @@ export default function SuperAdminSettingsPage() {
           Saisie vocale (speech-to-text) dans l&apos;espace client, alimentée par votre serveur Whisper.
         </p>
         <WhisperSettings />
+      </div>
+
+      {/* Synthèse vocale (Text-to-Speech Kokoro) */}
+      <div className="mt-8 max-w-3xl">
+        <h3 className="text-base font-semibold text-foreground-950 mb-3 flex items-center gap-2">
+          <i className="ri-volume-up-line text-foreground-500"></i>
+          Synthèse vocale (Text-to-Speech)
+        </h3>
+        <p className="text-xs text-foreground-500 mb-4">
+          Serveur vocal Kokoro — lecture audio des réponses de l&apos;assistant et génération de voix off.
+        </p>
+        <TtsSettings />
       </div>
 
       {/* Notifications push (OneSignal) */}

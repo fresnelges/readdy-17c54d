@@ -86,6 +86,31 @@ function str(v: unknown): string {
   return v == null ? "" : String(v);
 }
 
+/** Transforme un titre en slug URL (sans accents, tirets). */
+function slugify(input: string): string {
+  const base = (input || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 70);
+  return base || "article";
+}
+
+/** Extrait un objet JSON d'une réponse IA (même entourée de texte/fences). */
+function parseJsonObject(raw: string): Row | null {
+  const text = stripFences(raw || "");
+  const start = text.indexOf("{");
+  const end = text.lastIndexOf("}");
+  if (start < 0 || end <= start) return null;
+  try {
+    return JSON.parse(text.slice(start, end + 1)) as Row;
+  } catch {
+    return null;
+  }
+}
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 async function gatherShopContext(supabase: any, idcommerce: number): Promise<string> {
   const parts: string[] = [];
@@ -1142,6 +1167,133 @@ Deno.serve(async (req: Request) => {
       return new Response(
         JSON.stringify({ error: "Aucune clé API IA n'est configurée. Contactez le support pour activer l'assistant." }),
         { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+      );
+    }
+
+    // ── Action dédiée : rédiger ET publier un article de blog ──
+    // Utilisée par l'assistant flottant du commerçant : « rédige un article
+    // sur X et publie-le » → l'IA écrit l'article complet puis on l'insère
+    // directement dans blog_articles (statut publié).
+    if (str(payload?.action) === "blog_article") {
+      const topic = str(payload?.topic || payload?.message).trim();
+      const publish = payload?.publish !== false;
+      if (!topic) {
+        return new Response(JSON.stringify({ error: "Sujet de l'article manquant." }), {
+          status: 400,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+
+      const articlePrompt = `Tu es rédacteur web pour Zifek, plateforme qui aide les commerçants marocains à digitaliser leur activité.
+Rédige un article de blog complet, utile et concret sur le sujet suivant : "${topic}".
+
+Contraintes :
+- Langue : français, ton professionnel mais chaleureux.
+- 600 à 900 mots.
+- Structure en 3 à 5 sections avec des titres commençant par "## ".
+- Des listes à puces avec "- " quand c'est pertinent.
+- Une introduction accrocheuse et une conclusion actionnable.
+- Pas de bloc de code, pas de markdown autre que ## et -.
+
+Réponds UNIQUEMENT avec un objet JSON valide, sans texte autour, au format :
+{"title": "...", "excerpt": "...120 caractères max...", "content": "...markdown...", "tags": ["...", "...", "..."]}`;
+
+      const articleBody: Row = {
+        model: active.model,
+        messages: [
+          { role: "system", content: "Tu réponds uniquement en JSON valide, sans commentaire." },
+          { role: "user", content: articlePrompt },
+        ],
+        temperature: 0.7,
+        max_tokens: 3000,
+      };
+      if (active.name === "Ollama") articleBody.stream = false;
+
+      const articleStarted = Date.now();
+      const articleResp = await fetch(active.endpoint, {
+        method: "POST",
+        headers: active.headers(active.apiKey || ""),
+        body: JSON.stringify(articleBody),
+      });
+
+      if (!articleResp.ok) {
+        const errText = await articleResp.text();
+        console.error(`[mon-assistant][blog] ${active.name} ${articleResp.status}:`, errText.slice(0, 200));
+        return new Response(JSON.stringify({ error: `Erreur API IA ${active.name} (${articleResp.status}).` }), {
+          status: 500,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+
+      const articleData = (await articleResp.json()) as Row;
+      const articleText = extractText(articleData) || "";
+      const parsed = parseJsonObject(articleText);
+      if (!parsed || !str(parsed.title) || !str(parsed.content)) {
+        return new Response(
+          JSON.stringify({ error: "L'IA n'a pas renvoyé d'article exploitable. Reformulez le sujet." }),
+          { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+        );
+      }
+
+      const title = str(parsed.title).slice(0, 160);
+      const excerpt = str(parsed.excerpt).slice(0, 300);
+      const content = str(parsed.content);
+      const tagsRaw = Array.isArray(parsed.tags) ? (parsed.tags as unknown[]).map((t) => str(t)).filter(Boolean) : [];
+      const tags = (tagsRaw.length > 0 ? tagsRaw : ["conseils", "commerce"]).slice(0, 5).join(", ");
+      const slug = `${slugify(title)}-${Date.now().toString(36).slice(-4)}`;
+      const nowIso = new Date().toISOString();
+
+      const { data: inserted, error: insErr } = await supabase
+        .from("blog_articles")
+        .insert({
+          title,
+          slug,
+          excerpt,
+          content,
+          tags,
+          author_id: userId,
+          idcommerce: userId,
+          status: publish ? "published" : "draft",
+          published_at: publish ? nowIso : null,
+          created_at: nowIso,
+          updated_at: nowIso,
+        })
+        .select("id, title, slug")
+        .maybeSingle();
+
+      if (insErr) {
+        console.error("[mon-assistant][blog] insert error:", insErr.message);
+        return new Response(
+          JSON.stringify({ error: `Article rédigé mais non enregistré : ${insErr.message}` }),
+          { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+        );
+      }
+
+      try {
+        const usage = (articleData?.usage || {}) as Row;
+        await supabase.from("zifek_api_logs").insert({
+          provider: active.name,
+          model: active.model,
+          endpoint: active.endpoint,
+          request_tokens: Number(usage.prompt_tokens || usage.input_tokens || 0),
+          response_tokens: Number(usage.completion_tokens || usage.output_tokens || 0),
+          duration_ms: Date.now() - articleStarted,
+          status: "success",
+          user_id: userId,
+        });
+      } catch { /* best-effort */ }
+
+      const words = content.split(/\s+/).filter(Boolean).length;
+      const reply = publish
+        ? `Article publié sur le blog Zifek : « ${title} » (${words} mots). Il est déjà visible sur /blog. Vous pouvez le modifier depuis SuperAdmin → Blog.`
+        : `Article rédigé et enregistré en brouillon : « ${title} » (${words} mots). Publiez-le depuis SuperAdmin → Blog.`;
+
+      return new Response(
+        JSON.stringify({
+          reply,
+          article: { id: inserted?.id ?? null, title, slug, status: publish ? "published" : "draft" },
+        }),
+        { headers: { ...corsHeaders, "Content-Type": "application/json" } },
       );
     }
 

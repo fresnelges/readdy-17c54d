@@ -19,6 +19,7 @@ import {
 } from '@/lib/invoiceDoc';
 import { Field, inputClass } from '@/pages/dashboard/finance/components/FinanceUI';
 import InvoiceHeaderBlock from '@/pages/dashboard/finance/components/InvoiceHeaderBlock';
+import InvoiceComplianceBlock from '@/pages/dashboard/finance/components/InvoiceComplianceBlock';
 import ClientPickerBlock, { type CustomerFields } from '@/pages/dashboard/finance/components/ClientPickerBlock';
 import LineItemsEditor, { type CatalogItem } from '@/pages/dashboard/finance/components/LineItemsEditor';
 import InvoiceTotalsBlock from '@/pages/dashboard/finance/components/InvoiceTotalsBlock';
@@ -61,10 +62,10 @@ export default function InvoiceEditor({ docType }: { docType: DocType }) {
   }, [profile.payment_terms, profile.legal_mentions]);
 
   useEffect(() => {
-    if (!taxTouched.current && profile.default_vat_rate != null) {
-      setTaxRate(profile.default_vat_rate);
-    }
-  }, [profile.default_vat_rate]);
+    if (taxTouched.current) return;
+    // TVA appliquée uniquement si le commerce est assujetti (Paramètres facturation).
+    setTaxRate(profile.vat_subject ? profile.default_vat_rate : 0);
+  }, [profile.default_vat_rate, profile.vat_subject]);
 
   // Catalogue produits + services du marchand.
   const merchantId = finance.merchantId;
@@ -178,6 +179,13 @@ export default function InvoiceEditor({ docType }: { docType: DocType }) {
 
   const handleSave = async () => {
     setError(null);
+    // Conformité Art. 145 : une facture doit porter l'ICE et l'IF de l'émetteur.
+    if (!isQuote && (!profile.ice.trim() || !profile.if_number.trim())) {
+      setError(
+        'Facture non conforme (Art. 145) : renseignez votre ICE (15 chiffres) et votre IF dans Paramètres facturation avant d’émettre une facture.',
+      );
+      return;
+    }
     if (!customer.name.trim()) {
       setError('Le nom du client est obligatoire (bloc 2).');
       return;
@@ -270,6 +278,14 @@ export default function InvoiceEditor({ docType }: { docType: DocType }) {
 
       <InvoiceHeaderBlock profile={profile} />
 
+      <InvoiceComplianceBlock
+        profile={profile}
+        customerName={customer.name}
+        customerIce={customer.ice}
+        taxRate={taxRate}
+        isQuote={isQuote}
+      />
+
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
         <div className="lg:col-span-2 space-y-5">
           <ClientPickerBlock
@@ -302,6 +318,7 @@ export default function InvoiceEditor({ docType }: { docType: DocType }) {
             onMentions={setMentions}
             currency={currency}
             isQuote={isQuote}
+            vatSubject={profile.vat_subject}
           />
         </div>
 

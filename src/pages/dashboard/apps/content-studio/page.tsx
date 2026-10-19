@@ -136,6 +136,13 @@ export default function ContentStudioHomePage() {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Link
+            to="/dashboard/content-studio/voice"
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-accent-500 text-background-50 text-sm font-semibold whitespace-nowrap hover:bg-accent-600 transition-colors cursor-pointer no-underline"
+          >
+            <i className="ri-volume-up-line"></i>
+            Text-to-Voice
+          </Link>
+          <Link
             to="/dashboard/content-studio/series"
             className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full border border-background-200/70 bg-background-50 text-sm font-medium text-foreground-700 whitespace-nowrap hover:border-accent-300 hover:text-foreground-900 transition-colors cursor-pointer"
           >

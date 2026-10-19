@@ -16,6 +16,8 @@ interface Props {
   onMentions: (v: string) => void;
   currency: string;
   isQuote: boolean;
+  /** Le commerce est-il assujetti à la TVA (Paramètres → Fiscalité) ? */
+  vatSubject: boolean;
 }
 
 // Bloc 5 — totaux, TVA et modalités de paiement.
@@ -33,6 +35,7 @@ export default function InvoiceTotalsBlock({
   onMentions,
   currency,
   isQuote,
+  vatSubject,
 }: Props) {
   const standardRates = VAT_RATES.map((r) => r.value);
   const hasCustomRate = !standardRates.includes(taxRate);
@@ -55,16 +58,31 @@ export default function InvoiceTotalsBlock({
               />
             </Field>
             <Field label="TVA applicable">
-              <select
-                value={String(taxRate)}
-                onChange={(e) => onTaxRate(parseFloat(e.target.value) || 0)}
-                className={`${inputClass} cursor-pointer`}
-              >
-                {hasCustomRate && <option value={String(taxRate)}>{taxRate} % (personnalisé)</option>}
-                {VAT_RATES.map((r) => <option key={r.value} value={String(r.value)}>{r.label}</option>)}
-              </select>
+              {vatSubject ? (
+                <select
+                  value={String(taxRate)}
+                  onChange={(e) => onTaxRate(parseFloat(e.target.value) || 0)}
+                  className={`${inputClass} cursor-pointer`}
+                >
+                  {hasCustomRate && <option value={String(taxRate)}>{taxRate} % (personnalisé)</option>}
+                  {VAT_RATES.map((r) => <option key={r.value} value={String(r.value)}>{r.label}</option>)}
+                </select>
+              ) : (
+                <div className={`${inputClass} flex items-center gap-2 bg-background-100 text-foreground-600`}>
+                  <i className="ri-lock-line text-foreground-400"></i>
+                  <span className="text-xs">Non assujetti — TVA 0 %</span>
+                </div>
+              )}
             </Field>
           </div>
+
+          {!vatSubject && (
+            <p className="text-[11px] text-accent-700 bg-accent-50 rounded-md px-2.5 py-2 mb-2 flex items-start gap-1.5">
+              <i className="ri-information-line mt-0.5 flex-shrink-0"></i>
+              Vous n’êtes pas assujetti à la TVA. Activez « Assujetti à la TVA » dans
+              Paramètres facturation pour l’appliquer partout (factures, commandes, devis).
+            </p>
+          )}
 
           <Field label="Conditions et délais de paiement">
             <input

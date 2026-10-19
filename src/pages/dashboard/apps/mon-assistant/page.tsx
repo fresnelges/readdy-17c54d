@@ -2,6 +2,7 @@ import { useState, useRef, useEffect, useCallback } from 'react';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 import ChatMessage from './components/ChatMessage';
+import VoiceInputButton from '@/components/feature/VoiceInputButton';
 import type { Message } from './types';
 
 const WELCOME =
@@ -269,6 +270,13 @@ export default function MonAssistantPage() {
               }}
               placeholder="Posez votre question…"
               className="flex-1 min-w-0 px-4 py-2.5 bg-background-50 border border-background-200/70 rounded-full text-sm focus:outline-none focus:border-primary-300 focus:ring-2 focus:ring-primary-100 text-foreground-900 placeholder:text-foreground-400"
+            />
+            <VoiceInputButton
+              userId={user?.id}
+              onVoiceResult={(r) => {
+                setInput(r.text);
+                window.setTimeout(() => inputRef.current?.focus(), 50);
+              }}
             />
             <button
               onClick={() => handleSend()}

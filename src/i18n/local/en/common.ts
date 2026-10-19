@@ -453,7 +453,7 @@ export default {
   'home.stats.visits': 'Visits generated',
   'home.stats.products': 'Products added',
   'home.stats.services': 'Services offered',
-  'home.stats.sites': 'Stores & sites created',
+  'home.stats.sites': 'Sites created',
   'home.stats.title': 'The platform in numbers',
   'home.stats.subtitle': 'Real figures, calculated live from the Zifek platform.',
   'home.features.badge': 'All-in-one',

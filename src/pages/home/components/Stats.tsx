@@ -17,7 +17,7 @@ export default function Stats() {
     { value: formatNumber(stats.visits), suffix: '', label: t('home.stats.visits', { defaultValue: 'Visites générées' }) },
     { value: formatNumber(stats.products), suffix: '', label: t('home.stats.products', { defaultValue: 'Produits ajoutés' }) },
     { value: formatNumber(stats.services), suffix: '', label: t('home.stats.services', { defaultValue: 'Services proposés' }) },
-    { value: formatNumber(stats.sites), suffix: '', label: t('home.stats.sites', { defaultValue: 'Boutiques & sites créés' }) },
+    { value: formatNumber(stats.sites), suffix: '', label: t('home.stats.sites', { defaultValue: 'Sites créés' }) },
   ];
 
   const sectionTitle = t('home.stats.title', { defaultValue: content.stats.title || 'La plateforme en chiffres' });

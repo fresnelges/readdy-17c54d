@@ -1,9 +1,13 @@
+import SpeakButton from '@/components/feature/SpeakButton';
+
 interface ChatMessageProps {
   role: 'user' | 'assistant';
   content: string;
+  /** Langue de lecture (synthèse vocale). */
+  lang?: string;
 }
 
-export default function ChatMessage({ role, content }: ChatMessageProps) {
+export default function ChatMessage({ role, content, lang = 'fr' }: ChatMessageProps) {
   const isUser = role === 'user';
 
   return (
@@ -23,6 +27,11 @@ export default function ChatMessage({ role, content }: ChatMessageProps) {
         }`}
       >
         <div className="whitespace-pre-wrap">{content}</div>
+        {!isUser && (
+          <div className="mt-2 pt-2 border-t border-background-200/60 flex items-center justify-end">
+            <SpeakButton text={content} lang={lang} label="Écouter" />
+          </div>
+        )}
       </div>
     </div>
   );

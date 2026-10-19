@@ -14,6 +14,7 @@ import { htmlToText, resolveStoreName } from '@/lib/display';
 import { useHomeConfig } from '@/hooks/useHomeConfig';
 import { normalizeBlockConfig, orderedEnabledBlocks, productsGridClass } from '@/lib/homeBlocks';
 import { AboutSection } from './HomeSections';
+import ZifekBlogSection from '@/components/feature/ZifekBlogSection';
 
 // ─────────────────────────────────────────────────────────────
 // Page d'accueil publique — type de compte « Boutique »
@@ -289,5 +290,10 @@ export default function BoutiqueHome() {
     );
   }
 
-  return <div className="min-h-screen bg-background-50">{rendered}</div>;
+  return (
+    <div className="min-h-screen bg-background-50">
+      {rendered}
+      <ZifekBlogSection />
+    </div>
+  );
 }

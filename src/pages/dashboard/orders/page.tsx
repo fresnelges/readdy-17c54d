@@ -11,6 +11,11 @@ import { grantDigitalAccess, searchZifekClients, type ZifekClient } from '@/lib/
 import { attributeOrderToEmployee, getOrganizationByCommerce, listOrganizationEmployees, type CoreEmployee } from '@/lib/zifekCore';
 import { listCoreStatuses, statusColorClass, type CoreStatus } from '@/lib/coreSystem';
 import { computeCommission } from '@/lib/coreCatalog';
+import { useCompanyProfile } from '@/hooks/useCompanyProfile';
+import { printInvoice } from '@/lib/invoiceShare';
+import type { FinanceInvoiceItem } from '@/lib/finance';
+import { reserveDocNumber } from '@/lib/invoiceNumbering';
+import type { FinanceInvoice } from '@/lib/finance';
 import EntityActivityTabs from '@/components/feature/EntityActivityTabs';
 
 interface CommandeRow {
@@ -68,6 +73,7 @@ export default function OrdersPage() {
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [expandedOrder, setExpandedOrder] = useState<number | null>(null);
   const [validatingId, setValidatingId] = useState<number | null>(null);
+  const [invoiceBusy, setInvoiceBusy] = useState<number | null>(null);
   const [actionMsg, setActionMsg] = useState<string | null>(null);
   const [accessOrder, setAccessOrder] = useState<CommandeRow | null>(null);
   const [guestQuery, setGuestQuery] = useState('');
@@ -79,6 +85,7 @@ export default function OrdersPage() {
   const [coreOrderStatuses, setCoreOrderStatuses] = useState<CoreStatus[]>([]);
   const [attrBusy, setAttrBusy] = useState<number | null>(null);
   const { equivalence } = useDisplayCurrency(user?.monaie || 'MAD');
+  const company = useCompanyProfile();
 
   const commerceId = getCommerceId(user);
 
@@ -242,6 +249,94 @@ export default function OrdersPage() {
       (it) => (it.product_type || 'physical') === 'digital',
     );
 
+  /**
+   * Génère (une seule fois) la facture d'une commande payée.
+   * Reprend le client de la commande, applique la TVA seulement si le
+   * commerce est assujetti, puis enregistre le document dans Finance.
+   */
+  const autoInvoiceForOrder = async (order: CommandeRow, total: number, currency: string) => {
+    if (!commerceId || total <= 0) return null;
+
+    // Déjà facturée ? (référence unique CMD-<id>)
+    const { data: existing } = await supabase
+      .from('finance_invoices')
+      .select('id, number')
+      .eq('merchant_id', commerceId)
+      .eq('reference', `CMD-${order.id}`)
+      .maybeSingle();
+    if (existing) return existing.number as string;
+
+    const profile = company.profile;
+    const { data: allInvoices } = await supabase
+      .from('finance_invoices')
+      .select('id, number, doc_type, source_quote_id')
+      .eq('merchant_id', commerceId);
+
+    const number = await reserveDocNumber({
+      docType: 'invoice',
+      merchantId: commerceId,
+      profile,
+      invoices: (allInvoices || []) as FinanceInvoice[],
+      invoicePrefix: profile.invoice_prefix,
+      reserveInvoiceNumber: company.reserveInvoiceNumber,
+    });
+
+    // TVA : uniquement si le commerce est assujetti (paramètres de facturation).
+    const taxRate = profile.vat_subject ? Number(profile.default_vat_rate) || 0 : 0;
+    const ht = taxRate > 0 ? total / (1 + taxRate / 100) : total;
+    const subtotal = Math.round(ht * 100) / 100;
+    const taxAmount = Math.round((total - subtotal) * 100) / 100;
+
+    const description =
+      order.details ||
+      (Array.isArray(order.items_json) && order.items_json.length > 0
+        ? order.items_json.map((it) => `${it.name} ×${it.quantity}`).join(', ')
+        : `Commande #${order.id}`);
+
+    const { data: inserted, error: insErr } = await supabase
+      .from('finance_invoices')
+      .insert({
+        merchant_id: commerceId,
+        number,
+        doc_type: 'invoice',
+        customer_name: order.nomclient || 'Client',
+        customer_phone: order.tel || null,
+        customer_email: order.email || null,
+        customer_address: [order.adresse, order.ville].filter(Boolean).join(', ') || null,
+        sale_date: order.date_time ? String(order.date_time).slice(0, 10) : null,
+        reference: `CMD-${order.id}`,
+        payment_terms: profile.payment_terms || 'Paiement à réception',
+        payment_method: order.methodepayment || null,
+        status: 'paid',
+        issue_date: new Date().toISOString().slice(0, 10),
+        due_date: new Date().toISOString().slice(0, 10),
+        currency,
+        subtotal,
+        discount: 0,
+        tax_rate: taxRate,
+        tax_amount: taxAmount,
+        total,
+        amount_paid: total,
+        notes: `Facture générée automatiquement depuis la commande #${order.id}.`,
+        created_by: commerceId,
+      })
+      .select('id, number')
+      .single();
+    if (insErr) throw insErr;
+
+    await supabase.from('finance_invoice_items').insert({
+      invoice_id: inserted.id,
+      description,
+      quantity: 1,
+      unit_price: subtotal,
+      item_type: 'custom',
+      discount: 0,
+      subtotal,
+    });
+
+    return inserted.number as string;
+  };
+
   // Recherche debouncée de clients Zifek (accès express).
   useEffect(() => {
     const q = guestQuery.trim();
@@ -307,6 +402,7 @@ export default function OrdersPage() {
   const handleValidatePayment = async (order: CommandeRow) => {
     setValidatingId(order.id);
     setActionMsg(null);
+    const cur = order.monaie || user?.monaie || 'MAD';
     try {
       const total = toAmount(order.totalttc);
       const { error: updError } = await supabase
@@ -344,6 +440,20 @@ export default function OrdersPage() {
       } else {
         setActionMsg('Paiement validé.');
       }
+
+      // ── Facture générée automatiquement à la validation du paiement ──
+      try {
+        const invoiceNumber = await autoInvoiceForOrder(order, total, cur);
+        if (invoiceNumber) {
+          setActionMsg((prev) => `${prev} Facture ${invoiceNumber} générée dans Finance → Factures.`);
+        }
+      } catch (invErr: unknown) {
+        setActionMsg(
+          (prev) =>
+            `${prev} La facture n'a pas pu être générée : ${invErr instanceof Error ? invErr.message : 'erreur inconnue'}.`,
+        );
+      }
+
       fetchOrders();
       window.dispatchEvent(new Event('orders-changed'));
       logOrderAction('payment', order.id, 'order', { statut: 'Livrée', total });
@@ -351,6 +461,57 @@ export default function OrdersPage() {
       setActionMsg(err instanceof Error ? err.message : 'Erreur lors de la validation du paiement.');
     } finally {
       setValidatingId(null);
+    }
+  };
+
+  /**
+   * Ouvre la facture PDF (publiée et vérifiée) d'une commande payée.
+   * Contrôle au passage que le document légal est complet (ICE + IF).
+   */
+  const openOrderInvoice = async (order: CommandeRow) => {
+    if (!commerceId) return;
+    setInvoiceBusy(order.id);
+    setActionMsg(null);
+    try {
+      const { data: invoice, error: invErr } = await supabase
+        .from('finance_invoices')
+        .select('*')
+        .eq('merchant_id', commerceId)
+        .eq('reference', `CMD-${order.id}`)
+        .maybeSingle();
+      if (invErr) throw invErr;
+      if (!invoice) {
+        setActionMsg(
+          'Aucune facture liée à cette commande : validez d’abord le paiement (la facture est alors générée automatiquement).',
+        );
+        return;
+      }
+      const { data: items } = await supabase
+        .from('finance_invoice_items')
+        .select('*')
+        .eq('invoice_id', (invoice as { id: number }).id);
+
+      const profile = company.profile;
+      const missing = [
+        !profile.company_name ? 'raison sociale' : '',
+        !profile.ice ? 'ICE' : '',
+        !profile.if_number ? 'IF' : '',
+      ].filter(Boolean);
+
+      printInvoice(
+        invoice as Parameters<typeof printInvoice>[0],
+        (items || []) as FinanceInvoiceItem[],
+        profile,
+      );
+      setActionMsg(
+        missing.length > 0
+          ? `Facture PDF ouverte — attention : ${missing.join(', ')} manquant(s) dans Finance → Paramètres facturation (conformité Art. 145).`
+          : `Facture ${(invoice as { number: string }).number} publiée en PDF — contrôles ICE / IF conformes.`,
+      );
+    } catch (err: unknown) {
+      setActionMsg(err instanceof Error ? err.message : 'Impossible d’ouvrir la facture PDF.');
+    } finally {
+      setInvoiceBusy(null);
     }
   };
 
@@ -494,9 +655,24 @@ export default function OrdersPage() {
                         </button>
                       )}
                       {toAmount(order.sommepayee) > 0 && (
-                        <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-medium bg-accent-50 text-accent-700">
-                          <i className="ri-checkbox-circle-line"></i>Payé
-                        </span>
+                        <>
+                          <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-medium bg-accent-50 text-accent-700">
+                            <i className="ri-checkbox-circle-line"></i>Payé
+                          </span>
+                          <button
+                            onClick={() => openOrderInvoice(order)}
+                            disabled={invoiceBusy === order.id}
+                            className="flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold bg-primary-500 text-background-50 hover:bg-primary-600 disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap"
+                            title="Ouvrir la facture PDF de cette commande"
+                          >
+                            {invoiceBusy === order.id ? (
+                              <i className="ri-loader-4-line animate-spin"></i>
+                            ) : (
+                              <i className="ri-file-pdf-2-line"></i>
+                            )}
+                            Facture PDF
+                          </button>
+                        </>
                       )}
                       {order.typecommande === 'digital' && (
                         <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-medium bg-primary-50 text-primary-700">

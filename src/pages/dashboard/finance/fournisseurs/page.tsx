@@ -22,6 +22,7 @@ export default function FinanceFournisseursPage() {
   const [txDue, setTxDue] = useState('');
   const [txDesc, setTxDesc] = useState('');
   const [txAccount, setTxAccount] = useState('');
+  const [txMethod, setTxMethod] = useState('Virement bancaire');
 
   const totalPayable = useMemo(
     () => suppliers.reduce((s, sup) => s + Math.max(0, finance.supplierBalance(sup.id)), 0),
@@ -44,6 +45,24 @@ export default function FinanceFournisseursPage() {
     if (!txOpen) return;
     const value = parseFloat(txAmount);
     if (!value || value <= 0) { setMsg('Montant invalide'); return; }
+
+    // Règle de conformité : les règlements en espèces à un même fournisseur
+    // sont plafonnés à 5 000 DH par jour (au-delà : virement, chèque barré
+    // ou effet de commerce).
+    if (txOpen.type === 'payment' && txMethod === 'Espèces') {
+      const today = new Date().toISOString().slice(0, 10);
+      const paidToday = supplierTransactions
+        .filter((t) => t.supplier_id === txOpen.supplierId && t.type === 'payment')
+        .filter((t) => String(t.created_at || '').slice(0, 10) === today)
+        .reduce((s, t) => s + (Number(t.amount) || 0), 0);
+      if (paidToday + value > 5000) {
+        setMsg(
+          `Paiement en espèces refusé : plafond de 5 000 DH par jour et par fournisseur (déjà ${paidToday.toLocaleString('fr-FR')} DH aujourd’hui). Privilégiez le virement, un chèque barré ou un effet de commerce.`,
+        );
+        return;
+      }
+    }
+
     setBusy(true);
     try {
       await finance.addSupplierTransaction({
@@ -51,7 +70,9 @@ export default function FinanceFournisseursPage() {
         type: txOpen.type,
         amount: value,
         due_date: txDue || null,
-        description: txDesc || (txOpen.type === 'invoice' ? 'Facture fournisseur' : 'Paiement fournisseur'),
+        description:
+          (txDesc || (txOpen.type === 'invoice' ? 'Facture fournisseur' : 'Paiement fournisseur')) +
+          (txOpen.type === 'payment' ? ` · ${txMethod}` : ''),
         account_id: txOpen.type === 'payment' && txAccount ? Number(txAccount) : null,
       });
       setTxAmount(''); setTxDue(''); setTxDesc(''); setTxAccount('');
@@ -155,6 +176,15 @@ export default function FinanceFournisseursPage() {
             <Field label="Échéance"><input type="date" value={txDue} onChange={(e) => setTxDue(e.target.value)} className={inputClass} /></Field>
           )}
           <Field label="Description"><input value={txDesc} onChange={(e) => setTxDesc(e.target.value)} className={inputClass} placeholder="Ex : Achat de stock" /></Field>
+          {txOpen.type === 'payment' && (
+            <Field label="Mode de règlement">
+              <select value={txMethod} onChange={(e) => setTxMethod(e.target.value)} className={`${inputClass} cursor-pointer`}>
+                {['Virement bancaire', 'Chèque barré', 'Effet de commerce', 'Espèces', 'Carte bancaire'].map((m) => (
+                  <option key={m} value={m}>{m}</option>
+                ))}
+              </select>
+            </Field>
+          )}
           {txOpen.type === 'payment' && accounts.length > 0 && (
             <Field label="Payer depuis le compte">
               <select value={txAccount} onChange={(e) => setTxAccount(e.target.value)} className={inputClass}>

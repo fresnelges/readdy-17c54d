@@ -35,6 +35,7 @@ import VendorRatingBadge from '@/components/feature/marketplace/VendorRatingBadg
 import { fetchVendorRatings, type VendorRating } from '@/lib/vendorReviews';
 import ChatLocationBadge from './ChatLocationBadge';
 import VoiceInputButton from '@/components/feature/VoiceInputButton';
+import SpeakButton from '@/components/feature/SpeakButton';
 import ChatVoiceNote from './ChatVoiceNote';
 import type { VoiceResult } from '@/hooks/useVoiceDictation';
 import { uploadVoiceNote } from '@/lib/voiceStorage';
@@ -1212,6 +1213,11 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
                     <ChatVoiceNote src={msg.audio.url} durationSeconds={msg.audio.duration} transcript={msg.content} />
                   ) : (
                     <div style={{ whiteSpace: 'pre-wrap' }}>{msg.content}</div>
+                  )}
+                  {msg.role === 'assistant' && (
+                    <div className="mt-1.5 flex items-center justify-end">
+                      <SpeakButton text={msg.content} lang="fr" label="Écouter" />
+                    </div>
                   )}
                 </div>
               </div>

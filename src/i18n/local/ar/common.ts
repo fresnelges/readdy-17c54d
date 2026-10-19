@@ -453,7 +453,7 @@ export default {
   'home.stats.visits': 'زيارات مُولّدة',
   'home.stats.products': 'منتجات مُضافة',
   'home.stats.services': 'خدمات مُقدَّمة',
-  'home.stats.sites': 'متاجر ومواقع مُنشأة',
+  'home.stats.sites': 'مواقع مُنشأة',
   'home.stats.title': 'المنصة بالأرقام',
   'home.stats.subtitle': 'أرقام حقيقية تُحسب مباشرة من منصة زيفيك.',
   'home.features.badge': 'كل شيء في واحد',

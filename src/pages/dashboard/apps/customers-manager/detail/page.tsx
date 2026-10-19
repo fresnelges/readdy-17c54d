@@ -653,8 +653,8 @@ export default function CustomerDetailPage({ initialTab = 'orders' }: { initialT
             <i className="ri-wallet-3-line"></i>
           </span>
           <div>
-            <h3 className="text-sm font-bold text-foreground-950">Soldes du client</h3>
-            <p className="text-xs text-foreground-500">Solde magasin (chez vous) et solde portefeuille Zifek (partout).</p>
+            <h3 className="text-sm font-bold text-foreground-950">Solde du client</h3>
+            <p className="text-xs text-foreground-500">Solde magasin utilisable uniquement chez votre commerce.</p>
           </div>
         </div>
         <ClientBalanceCards
@@ -662,6 +662,7 @@ export default function CustomerDetailPage({ initialTab = 'orders' }: { initialT
           clientUserId={clientUserId}
           currency={user?.monaie || 'MAD'}
           refreshKey={balanceKey}
+          showWallet={false}
         />
       </div>
 

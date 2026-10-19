@@ -255,6 +255,7 @@ export default function CreditCustomerPage() {
           clientUserId={customer.linked_user_id}
           creditCustomerId={customer.id}
           currency={currency}
+          showWallet={false}
         />
       </div>
 

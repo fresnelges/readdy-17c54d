@@ -87,6 +87,21 @@ async function countServices(): Promise<number> {
   return siteServices + bookingServices + marketplaceServices;
 }
 
+/**
+ * Compte les SITES réellement créés sur Zifek : uniquement les comptes
+ * professionnels inscrits via /register (les comptes client et les comptes
+ * internes comme le superadmin ou les développeurs ne sont pas des sites).
+ */
+async function countProfessionalSites(): Promise<number> {
+  const { count, error } = await supabase
+    .from('users')
+    .select('id', { count: 'exact', head: true })
+    .eq('active', 1)
+    .not('typecompte', 'in', '(0,1,6,8)');
+  if (error) return 0;
+  return count || 0;
+}
+
 export function PlatformStatsProvider({ children }: { children: ReactNode }) {
   const [stats, setStats] = useState<PlatformStatsData>(EMPTY_STATS);
   const [loading, setLoading] = useState(true);
@@ -100,7 +115,7 @@ export function PlatformStatsProvider({ children }: { children: ReactNode }) {
         Promise.all(VISIT_TABLES.map(countTable)),
         countTable('product_items'),
         countServices(),
-        countTable('userwebsite'),
+        countProfessionalSites(),
         supabase
           .from('userwebsite')
           .select('user_name, image, iduser, statut')

@@ -11,6 +11,8 @@ interface Props {
   currency?: string;
   /** Changez cette valeur pour forcer un rafraîchissement après une opération. */
   refreshKey?: number;
+  /** Masquer le portefeuille Zifek (réservé au commerçant). */
+  showWallet?: boolean;
 }
 
 /**
@@ -24,6 +26,7 @@ export default function ClientBalanceCards({
   creditCustomerId = null,
   currency = 'MAD',
   refreshKey = 0,
+  showWallet = true,
 }: Props) {
   const [store, setStore] = useState(0);
   const [debt, setDebt] = useState(0);
@@ -60,7 +63,7 @@ export default function ClientBalanceCards({
   }, [load, refreshKey]);
 
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+    <div className={`grid grid-cols-1 ${showWallet ? 'sm:grid-cols-2' : ''} gap-3`}>
       {/* Solde magasin */}
       <div className="bg-background-50 border border-background-200/70 rounded-lg p-4">
         <div className="flex items-center gap-2 text-foreground-400 mb-1.5">
@@ -79,18 +82,20 @@ export default function ClientBalanceCards({
       </div>
 
       {/* Solde portefeuille Zifek */}
-      <div className="bg-background-50 border border-background-200/70 rounded-lg p-4">
-        <div className="flex items-center gap-2 text-foreground-400 mb-1.5">
-          <span className="w-6 h-6 rounded-md bg-accent-100 text-accent-700 flex items-center justify-center">
-            <i className="ri-wallet-3-line text-xs"></i>
-          </span>
-          <span className="text-[11px] font-semibold uppercase tracking-wider">Solde portefeuille Zifek</span>
+      {showWallet && (
+        <div className="bg-background-50 border border-background-200/70 rounded-lg p-4">
+          <div className="flex items-center gap-2 text-foreground-400 mb-1.5">
+            <span className="w-6 h-6 rounded-md bg-accent-100 text-accent-700 flex items-center justify-center">
+              <i className="ri-wallet-3-line text-xs"></i>
+            </span>
+            <span className="text-[11px] font-semibold uppercase tracking-wider">Solde portefeuille Zifek</span>
+          </div>
+          <div className="text-xl font-bold font-heading text-accent-700">
+            {loading ? '—' : formatMoney(wallet, currency)}
+          </div>
+          <p className="text-[11px] text-foreground-400 mt-1">Utilisable partout sur les sites Zifek</p>
         </div>
-        <div className="text-xl font-bold font-heading text-accent-700">
-          {loading ? '—' : formatMoney(wallet, currency)}
-        </div>
-        <p className="text-[11px] text-foreground-400 mt-1">Utilisable partout sur les sites Zifek</p>
-      </div>
+      )}
     </div>
   );
 }

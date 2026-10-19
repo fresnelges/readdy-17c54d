@@ -8,6 +8,7 @@ import {
   type MessageAttachment,
 } from '@/lib/messageAttachment';
 import AiConversationView from './AiConversationView';
+import AttachmentViewer, { type ViewerAttachment } from '@/components/feature/AttachmentViewer';
 
 interface Props {
   conversation: Conversation;
@@ -28,6 +29,7 @@ export default function ConversationThread({ conversation, commerceId, sending, 
   const [error, setError] = useState<string | null>(null);
   const [attachment, setAttachment] = useState<MessageAttachment | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [viewer, setViewer] = useState<ViewerAttachment | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -143,34 +145,45 @@ export default function ConversationThread({ conversation, commerceId, sending, 
 
                     {hasFile && (
                       isImg ? (
-                        <a
-                          href={m.attachment_url as string}
-                          target="_blank"
-                          rel="nofollow noopener noreferrer"
-                          className={`block rounded-md overflow-hidden ${m.message ? 'mt-1.5' : ''}`}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setViewer({
+                              url: m.attachment_url as string,
+                              name: m.attachment_name,
+                              type: m.attachment_type,
+                            })
+                          }
+                          className={`block rounded-md overflow-hidden cursor-pointer ${m.message ? 'mt-1.5' : ''}`}
+                          aria-label={`Ouvrir ${m.attachment_name || 'la pièce jointe'}`}
                         >
                           <img
                             src={m.attachment_url as string}
                             alt={m.attachment_name || 'Pièce jointe'}
-                            className="max-w-[220px] max-h-[220px] w-auto h-auto object-cover rounded-md cursor-pointer"
+                            className="max-w-[220px] max-h-[220px] w-auto h-auto object-cover rounded-md"
                             onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }}
                           />
-                        </a>
+                        </button>
                       ) : (
-                        <a
-                          href={m.attachment_url as string}
-                          target="_blank"
-                          rel="nofollow noopener noreferrer"
-                          className={`flex items-center gap-2.5 px-2.5 py-2 rounded-md bg-background-50 border border-background-200/70 hover:bg-background-100 transition-colors ${m.message ? 'mt-1.5' : ''}`}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setViewer({
+                              url: m.attachment_url as string,
+                              name: m.attachment_name,
+                              type: m.attachment_type,
+                            })
+                          }
+                          className={`flex items-center gap-2.5 px-2.5 py-2 rounded-md bg-background-50 border border-background-200/70 hover:bg-background-100 transition-colors cursor-pointer text-left w-full ${m.message ? 'mt-1.5' : ''}`}
                         >
                           <span className="w-8 h-8 rounded-md bg-secondary-100 text-secondary-900 flex items-center justify-center flex-shrink-0">
                             <i className={attachmentIcon(m.attachment_type, m.attachment_name)}></i>
                           </span>
                           <span className="min-w-0">
                             <span className="block text-xs font-medium text-foreground-800 truncate max-w-[150px]">{m.attachment_name || 'Document'}</span>
-                            <span className="block text-[10px] text-foreground-400">Ouvrir le document</span>
+                            <span className="block text-[10px] text-foreground-400">Aperçu dans Zifek</span>
                           </span>
-                        </a>
+                        </button>
                       )
                     )}
 
@@ -241,6 +254,7 @@ export default function ConversationThread({ conversation, commerceId, sending, 
           </div>
         </>
       )}
+      {viewer && <AttachmentViewer attachment={viewer} onClose={() => setViewer(null)} />}
     </div>
   );
 }

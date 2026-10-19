@@ -71,7 +71,7 @@ export default function CustomersPage() {
           address: (c.adresse as string) || null,
           date: (c.date as string) || new Date().toISOString(),
           source: 'shop',
-          detailPath: `/dashboard/customers/${id}`,
+          detailPath: `/dashboard/customer/${id}`,
         });
       });
 
@@ -87,7 +87,7 @@ export default function CustomersPage() {
           address: null,
           date: (c.created_at as string) || new Date().toISOString(),
           source: 'credit',
-          detailPath: `/dashboard/credit/customer/${id}`,
+          detailPath: `/dashboard/customer/credit/${id}`,
         });
       });
 

@@ -222,6 +222,25 @@ export default function Footer() {
             <p className="text-xs text-red-400 mt-2">{error}</p>
           )}
         </div>
+
+        {/* Liens éditoriaux (maillage interne) */}
+        <nav aria-label="Ressources" className="mt-6 pt-6 border-t border-background-50/10 flex flex-wrap items-center gap-x-5 gap-y-2">
+          <Link to="/blog" className="text-xs text-background-50/40 hover:text-background-50 transition-colors no-underline">
+            Blog
+          </Link>
+          <Link to="/documentation" className="text-xs text-background-50/40 hover:text-background-50 transition-colors no-underline">
+            Documentation
+          </Link>
+          <Link to="/api" className="text-xs text-background-50/40 hover:text-background-50 transition-colors no-underline">
+            API
+          </Link>
+          <Link to="/communaute" className="text-xs text-background-50/40 hover:text-background-50 transition-colors no-underline">
+            Communauté
+          </Link>
+          <Link to="/status" className="text-xs text-background-50/40 hover:text-background-50 transition-colors no-underline">
+            Statut des services
+          </Link>
+        </nav>
       </div>
     </footer>
   );

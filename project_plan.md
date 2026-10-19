@@ -3340,6 +3340,43 @@ Avant, seuls le CSS du thème était injecté ; la structure des pages restait d
 - **Vérifié** : **build ✅**, colonnes ajoutées en base.
 - **Non testé au clic** : création d'un devis puis d'une facture, sélection d'un client existant / création rapide, et réception réelle d'une notification financière (cloche + PWA) restent à confirmer en ligne.
 
+### Phase 176 : Conformité facture, facture auto depuis commande & site éditorial (blog, doc, API, communauté, statut) ✅
+- **Objectif** : rendre les documents commerciaux **lisibles et conformes** (montants, TVA conditionnelle, mentions Art. 145), automatiser la facturation à la validation du paiement, et ouvrir le site Zifek sur un **espace éditorial** indexable (blog + pages ressources), avec un socle client unifié côté marchand.
+
+#### A. PDF facture / devis — lisibilité & mise en page ✅
+- **Bug corrigé** : les montants s'imprimaient avec un « / » parasite (« 2 /223 MAD »). Cause : `toLocaleString('fr-FR')` produit une **espace fine insécable** (U+202F) que les polices PDF standard ne savent pas rendre. Nouveau formateur PDF-safe (`1 223,50 MAD` avec espace simple) dans `src/lib/invoicePdf.ts`, appliqué aux P.U., remises, totaux HT/TVA/TTC.
+- **Mise en page** : détails du **vendeur à droite** (raison sociale, forme juridique, adresse, ICE/IF/RC/TP, contacts), **client à gauche** dans un encadré, références (dates, échéance, référence) en colonne droite, puis lignes et totaux. Chaînes nettoyées des caractères exotiques.
+
+#### B. TVA conditionnelle & conformité (Art. 145) ✅
+- La TVA n'est appliquée **que si le commerce est assujetti** (`company_profile.vat_subject`) : sinon le taux est forcé à 0 % et un message renvoie vers les paramètres de facturation.
+- Nouveau **bloc de conformité** dans l'éditeur (`InvoiceComplianceBlock`) : raison sociale, ICE, IF, RC, identité de l'acheteur, ICE client (BtoB), cohérence TVA — compteur « n/7 mentions ».
+- **Enregistrement bloqué** d'une facture si ICE ou IF de l'émetteur manque (rejet des pièces non réglementaires), avec message explicite.
+- **Fournisseurs** : nouveau sélecteur de **mode de règlement** et **plafond de 5 000 DH/jour/fournisseur** en espèces — au-delà, le paiement est refusé avec la recommandation virement / chèque barré / effet de commerce.
+
+#### C. Facture générée à la validation du paiement d'une commande ✅
+- Bouton **« Valider le paiement »** (`/dashboard/orders`) → commande marquée payée **et** facture créée automatiquement dans Finance → Factures.
+- Reprise du client (nom, téléphone, email, adresse), de la référence (`CMD-<id>`, anti-doublon), du mode de paiement et de la date de vente ; **TVA appliquée selon l'assujettissement** (HT recalculé depuis le TTC) ; statut « Payée », quantité et total cohérents.
+
+#### D. Site éditorial — Blog, Documentation, API, Communauté, Statut ✅
+- Nouvelles pages publiques : `/blog`, `/blog/:slug`, `/documentation`, `/api`, `/communaute`, `/status` (Navbar + Footer partagés, contenu riche).
+- **Blog** : liste (article à la une, recherche, filtres par étiquette), fiche article (rendu typographié du contenu, temps de lecture, articles liés).
+- **Compteurs de lecture** : nouvelle table `blog_visits` (une ligne par ouverture de la page blog ou d'un article) ; compteur affiché sur la liste, la fiche et dans l'administration ; déduplication des vues par session sur un article.
+- **SuperAdmin → Blog** (`/superadmin/blog`) : liste (publiés / brouillons), KPI (articles, publiés, brouillons, lectures), **éditeur d'article** (titre, slug auto, résumé, couverture via médiathèque, étiquettes, contenu `##` / `###` / `-` / `>`), publication / dépublication en un clic, suppression.
+- **Menu « Ressources »** dans la navbar (desktop + mobile) et liens éditoriaux dans le footer.
+
+#### E. Maillage SEO des sites Zifek (liens lisibles par les robots) ✅
+- Nouveau composant `SeoNetworkLinks` monté sur la page d'accueil : bloc **invisible pour les visiteurs** (`sr-only`, jamais `display:none`) listant les liens vers les sites déjà créés (`userwebsite` → `/business/<user_name>`) et les **domaines personnalisés vérifiés** (`websitedomain`), pour favoriser leur découverte et leur indexation, y compris sur sous-domaine.
+
+#### F. Fiche client unifiée & portefeuille masqué ✅
+- `/dashboard/customers` redirige désormais un client boutique vers **`/dashboard/customer/:id`** (fiche client dédiée) et un client du carnet vers `/dashboard/customer/credit/:id` — plus de saut inattendu vers le carnet de crédit.
+- Le **solde portefeuille Zifek** n'est plus exposé au commerçant : `ClientBalanceCards` accepte `showWallet={false}` et la fiche crédit / fiche client n'affichent que le **solde magasin** (utilisable chez ce commerce).
+
+#### G. Pièces jointes des messages lues dans Zifek ✅
+- Nouveau composant `AttachmentViewer` (modale plein écran) : images, vidéos, audio et **PDF** s'ouvrent **dans Zifek** (iframe / lecteur natif), les autres formats proposent un téléchargement. Plus aucune ouverture d'onglet externe depuis `/dashboard/messages`.
+
+- **Migration** : `CREATE TABLE blog_visits (id, article_id, path, created_at)` + RLS + index.
+- **Fichiers clés** : `src/lib/invoicePdf.ts`, `src/pages/dashboard/finance/components/{InvoiceComplianceBlock,InvoiceTotalsBlock,InvoiceEditor,InvoiceListPanel}.tsx`, `src/pages/dashboard/finance/fournisseurs/page.tsx`, `src/pages/dashboard/orders/page.tsx`, `src/lib/blog.ts`, `src/pages/public/{BlogPage,BlogArticlePage,DocumentationPage,ApiPage,CommunityPage,StatusPage}.tsx`, `src/pages/superadmin/blog/page.tsx`, `src/components/feature/{SeoNetworkLinks,AttachmentViewer,ClientBalanceCards}.tsx`, `src/pages/dashboard/messages/components/ConversationThread.tsx`, `src/pages/home/components/{Navbar,Footer}.tsx`, `src/router/config.tsx`
+
 ### Phase 174 : Devis → facture en un clic, envoi/impression & partage WhatsApp, facturé vs encaissé ✅
 - **Objectif** : accélérer le cycle de facturation (transformer un devis accepté en facture sans ressaisie), permettre l'**envoi / impression / partage WhatsApp du PDF** depuis la liste, et piloter le **taux de recouvrement** dans la vue d'ensemble Finance.
 
@@ -3365,3 +3402,51 @@ Avant, seuls le CSS du thème était injecté ; la structure des pages restait d
 - **Migration** : aucune (réutilise `finance_invoices.source_quote_id`).
 - **Vérifié** : **build ✅**.
 - **Non testé au clic** : partage natif WhatsApp sur mobile et impression PDF restent à confirmer en ligne.
+
+### Phase 177 : Assistant commerce flottant (notes vocales + publication d'article) & import de facture par OCR ✅
+- **Objectif** : rendre l'assistant marchand disponible **partout** dans le dashboard (pas seulement sur `/dashboard/mon-assistant`), avec **note vocale** et **actions réelles**, et permettre d'importer une facture fournisseur **par photo ou PDF** grâce à l'IA — réservé aux forfaits compatibles.
+
+#### A. Assistant flottant (`AssistantDock`) ✅
+- **Bulle en bas à droite** sur toutes les pages du dashboard (masquée sur la page assistant complète pour éviter le doublon).
+- Panneau de chat : accueil, **questions rapides**, fil de messages avec **bouton « Écouter »** (synthèse vocale Kokoro) sur chaque réponse, envoi par Entrée, gestion d'erreur visible.
+- **Note vocale** : bouton micro (`VoiceInputButton` + `useVoiceDictation`) → le texte transcrit est inséré puis envoyé ; aucun fichier audio n'est conservé inutilement.
+- **Actions rapides** : `Résumé hebdo` (même moteur que la page complète), `Rédiger un article` et lien direct vers **Text-to-Voice**.
+
+#### B. Rédaction + publication d'un article de blog depuis l'assistant ✅
+- Nouvelle action backend `action: 'blog_article'` dans l'edge function `mon-assistant` : l'IA rédige un article **complet** (titre, résumé, contenu `##`/`-`, étiquettes) sur le sujet fourni, puis l'insère dans `blog_articles` avec un **slug unique**, `status = published` (ou `draft`), `published_at`, `idcommerce` / `author_id` = marchand.
+- Réponse renvoyée au commerçant avec le titre, le nombre de mots et le lien logique (`/blog`). Journalisation de l'usage IA (`zifek_api_logs`).
+- UI : champ « Sujet de l'article » dans l'assistant → bouton **Publier** (état de rédaction, message de succès dans le fil).
+
+#### C. Import de facture (photo / PDF) par OCR IA ✅
+- **Nouvelle edge function `invoice-ocr`** : image → modèle vision (OpenAI → OpenRouter → xAI selon les clés configurées) ; **PDF** → API Responses d'OpenAI (`input_file`, base64). Réponse JSON stricte : client, ICE, contact, adresse, numéro, dates, devise, TVA, lignes (désignation / quantité / P.U.) et total. Limite 10 Mo, validation des montants, lignes plafonnées à 60.
+- **Nouvelle modale `InvoiceImportModal`** (Finance → Factures) en 3 étapes : dépôt (appareil photo sur mobile, JPG/PNG/WebP/PDF), analyse, **vérification éditable** (client, ICE, n° d'origine, dates, TVA, lignes modifiables, ajout/suppression) avec totaux HT/TVA/TTC recalculés en direct.
+- **Numérotation légale** : le numéro de facture est réservé via `reserveDocNumber` (séquence continue) ; TVA forcée à 0 % si le commerce n'est pas assujetti.
+- **Réservé aux forfaits IA** : nouveau module `src/lib/aiAccess.ts` (`resolveAiAccess`) qui vérifie, dans l'ordre, le compte plateforme, `package_permissions` (ia / ocr), puis les avantages du forfait (`package.features` / description). Le bouton **« Importer (IA) »** n'apparaît que si l'accès est autorisé ; un forfait non compatible affiche une explication.
+- **Non testé au clic** : reconnaissance réelle d'un scan et d'un PDF (dépend de la qualité du document).
+
+- **Fichiers clés** : `supabase/functions/{mon-assistant,invoice-ocr}/index.ts`, `src/components/feature/AssistantDock.tsx`, `src/lib/aiAccess.ts`, `src/pages/dashboard/finance/components/InvoiceImportModal.tsx`, `src/pages/dashboard/finance/components/InvoiceListPanel.tsx`, `src/components/feature/DashboardLayout.tsx`.
+- **Migration** : aucune.
+
+### Phase 178 : Text-to-Speech Kokoro — lecture des réponses, API SuperAdmin & studio Text-to-Voice ✅
+- **Objectif** : donner une **voix** à Zifek : chaque réponse d'assistant peut être écoutée, l'administration pilote le serveur vocal, et le Content Studio permet de générer/télécharger des voix off.
+
+#### A. Moteur TTS (`kokoro-tts`) ✅
+- **Edge function `kokoro-tts`** : proxy sécurisé vers **Kokoro-FastAPI** (`http://72.61.110.113:8880/v1/audio/speech`). Le navigateur n'appelle jamais l'IP directement (évite CORS et contenu mixte).
+  - `POST { text, voice, speed }` → **audio/mpeg** (MP3), texte nettoyé du markdown, plafonné à 5 000 caractères, timeout 45 s.
+  - `POST { action: 'health' }` → test de joignabilité (`/health` puis `/v1/models`) avec latence.
+- **Lib front `src/lib/kokoroTts.ts`** : catalogue complet des voix Kokoro-82M (français, anglais US/UK, espagnol, italien, hindi, portugais BR, japonais, chinois), résolution de voix par langue (arabe/darija → voix française, faute de couverture), `synthesizeSpeech` avec **cache mémoire** (60 entrées), `downloadAudioBlob`, `checkTtsHealth`.
+
+#### B. Bouton « Écouter » dans les chats ✅
+- Nouveau composant réutilisable **`SpeakButton`** (chargement / lecture / pause / erreur).
+- Intégré à **chaque réponse de l'assistant commerce** (page complète `mon-assistant` + assistant flottant) et aux **réponses du chat IA client** (`/mon-compte`). Un second clic met la lecture en pause.
+
+#### C. SuperAdmin → Paramètres → Synthèse vocale ✅
+- Nouvelle carte **`TtsSettings`** : état (Opérationnel / Injoignable), endpoint documenté en lecture, **test de connexion**, sélection langue + **voix (parmi tout le catalogue)** + vitesse, texte d'échantillon et **lecture immédiate**. Rappel : la clé/secret reste côté serveur.
+
+#### D. Content Studio → Studio Text-to-Voice ✅
+- Nouvelle page **`/dashboard/content-studio/voice`** (+ bouton **Text-to-Voice** dans l'en-tête du studio) : zone de texte (3 000 caractères), exemples, langue, voix, vitesse, génération, **lecteur audio**, **téléchargement MP3** et **enregistrement dans la médiathèque**.
+- Les fichiers sont téléversés vers **SeaweedFS** (`users/{id}/content-studio/audio`, `audio/mpeg`) puis référencés dans le socle média Content Studio (`content_media`, kind `audio`) → réutilisables dans les montages.
+
+- **Fichiers clés** : `supabase/functions/kokoro-tts/index.ts`, `src/lib/kokoroTts.ts`, `src/components/feature/SpeakButton.tsx`, `src/pages/superadmin/settings/components/TtsSettings.tsx`, `src/pages/dashboard/apps/content-studio/voice/page.tsx`, `src/pages/dashboard/apps/mon-assistant/components/ChatMessage.tsx`, `src/pages/client/dashboard/components/ClientChatTab.tsx`.
+- **Migration** : aucune (le catalogue de voix est côté code, l'audio est stocké sur SeaweedFS).
+- **Vérifié** : **build ✅**.

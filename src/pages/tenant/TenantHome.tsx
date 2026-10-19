@@ -18,6 +18,7 @@ import ServicesHome from './components/ServicesHome';
 import MixteHome from './components/MixteHome';
 import RestaurantHome from './components/RestaurantHome';
 import MarketplaceHome from './components/MarketplaceHome';
+import ZifekBlogSection from '@/components/feature/ZifekBlogSection';
 
 interface StatsData {
   productCount: number;
@@ -347,6 +348,9 @@ export default function TenantHome() {
           </div>
         </section>
       )}
+
+      {/* Blog Zifek — conseils visibles sur le site public du marchand */}
+      <ZifekBlogSection />
 
       {/* CTA */}
       <section className="py-10 md:py-16">

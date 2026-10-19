@@ -14,6 +14,14 @@ const NAV_LINKS = [
   { tkey: 'home.nav_faq', label: 'FAQ', id: 'faq' },
 ];
 
+const RESOURCE_LINKS = [
+  { label: 'Blog', to: '/blog', icon: 'ri-article-line' },
+  { label: 'Documentation', to: '/documentation', icon: 'ri-book-open-line' },
+  { label: 'API', to: '/api', icon: 'ri-terminal-line' },
+  { label: 'Communauté', to: '/communaute', icon: 'ri-team-line' },
+  { label: 'Status', to: '/status', icon: 'ri-pulse-line' },
+];
+
 interface NavbarProps {
   forceScrolled?: boolean;
 }
@@ -23,6 +31,8 @@ export default function Navbar({ forceScrolled = false }: NavbarProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [loginDropdownOpen, setLoginDropdownOpen] = useState(false);
   const loginDropdownRef = useRef<HTMLDivElement>(null);
+  const [resourcesOpen, setResourcesOpen] = useState(false);
+  const resourcesRef = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
   const { user, logout } = useAuth();
   const { brand } = useBrand();
@@ -39,6 +49,9 @@ export default function Navbar({ forceScrolled = false }: NavbarProps) {
     const handleClick = (e: MouseEvent) => {
       if (loginDropdownRef.current && !loginDropdownRef.current.contains(e.target as Node)) {
         setLoginDropdownOpen(false);
+      }
+      if (resourcesRef.current && !resourcesRef.current.contains(e.target as Node)) {
+        setResourcesOpen(false);
       }
     };
     document.addEventListener('mousedown', handleClick);
@@ -106,6 +119,31 @@ export default function Navbar({ forceScrolled = false }: NavbarProps) {
                   {t(item.tkey, { defaultValue: item.label })}
                 </button>
               ))}
+
+              <div className="relative" ref={resourcesRef}>
+                <button
+                  onClick={() => setResourcesOpen((v) => !v)}
+                  className={`flex items-center gap-1 px-4 py-2 rounded-full text-sm font-medium whitespace-nowrap transition-colors cursor-pointer ${textColor}`}
+                >
+                  Ressources
+                  <i className={`ri-arrow-down-s-line text-sm transition-transform ${resourcesOpen ? 'rotate-180' : ''}`}></i>
+                </button>
+                {resourcesOpen && (
+                  <div className="absolute top-full left-1/2 -translate-x-1/2 mt-2 w-56 rounded-xl border border-background-200/70 bg-background-50 p-1.5 shadow-lg">
+                    {RESOURCE_LINKS.map((r) => (
+                      <Link
+                        key={r.to}
+                        to={r.to}
+                        onClick={() => setResourcesOpen(false)}
+                        className="flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm text-foreground-700 hover:bg-background-100 hover:text-foreground-950 transition-colors no-underline"
+                      >
+                        <i className={`${r.icon} text-primary-500`}></i>
+                        {r.label}
+                      </Link>
+                    ))}
+                  </div>
+                )}
+              </div>
             </nav>
 
             {/* Right actions */}
@@ -254,6 +292,21 @@ export default function Navbar({ forceScrolled = false }: NavbarProps) {
               <i className="ri-arrow-right-s-line text-foreground-400"></i>
               {t(item.tkey, { defaultValue: item.label })}
             </button>
+          ))}
+
+          <div className="border-t border-background-200/70 my-3"></div>
+
+          <p className="px-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-foreground-400">Ressources</p>
+          {RESOURCE_LINKS.map((r) => (
+            <Link
+              key={r.to}
+              to={r.to}
+              onClick={() => setMobileOpen(false)}
+              className="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium text-foreground-700 hover:bg-background-100 hover:text-foreground-950 transition-colors cursor-pointer no-underline"
+            >
+              <i className={`${r.icon} text-primary-500`}></i>
+              {r.label}
+            </Link>
           ))}
 
           <div className="border-t border-background-200/70 my-3"></div>

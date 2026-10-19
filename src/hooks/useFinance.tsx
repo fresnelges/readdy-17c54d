@@ -4,6 +4,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { useCredit } from '@/hooks/useCredit';
 import { getCommerceId } from '@/lib/ownership';
 import { revenueCategoryFromOrderType } from '@/lib/financeSync';
+import { recordInvoicePayment as recordPayment } from '@/lib/invoicePayments';
 import { linkSupplierToCore } from '@/lib/zifekCore';
 import {
   DEFAULT_ALERT_PREFS,
@@ -431,8 +432,27 @@ export function useFinance() {
     );
   }, [invoices]);
 
+  /**
+   * Enregistre un encaissement partiel (ou total) sur une facture.
+   * Le montant payé est recalculé à partir des vrais encaissements.
+   */
+  const recordInvoicePayment = useCallback(
+    async (invoice: FinanceInvoice, amount: number, paidAt: string, method?: string | null, note?: string | null) => {
+      if (!merchantId) throw new Error('Non connecté');
+      const result = await recordPayment({ invoice, merchantId, amount, paidAt, method, note });
+      setInvoices((prev) =>
+        prev.map((i) =>
+          i.id === invoice.id ? { ...i, amount_paid: result.amountPaid, status: result.status } : i,
+        ),
+      );
+      return result;
+    },
+    [merchantId],
+  );
+
   const deleteInvoice = useCallback(async (id: number) => {
     await supabase.from('finance_invoice_items').delete().eq('invoice_id', id);
+    await supabase.from('finance_invoice_payments').delete().eq('invoice_id', id);
     const { error: delErr } = await supabase.from('finance_invoices').delete().eq('id', id);
     if (delErr) throw delErr;
     setInvoices((prev) => prev.filter((i) => i.id !== id));
@@ -732,6 +752,7 @@ export function useFinance() {
     toggleRecurring,
     createInvoice,
     updateInvoiceStatus,
+    recordInvoicePayment,
     deleteInvoice,
     createSupplier,
     deleteSupplier,

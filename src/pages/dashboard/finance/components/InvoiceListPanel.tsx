@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, useEffect } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
@@ -17,6 +17,11 @@ import { DOC_META, QUOTE_STATUS_META, type DocType } from '@/lib/invoiceDoc';
 import { downloadInvoicePdf } from '@/lib/invoicePdf';
 import { reserveDocNumber } from '@/lib/invoiceNumbering';
 import InvoiceShareMenu from '@/pages/dashboard/finance/components/InvoiceShareMenu';
+import InvoicePaymentModal from '@/pages/dashboard/finance/components/InvoicePaymentModal';
+import InvoiceReminderModal from '@/pages/dashboard/finance/components/InvoiceReminderModal';
+import InvoiceImportModal from '@/pages/dashboard/finance/components/InvoiceImportModal';
+import { resolveAiAccess, type AiAccess } from '@/lib/aiAccess';
+import { daysLate, isOverdue, needsReminder, logReminder, reminderMailto, buildReminderMessage } from '@/lib/invoicePayments';
 import { buildExcelDocument } from '@/lib/excelExport';
 import { FinanceSection, FinanceEmpty, FinanceStatCard } from '@/pages/dashboard/finance/components/FinanceUI';
 
@@ -32,10 +37,24 @@ export default function InvoiceListPanel({ docType }: { docType: DocType }) {
 
   const { currency, invoices, loading, settings } = finance;
   const [statusFilter, setStatusFilter] = useState<'all' | InvoiceStatus>('all');
+  const [clientFilter, setClientFilter] = useState('all');
+  const [paymentInvoice, setPaymentInvoice] = useState<FinanceInvoice | null>(null);
+  const [reminderOpen, setReminderOpen] = useState(false);
   const [busyId, setBusyId] = useState<number | null>(null);
   const [convertingId, setConvertingId] = useState<number | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [creatingExcel, setCreatingExcel] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [aiAccess, setAiAccess] = useState<AiAccess | null>(null);
+
+  // L'import de facture par OCR n'est proposé qu'aux forfaits compatibles IA.
+  useEffect(() => {
+    let cancelled = false;
+    resolveAiAccess(user ? { id: user.id, typecompte: user.typecompte } : null).then((access) => {
+      if (!cancelled) setAiAccess(access);
+    });
+    return () => { cancelled = true; };
+  }, [user]);
 
   const statusMeta = isQuote ? QUOTE_STATUS_META : INVOICE_STATUS_META;
 
@@ -43,7 +62,27 @@ export default function InvoiceListPanel({ docType }: { docType: DocType }) {
     () => invoices.filter((i) => (i.doc_type || 'invoice') === docType),
     [invoices, docType],
   );
-  const filtered = statusFilter === 'all' ? docs : docs.filter((i) => i.status === statusFilter);
+  const filtered = useMemo(() => {
+    const byStatus = statusFilter === 'all' ? docs : docs.filter((i) => i.status === statusFilter);
+    if (clientFilter === 'all') return byStatus;
+    return byStatus.filter((i) => (i.customer_name || '') === clientFilter);
+  }, [docs, statusFilter, clientFilter]);
+
+  // Liste des clients présents dans les documents (filtre).
+  const clientOptions = useMemo(() => {
+    const names = new Set<string>();
+    docs.forEach((i) => {
+      const name = (i.customer_name || '').trim();
+      if (name) names.add(name);
+    });
+    return Array.from(names).sort((a, b) => a.localeCompare(b, 'fr'));
+  }, [docs]);
+
+  /** Factures en retard, prêtes à relancer. */
+  const overdueInvoices = useMemo(
+    () => docs.filter((i) => isOverdue(i)).sort((a, b) => daysLate(b) - daysLate(a)),
+    [docs],
+  );
 
   // Devis déjà transformés en facture (jamais deux fois le même).
   const invoiceByQuote = useMemo(() => {
@@ -178,6 +217,23 @@ export default function InvoiceListPanel({ docType }: { docType: DocType }) {
     }
   };
 
+  /** Relance e-mail en un clic : message pré-rempli + historisation. */
+  const remindByEmail = async (inv: FinanceInvoice) => {
+    if (!inv.customer_email) {
+      setMsg(`Aucune adresse e-mail pour ${inv.customer_name || 'ce client'} : ajoutez-la sur la facture pour relancer.`);
+      return;
+    }
+    window.location.href = reminderMailto(inv, company.profile);
+    await logReminder({
+      invoiceId: inv.id,
+      merchantId: finance.merchantId,
+      channel: 'email',
+      recipient: inv.customer_email,
+      message: buildReminderMessage(inv, company.profile),
+    });
+    setMsg(`Relance e-mail préparée pour ${inv.number} (${inv.customer_email}).`);
+  };
+
   const changeStatus = async (inv: FinanceInvoice, status: InvoiceStatus) => {
     if (status === inv.status) return;
     try {
@@ -197,7 +253,13 @@ export default function InvoiceListPanel({ docType }: { docType: DocType }) {
         <FinanceStatCard label={meta.plural} value={String(docs.length)} icon={meta.icon} tone="secondary" />
         <FinanceStatCard label={isQuote ? 'Acceptés' : 'Encaissé'} value={formatMoney(counts.settled, currency)} icon="ri-check-double-line" tone="primary" />
         <FinanceStatCard label={isQuote ? 'En attente' : 'À encaisser'} value={formatMoney(counts.pending, currency)} icon="ri-time-line" tone="accent" />
-        <FinanceStatCard label="TVA par défaut" value={`${settings?.default_tax_rate ?? 0} %`} icon="ri-percent-line" tone="secondary" hint="Configurable" />
+        <FinanceStatCard
+          label="TVA appliquée"
+          value={company.profile.vat_subject ? `${company.profile.default_vat_rate ?? settings?.default_tax_rate ?? 0} %` : 'Non assujetti'}
+          icon="ri-percent-line"
+          tone="secondary"
+          hint={company.profile.vat_subject ? 'Assujetti à la TVA' : 'TVA 0 %'}
+        />
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
@@ -207,6 +269,15 @@ export default function InvoiceListPanel({ docType }: { docType: DocType }) {
         >
           <i className="ri-add-line"></i>{meta.newLabel}
         </Link>
+        {!isQuote && aiAccess?.allowed && (
+          <button
+            onClick={() => setImportOpen(true)}
+            className="flex items-center gap-1.5 px-3.5 py-2 bg-secondary-500 text-background-50 rounded-full text-sm font-medium whitespace-nowrap hover:bg-secondary-600 transition-colors cursor-pointer"
+            title="Importer une facture (photo ou PDF) — lecture automatique par IA"
+          >
+            <i className="ri-scan-2-line"></i>Importer (IA)
+          </button>
+        )}
         <button
           onClick={handleOpenInExcel}
           disabled={creatingExcel || filtered.length === 0}
@@ -220,6 +291,20 @@ export default function InvoiceListPanel({ docType }: { docType: DocType }) {
         >
           <i className="ri-settings-3-line"></i>Paramètres facturation
         </Link>
+        {!isQuote && (
+          <button
+            onClick={() => setReminderOpen(true)}
+            className="flex items-center gap-1.5 px-3.5 py-2 bg-background-50 border border-background-200/70 text-foreground-700 rounded-full text-sm font-medium whitespace-nowrap hover:bg-background-100 transition-colors cursor-pointer"
+            title="Relancer les factures impayées (e-mail + WhatsApp)"
+          >
+            <i className="ri-mail-send-line"></i>Relances
+            {overdueInvoices.length > 0 && (
+              <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-red-500 text-white text-[10px] font-semibold flex items-center justify-center">
+                {overdueInvoices.length}
+              </span>
+            )}
+          </button>
+        )}
       </div>
 
       {createdId && (
@@ -230,16 +315,40 @@ export default function InvoiceListPanel({ docType }: { docType: DocType }) {
       )}
       {msg && <div className="px-4 py-2.5 rounded-lg bg-secondary-50 text-secondary-800 text-sm">{msg}</div>}
 
-      <div className="flex items-center gap-1 bg-background-100 rounded-full p-1 w-fit overflow-x-auto max-w-full">
-        {(['all', ...INVOICE_STATUSES] as ('all' | InvoiceStatus)[]).map((s) => (
-          <button
-            key={s}
-            onClick={() => setStatusFilter(s)}
-            className={`px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${statusFilter === s ? 'bg-background-50 text-foreground-900 shadow-sm' : 'text-foreground-500 hover:text-foreground-700'}`}
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="flex items-center gap-1 bg-background-100 rounded-full p-1 overflow-x-auto max-w-full">
+          {(['all', ...INVOICE_STATUSES] as ('all' | InvoiceStatus)[]).map((s) => (
+            <button
+              key={s}
+              onClick={() => setStatusFilter(s)}
+              className={`px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${statusFilter === s ? 'bg-background-50 text-foreground-900 shadow-sm' : 'text-foreground-500 hover:text-foreground-700'}`}
+            >
+              {s === 'all' ? 'Toutes' : statusMeta[s].label}
+            </button>
+          ))}
+        </div>
+        <div className="relative">
+          <i className="ri-user-line absolute left-3 top-1/2 -translate-y-1/2 text-foreground-400 text-sm pointer-events-none"></i>
+          <select
+            value={clientFilter}
+            onChange={(e) => setClientFilter(e.target.value)}
+            className="pl-8 pr-8 py-2 rounded-full text-xs font-medium bg-background-50 border border-background-200/70 text-foreground-700 cursor-pointer focus:outline-none max-w-[220px]"
+            title="Filtrer par client"
           >
-            {s === 'all' ? 'Toutes' : statusMeta[s].label}
+            <option value="all">Tous les clients</option>
+            {clientOptions.map((name) => (
+              <option key={name} value={name}>{name}</option>
+            ))}
+          </select>
+        </div>
+        {clientFilter !== 'all' && (
+          <button
+            onClick={() => setClientFilter('all')}
+            className="flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs text-foreground-500 hover:text-foreground-800 hover:bg-background-100 transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <i className="ri-close-line"></i>Effacer
           </button>
-        ))}
+        )}
       </div>
 
       <FinanceSection title={`${meta.plural} (${filtered.length})`} icon={meta.icon}>
@@ -273,6 +382,11 @@ export default function InvoiceListPanel({ docType }: { docType: DocType }) {
                     </div>
                   </div>
                   <span className="text-sm font-bold text-foreground-900 whitespace-nowrap">{formatMoney(Number(inv.total), inv.currency || currency)}</span>
+                  {!isQuote && Number(inv.amount_paid) > 0 && needsReminder(inv) && (
+                    <span className="text-[11px] text-accent-700 bg-accent-50 px-2 py-0.5 rounded-full whitespace-nowrap" title="Reste à encaisser">
+                      reste {formatMoney(Math.max(0, Number(inv.total) - Number(inv.amount_paid)), inv.currency || currency)}
+                    </span>
+                  )}
                   {isQuote && invoicedQuote && (
                     <span
                       className="flex items-center gap-1 px-2 h-7 rounded-md bg-primary-100 text-primary-700 text-[11px] font-medium whitespace-nowrap"
@@ -293,6 +407,24 @@ export default function InvoiceListPanel({ docType }: { docType: DocType }) {
                     </button>
                   )}
                   <InvoiceShareMenu invoice={inv} profile={company.profile} onNote={setMsg} />
+                  {!isQuote && needsReminder(inv) && (
+                    <button
+                      onClick={() => setPaymentInvoice(inv)}
+                      className="w-7 h-7 flex items-center justify-center rounded-md text-foreground-400 hover:text-primary-600 hover:bg-primary-50 transition-colors cursor-pointer"
+                      title="Enregistrer un paiement (total ou partiel)"
+                    >
+                      <i className="ri-hand-coin-line text-sm"></i>
+                    </button>
+                  )}
+                  {!isQuote && isOverdue(inv) && (
+                    <button
+                      onClick={() => remindByEmail(inv)}
+                      className="w-7 h-7 flex items-center justify-center rounded-md text-foreground-400 hover:text-accent-600 hover:bg-accent-50 transition-colors cursor-pointer"
+                      title={`Relancer par e-mail (retard de ${daysLate(inv)} jour(s))`}
+                    >
+                      <i className="ri-mail-send-line text-sm"></i>
+                    </button>
+                  )}
                   <button
                     onClick={() => exportPdf(inv)}
                     disabled={busyId === inv.id}
@@ -321,6 +453,35 @@ export default function InvoiceListPanel({ docType }: { docType: DocType }) {
           </div>
         )}
       </FinanceSection>
+
+      {paymentInvoice && (
+        <InvoicePaymentModal
+          invoice={paymentInvoice}
+          currency={currency}
+          onClose={() => setPaymentInvoice(null)}
+          onDone={(message) => {
+            setMsg(message);
+            finance.reload();
+          }}
+        />
+      )}
+
+      {reminderOpen && (
+        <InvoiceReminderModal
+          invoices={docs}
+          profile={company.profile}
+          merchantId={finance.merchantId}
+          onClose={() => setReminderOpen(false)}
+          onDone={setMsg}
+        />
+      )}
+
+      {importOpen && (
+        <InvoiceImportModal
+          onClose={() => setImportOpen(false)}
+          onDone={(message) => { setMsg(message); finance.reload(); }}
+        />
+      )}
 
       <p className="text-[11px] text-foreground-400 flex items-start gap-1.5">
         <i className="ri-information-line mt-0.5"></i>

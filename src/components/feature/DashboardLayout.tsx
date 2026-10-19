@@ -32,6 +32,7 @@ import { getOrganizationByCommerce } from '@/lib/zifekCore';
 import { listCoreNotifications, markNotificationRead, type CoreNotification } from '@/lib/coreNotification';
 import { playOrderSound } from '@/lib/orderSound';
 import AiClientThreadModal from '@/pages/dashboard/socle/components/AiClientThreadModal';
+import AssistantDock from '@/components/feature/AssistantDock';
 import { DndContext, closestCenter, PointerSensor, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
 import { SortableContext, verticalListSortingStrategy, arrayMove } from '@dnd-kit/sortable';
 
@@ -1422,6 +1423,9 @@ export default function DashboardLayout() {
         moreLabel="Plus"
         hidden={previewOpen}
       />
+
+      {/* Assistant commerce flottant (chat + note vocale + actions) */}
+      <AssistantDock />
 
       {/* Choix QR : afficher mon code / scanner celui d'un client */}
       {qrChooserOpen && (
