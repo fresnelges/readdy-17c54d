@@ -74,30 +74,41 @@ function pickProvider(config: Record<string, unknown>): Provider | null {
   const openai = String(config?.openai_api_key || "").trim();
   const openrouter = String(config?.openrouter_api_key || "").trim();
   const xai = String(config?.xai_api_key || "").trim();
+  const preferred = String(config?.active_ai_provider || "").trim();
 
-  if (openai) {
-    return {
-      name: "OpenAI",
-      key: openai,
-      endpoint: "https://api.openai.com/v1/chat/completions",
-      model: "gpt-4o-mini",
-    };
-  }
-  if (openrouter) {
-    return {
-      name: "OpenRouter",
-      key: openrouter,
-      endpoint: "https://openrouter.ai/api/v1/chat/completions",
-      model: "openai/gpt-4o-mini",
-    };
-  }
-  if (xai) {
-    return {
-      name: "xAI",
-      key: xai,
-      endpoint: "https://api.x.ai/v1/chat/completions",
-      model: "grok-2-vision-1212",
-    };
+  const build = (id: string): Provider | null => {
+    if (id === "openai" && openai) {
+      return {
+        name: "OpenAI",
+        key: openai,
+        endpoint: "https://api.openai.com/v1/chat/completions",
+        model: "gpt-4o-mini",
+      };
+    }
+    if (id === "openrouter" && openrouter) {
+      return {
+        name: "OpenRouter",
+        key: openrouter,
+        endpoint: "https://openrouter.ai/api/v1/chat/completions",
+        model: "openai/gpt-4o-mini",
+      };
+    }
+    if (id === "xai" && xai) {
+      return {
+        name: "xAI",
+        key: xai,
+        endpoint: "https://api.x.ai/v1/chat/completions",
+        model: "grok-2-vision-1212",
+      };
+    }
+    return null;
+  };
+
+  // 🔑 Le fournisseur ACTIVÉ par le SuperAdmin est prioritaire.
+  for (const id of [preferred, "openai", "openrouter", "xai"]) {
+    if (!id) continue;
+    const picked = build(id);
+    if (picked) return picked;
   }
   return null;
 }
@@ -211,7 +222,7 @@ Deno.serve(async (req: Request) => {
 
     const { data: configData } = await supabase
       .from("zifek")
-      .select("openai_api_key, openrouter_api_key, xai_api_key")
+      .select("openai_api_key, openrouter_api_key, xai_api_key, active_ai_provider")
       .order("id", { ascending: true })
       .limit(1)
       .maybeSingle();

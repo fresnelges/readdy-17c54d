@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useTenant } from '@/hooks/useTenant';
+import { isMarketplaceAccount, isMarketplaceTheme } from '@/lib/marketplace';
 import { normalizeCurrency } from '@/lib/currency';
 import { resolveStoreName } from '@/lib/display';
 import AnnonceCard from '@/components/feature/marketplace/AnnonceCard';
@@ -26,6 +28,9 @@ export default function AnnoncesPage() {
   const merchantId = isTenant && tenant ? Number(tenant.id) : null;
   const monaie = normalizeCurrency(tenant?.monaie || 'MAD');
   const storeName = resolveStoreName(tenant, theme);
+  const isMarketplace =
+    Boolean(tenant) &&
+    (isMarketplaceTheme(theme) || isMarketplaceAccount(tenant?.type, tenant?.typecompte));
 
   const [annonces, setAnnonces] = useState<MarketplaceAnnonce[]>([]);
   const [categories, setCategories] = useState<MarketplaceCategory[]>([]);
@@ -98,6 +103,20 @@ export default function AnnoncesPage() {
           <p className="text-sm md:text-base text-foreground-500 max-w-xl mx-auto">
             Toutes les annonces publiées par les vendeurs de {storeName}.
           </p>
+          {isMarketplace && (
+            <div className="mt-5 flex flex-col sm:flex-row items-center justify-center gap-2">
+              <Link
+                to="/publier-annonce"
+                className="inline-flex items-center gap-2 px-5 py-2.5 bg-primary-500 text-background-50 rounded-full text-sm font-medium no-underline whitespace-nowrap hover:bg-primary-600 transition-colors cursor-pointer"
+              >
+                <i className="ri-add-circle-line"></i>
+                Publier une annonce
+              </Link>
+              <span className="text-[11px] text-foreground-400">
+                Sans compte · 1 photo offerte
+              </span>
+            </div>
+          )}
         </div>
       </section>
 
@@ -127,6 +146,15 @@ export default function AnnoncesPage() {
                 <i className="ri-megaphone-line text-2xl text-foreground-400"></i>
               </div>
               <p className="text-foreground-500">Aucune annonce ne correspond à votre recherche</p>
+              {isMarketplace && (
+                <Link
+                  to="/publier-annonce"
+                  className="mt-5 inline-flex items-center gap-2 px-5 py-2.5 bg-primary-500 text-background-50 rounded-full text-sm font-medium no-underline whitespace-nowrap hover:bg-primary-600 transition-colors"
+                >
+                  <i className="ri-add-circle-line"></i>
+                  Publier la première annonce
+                </Link>
+              )}
             </div>
           ) : (
             <>

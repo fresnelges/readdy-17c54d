@@ -37,6 +37,8 @@ export interface MarketplaceAnnonce {
   idcategorie_grandparent: number | null;
   idvendeur: number | null;
   owner: string | null;
+  /** Marqueur des annonces publiées par un visiteur sans compte (« public »). */
+  sp?: string | null;
   is_boost: boolean;
   /** Annonce mise « à la une » par le vendeur, visible uniquement sur sa boutique. */
   is_vendor_featured: boolean;
@@ -340,16 +342,23 @@ export async function fetchMarketplaceAnnonces(
   opts?: { kind?: AnnonceKind; limit?: number; sellerIds?: number[] },
 ): Promise<MarketplaceAnnonce[]> {
   const sellerIds = opts?.sellerIds ?? (await fetchMarketplaceSellerIds(marketplaceId));
-  if (sellerIds.length === 0) return [];
   try {
-    const { data, error } = await supabase
-      .from('annonce')
-      .select('id, titre, type, description, prix, ville, pays, telephone, image, video, idcategorie, idcategorie_parent, idcategorie_grandparent, idvendeur, owner, is_boost, disponible, created')
-      .eq('publique', 1)
-      .in('idvendeur', sellerIds)
-      .order('created', { ascending: false });
-    if (error || !data) return [];
-    let list = (data as unknown as MarketplaceAnnonce[]) || [];
+    let list: MarketplaceAnnonce[] = [];
+    if (sellerIds.length > 0) {
+      const { data, error } = await supabase
+        .from('annonce')
+        .select('id, titre, type, description, prix, ville, pays, telephone, image, video, idcategorie, idcategorie_parent, idcategorie_grandparent, idvendeur, owner, sp, is_boost, disponible, created')
+        .eq('publique', 1)
+        .in('idvendeur', sellerIds)
+        .order('created', { ascending: false });
+      if (!error && data) list = data as unknown as MarketplaceAnnonce[];
+    }
+
+    // Annonces déposées par des visiteurs sans compte (1 photo, marqueur sp='public').
+    const publicAds = await fetchPublicMarketplaceAnnonces(marketplaceId);
+    const seen = new Set(list.map((a) => a.id));
+    publicAds.forEach((a) => { if (!seen.has(a.id)) list.push(a); });
+
     const kind = opts?.kind ?? 'all';
     if (kind === 'produits') list = list.filter((a) => isProductType(a.type));
     else if (kind === 'services') list = list.filter((a) => isServiceType(a.type));
@@ -404,7 +413,33 @@ export async function fetchMarketplaceAdBanners(
 // ── Fiche détaillée d'une annonce ──────────────────────────────
 
 const ANNONCE_COLUMNS =
-  'id, titre, type, description, prix, ville, pays, telephone, image, video, idcategorie, idcategorie_parent, idcategorie_grandparent, idvendeur, owner, is_boost, is_vendor_featured, disponible, publique, created';
+  'id, titre, type, description, prix, ville, pays, telephone, image, video, idcategorie, idcategorie_parent, idcategorie_grandparent, idvendeur, owner, sp, is_boost, is_vendor_featured, disponible, publique, created';
+
+/**
+ * Annonces déposées par des visiteurs sans compte sur une marketplace.
+ * Elles sont rattachées au commerce propriétaire et marquées `sp = 'public'`.
+ */
+export async function fetchPublicMarketplaceAnnonces(
+  marketplaceId: number,
+  limit?: number,
+): Promise<MarketplaceAnnonce[]> {
+  if (!marketplaceId) return [];
+  try {
+    let query = supabase
+      .from('annonce')
+      .select(ANNONCE_COLUMNS)
+      .eq('publique', 1)
+      .eq('sp', 'public')
+      .eq('idvendeur', marketplaceId)
+      .order('created', { ascending: false });
+    if (limit) query = query.limit(limit);
+    const { data, error } = await query;
+    if (error || !data) return [];
+    return (data as unknown as MarketplaceAnnonce[]) || [];
+  } catch {
+    return [];
+  }
+}
 
 /**
  * Récupère une annonce publiée par son identifiant (fiche détaillée).
@@ -428,6 +463,10 @@ export async function fetchMarketplaceAnnonceById(
     if (error || !data) return null;
     const annonce = data as unknown as MarketplaceAnnonce;
     if (marketplaceId && marketplaceId > 0) {
+      // Annonce publique déposée par un visiteur : rattachée à ce commerce.
+      if (annonce.sp === 'public') {
+        return Number(annonce.idvendeur) === Number(marketplaceId) ? annonce : null;
+      }
       const sellerIds = await fetchMarketplaceSellerIds(marketplaceId);
       if (!annonce.idvendeur || !sellerIds.includes(Number(annonce.idvendeur))) {
         return null;

@@ -153,7 +153,7 @@ Deno.serve(async (req: Request) => {
 
     const { data: configRows, error: configError } = await supabase
       .from('zifek')
-      .select('xai_api_key, openrouter_api_key, openai_api_key')
+      .select('xai_api_key, openrouter_api_key, openai_api_key, active_ai_provider')
       .order('id', { ascending: true })
       .limit(1);
     if (configError) console.error('[product-ai-fill] config error', configError.message);
@@ -176,6 +176,10 @@ Deno.serve(async (req: Request) => {
         status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
     }
+
+    // 🔑 Le fournisseur ACTIVÉ par le SuperAdmin passe en premier.
+    const activeAiId = String(config?.active_ai_provider || 'xai').trim() || 'xai';
+    providers.sort((a, b) => (a.id === activeAiId ? -1 : b.id === activeAiId ? 1 : 0));
 
     const contextParts: string[] = [];
     if (name.trim()) contextParts.push(`Nom indicatif : ${name.trim()}`);

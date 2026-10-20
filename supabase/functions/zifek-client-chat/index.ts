@@ -130,6 +130,24 @@ function getProviders(): AiProvider[] {
       }),
     },
     {
+      name: "Ollama Cloud",
+      apiKey: null,
+      endpoint: "https://ollama.com/api/chat",
+      model: "gemma4:31b",
+      headers: (key: string) => ({
+        "Content-Type": "application/json",
+        "Authorization": `Bearer ${key}`,
+      }),
+      bodyBuilder: (model, system, user) => ({
+        model,
+        messages: [
+          { role: "system", content: system },
+          { role: "user", content: user },
+        ],
+        stream: false,
+      }),
+    },
+    {
       name: "Ollama",
       apiKey: null,
       endpoint: "",
@@ -1289,7 +1307,7 @@ Deno.serve(async (req: Request) => {
 
     const { data: zifekConfig } = await supabase
       .from("zifek")
-      .select("xai_api_key, openrouter_api_key, ollama_api_key, openai_api_key, ollama_endpoint")
+      .select("xai_api_key, openrouter_api_key, ollama_api_key, openai_api_key, ollama_endpoint, ollama_cloud_api_key, ollama_cloud_model, active_ai_provider")
       .order("id", { ascending: true })
       .limit(1)
       .maybeSingle();
@@ -1298,23 +1316,48 @@ Deno.serve(async (req: Request) => {
     let activeProvider: AiProvider | null = null;
 
     if (zifekConfig) {
-      if (zifekConfig.xai_api_key && zifekConfig.xai_api_key.trim() !== "") {
-        const p = providers.find(pr => pr.name === "xAI")!;
-        p.apiKey = zifekConfig.xai_api_key;
-        activeProvider = p;
-      } else if (zifekConfig.openrouter_api_key && zifekConfig.openrouter_api_key.trim() !== "") {
-        const p = providers.find(pr => pr.name === "OpenRouter")!;
-        p.apiKey = zifekConfig.openrouter_api_key;
-        activeProvider = p;
-      } else if (zifekConfig.openai_api_key && zifekConfig.openai_api_key.trim() !== "") {
-        const p = providers.find(pr => pr.name === "OpenAI")!;
-        p.apiKey = zifekConfig.openai_api_key;
-        activeProvider = p;
-      } else if (zifekConfig.ollama_api_key !== null && zifekConfig.ollama_endpoint) {
-        const p = providers.find(pr => pr.name === "Ollama")!;
-        p.apiKey = zifekConfig.ollama_api_key || "";
-        p.endpoint = zifekConfig.ollama_endpoint + "/api/chat";
-        activeProvider = p;
+      // 🔑 Le fournisseur ACTIVÉ par le SuperAdmin passe en premier ; les
+      // autres ne servent que de secours si sa clé venait à manquer.
+      const preferred = String(zifekConfig.active_ai_provider || "xai").trim() || "xai";
+      const order = [preferred, "xai", "openrouter", "openai", "ollama_cloud", "ollama_local"];
+      const seen = new Set<string>();
+      for (const id of order) {
+        if (seen.has(id)) continue;
+        seen.add(id);
+        if (id === "xai" && zifekConfig.xai_api_key && zifekConfig.xai_api_key.trim() !== "") {
+          const p = providers.find(pr => pr.name === "xAI")!;
+          p.apiKey = zifekConfig.xai_api_key;
+          activeProvider = p;
+          break;
+        }
+        if (id === "openrouter" && zifekConfig.openrouter_api_key && zifekConfig.openrouter_api_key.trim() !== "") {
+          const p = providers.find(pr => pr.name === "OpenRouter")!;
+          p.apiKey = zifekConfig.openrouter_api_key;
+          activeProvider = p;
+          break;
+        }
+        if (id === "openai" && zifekConfig.openai_api_key && zifekConfig.openai_api_key.trim() !== "") {
+          const p = providers.find(pr => pr.name === "OpenAI")!;
+          p.apiKey = zifekConfig.openai_api_key;
+          activeProvider = p;
+          break;
+        }
+        if (id === "ollama_cloud" && zifekConfig.ollama_cloud_api_key && zifekConfig.ollama_cloud_api_key.trim() !== "") {
+          const p = providers.find(pr => pr.name === "Ollama Cloud")!;
+          p.apiKey = zifekConfig.ollama_cloud_api_key;
+          if (zifekConfig.ollama_cloud_model && String(zifekConfig.ollama_cloud_model).trim() !== "") {
+            p.model = String(zifekConfig.ollama_cloud_model).trim();
+          }
+          activeProvider = p;
+          break;
+        }
+        if (id === "ollama_local" && zifekConfig.ollama_endpoint) {
+          const p = providers.find(pr => pr.name === "Ollama")!;
+          p.apiKey = zifekConfig.ollama_api_key || "";
+          p.endpoint = zifekConfig.ollama_endpoint + "/api/chat";
+          activeProvider = p;
+          break;
+        }
       }
     }
 

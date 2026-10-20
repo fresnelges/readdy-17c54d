@@ -4,6 +4,7 @@ import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 import ChatMessage from '@/pages/dashboard/apps/mon-assistant/components/ChatMessage';
 import VoiceInputButton from '@/components/feature/VoiceInputButton';
+import { useMerchantVoice } from '@/hooks/useMerchantVoice';
 
 interface DockMessage {
   role: 'user' | 'assistant';
@@ -27,6 +28,7 @@ const QUICK_QUESTIONS = [
  */
 export default function AssistantDock() {
   const { user } = useAuth();
+  const merchantVoice = useMerchantVoice();
   const location = useLocation();
   const [open, setOpen] = useState(false);
   const [messages, setMessages] = useState<DockMessage[]>([{ role: 'assistant', content: WELCOME }]);
@@ -173,7 +175,7 @@ export default function AssistantDock() {
           {/* Messages */}
           <div className="flex-1 min-h-0 overflow-y-auto px-3 py-3 space-y-3">
             {messages.map((m, i) => (
-              <ChatMessage key={i} role={m.role} content={m.content} lang="fr" />
+              <ChatMessage key={i} role={m.role} content={m.content} lang="fr" voice={merchantVoice} />
             ))}
 
             {loading && (

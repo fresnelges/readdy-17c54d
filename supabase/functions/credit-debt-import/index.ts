@@ -139,7 +139,7 @@ Deno.serve(async (req: Request) => {
 
     const { data: configData } = await supabase
       .from("zifek")
-      .select("xai_api_key, openrouter_api_key, openai_api_key")
+      .select("xai_api_key, openrouter_api_key, openai_api_key, active_ai_provider")
       .order("id", { ascending: true })
       .limit(1)
       .maybeSingle();
@@ -151,9 +151,33 @@ Deno.serve(async (req: Request) => {
       const xai = String(config.xai_api_key ?? "").trim();
       const or = String(config.openrouter_api_key ?? "").trim();
       const oa = String(config.openai_api_key ?? "").trim();
-      if (xai) { const p = providers.find((x) => x.name === "xAI")!; p.apiKey = xai; active = p; }
-      else if (oa) { const p = providers.find((x) => x.name === "OpenAI")!; p.apiKey = oa; active = p; }
-      else if (or) { const p = providers.find((x) => x.name === "OpenRouter")!; p.apiKey = or; active = p; }
+      const preferred = String(config.active_ai_provider ?? "xai").trim() || "xai";
+
+      // 🔑 Fournisseur ACTIVÉ par le SuperAdmin en premier, puis secours.
+      const order = [preferred, "xai", "openai", "openrouter"];
+      const seen = new Set<string>();
+      for (const id of order) {
+        if (seen.has(id)) continue;
+        seen.add(id);
+        if (id === "xai" && xai) {
+          const p = providers.find((x) => x.name === "xAI")!;
+          p.apiKey = xai;
+          active = p;
+          break;
+        }
+        if (id === "openai" && oa) {
+          const p = providers.find((x) => x.name === "OpenAI")!;
+          p.apiKey = oa;
+          active = p;
+          break;
+        }
+        if (id === "openrouter" && or) {
+          const p = providers.find((x) => x.name === "OpenRouter")!;
+          p.apiKey = or;
+          active = p;
+          break;
+        }
+      }
     }
 
     if (!active) {

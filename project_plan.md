@@ -3450,3 +3450,63 @@ Avant, seuls le CSS du thème était injecté ; la structure des pages restait d
 - **Fichiers clés** : `supabase/functions/kokoro-tts/index.ts`, `src/lib/kokoroTts.ts`, `src/components/feature/SpeakButton.tsx`, `src/pages/superadmin/settings/components/TtsSettings.tsx`, `src/pages/dashboard/apps/content-studio/voice/page.tsx`, `src/pages/dashboard/apps/mon-assistant/components/ChatMessage.tsx`, `src/pages/client/dashboard/components/ClientChatTab.tsx`.
 - **Migration** : aucune (le catalogue de voix est côté code, l'audio est stocké sur SeaweedFS).
 - **Vérifié** : **build ✅**.
+
+### Phase 179 : Ollama Cloud réel, voix par commerce, coupure globale du TTS & annonces publiques sans compte ✅
+- **Objectif** : brancher réellement **Ollama Cloud** comme fournisseur IA de l'application (pas seulement un bouton de test), laisser chaque commerce choisir **sa voix**, permettre au SuperAdmin de **couper la synthèse vocale partout** sans toucher à la dictée, et ouvrir la publication d'annonces aux visiteurs **sans compte** sur les marketplaces.
+
+#### A. Ollama Cloud (`https://ollama.com`) ✅
+- **Carte SuperAdmin** `OllamaCloudSettings` (Paramètres → Clés API IA) : clé API masquée, modèle (défaut `gemma4:31b`), **test de connexion** affichant la vraie réponse du modèle.
+- **Edge function `ollama-cloud`** : `POST https://ollama.com/api/chat` avec `Authorization: Bearer <clé>`, `stream: false`. La clé ne transite **jamais** par le navigateur. Repli sur le secret serveur `OLLAMA_API_KEY`. Codes 401 / 402 / 404 / 429 traduits en messages explicites.
+- **Intégration applicative réelle** : Ollama Cloud devient un fournisseur à part entière de la chaîne IA, juste après OpenAI et **avant Ollama local**, dans :
+  - `mon-assistant` (assistant commerce — conversations, résumé hebdo, rédaction/publication d'article de blog) ;
+  - `zifek-client-chat` (assistant IA public côté client).
+  - Modèle lu depuis `zifek.ollama_cloud_model`, endpoint `https://ollama.com/api/chat`, `stream: false`.
+- **Sécurité** : la clé est stockée en base (`zifek.ollama_cloud_api_key`) et n'est lue que côté serveur.
+-
+#### B. Voix préférée par commerce ✅
+- Colonne `company_profile.tts_voice` + onglet **Assistant** dans les Paramètres du commerce : langue, voix Kokoro, **aperçu audio**, enregistrement.
+- Hook **`useMerchantVoice`** : la voix enregistrée est utilisée partout où le marchand parle à son assistant (page `/dashboard/mon-assistant` et bulle flottante).
+
+#### C. Coupure globale du text-to-speech (sans toucher à la dictée) ✅
+- Colonne `zifek.tts_enabled` + fonction de bascule pilotée depuis **SuperAdmin → Paramètres → Synthèse vocale**.
+- Effet **en cascade** :
+  - l'edge function **`kokoro-tts`** refuse toute génération (`403`) quand la bascule est désactivée ;
+  - côté front, **`SpeakButton` disparaît** de tous les chats (assistant commerce, bulle flottante, chat client) ;
+  - la **dictée vocale** (micro → transcription Whisper) et l'IA continuent de fonctionner normalement.
+
+#### D. Publication d'annonce sans compte (marketplaces) ✅
+- Nouvelle page publique **`/publier-annonce`** : titre, catégorie, prix, ville, téléphone, description et **une seule photo**.
+- La photo sert automatiquement de **couverture ET de photo additionnelle** ; un message explique que plusieurs photos nécessitent un **compte vendeur gratuit** (`/vendeur/inscription`).
+- Les annonces sont enregistrées avec `sp = 'public'`, rattachées à la marketplace (`idvendeur = marketplace`), publiées (`publique = 1`) et **injectées dans toutes les listes publiques** (accueil marketplace, `/annonces`, fiche détail).
+- **Bouton d'entrée ajouté sur `/annonces`** : CTA « Publier une annonce » en tête de page (uniquement sur un site de type marketplace) + CTA « Publier la première annonce » dans l'état vide.
+
+- **Fichiers clés** : `supabase/functions/ollama-cloud/index.ts`, `supabase/functions/mon-assistant/index.ts`, `supabase/functions/zifek-client-chat/index.ts`, `supabase/functions/kokoro-tts/index.ts`, `src/pages/superadmin/settings/components/OllamaCloudSettings.tsx`, `src/pages/superadmin/settings/components/TtsSettings.tsx`, `src/hooks/useMerchantVoice.ts`, `src/pages/dashboard/settings/components/AssistantVoiceSettings.tsx`, `src/components/feature/SpeakButton.tsx`, `src/pages/public/PublierAnnoncePage.tsx`, `src/pages/public/AnnoncesPage.tsx`, `src/lib/marketplaceCatalog.ts`, `src/pages/tenant/TenantStore.tsx`.
+- **Migration** : `zifek.ollama_cloud_api_key`, `zifek.ollama_cloud_model`, `zifek.tts_enabled`, `company_profile.tts_voice`.
+
+### Phase 180 : Fournisseur IA unique activé depuis le SuperAdmin ✅
+- **Objectif** : le SuperAdmin choisit **UNE** clé API IA qui devient la référence de **toute la plateforme** ; impossible d'en activer deux en même temps, la plateforme a toujours un fournisseur désigné.
+
+#### A. Modèle de données ✅
+- **Colonne ajoutée** à `zifek` : `active_ai_provider text DEFAULT 'xai'` (valeurs : `xai`, `openai`, `openrouter`, `ollama_cloud`, `ollama_local`).
+- **Initialisation** automatique depuis les clés déjà présentes (xAI → OpenAI → OpenRouter → Ollama Cloud → Ollama local).
+- **Bascule atomique** : réutilise la fonction existante `save_zifek_api_key` (SECURITY DEFINER, colonne dynamique) avec `key_column = 'active_ai_provider'` → une seule valeur possible, donc un seul fournisseur actif.
+
+#### B. Interface SuperAdmin (`/superadmin/settings` → Clés API IA) ✅
+- **Bandeau « Fournisseur IA actif »** : nom du fournisseur, badge « Utilisé partout », explication de la portée, alerte rouge si la clé du fournisseur actif est absente.
+- **Bouton « Activer partout »** sur chaque carte (xAI, OpenAI, OpenRouter, Ollama local, Ollama Cloud) : badge **« Actif partout »** sur le fournisseur courant, bouton désactivé pour les autres pendant l'activation.
+- **Garde-fou** : impossible d'activer un fournisseur sans clé (ou sans endpoint pour Ollama local) — le bouton est désactivé avec une infobulle explicative.
+- La carte **Ollama Cloud** expose sa propre activation via des props (`active`, `activating`, `onActivate`).
+
+#### C. Application réelle côté serveur ✅
+- Toutes les Edge Functions IA lisent `zifek.active_ai_provider` et placent ce fournisseur **en première position** ; les autres restent en **secours automatique** si sa clé disparaît (jamais d'assistant muet) :
+  - `mon-assistant`, `zifek-client-chat`, `document-ai`, `product-ai-fill`,
+  - `content-studio`, `zstudio`, `bi-ai`, `chat-live`,
+  - `design-to-page`, `invoice-ocr`, `credit-debt-import`.
+- `invoice-ocr` conserve sa contrainte technique : un **PDF** nécessite la clé OpenAI (l'IA vision des autres fournisseurs ne lit pas les PDF), les photos suivent le fournisseur actif.
+
+#### D. Fichiers clés
+- `src/pages/superadmin/settings/page.tsx` (état, activation, bannière, badges), `src/pages/superadmin/settings/components/OllamaCloudSettings.tsx` (props d'activation)
+- `supabase/functions/{mon-assistant,zifek-client-chat,document-ai,product-ai-fill,content-studio,zstudio,bi-ai,chat-live,design-to-page,invoice-ocr,credit-debt-import}/index.ts`
+- **Migration** : `ALTER TABLE zifek ADD COLUMN active_ai_provider text DEFAULT 'xai'` + initialisation selon les clés existantes.
+- **Vérifié** : **build ✅**, fonctions `ollama-cloud`, `kokoro-tts`, `mon-assistant` et `zifek-client-chat` **déployées**.
+- **À vérifier en réel** : l'appel Ollama Cloud (nécessite la clé enregistrée dans la carte SuperAdmin) et la lecture audio (nécessite que `72.61.110.113:8880` soit joignable depuis l'extérieur).

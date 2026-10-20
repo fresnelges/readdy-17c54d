@@ -45,6 +45,8 @@ export interface CompanyProfile {
   invoice_template: 'classic' | 'modern';
   invoice_language: 'fr' | 'ar' | 'en';
   currency: string;
+  /** Voix Kokoro préférée du commerce pour la lecture des réponses de l'assistant. */
+  tts_voice: string;
 }
 
 export const DEFAULT_COMPANY_PROFILE: Omit<CompanyProfile, 'merchant_id'> = {
@@ -78,6 +80,7 @@ export const DEFAULT_COMPANY_PROFILE: Omit<CompanyProfile, 'merchant_id'> = {
   invoice_template: 'classic',
   invoice_language: 'fr',
   currency: 'MAD',
+  tts_voice: '',
 };
 
 export const LEGAL_FORMS = [

@@ -17,6 +17,53 @@ const ANON_KEY = import.meta.env.VITE_PUBLIC_SUPABASE_ANON_KEY as string;
 /** Endpoint Kokoro exposé dans l'administration (référence documentaire). */
 export const KOKORO_ENDPOINT = 'http://72.61.110.113:8880/v1/audio/speech';
 
+/** Source de vérité : le SuperAdmin peut couper la synthèse vocale partout. */
+export interface TtsConfig {
+  enabled: boolean;
+}
+
+let ttsConfigCache: TtsConfig | null = null;
+let ttsConfigInflight: Promise<TtsConfig> | null = null;
+
+/** Lit l'état global de la synthèse vocale (mis en cache au niveau du module). */
+export function loadTtsConfig(force = false): Promise<TtsConfig> {
+  if (!force && ttsConfigCache) return Promise.resolve(ttsConfigCache);
+  if (!force && ttsConfigInflight) return ttsConfigInflight;
+
+  ttsConfigInflight = fetch(FUNCTIONS_URL, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      apikey: ANON_KEY,
+      Authorization: `Bearer ${ANON_KEY}`,
+    },
+    body: JSON.stringify({ action: 'config' }),
+  })
+    .then((r) => r.json())
+    .then((data: { enabled?: boolean }) => {
+      // En cas de doute on laisse la fonctionnalité active : le backend
+      // refusera de toute façon les requêtes si elle est coupée.
+      const cfg: TtsConfig = { enabled: data?.enabled !== false };
+      ttsConfigCache = cfg;
+      return cfg;
+    })
+    .catch(() => {
+      const cfg: TtsConfig = { enabled: true };
+      return cfg;
+    })
+    .finally(() => {
+      ttsConfigInflight = null;
+    });
+
+  return ttsConfigInflight;
+}
+
+/** Force un rechargement (après un changement de réglage SuperAdmin). */
+export function resetTtsConfigCache(): void {
+  ttsConfigCache = null;
+  ttsConfigInflight = null;
+}
+
 export interface KokoroVoice {
   id: string;
   label: string;

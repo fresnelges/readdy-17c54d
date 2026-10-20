@@ -36,15 +36,26 @@ Deno.serve(async (req: Request) => {
 
     const { data: cfg } = await supabase
       .from('zifek')
-      .select('xai_api_key, openrouter_api_key, openai_api_key')
+      .select('xai_api_key, openrouter_api_key, openai_api_key, active_ai_provider')
       .order('id', { ascending: true })
       .limit(1)
       .maybeSingle();
 
-    let provider: { name: string; apiKey: string; endpoint: string; model: string } | null = null;
-    if (cfg?.xai_api_key) provider = { name: 'xAI', apiKey: cfg.xai_api_key, endpoint: 'https://api.x.ai/v1/chat/completions', model: 'grok-4.6' };
-    else if (cfg?.openrouter_api_key) provider = { name: 'OpenRouter', apiKey: cfg.openrouter_api_key, endpoint: 'https://openrouter.ai/api/v1/chat/completions', model: 'openai/gpt-4o' };
-    else if (cfg?.openai_api_key) provider = { name: 'OpenAI', apiKey: cfg.openai_api_key, endpoint: 'https://api.openai.com/v1/chat/completions', model: 'gpt-4o' };
+    type DesignProvider = { name: string; apiKey: string; endpoint: string; model: string };
+    const buildDesignProvider = (id: string): DesignProvider | null => {
+      if (id === 'xai' && cfg?.xai_api_key) return { name: 'xAI', apiKey: cfg.xai_api_key, endpoint: 'https://api.x.ai/v1/chat/completions', model: 'grok-4.6' };
+      if (id === 'openrouter' && cfg?.openrouter_api_key) return { name: 'OpenRouter', apiKey: cfg.openrouter_api_key, endpoint: 'https://openrouter.ai/api/v1/chat/completions', model: 'openai/gpt-4o' };
+      if (id === 'openai' && cfg?.openai_api_key) return { name: 'OpenAI', apiKey: cfg.openai_api_key, endpoint: 'https://api.openai.com/v1/chat/completions', model: 'gpt-4o' };
+      return null;
+    };
+
+    // 🔑 Fournisseur ACTIVÉ par le SuperAdmin en premier, puis secours.
+    let provider: DesignProvider | null = null;
+    const preferredDesignAi = String(cfg?.active_ai_provider || 'xai').trim() || 'xai';
+    for (const id of [preferredDesignAi, 'xai', 'openrouter', 'openai']) {
+      provider = buildDesignProvider(id);
+      if (provider) break;
+    }
 
     if (!provider) return json({ error: 'Aucune clé IA configurée.' }, 400);
 

@@ -29,6 +29,7 @@ import { TenantLoginClientPage, TenantRegisterClientPage } from './TenantClientA
 import VendeursPage from '@/pages/public/VendeursPage';
 import CategoriesPage from '@/pages/public/CategoriesPage';
 import AnnoncesPage from '@/pages/public/AnnoncesPage';
+import PublierAnnoncePage from '@/pages/public/PublierAnnoncePage';
 import MarketplaceCatalogPage from '@/pages/public/MarketplaceCatalogPage';
 import CategorySellersPage from '@/pages/public/CategorySellersPage';
 import VendorShopPage from '@/pages/public/VendorShopPage';
@@ -193,6 +194,7 @@ export default function TenantStore() {
             <Route path="/vendeurs" element={<VendeursPage />} />
             <Route path="/categories" element={<CategoriesPage />} />
             <Route path="/annonces" element={<AnnoncesPage />} />
+            <Route path="/publier-annonce" element={<PublierAnnoncePage />} />
             <Route path="/marketplace/produits" element={<MarketplaceCatalogPage annonceType="produits" />} />
             <Route path="/marketplace/services" element={<MarketplaceCatalogPage annonceType="services" />} />
             <Route path="/marketplace/categorie/:id" element={<CategorySellersPage />} />

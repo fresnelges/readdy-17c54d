@@ -50,6 +50,16 @@ function getProviders(): AiProvider[] {
       }),
     },
     {
+      name: "Ollama Cloud",
+      apiKey: null,
+      endpoint: "https://ollama.com/api/chat",
+      model: "gemma4:31b",
+      headers: (key: string) => ({
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${key}`,
+      }),
+    },
+    {
       name: "Ollama",
       apiKey: null,
       endpoint: "",
@@ -1128,7 +1138,7 @@ Deno.serve(async (req: Request) => {
 
     const { data: configData } = await supabase
       .from("zifek")
-      .select("xai_api_key, openrouter_api_key, openai_api_key, ollama_api_key, ollama_endpoint")
+      .select("xai_api_key, openrouter_api_key, openai_api_key, ollama_api_key, ollama_endpoint, ollama_cloud_api_key, ollama_cloud_model, active_ai_provider")
       .order("id", { ascending: true })
       .limit(1)
       .maybeSingle();
@@ -1142,24 +1152,50 @@ Deno.serve(async (req: Request) => {
       const openaiKey = str(config.openai_api_key);
       const ollamaEndpoint = str(config.ollama_endpoint);
       const ollamaKey = str(config.ollama_api_key);
+      const ollamaCloudKey = str(config.ollama_cloud_api_key);
+      const ollamaCloudModel = str(config.ollama_cloud_model);
 
-      if (xaiKey.trim() !== "") {
-        const p = providers.find((x) => x.name === "xAI")!;
-        p.apiKey = xaiKey;
-        active = p;
-      } else if (openrouterKey.trim() !== "") {
-        const p = providers.find((x) => x.name === "OpenRouter")!;
-        p.apiKey = openrouterKey;
-        active = p;
-      } else if (openaiKey.trim() !== "") {
-        const p = providers.find((x) => x.name === "OpenAI")!;
-        p.apiKey = openaiKey;
-        active = p;
-      } else if (ollamaEndpoint.trim() !== "") {
-        const p = providers.find((x) => x.name === "Ollama")!;
-        p.apiKey = ollamaKey;
-        p.endpoint = `${ollamaEndpoint}/api/chat`;
-        active = p;
+      // 🔑 Le SuperAdmin active UNE seule API IA pour toute la plateforme.
+      // Elle est essayée en premier ; on retombe ensuite sur les autres
+      // fournisseurs configurés pour ne jamais laisser l'assistant muet.
+      const preferred = str(config.active_ai_provider).trim() || "xai";
+      const order = [preferred, "xai", "openrouter", "openai", "ollama_cloud", "ollama_local"];
+      const seen = new Set<string>();
+      for (const id of order) {
+        if (seen.has(id)) continue;
+        seen.add(id);
+        if (id === "xai" && xaiKey.trim() !== "") {
+          const p = providers.find((x) => x.name === "xAI")!;
+          p.apiKey = xaiKey;
+          active = p;
+          break;
+        }
+        if (id === "openrouter" && openrouterKey.trim() !== "") {
+          const p = providers.find((x) => x.name === "OpenRouter")!;
+          p.apiKey = openrouterKey;
+          active = p;
+          break;
+        }
+        if (id === "openai" && openaiKey.trim() !== "") {
+          const p = providers.find((x) => x.name === "OpenAI")!;
+          p.apiKey = openaiKey;
+          active = p;
+          break;
+        }
+        if (id === "ollama_cloud" && ollamaCloudKey.trim() !== "") {
+          const p = providers.find((x) => x.name === "Ollama Cloud")!;
+          p.apiKey = ollamaCloudKey;
+          if (ollamaCloudModel.trim() !== "") p.model = ollamaCloudModel.trim();
+          active = p;
+          break;
+        }
+        if (id === "ollama_local" && ollamaEndpoint.trim() !== "") {
+          const p = providers.find((x) => x.name === "Ollama")!;
+          p.apiKey = ollamaKey;
+          p.endpoint = `${ollamaEndpoint}/api/chat`;
+          active = p;
+          break;
+        }
       }
     }
 
@@ -1207,7 +1243,7 @@ Réponds UNIQUEMENT avec un objet JSON valide, sans texte autour, au format :
         temperature: 0.7,
         max_tokens: 3000,
       };
-      if (active.name === "Ollama") articleBody.stream = false;
+      if (active.name.startsWith("Ollama")) articleBody.stream = false;
 
       const articleStarted = Date.now();
       const articleResp = await fetch(active.endpoint, {
@@ -1314,7 +1350,7 @@ Réponds UNIQUEMENT avec un objet JSON valide, sans texte autour, au format :
 
     const systemPrompt = `${SYSTEM_PROMPT}${weeklyInstruction}\n\nVoici les données actuelles de la boutique :\n${shopContext}\n\nApplications installées : ${installed.labels.length > 0 ? installed.labels.join(", ") : "aucune application active"}\n\nDonnées des applications :\n${appContext || "—"}\n\nAnalyses croisées :\n${crossInsights || "—"}\n\nCarnet de crédit :\n${creditContext}${hebergementContext ? `\n\nHébergement :\n${hebergementContext}` : ""}`;
 
-    const isOllama = active.name === "Ollama";
+    const isOllama = active.name.startsWith("Ollama");
     const body: Row = {
       model: active.model,
       messages: [

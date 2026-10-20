@@ -3,6 +3,7 @@ import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 import ChatMessage from './components/ChatMessage';
 import VoiceInputButton from '@/components/feature/VoiceInputButton';
+import { useMerchantVoice } from '@/hooks/useMerchantVoice';
 import type { Message } from './types';
 
 const WELCOME =
@@ -17,6 +18,7 @@ const SUGGESTIONS = [
 
 export default function MonAssistantPage() {
   const { user } = useAuth();
+  const merchantVoice = useMerchantVoice();
   const [messages, setMessages] = useState<Message[]>([{ role: 'assistant', content: WELCOME }]);
   const [historyLoaded, setHistoryLoaded] = useState(false);
   const [input, setInput] = useState('');
@@ -191,7 +193,7 @@ export default function MonAssistantPage() {
       <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
         <div className="w-full max-w-3xl mx-auto px-3 sm:px-4 md:px-6 py-3 sm:py-5 space-y-4 sm:space-y-5">
           {messages.map((msg, i) => (
-            <ChatMessage key={i} role={msg.role} content={msg.content} />
+            <ChatMessage key={i} role={msg.role} content={msg.content} voice={merchantVoice} />
           ))}
 
           {loading && (

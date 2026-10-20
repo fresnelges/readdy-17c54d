@@ -1,9 +1,11 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { supabase } from '@/lib/supabase';
 import {
   KOKORO_ENDPOINT,
   KOKORO_LANGUAGES,
   KOKORO_VOICES,
   checkTtsHealth,
+  resetTtsConfigCache,
   synthesizeSpeech,
   voicesForLanguage,
 } from '@/lib/kokoroTts';
@@ -25,7 +27,43 @@ export default function TtsSettings() {
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
   const [testing, setTesting] = useState(false);
   const [health, setHealth] = useState<{ ok: boolean; message: string; latencyMs?: number } | null>(null);
+  const [enabled, setEnabled] = useState(true);
+  const [toggling, setToggling] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+
+  useEffect(() => {
+    supabase
+      .from('zifek')
+      .select('id, tts_enabled')
+      .order('id', { ascending: true })
+      .limit(1)
+      .maybeSingle()
+      .then(({ data }) => {
+        const row = data as { id?: number; tts_enabled?: boolean | null } | null;
+        if (row) setEnabled(row.tts_enabled !== false);
+      })
+      .catch(() => {});
+  }, []);
+
+  const toggleTts = async (next: boolean) => {
+    setToggling(true);
+    try {
+      const { data } = await supabase
+        .from('zifek')
+        .select('id')
+        .order('id', { ascending: true })
+        .limit(1)
+        .maybeSingle();
+      const id = (data as { id?: number } | null)?.id;
+      if (id) {
+        await supabase.from('zifek').update({ tts_enabled: next }).eq('id', id);
+      }
+      setEnabled(next);
+      resetTtsConfigCache();
+    } finally {
+      setToggling(false);
+    }
+  };
 
   const voices = useMemo(() => voicesForLanguage(lang), [lang]);
 
@@ -86,6 +124,33 @@ export default function TtsSettings() {
             Transforme n&apos;importe quel texte en voix off MP3. Utilisé par les chats (bouton « Écouter »)
             et par le studio de contenu. Le serveur est auto-hébergé : aucun coût par caractère.
           </p>
+
+          {/* Bascule globale du vocal de sortie */}
+          <div className={`flex items-start justify-between gap-3 p-3 rounded-lg mb-4 ${enabled ? 'bg-background-100' : 'bg-amber-50'}`}>
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-foreground-800 flex items-center gap-1.5">
+                <i className={`${enabled ? 'ri-volume-up-line text-accent-600' : 'ri-volume-mute-line text-amber-600'}`}></i>
+                Lecture audio (text-to-speech)
+              </p>
+              <p className="text-[11px] text-foreground-500 mt-1 leading-relaxed">
+                {enabled
+                  ? 'Active partout : chats assistant, espace client et studio de contenu.'
+                  : 'Désactivée partout. La dictée vocale (micro → texte) et l’IA continuent de fonctionner normalement.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => toggleTts(!enabled)}
+              disabled={toggling}
+              aria-pressed={enabled}
+              className={`relative w-12 h-6 rounded-full transition-colors cursor-pointer flex-shrink-0 disabled:opacity-50 ${enabled ? 'bg-primary-500' : 'bg-background-300'}`}
+              title={enabled ? 'Désactiver la lecture audio' : 'Activer la lecture audio'}
+            >
+              <span
+                className={`absolute top-0.5 w-5 h-5 rounded-full bg-background-50 transition-all ${enabled ? 'left-6' : 'left-0.5'}`}
+              ></span>
+            </button>
+          </div>
 
           {/* Endpoint */}
           <div className="p-3 rounded-lg bg-background-100 mb-4">

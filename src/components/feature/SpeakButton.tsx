@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { synthesizeSpeech, defaultVoiceFor, isLanguageSupported } from '@/lib/kokoroTts';
+import { synthesizeSpeech, defaultVoiceFor, isLanguageSupported, loadTtsConfig } from '@/lib/kokoroTts';
 
 interface SpeakButtonProps {
   /** Texte à lire à voix haute. */
@@ -34,10 +34,21 @@ export default function SpeakButton({
 }: SpeakButtonProps) {
   const [state, setState] = useState<'idle' | 'loading' | 'playing' | 'error'>('idle');
   const [error, setError] = useState<string | null>(null);
+  const [enabled, setEnabled] = useState<boolean | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const urlRef = useRef<string | null>(null);
 
   const supported = isLanguageSupported(lang);
+
+  // Le SuperAdmin peut couper la lecture audio pour toute la plateforme.
+  // La dictée vocale (entrée) reste indépendante et continue de fonctionner.
+  useEffect(() => {
+    let cancelled = false;
+    loadTtsConfig()
+      .then((cfg) => { if (!cancelled) setEnabled(cfg.enabled); })
+      .catch(() => { if (!cancelled) setEnabled(true); });
+    return () => { cancelled = true; };
+  }, []);
 
   useEffect(() => () => {
     audioRef.current?.pause();
@@ -78,6 +89,8 @@ export default function SpeakButton({
       setTimeout(() => setState('idle'), 2500);
     }
   }, [state, text, voice, lang, speed]);
+
+  if (enabled === false) return null;
 
   const base =
     tone === 'solid'

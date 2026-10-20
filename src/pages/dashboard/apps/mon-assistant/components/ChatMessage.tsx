@@ -5,9 +5,11 @@ interface ChatMessageProps {
   content: string;
   /** Langue de lecture (synthèse vocale). */
   lang?: string;
+  /** Voix préférée du commerce (réglage Paramètres → Assistant). */
+  voice?: string;
 }
 
-export default function ChatMessage({ role, content, lang = 'fr' }: ChatMessageProps) {
+export default function ChatMessage({ role, content, lang = 'fr', voice }: ChatMessageProps) {
   const isUser = role === 'user';
 
   return (
@@ -29,7 +31,7 @@ export default function ChatMessage({ role, content, lang = 'fr' }: ChatMessageP
         <div className="whitespace-pre-wrap">{content}</div>
         {!isUser && (
           <div className="mt-2 pt-2 border-t border-background-200/60 flex items-center justify-end">
-            <SpeakButton text={content} lang={lang} label="Écouter" />
+            <SpeakButton text={content} lang={lang} voice={voice} label="Écouter" />
           </div>
         )}
       </div>

@@ -1,4 +1,4 @@
-import "jsr:@supabase/supabase-js@2";
+import { createClient } from "jsr:@supabase/supabase-js@2";
 
 // ─────────────────────────────────────────────────────────────
 // ZIFEK — Text-to-Speech (Kokoro-FastAPI)
@@ -8,7 +8,11 @@ import "jsr:@supabase/supabase-js@2";
 // CORS et le contenu mixte (HTTP appele depuis une page HTTPS).
 //
 // POST { text, voice?, speed? }  ->  audio/mpeg (fichier MP3)
-// POST { action: "health" }      ->  { ok, message, latencyMs }
+// POST { action: "health" }      ->  { ok, message, latencyMs, enabled }
+// POST { action: "config" }      ->  { enabled }
+//
+// La synthese vocale de sortie peut etre desactivee depuis le SuperAdmin.
+// La dictee vocale d'entree (Whisper) n'est pas impactee.
 // ─────────────────────────────────────────────────────────────
 
 const KOKORO_BASE = "http://72.61.110.113:8880";
@@ -27,7 +31,6 @@ function json(body: Record<string, unknown>, status = 200): Response {
   });
 }
 
-/** Retire le markdown et les caracteres que le moteur vocal lirait mal. */
 function cleanText(raw: unknown): string {
   return String(raw ?? "")
     .replace(/\*\*/g, "")
@@ -37,8 +40,34 @@ function cleanText(raw: unknown): string {
     .slice(0, 5000);
 }
 
+function adminClient() {
+  const url = Deno.env.get("SUPABASE_URL") || "";
+  const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+  if (!url || !serviceKey) return null;
+  return createClient(url, serviceKey, { auth: { persistSession: false } });
+}
+
+/** Lit la bascule globale `zifek.tts_enabled`. Par defaut : active. */
+async function readTtsEnabled(): Promise<boolean> {
+  const admin = adminClient();
+  if (!admin) return true;
+  try {
+    const { data } = await admin
+      .from("zifek")
+      .select("tts_enabled")
+      .order("id", { ascending: true })
+      .limit(1)
+      .maybeSingle();
+    if (!data) return true;
+    return data.tts_enabled !== false;
+  } catch {
+    return true;
+  }
+}
+
 async function healthCheck(): Promise<Response> {
   const started = Date.now();
+  const enabled = await readTtsEnabled();
   const candidates = [`${KOKORO_BASE}/health`, `${KOKORO_BASE}/v1/models`];
   for (const url of candidates) {
     try {
@@ -49,7 +78,10 @@ async function healthCheck(): Promise<Response> {
       if (resp.ok || resp.status === 405) {
         return json({
           ok: true,
-          message: "Serveur vocal Kokoro joignable.",
+          enabled,
+          message: enabled
+            ? "Serveur vocal Kokoro joignable."
+            : "Serveur joignable — mais la synthèse vocale est désactivée par le SuperAdmin.",
           latencyMs: Date.now() - started,
           endpoint: SPEECH_URL,
         });
@@ -60,6 +92,7 @@ async function healthCheck(): Promise<Response> {
   }
   return json({
     ok: false,
+    enabled,
     message: "Le serveur vocal Kokoro ne repond pas (72.61.110.113:8880).",
     latencyMs: Date.now() - started,
     endpoint: SPEECH_URL,
@@ -82,8 +115,25 @@ Deno.serve(async (req: Request) => {
       payload = {};
     }
 
-    if (String(payload?.action || "") === "health") {
+    const action = String(payload?.action || "");
+
+    if (action === "config") {
+      return json({ enabled: await readTtsEnabled() });
+    }
+
+    if (action === "health") {
       return await healthCheck();
+    }
+
+    if (!(await readTtsEnabled())) {
+      return json(
+        {
+          error:
+            "La lecture audio est désactivée par l'administrateur Zifek. La dictée vocale reste disponible.",
+          disabled: true,
+        },
+        403,
+      );
     }
 
     const input = cleanText(payload?.text);

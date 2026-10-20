@@ -9,6 +9,7 @@ import OneSignalSettings from './components/OneSignalSettings';
 import SfuSettings from './components/SfuSettings';
 import WhisperSettings from './components/WhisperSettings';
 import TtsSettings from './components/TtsSettings';
+import OllamaCloudSettings from './components/OllamaCloudSettings';
 
 interface ApiKeys {
   xai: string;
@@ -17,6 +18,17 @@ interface ApiKeys {
   openai: string;
   ollama_endpoint: string;
 }
+
+/** Identifiants canoniques des fournisseurs IA de la plateforme. */
+type AiProviderId = 'xai' | 'openai' | 'openrouter' | 'ollama_cloud' | 'ollama_local';
+
+const AI_PROVIDER_LABELS: Record<AiProviderId, string> = {
+  xai: 'xAI (Grok)',
+  openai: 'OpenAI',
+  openrouter: 'OpenRouter',
+  ollama_cloud: 'Ollama Cloud',
+  ollama_local: 'Ollama (Local)',
+};
 
 export default function SuperAdminSettingsPage() {
   const { brand, refresh: refreshBrand } = useBrand();
@@ -27,6 +39,12 @@ export default function SuperAdminSettingsPage() {
   const [saving, setSaving] = useState<string | null>(null);
   const [savedKey, setSavedKey] = useState<string | null>(null);
   const [showKey, setShowKey] = useState<Record<string, boolean>>({});
+
+  // Fournisseur IA actif pour TOUTE la plateforme (un seul à la fois).
+  const [activeAi, setActiveAi] = useState<AiProviderId>('xai');
+  const [activating, setActivating] = useState<string | null>(null);
+  const [aiMessage, setAiMessage] = useState<string | null>(null);
+  const [aiError, setAiError] = useState<string | null>(null);
 
   // Brand state
   const [brandName, setBrandName] = useState('');
@@ -98,7 +116,7 @@ export default function SuperAdminSettingsPage() {
     try {
       const { data } = await supabase
         .from('zifek')
-        .select('xai_api_key, openrouter_api_key, ollama_api_key, openai_api_key, ollama_endpoint, google_analytics_id')
+        .select('xai_api_key, openrouter_api_key, ollama_api_key, openai_api_key, ollama_endpoint, google_analytics_id, active_ai_provider')
         .limit(1)
         .maybeSingle();
 
@@ -111,6 +129,8 @@ export default function SuperAdminSettingsPage() {
           ollama_endpoint: data.ollama_endpoint || 'http://localhost:11434',
         });
         setGaId(data.google_analytics_id || '');
+        const stored = String(data.active_ai_provider || '').trim() as AiProviderId;
+        if (stored && stored in AI_PROVIDER_LABELS) setActiveAi(stored);
       }
     } catch { /* keep defaults */ }
     finally { setLoading(false); }
@@ -161,6 +181,38 @@ export default function SuperAdminSettingsPage() {
       setTimeout(() => setSavedKey(null), 3000);
     }
     finally { setSaving(null); }
+  };
+
+  /** Active UN fournisseur pour toute la plateforme (les autres sont désactivés). */
+  const activateProvider = async (aiId: AiProviderId, label: string) => {
+    setActivating(aiId);
+    setAiMessage(null);
+    setAiError(null);
+    try {
+      const { error } = await supabase.rpc('save_zifek_api_key', {
+        key_column: 'active_ai_provider',
+        key_value: aiId,
+      });
+      if (error) throw error;
+      setActiveAi(aiId);
+      setAiMessage(`${label} est désormais la seule API IA active : toutes les fonctionnalités IA de la plateforme l'utilisent.`);
+      setTimeout(() => setAiMessage(null), 6000);
+    } catch (err: unknown) {
+      setAiError(err instanceof Error ? err.message : 'Activation impossible.');
+      setTimeout(() => setAiError(null), 6000);
+    } finally {
+      setActivating(null);
+    }
+  };
+
+  /** Un fournisseur est-il prêt à être activé (clé ou endpoint présent) ? */
+  const isProviderReady = (aiId: AiProviderId): boolean => {
+    if (aiId === 'ollama_local') return Boolean(keys.ollama_endpoint.trim());
+    if (aiId === 'ollama_cloud') return true;
+    if (aiId === 'xai') return Boolean(keys.xai.trim());
+    if (aiId === 'openai') return Boolean(keys.openai.trim());
+    if (aiId === 'openrouter') return Boolean(keys.openrouter.trim());
+    return false;
   };
 
   const toggleShow = (provider: string) => {
@@ -254,6 +306,7 @@ export default function SuperAdminSettingsPage() {
   const apiProviders = [
     {
       id: 'xai',
+      aiId: 'xai' as AiProviderId,
       name: 'xAI (Grok)',
       icon: 'ri-brain-line',
       color: 'bg-foreground-100 text-foreground-700',
@@ -263,6 +316,7 @@ export default function SuperAdminSettingsPage() {
     },
     {
       id: 'openai',
+      aiId: 'openai' as AiProviderId,
       name: 'OpenAI',
       icon: 'ri-openai-line',
       color: 'bg-accent-100 text-accent-700',
@@ -272,6 +326,7 @@ export default function SuperAdminSettingsPage() {
     },
     {
       id: 'openrouter',
+      aiId: 'openrouter' as AiProviderId,
       name: 'OpenRouter',
       icon: 'ri-router-line',
       color: 'bg-primary-100 text-primary-700',
@@ -281,6 +336,7 @@ export default function SuperAdminSettingsPage() {
     },
     {
       id: 'ollama',
+      aiId: 'ollama_local' as AiProviderId,
       name: 'Ollama (Local)',
       icon: 'ri-computer-line',
       color: 'bg-secondary-100 text-secondary-700',
@@ -429,29 +485,106 @@ export default function SuperAdminSettingsPage() {
       </div>
 
       {/* API Cards */}
-      <div className="mb-6">
+      <div className="mb-6 max-w-3xl">
         <h3 className="text-base font-semibold text-foreground-950 mb-3 flex items-center gap-2">
           <i className="ri-key-2-line text-foreground-500"></i>
           Clés API IA
         </h3>
-        <p className="text-xs text-foreground-500 mb-4">
+        <p className="text-xs text-foreground-500 mb-3">
           Configurez les clés API utilisées par toute la plateforme Zifek
         </p>
+
+        {/* Fournisseur IA unique actif */}
+        <div className="rounded-lg border border-accent-300 bg-accent-100/70 p-4">
+          <div className="flex items-start gap-3">
+            <div className="w-8 h-8 rounded-lg bg-accent-500 text-background-50 dark:text-foreground-950 flex items-center justify-center flex-shrink-0">
+              <i className="ri-sparkling-2-line text-sm"></i>
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2 flex-wrap">
+                <p className="text-xs font-semibold text-foreground-950">
+                  Fournisseur IA actif : {AI_PROVIDER_LABELS[activeAi]}
+                </p>
+                <span className="text-[10px] px-2 py-0.5 rounded-full bg-accent-500 text-background-50 dark:text-foreground-950 font-semibold whitespace-nowrap">
+                  Utilisé partout
+                </span>
+              </div>
+              <p className="text-[11px] text-foreground-700 mt-1 leading-relaxed">
+                Toutes les fonctionnalités IA de la plateforme (assistants, chat client, rédaction d&apos;articles,
+                OCR de factures, studio de contenu, BI, génération de fiches produits) utilisent cette API.
+                Un seul fournisseur peut être actif à la fois : en activer un désactive automatiquement les autres.
+              </p>
+              {!isProviderReady(activeAi) && activeAi !== 'ollama_cloud' && (
+                <p className="text-[11px] text-red-600 mt-2 flex items-start gap-1.5">
+                  <i className="ri-error-warning-line mt-0.5 flex-shrink-0"></i>
+                  Ce fournisseur n&apos;a pas de clé enregistrée : l&apos;IA ne pourra pas répondre. Enregistrez sa clé
+                  ci-dessous, ou activez un autre fournisseur.
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {aiMessage && (
+          <p className="text-xs text-green-700 bg-green-50 border border-green-100 px-3 py-2 rounded-md mt-3 flex items-start gap-1.5">
+            <i className="ri-checkbox-circle-line mt-0.5 flex-shrink-0"></i>
+            {aiMessage}
+          </p>
+        )}
+        {aiError && (
+          <p className="text-xs text-red-600 bg-red-50 border border-red-100 px-3 py-2 rounded-md mt-3 flex items-start gap-1.5">
+            <i className="ri-error-warning-line mt-0.5 flex-shrink-0"></i>
+            {aiError}
+          </p>
+        )}
       </div>
 
       <div className="space-y-4 max-w-3xl">
-        {apiProviders.map((provider) => (
-          <div key={provider.id} className="bg-background-50 border border-background-200/70 rounded-lg p-5">
+        {apiProviders.map((provider) => {
+          const isActive = activeAi === provider.aiId;
+          const ready = isProviderReady(provider.aiId);
+          return (
+          <div
+            key={provider.id}
+            className={`rounded-lg p-5 border ${isActive ? 'bg-background-50 border-accent-300' : 'bg-background-50 border-background-200/70'}`}
+          >
             <div className="flex items-start gap-4">
               <div className={`w-10 h-10 rounded-lg ${provider.color} flex items-center justify-center flex-shrink-0`}>
                 <i className={`${provider.icon} text-lg`}></i>
               </div>
               <div className="flex-1 min-w-0">
-                <div className="flex items-center gap-2 mb-1">
-                  <h3 className="text-sm font-semibold text-foreground-900">{provider.name}</h3>
-                  {provider.isOptional && (
-                    <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-background-100 text-foreground-500 font-medium">Optionnel</span>
-                  )}
+                <div className="flex items-start justify-between gap-3 mb-1">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h3 className="text-sm font-semibold text-foreground-900">{provider.name}</h3>
+                    {provider.isOptional && (
+                      <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-background-100 text-foreground-500 font-medium">Optionnel</span>
+                    )}
+                    {isActive && (
+                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-accent-500 text-background-50 dark:text-foreground-950 font-semibold flex items-center gap-1 whitespace-nowrap">
+                        <i className="ri-checkbox-circle-fill"></i>
+                        Actif partout
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => activateProvider(provider.aiId, provider.name)}
+                    disabled={isActive || activating !== null || !ready}
+                    title={!ready ? "Enregistrez d'abord la clé de ce fournisseur" : undefined}
+                    className={`h-8 px-3 rounded-full text-[11px] font-semibold whitespace-nowrap transition-colors flex items-center gap-1.5 flex-shrink-0 ${
+                      isActive
+                        ? 'bg-accent-100 text-accent-900 cursor-default'
+                        : 'bg-foreground-950 text-background-50 hover:bg-foreground-800 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed'
+                    }`}
+                  >
+                    {activating === provider.aiId ? (
+                      <><i className="ri-loader-4-line animate-spin"></i>Activation…</>
+                    ) : isActive ? (
+                      <><i className="ri-check-line"></i>Activé</>
+                    ) : (
+                      <><i className="ri-flashlight-line"></i>Activer partout</>
+                    )}
+                  </button>
                 </div>
                 <p className="text-xs text-foreground-500 mb-3">{provider.desc}</p>
 
@@ -550,7 +683,14 @@ export default function SuperAdminSettingsPage() {
               </div>
             </div>
           </div>
-        ))}
+          );
+        })}
+
+        <OllamaCloudSettings
+          active={activeAi === 'ollama_cloud'}
+          activating={activating === 'ollama_cloud'}
+          onActivate={() => activateProvider('ollama_cloud', AI_PROVIDER_LABELS.ollama_cloud)}
+        />
       </div>
 
       {/* Dictée vocale (Whisper) */}

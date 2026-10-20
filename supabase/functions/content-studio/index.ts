@@ -77,7 +77,7 @@ function getProviders(): AiProvider[] {
 async function resolveProviders(supabase: any): Promise<AiProvider[]> {
   const { data: cfg } = await supabase
     .from("zifek")
-    .select("xai_api_key, openrouter_api_key, openai_api_key, ollama_api_key, ollama_endpoint")
+    .select("xai_api_key, openrouter_api_key, openai_api_key, ollama_api_key, ollama_endpoint, active_ai_provider")
     .order("id", { ascending: true })
     .limit(1)
     .maybeSingle();
@@ -104,6 +104,24 @@ async function resolveProviders(supabase: any): Promise<AiProvider[]> {
     p.apiKey = cfg.ollama_api_key || "";
     p.endpoint = `${cfg.ollama_endpoint}/api/chat`;
     list.push(p);
+  }
+
+  // 🔑 Le fournisseur ACTIVÉ par le SuperAdmin passe en tête de liste ; les
+  // autres restent en secours automatique si celui-ci échoue.
+  const prefId = String(cfg.active_ai_provider || "xai").trim() || "xai";
+  const prefName: Record<string, string> = {
+    xai: "xAI",
+    openrouter: "OpenRouter",
+    openai: "OpenAI",
+    ollama_local: "Ollama",
+  };
+  const wanted = prefName[prefId];
+  if (wanted) {
+    const idx = list.findIndex((p) => p.name === wanted);
+    if (idx > 0) {
+      const [preferred] = list.splice(idx, 1);
+      list.unshift(preferred);
+    }
   }
   return list;
 }

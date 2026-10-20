@@ -73,32 +73,47 @@ function getProviders(): AiProvider[] {
 async function resolveProvider(supabase: any): Promise<AiProvider | null> {
   const { data: cfg } = await supabase
     .from("zifek")
-    .select("xai_api_key, openrouter_api_key, openai_api_key, ollama_api_key, ollama_endpoint")
+    .select("xai_api_key, openrouter_api_key, openai_api_key, ollama_api_key, ollama_endpoint, active_ai_provider")
     .order("id", { ascending: true })
     .limit(1)
     .maybeSingle();
   if (!cfg) return null;
   const providers = getProviders();
-  if (cfg.xai_api_key && String(cfg.xai_api_key).trim()) {
-    const p = providers.find((x) => x.name === "xAI")!;
-    p.apiKey = cfg.xai_api_key;
-    return p;
-  }
-  if (cfg.openrouter_api_key && String(cfg.openrouter_api_key).trim()) {
-    const p = providers.find((x) => x.name === "OpenRouter")!;
-    p.apiKey = cfg.openrouter_api_key;
-    return p;
-  }
-  if (cfg.openai_api_key && String(cfg.openai_api_key).trim()) {
-    const p = providers.find((x) => x.name === "OpenAI")!;
-    p.apiKey = cfg.openai_api_key;
-    return p;
-  }
-  if (cfg.ollama_api_key !== null && cfg.ollama_endpoint) {
-    const p = providers.find((x) => x.name === "Ollama")!;
-    p.apiKey = cfg.ollama_api_key || "";
-    p.endpoint = `${cfg.ollama_endpoint}/api/chat`;
-    return p;
+
+  const pick = (id: string): AiProvider | null => {
+    if (id === "xai" && cfg.xai_api_key && String(cfg.xai_api_key).trim()) {
+      const p = providers.find((x) => x.name === "xAI")!;
+      p.apiKey = cfg.xai_api_key;
+      return p;
+    }
+    if (id === "openrouter" && cfg.openrouter_api_key && String(cfg.openrouter_api_key).trim()) {
+      const p = providers.find((x) => x.name === "OpenRouter")!;
+      p.apiKey = cfg.openrouter_api_key;
+      return p;
+    }
+    if (id === "openai" && cfg.openai_api_key && String(cfg.openai_api_key).trim()) {
+      const p = providers.find((x) => x.name === "OpenAI")!;
+      p.apiKey = cfg.openai_api_key;
+      return p;
+    }
+    if (id === "ollama_local" && cfg.ollama_endpoint) {
+      const p = providers.find((x) => x.name === "Ollama")!;
+      p.apiKey = cfg.ollama_api_key || "";
+      p.endpoint = `${cfg.ollama_endpoint}/api/chat`;
+      return p;
+    }
+    return null;
+  };
+
+  // 🔑 Fournisseur ACTIVÉ par le SuperAdmin en premier, puis secours.
+  const preferred = String(cfg.active_ai_provider || "xai").trim() || "xai";
+  const order = [preferred, "xai", "openrouter", "openai", "ollama_local"];
+  const seen = new Set<string>();
+  for (const id of order) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const p = pick(id);
+    if (p) return p;
   }
   return null;
 }
