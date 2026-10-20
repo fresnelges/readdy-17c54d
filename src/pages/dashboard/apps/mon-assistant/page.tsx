@@ -9,11 +9,31 @@ import type { Message } from './types';
 const WELCOME =
   'Bonjour ! Je suis votre assistant personnel. Je suis connecté à votre boutique (produits, commandes, clients, transactions) et à vos applications installées (projets, tâches, tickets, formulaires, documents, fidélité). Posez-moi vos questions et je vous aiderai à piloter votre activité.';
 
+/** Détecte une demande de CRÉATION de facture (et non une simple question). */
+function isInvoiceRequest(text: string): boolean {
+  const t = text.toLowerCase();
+  if (!/(facture|facturer|facturation)/.test(t)) return false;
+  return /(cr[eé]e|cr[eé]er|g[eé]n[eè]re|g[eé]n[eé]rer|fais|faire|[eé]tablis|[eé]tablir|envoie|envoyer|pr[eé]pare|pr[eé]parer|[eé]mets|[eé]mettre|facter)/.test(t);
+}
+
+/** Détecte une demande de CRÉATION de devis. */
+function isQuoteRequest(text: string): boolean {
+  const t = text.toLowerCase();
+  if (!/devis/.test(t)) return false;
+  return /(cr[eé]e|cr[eé]er|g[eé]n[eè]re|g[eé]n[eé]rer|fais|faire|[eé]tablis|[eé]tablir|envoie|envoyer|pr[eé]pare|pr[eé]parer|[eé]mets|[eé]mettre|propose)/.test(t);
+}
+
+/** Détecte une demande de comparatif (semaine vs semaine, périodes, etc.). */
+function isComparisonRequest(text: string): boolean {
+  return /(compar|comparatif|vs\b|semaine pass|semaine derni|par rapport [aà] (la )?semaine|ce mois.*mois dernier|mois dernier.*ce mois)/i.test(text);
+}
+
 const SUGGESTIONS = [
   { icon: 'ri-line-chart-line', text: 'Comment se portent mes ventes ?' },
-  { icon: 'ri-projector-line', text: 'Combien de projets ai-je et leur état ?' },
+  { icon: 'ri-bar-chart-grouped-line', text: 'Compare mes ventes avec la semaine passée' },
   { icon: 'ri-archive-line', text: 'Quels produits dois-je réapprovisionner ?' },
-  { icon: 'ri-user-heart-line', text: 'Combien de clients ai-je ?' },
+  { icon: 'ri-receipt-line', text: 'Génère une facture pour mon client' },
+  { icon: 'ri-file-list-3-line', text: 'Crée un devis pour mon client' },
 ];
 
 export default function MonAssistantPage() {
@@ -73,7 +93,7 @@ export default function MonAssistantPage() {
 
   const runAssistant = useCallback(
     async (
-      body: { message?: string; weeklySummary?: boolean; userId: string },
+      body: { message?: string; weeklySummary?: boolean; userId: string; action?: string; docType?: 'invoice' | 'quote' },
       userContent: string,
     ) => {
       setMessages((prev) => [...prev, { role: 'user', content: userContent }]);
@@ -98,14 +118,28 @@ export default function MonAssistantPage() {
           throw new Error(msg);
         }
 
-        const reply = (data as { reply?: string; error?: string } | null)?.reply;
+        const payload = data as {
+          reply?: string;
+          error?: string;
+          invoice?: { id?: number; number?: string; docType?: string } | null;
+        } | null;
+        const reply = payload?.reply;
         if (!reply) {
-          const errMsg = (data as { error?: string } | null)?.error;
+          const errMsg = payload?.error;
           if (errMsg) throw new Error(errMsg);
           throw new Error("Réponse vide de l'assistant");
         }
 
-        setMessages((prev) => [...prev, { role: 'assistant', content: reply }]);
+        const created = payload?.invoice;
+        const invoice = created && created.id && created.number
+          ? {
+              id: Number(created.id),
+              number: String(created.number),
+              docType: created.docType === 'quote' ? ('quote' as const) : ('invoice' as const),
+            }
+          : undefined;
+
+        setMessages((prev) => [...prev, { role: 'assistant', content: reply, invoice }]);
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Une erreur est survenue';
         setError(msg);
@@ -128,6 +162,21 @@ export default function MonAssistantPage() {
     (raw?: string) => {
       const text = (raw ?? input).trim();
       if (!text || loading || !user) return;
+      // 🧾 Devis : action serveur réelle (création + notification du client).
+      if (isQuoteRequest(text)) {
+        runAssistant({ action: 'create_document', docType: 'quote', message: text, userId: user.id }, text);
+        return;
+      }
+      // 🧾 Facture : action serveur réelle (création + notification du client).
+      if (isInvoiceRequest(text)) {
+        runAssistant({ action: 'create_invoice', message: text, userId: user.id }, text);
+        return;
+      }
+      // 📊 Comparatif : chiffres réels calculés côté serveur.
+      if (isComparisonRequest(text)) {
+        runAssistant({ action: 'sales_comparison', userId: user.id }, text);
+        return;
+      }
       runAssistant({ message: text, userId: user.id }, text);
     },
     [input, loading, user, runAssistant],
@@ -193,7 +242,7 @@ export default function MonAssistantPage() {
       <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
         <div className="w-full max-w-3xl mx-auto px-3 sm:px-4 md:px-6 py-3 sm:py-5 space-y-4 sm:space-y-5">
           {messages.map((msg, i) => (
-            <ChatMessage key={i} role={msg.role} content={msg.content} voice={merchantVoice} />
+            <ChatMessage key={i} role={msg.role} content={msg.content} voice={merchantVoice} invoice={msg.invoice} />
           ))}
 
           {loading && (

@@ -50,6 +50,7 @@ export default function StorePage() {
   const [logoUploading, setLogoUploading] = useState(false);
   const [imageUploading, setImageUploading] = useState(false);
   const [uploadMsg, setUploadMsg] = useState<string | null>(null);
+  const [mylinksCopied, setMylinksCopied] = useState(false);
   const logoRef = useRef<HTMLInputElement>(null);
   const imageRef = useRef<HTMLInputElement>(null);
 
@@ -171,6 +172,18 @@ export default function StorePage() {
   const caps = getStoreCapabilities(form.type);
   const villeOptions = villesForPays(form.pays, paysList, villesList);
   const subdomain = user?.user_name ? buildSubdomain(user.user_name).replace(/^https?:\/\//, '') : '';
+  const myLinksUrl = subdomain ? `https://${subdomain}/mylinks` : '';
+
+  const copyMyLinks = async () => {
+    if (!myLinksUrl) return;
+    try {
+      await navigator.clipboard.writeText(myLinksUrl);
+      setMylinksCopied(true);
+      window.setTimeout(() => setMylinksCopied(false), 2200);
+    } catch {
+      /* presse-papiers indisponible */
+    }
+  };
   const menuPreview = [
     { label: 'Accueil', icon: 'ri-home-line' },
     ...(caps.products ? [{ label: 'Nos produits', icon: 'ri-shopping-bag-line' }] : []),
@@ -625,6 +638,48 @@ export default function StorePage() {
           <p className="text-xs text-foreground-400 mt-2">
             L&apos;aperçu se met à jour en direct. Pensez à enregistrer vos modifications.
           </p>
+
+          {/* Lien « MyLinks » à partager sur les réseaux sociaux */}
+          <div className="mt-4 rounded-lg border border-background-200/70 bg-background-50 p-4">
+            <div className="flex items-center gap-2 mb-2">
+              <span className="w-8 h-8 rounded-lg bg-accent-100 text-accent-700 flex items-center justify-center flex-shrink-0">
+                <i className="ri-links-line"></i>
+              </span>
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-foreground-900">Mon lien MyLinks</p>
+                <p className="text-[11px] text-foreground-500">Un seul lien à partager sur vos réseaux sociaux</p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                readOnly
+                value={myLinksUrl}
+                onFocus={(e) => e.currentTarget.select()}
+                className="flex-1 min-w-0 px-3 py-2 rounded-lg bg-background-100 border border-background-200/70 text-xs text-foreground-600 focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={copyMyLinks}
+                disabled={!myLinksUrl}
+                className="flex items-center gap-1.5 px-3 py-2 rounded-full bg-primary-500 text-background-50 text-xs font-medium whitespace-nowrap hover:bg-primary-600 disabled:opacity-50 transition-colors cursor-pointer"
+              >
+                <i className={mylinksCopied ? 'ri-check-line' : 'ri-file-copy-line'}></i>
+                {mylinksCopied ? 'Copié' : 'Copier'}
+              </button>
+            </div>
+            {myLinksUrl && (
+              <a
+                href={myLinksUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-xs text-primary-700 hover:text-primary-600 mt-2 no-underline"
+              >
+                Ouvrir ma page MyLinks
+                <i className="ri-arrow-right-up-line"></i>
+              </a>
+            )}
+          </div>
         </div>
       </div>
     </div>

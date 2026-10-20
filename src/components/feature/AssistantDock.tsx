@@ -3,12 +3,14 @@ import { Link, useLocation } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 import ChatMessage from '@/pages/dashboard/apps/mon-assistant/components/ChatMessage';
+import type { AssistantDocument } from '@/pages/dashboard/apps/mon-assistant/types';
 import VoiceInputButton from '@/components/feature/VoiceInputButton';
 import { useMerchantVoice } from '@/hooks/useMerchantVoice';
 
 interface DockMessage {
   role: 'user' | 'assistant';
   content: string;
+  invoice?: AssistantDocument;
 }
 
 const WELCOME =
@@ -53,13 +55,38 @@ export default function AssistantDock() {
     setError(null);
     setLoading(true);
     try {
-      const { data, error: fnError } = await supabase.functions.invoke('mon-assistant', {
-        body: { message: text, userId: user.id },
-      });
+      // 🧾 Facture / devis / 📊 Comparatif : actions serveur dédiées (données réelles).
+      const lower = text.toLowerCase();
+      const quoteIntent = /devis/.test(lower)
+        && /(cr[eé]e|cr[eé]er|g[eé]n[eè]re|fais|faire|[eé]tablis|envoie|envoyer|pr[eé]pare|[eé]mets|propose)/.test(lower);
+      const invoiceIntent = /(facture|facturer)/.test(lower)
+        && /(cr[eé]e|cr[eé]er|g[eé]n[eè]re|fais|faire|[eé]tablis|envoie|envoyer|pr[eé]pare|[eé]mets|facter)/.test(lower);
+      const comparisonIntent = /(compar|comparatif|semaine pass|semaine derni|par rapport [aà] (la )?semaine)/i.test(text);
+      const body = quoteIntent
+        ? { action: 'create_document', docType: 'quote', message: text, userId: user.id }
+        : invoiceIntent
+          ? { action: 'create_invoice', message: text, userId: user.id }
+          : comparisonIntent
+            ? { action: 'sales_comparison', userId: user.id }
+            : { message: text, userId: user.id };
+      const { data, error: fnError } = await supabase.functions.invoke('mon-assistant', { body });
       if (fnError) throw new Error(fnError.message || 'Assistant indisponible');
-      const reply = (data as { reply?: string; error?: string } | null)?.reply;
-      if (!reply) throw new Error((data as { error?: string } | null)?.error || 'Réponse vide');
-      setMessages((prev) => [...prev, { role: 'assistant', content: reply }]);
+      const payload = data as {
+        reply?: string;
+        error?: string;
+        invoice?: { id?: number; number?: string; docType?: string } | null;
+      } | null;
+      const reply = payload?.reply;
+      if (!reply) throw new Error(payload?.error || 'Réponse vide');
+      const created = payload?.invoice;
+      const invoice = created && created.id && created.number
+        ? {
+            id: Number(created.id),
+            number: String(created.number),
+            docType: created.docType === 'quote' ? ('quote' as const) : ('invoice' as const),
+          }
+        : undefined;
+      setMessages((prev) => [...prev, { role: 'assistant', content: reply, invoice }]);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Une erreur est survenue');
     } finally {
@@ -175,7 +202,7 @@ export default function AssistantDock() {
           {/* Messages */}
           <div className="flex-1 min-h-0 overflow-y-auto px-3 py-3 space-y-3">
             {messages.map((m, i) => (
-              <ChatMessage key={i} role={m.role} content={m.content} lang="fr" voice={merchantVoice} />
+              <ChatMessage key={i} role={m.role} content={m.content} lang="fr" voice={merchantVoice} invoice={m.invoice} />
             ))}
 
             {loading && (

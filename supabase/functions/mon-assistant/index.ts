@@ -1245,6 +1245,414 @@ async function gatherHebergementContext(supabase: any, userId: number, pages: Se
   }
 }
 
+// ─────────────────────────────────────────────────────────────
+// 📊 COMPARATIF DE VENTES (données réelles)
+// Semaine en cours vs semaine précédente, calculées depuis les commandes.
+// Aucun chiffre inventé : l'assistant ne fait que mettre en forme.
+// ─────────────────────────────────────────────────────────────
+function startOfWeek(date: Date): Date {
+  const day = date.getDay() === 0 ? 7 : date.getDay();
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate() - (day - 1), 0, 0, 0, 0);
+}
+
+function orderAmount(o: Row): number {
+  const v = parseFloat(str(o.totalttc ?? o.sp ?? "0"));
+  return isNaN(v) ? 0 : v;
+}
+
+function pct(current: number, previous: number): string {
+  if (previous === 0) return current === 0 ? '0 %' : '+100 %';
+  const delta = ((current - previous) / Math.abs(previous)) * 100;
+  return `${delta >= 0 ? '+' : ''}${delta.toFixed(0)} %`;
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function buildSalesComparison(supabase: any, userId: number): Promise<string> {
+  const now = new Date();
+  const thisStart = startOfWeek(now);
+  const lastStart = new Date(thisStart.getTime() - 7 * 86400000);
+  const lastEnd = new Date(thisStart.getTime() - 1);
+
+  const { data: ordersData } = await supabase
+    .from('commande')
+    .select('id, titre, date_time, totalttc, sp, monaie, statut_com_vendeur')
+    .eq('owner', userId)
+    .order('id', { ascending: false })
+    .limit(1000);
+  const orders = (ordersData || []) as Row[];
+
+  const inRange = (o: Row, start: Date, end: Date): boolean => {
+    const raw = str(o.date_time);
+    if (!raw) return false;
+    const t = new Date(raw).getTime();
+    return !isNaN(t) && t >= start.getTime() && t <= end.getTime();
+  };
+
+  const current = orders.filter((o) => inRange(o, thisStart, now));
+  const previous = orders.filter((o) => inRange(o, lastStart, lastEnd));
+  const revenue = (list: Row[]) => list.reduce((s, o) => s + orderAmount(o), 0);
+  const curRevenue = revenue(current);
+  const prevRevenue = revenue(previous);
+  const curAvg = current.length > 0 ? curRevenue / current.length : 0;
+  const prevAvg = previous.length > 0 ? prevRevenue / previous.length : 0;
+
+  // Rendez-vous de chaque semaine (via les services du calendrier).
+  const apptCount = async (start: Date, end: Date): Promise<number> => {
+    try {
+      const { data: services } = await supabase
+        .from('booking_services')
+        .select('id')
+        .eq('owner', userId);
+      const ids = ((services || []) as Row[]).map((s) => Number(s.id)).filter((n) => !isNaN(n));
+      if (ids.length === 0) return 0;
+      const startIso = start.toISOString().slice(0, 10);
+      const endIso = end.toISOString().slice(0, 10);
+      const { data: appts } = await supabase
+        .from('booking_appointments')
+        .select('id, date, status')
+        .in('service_id', ids)
+        .gte('date', startIso)
+        .lte('date', endIso);
+      return ((appts || []) as Row[]).filter((a) => str(a.status) !== 'cancelled').length;
+    } catch {
+      return 0;
+    }
+  };
+
+  const [curAppts, prevAppts] = await Promise.all([
+    apptCount(thisStart, now),
+    apptCount(lastStart, lastEnd),
+  ]);
+
+  const currency = orders.find((o) => o.monaie)?.monaie ? str(orders.find((o) => o.monaie)?.monaie) : 'MAD';
+  const money = (v: number) => `${v.toFixed(2)} ${currency}`;
+  const diff = (c: number, p: number) => `${c - p >= 0 ? '+' : ''}${(c - p).toFixed(2)}`;
+
+  const todayLabel = now.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
+  const lines: string[] = [];
+  lines.push(`## Comparatif semaine en cours vs semaine passée`);
+  lines.push(
+    `Période analysée : du ${thisStart.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })} au ${todayLabel}, comparée à la semaine précédente.`,
+  );
+  lines.push('');
+  lines.push('| Indicateur | Cette semaine | Semaine passée | Écart |');
+  lines.push('| :--- | :--- | :--- | :--- |');
+  lines.push(`| Commandes | ${current.length} | ${previous.length} | ${current.length - previous.length >= 0 ? '+' : ''}${current.length - previous.length} |`);
+  lines.push(`| Chiffre d'affaires | ${money(curRevenue)} | ${money(prevRevenue)} | ${diff(curRevenue, prevRevenue)} ${currency} |`);
+  lines.push(`| Panier moyen | ${money(curAvg)} | ${money(prevAvg)} | ${diff(curAvg, prevAvg)} ${currency} |`);
+  lines.push(`| Rendez-vous | ${curAppts} | ${prevAppts} | ${curAppts - prevAppts >= 0 ? '+' : ''}${curAppts - prevAppts} |`);
+  lines.push('');
+  lines.push('## Lecture rapide');
+  lines.push(`- Chiffre d'affaires : ${pct(curRevenue, prevRevenue)} par rapport à la semaine passée.`);
+  lines.push(`- Commandes : ${pct(current.length, previous.length)}.`);
+  if (previous.length === 0 && current.length > 0) {
+    lines.push("- La semaine passée n'a aucune commande enregistrée : la comparaison de pourcentage est indicative.");
+  }
+  if (curRevenue < prevRevenue) {
+    lines.push('- Le chiffre d\'affaires recule : relancer les clients récurrents et vérifier les produits en stock faible.');
+  } else if (curRevenue > prevRevenue) {
+    lines.push('- Le chiffre d\'affaires progresse : capitaliser sur les produits les plus vendus cette semaine.');
+  }
+  lines.push('- Utilisez le filtre et le tri du tableau ci-dessus pour explorer les chiffres.');
+  return lines.join('\n');
+}
+
+// ─────────────────────────────────────────────────────────────
+// 🧾 FACTURE : extraction IA → création réelle → notification client
+// ─────────────────────────────────────────────────────────────
+interface InvoiceDraftItem {
+  description: string;
+  quantity: number;
+  unit_price: number;
+}
+
+interface InvoiceDraft {
+  client_name?: string;
+  client_email?: string;
+  client_phone?: string;
+  items?: InvoiceDraftItem[];
+  due_days?: number;
+  notes?: string;
+  currency?: string;
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function createInvoiceForMerchant(
+  supabase: any,
+  userId: number,
+  message: string,
+  active: AiProvider,
+  docType: 'invoice' | 'quote' = 'invoice',
+): Promise<{ ok: boolean; reply: string; invoice?: { id: number; number: string; docType: string } }> {
+  const isQuote = docType === 'quote';
+  const docLabel = isQuote ? 'devis' : 'facture';
+  // 1) Clients connus du marchand, pour aider l'IA à identifier le bon client.
+  const known: { name: string; email: string; phone: string; userId: number | null }[] = [];
+  try {
+    const { data } = await supabase
+      .from('clientshop')
+      .select('nomclient, email, telephone, idclient')
+      .eq('idshop', userId)
+      .limit(200);
+    ((data || []) as Row[]).forEach((c) => {
+      const name = str(c.nomclient).trim();
+      if (!name) return;
+      const rawId = Number(c.idclient);
+      known.push({
+        name,
+        email: str(c.email).trim(),
+        phone: str(c.telephone).trim(),
+        userId: Number.isFinite(rawId) && rawId > 0 ? rawId : null,
+      });
+    });
+  } catch { /* best-effort */ }
+
+  const knownList = known.slice(0, 40).map((c) => `- ${c.name}${c.email ? ` · ${c.email}` : ''}${c.phone ? ` · ${c.phone}` : ''}`).join('\n');
+
+  const prompt = `Le commerçant demande de créer un ${docLabel}. Extrais les informations de sa demande.
+
+Demande : "${message}"
+
+Clients connus du commerce :
+${knownList || '(aucun client enregistré)'}
+
+Réponds UNIQUEMENT avec un objet JSON valide, sans texte autour, au format :
+{"client_name": "...", "client_email": "...", "client_phone": "...", "items": [{"description": "...", "quantity": 1, "unit_price": 0}], "due_days": 30, "notes": "...", "currency": "MAD"}
+
+Règles :
+- Utilise exactement le nom du client tel que fourni dans la demande ou dans la liste des clients connus.
+- Si aucun montant n'est précisé, mets unit_price à 0 (le commerçant complètera).
+- due_days = délai de paiement en jours (30 par défaut).
+- N'invente aucun client ni aucun montant.`;
+
+  const body: Row = {
+    model: active.model,
+    messages: [
+      { role: 'system', content: 'Tu réponds uniquement en JSON valide, sans commentaire.' },
+      { role: 'user', content: prompt },
+    ],
+    temperature: 0.2,
+    max_tokens: 700,
+  };
+  if (active.name.startsWith('Ollama')) body.stream = false;
+
+  const res = await fetch(active.endpoint, {
+    method: 'POST',
+    headers: active.headers(active.apiKey || ''),
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    return { ok: false, reply: `Je n'ai pas pu préparer la facture (erreur IA ${res.status}). Reformulez la demande.` };
+  }
+  const data = (await res.json()) as Row;
+  const draft = parseJsonObject(extractText(data) || '');
+  if (!draft) {
+    return { ok: false, reply: "Je n'ai pas compris la facture à créer. Précisez le client et la prestation (ex. « facture pour Aïcha : soin visage 200 MAD »)." };
+  }
+
+  const draftItems = Array.isArray(draft.items) ? (draft.items as InvoiceDraftItem[]) : [];
+  const items = draftItems
+    .map((it) => ({
+      description: str(it.description).trim() || 'Prestation',
+      quantity: Math.max(1, Number(it.quantity) || 1),
+      unit_price: Math.max(0, parseFloat(str(it.unit_price)) || 0),
+    }))
+    .slice(0, 30);
+  if (items.length === 0) {
+    return { ok: false, reply: "Je n'ai pas identifié de ligne à facturer. Dites-moi la prestation et son prix (ex. « facture le service Manucure 200 MAD pour Aïcha »)." };
+  }
+
+  const clientName = str(draft.client_name).trim();
+  if (!clientName) {
+    return { ok: false, reply: "Pour quelle cliente ou quel client dois-je établir la facture ? Précisez le nom." };
+  }
+
+  // 2) Résolution du client (utilisateur plateforme → notification push).
+  let clientUserId: number | null = null;
+  let clientEmail = str(draft.client_email).trim();
+  let clientPhone = str(draft.client_phone).trim();
+
+  const match = known.find((c) => c.name.toLowerCase() === clientName.toLowerCase())
+    || known.find((c) => c.name.toLowerCase().includes(clientName.toLowerCase()))
+    || known.find((c) => clientName.toLowerCase().includes(c.name.toLowerCase()));
+  if (match) {
+    clientUserId = match.userId;
+    if (!clientEmail) clientEmail = match.email;
+    if (!clientPhone) clientPhone = match.phone;
+  }
+
+  if (!clientUserId) {
+    try {
+      const { data: users } = await supabase
+        .from('users')
+        .select('id, name, user_name, email, telephone')
+        .ilike('name', `%${clientName}%`)
+        .limit(5);
+      const u = ((users || []) as Row[])[0];
+      if (u) {
+        clientUserId = Number(u.id) || null;
+        if (!clientEmail) clientEmail = str(u.email).trim();
+        if (!clientPhone) clientPhone = str(u.telephone).trim();
+      }
+    } catch { /* best-effort */ }
+  }
+
+  // 3) Paramètres de facturation du marchand.
+  let currency = str(draft.currency).trim() || 'MAD';
+  let prefix = isQuote ? 'DEV' : 'FAC';
+  let taxRate = 0;
+  try {
+    const { data: settings } = await supabase
+      .from('finance_settings')
+      .select('currency, invoice_prefix, default_tax_rate')
+      .eq('merchant_id', userId)
+      .maybeSingle();
+    if (settings) {
+      if (!str(draft.currency).trim() && settings.currency) currency = str(settings.currency);
+      if (!isQuote && settings.invoice_prefix) prefix = str(settings.invoice_prefix);
+      taxRate = parseFloat(str(settings.default_tax_rate)) || 0;
+    }
+  } catch { /* best-effort */ }
+
+  // 4) Numérotation continue.
+  const year = new Date().getFullYear();
+  let seq = 1;
+  try {
+    const { count } = await supabase
+      .from('finance_invoices')
+      .select('id', { count: 'exact', head: true })
+      .eq('merchant_id', userId)
+      .eq('doc_type', docType);
+    seq = (count || 0) + 1;
+  } catch { /* best-effort */ }
+  const number = `${prefix}-${year}-${String(seq).padStart(5, '0')}`;
+
+  const subtotal = items.reduce((s, it) => s + it.quantity * it.unit_price, 0);
+  const taxAmount = Math.round(subtotal * (taxRate / 100) * 100) / 100;
+  const total = Math.round((subtotal + taxAmount) * 100) / 100;
+  const issueDate = new Date();
+  const dueDays = Math.max(0, Number(draft.due_days) || 30);
+  const dueDate = new Date(issueDate.getTime() + dueDays * 86400000);
+  const isoDate = (d: Date) => d.toISOString().slice(0, 10);
+
+  const { data: invoice, error: invErr } = await supabase
+    .from('finance_invoices')
+    .insert({
+      merchant_id: userId,
+      number,
+      doc_type: docType,
+      customer_name: clientName,
+      customer_email: clientEmail || null,
+      customer_phone: clientPhone || null,
+      status: 'sent',
+      issue_date: isoDate(issueDate),
+      due_date: isoDate(dueDate),
+      currency,
+      subtotal,
+      discount: 0,
+      tax_rate: taxRate,
+      tax_amount: taxAmount,
+      total,
+      amount_paid: 0,
+      notes: str(draft.notes).trim() || null,
+      created_by: userId,
+    })
+    .select('id, number')
+    .maybeSingle();
+
+  if (invErr || !invoice?.id) {
+    return { ok: false, reply: `La facture n'a pas pu être enregistrée : ${invErr?.message || 'erreur inconnue'}.` };
+  }
+
+  try {
+    await supabase.from('finance_invoice_items').insert(
+      items.map((it) => ({
+        invoice_id: invoice.id,
+        description: it.description,
+        quantity: it.quantity,
+        unit_price: it.unit_price,
+        subtotal: it.quantity * it.unit_price,
+        item_type: 'custom',
+      })),
+    );
+  } catch { /* best-effort */ }
+
+  // 5) Notification du client (cloche + push PWA).
+  let notified = false;
+  if (clientUserId) {
+    const notifMessage = `${isQuote ? 'Devis' : 'Facture'} ${number} de ${total.toFixed(2)} ${currency} — ${items[0]?.description || 'prestation'}.`;
+    try {
+      await supabase.from('notifications').insert({
+        user_id: clientUserId,
+        sender_id: userId,
+        publication_id: 0,
+        type: 'system',
+        message: notifMessage.slice(0, 240),
+        is_read: 0,
+      });
+      notified = true;
+    } catch { /* best-effort */ }
+
+    try {
+      let origin = '';
+      const { data: domainRow } = await supabase
+        .from('websitedomain')
+        .select('domaine')
+        .eq('user_id', userId)
+        .or('is_active.eq.true,verified.eq.true')
+        .limit(1)
+        .maybeSingle();
+      if (domainRow?.domaine) {
+        origin = `https://${str(domainRow.domaine).trim()}`;
+      } else {
+        const { data: shop } = await supabase
+          .from('users')
+          .select('user_name')
+          .eq('id', userId)
+          .maybeSingle();
+        const uname = str(shop?.user_name).trim();
+        if (uname) origin = `https://${uname}.zifek.fr`;
+      }
+      await fetch(`${Deno.env.get('SUPABASE_URL')}/functions/v1/send-push`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')}`,
+        },
+        body: JSON.stringify({
+          userId: clientUserId,
+          title: isQuote ? 'Nouveau devis reçu' : 'Nouvelle facture reçue',
+          body: notifMessage.slice(0, 180),
+          tag: `invoice-${invoice.id}`,
+          type: 'system',
+          url: origin ? `${origin}/client/dashboard` : '/client/dashboard',
+        }),
+      });
+    } catch { /* best-effort */ }
+  }
+
+  const itemLines = items.map((it) => `- ${it.quantity} × ${it.description} — ${(it.unit_price * it.quantity).toFixed(2)} ${currency}`).join('\n');
+  const reply = [
+    isQuote ? `## Devis ${number} créé` : `## Facture ${number} créée`,
+    `Client : ${clientName}${clientEmail ? ` (${clientEmail})` : ''}`,
+    `Échéance : ${dueDate.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' })}`,
+    '',
+    itemLines,
+    '',
+    `**Total : ${total.toFixed(2)} ${currency}**`,
+    '',
+    notified
+      ? `Le client a reçu ${isQuote ? 'le devis' : 'la facture'} dans ses notifications (et une alerte push si son téléphone est abonné).`
+      : `Le client n'est pas rattaché à un compte Zifek : ${isQuote ? 'le devis est enregistré dans Finance → Devis' : 'la facture est enregistrée dans Finance → Factures'}, mais aucune notification n'a pu être envoyée.`,
+  ].join('\n');
+
+  return {
+    ok: true,
+    reply,
+    invoice: { id: Number(invoice.id), number, docType },
+  };
+}
+
 const SYSTEM_PROMPT = `Tu es l'assistant IA personnel d'un commerçant sur la plateforme Zifek. Tu es SON assistant : tu analyses SES données de boutique, SES statistiques et SES applications installées, et tu l'aides à gérer et développer son commerce.
 
 Règles :
@@ -1264,6 +1672,13 @@ Règles :
 - Fais des analyses croisées : relie les données entre elles pour donner des conseils plus malins. Par exemple, croise les rendez-vous (ZCalendar) avec les clients fidèles ou récurrents pour suggérer des relances ou des offres ciblées ; croise les tickets support avec les clients fidèles et récurrents pour prioriser les demandes ; croise le stock faible avec les produits les plus vendus pour prioriser les réassorts ; analyse la saisonnalité des ventes par mois pour anticiper les périodes fortes ; croise les dépenses et les dettes avec les ventes du mois pour donner un aperçu de rentabilité (bénéfice net estimé, dettes les plus lourdes, alerte si négatif). Quand tu fais un recoupement, cite les noms des clients ou produits concernés.
 - Si la donnée n'est pas disponible, dis-le honnêtement et propose une action pour l'obtenir.
 - Donne des conseils concrets et personnalisés (réassort, promos, fidélisation, gestion de projet, etc.) basés sur SES chiffres.
+- 📊 PRÉSENTATION DES CHIFFRES : dès que tu présentes plusieurs indicateurs, un comparatif, un classement, une répartition ou une analyse chiffrée, réponds OBLIGATOIREMENT sous forme de TABLEAU MARKDOWN (colonnes séparées par des « | », avec une ligne de séparation « | :--- | :--- | »). Le tableau est affiché comme une carte interactive avec graphique, filtre et tri. N'utilise PAS de tableau pour une réponse courte ou une simple phrase.
+  Exemple attendu :
+  | Indicateur | Cette semaine | Semaine passée |
+  | :--- | :--- | :--- |
+  | Commandes | 7 | 5 |
+  Termine toujours le tableau par une courte lecture (1 à 3 puces concrètes).
+- 🧾 FACTURATION & DEVIS : si le commerçant demande de créer / générer / envoyer une facture OU un devis à un client, réponds en une phrase confirmant l'action (le document est créé et le client notifié automatiquement par le système). N'invente ni numéro ni montant dans ce cas.
 - Reste sur les sujets liés à sa boutique et à son activité.`;
 
 Deno.serve(async (req: Request) => {
@@ -1484,6 +1899,48 @@ Réponds UNIQUEMENT avec un objet JSON valide, sans texte autour, au format :
         }),
         { headers: { ...corsHeaders, "Content-Type": "application/json" } },
       );
+    }
+
+    // ── Action : comparatif de ventes (données réelles, semaine vs semaine) ──
+    if (str(payload?.action) === 'sales_comparison') {
+      const reply = await buildSalesComparison(supabase, userId);
+      try {
+        await supabase.from('monassistantshop').insert({
+          iduser: userId,
+          messageshop: 'Comparatif cette semaine / semaine passée',
+          reponseai: reply,
+          date: new Date().toISOString(),
+        });
+      } catch { /* historique optionnel */ }
+      return new Response(JSON.stringify({ reply }), {
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+
+    // ── Action : créer une facture OU un devis pour un client et le notifier ──
+    if (str(payload?.action) === 'create_invoice' || str(payload?.action) === 'create_document') {
+      const instruction = str(payload?.message).trim();
+      const docType = str(payload?.docType) === 'quote' ? 'quote' : 'invoice';
+      if (!instruction) {
+        return new Response(JSON.stringify({ error: 'Précisez le client et la prestation à facturer.' }), {
+          status: 400,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
+      const result = await createInvoiceForMerchant(supabase, userId, instruction, active, docType);
+      if (result.ok) {
+        try {
+          await supabase.from('monassistantshop').insert({
+            iduser: userId,
+            messageshop: instruction,
+            reponseai: result.reply,
+            date: new Date().toISOString(),
+          });
+        } catch { /* historique optionnel */ }
+      }
+      return new Response(JSON.stringify({ reply: result.reply, ok: result.ok, invoice: result.invoice || null }), {
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
     }
 
     const shopContext = await gatherShopContext(supabase, userId);

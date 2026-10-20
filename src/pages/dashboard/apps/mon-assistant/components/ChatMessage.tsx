@@ -1,4 +1,7 @@
 import SpeakButton from '@/components/feature/SpeakButton';
+import AiRichContent from '@/components/feature/AiRichContent';
+import InvoicePdfButton from './InvoicePdfButton';
+import type { AssistantDocument } from '@/pages/dashboard/apps/mon-assistant/types';
 
 interface ChatMessageProps {
   role: 'user' | 'assistant';
@@ -7,9 +10,11 @@ interface ChatMessageProps {
   lang?: string;
   /** Voix préférée du commerce (réglage Paramètres → Assistant). */
   voice?: string;
+  /** Facture ou devis créé par l'assistant (bouton PDF direct). */
+  invoice?: AssistantDocument;
 }
 
-export default function ChatMessage({ role, content, lang = 'fr', voice }: ChatMessageProps) {
+export default function ChatMessage({ role, content, lang = 'fr', voice, invoice }: ChatMessageProps) {
   const isUser = role === 'user';
 
   return (
@@ -28,7 +33,20 @@ export default function ChatMessage({ role, content, lang = 'fr', voice }: ChatM
             : 'bg-background-100 text-foreground-800 rounded-tl-md'
         }`}
       >
-        <div className="whitespace-pre-wrap">{content}</div>
+        {isUser ? (
+          <div className="whitespace-pre-wrap">{content}</div>
+        ) : (
+          <AiRichContent content={content} />
+        )}
+        {!isUser && invoice && (
+          <div className="mt-2.5">
+            <InvoicePdfButton
+              invoiceId={invoice.id}
+              number={invoice.number}
+              docType={invoice.docType}
+            />
+          </div>
+        )}
         {!isUser && (
           <div className="mt-2 pt-2 border-t border-background-200/60 flex items-center justify-end">
             <SpeakButton text={content} lang={lang} voice={voice} label="Écouter" />

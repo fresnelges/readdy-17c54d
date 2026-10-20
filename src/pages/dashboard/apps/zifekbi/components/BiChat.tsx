@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import { buildDataSummary, type ColumnMeta, type Row } from '@/lib/biData';
+import AiRichContent from '@/components/feature/AiRichContent';
 
 // ============================================================
 // Zifek BI — chatbot IA sur les données.
@@ -78,8 +79,8 @@ export default function BiChat({
         )}
         {messages.map((m, i) => (
           <div key={i} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
-            <div className={`max-w-[80%] px-3 py-2 rounded-2xl text-sm whitespace-pre-wrap leading-relaxed ${m.role === 'user' ? 'bg-primary-500 text-background-50 rounded-br-sm' : 'bg-background-100 text-foreground-800 rounded-bl-sm'}`}>
-              {m.content}
+            <div className={`max-w-[80%] px-3 py-2 rounded-2xl text-sm leading-relaxed ${m.role === 'user' ? 'bg-primary-500 text-background-50 rounded-br-sm whitespace-pre-wrap' : 'bg-background-100 text-foreground-800 rounded-bl-sm'}`}>
+              {m.role === 'user' ? m.content : <AiRichContent content={m.content} />}
             </div>
           </div>
         ))}

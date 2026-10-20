@@ -3574,3 +3574,63 @@ Avant, seuls le CSS du thème était injecté ; la structure des pages restait d
 - Bouton **« Commander »** ajouté sur les cartes de service du chat et dans la fenêtre de détail d'un service.
 - Prompt de `zifek-client-chat` ajusté : une demande de commande renvoie l'offre demandée, sans jamais prétendre que la commande est passée.
 - **Fichiers** : `src/pages/client/dashboard/components/ClientChatTab.tsx`, `supabase/functions/zifek-client-chat/index.ts` (redéployée).
+
+### Phase 183 : Notifications ciblées (vie privée), rendu riche des tableaux IA & actions marchand (facture) ✅
+- **Objectif** : ne plus exposer au marchand toute la conversation privée d'un client depuis une notification, transformer les tableaux markdown « archaïques » des assistants en cartes de données interactives (graphiques + filtres) dans **tous** les chats IA, et permettre à l'assistant marchand de **créer une facture** pour un client puis de le **notifier** (cloche + push).
+
+#### A. Notification « Recherche client IA » — vue ciblée, pas le fil complet ✅
+- **Cause** : le bouton « Ouvrir la conversation IA » chargeait `listConversationMessages()` — soit **tout** le fil du client, y compris des recherches sans aucun rapport avec l'offre du marchand.
+- `AiClientThreadModal` accepte désormais `mode="scoped"` + `itemName` / `itemType` : il affiche **la fiche client (nom + ville)**, **l'offre concernée** (nom + type), **la demande exacte** (métadonnée `query` de la notification) et **uniquement les messages du client qui s'y rapportent**.
+- Nouvelle fonction `listConversationMessagesForQuery(conversationId, queryText)` (`src/lib/coreCommunication.ts`) : le filtrage se fait **côté base** (`author_type = customer` + `body ilike` sur les mots-clés utiles) → le reste du fil **ne quitte jamais le serveur**.
+- Bandeau explicite « Le reste de sa conversation avec l'assistant reste privé ». Le champ de réponse reste disponible (message envoyé dans le fil du client).
+- Le mode `full` reste utilisé par **Communication** du Socle central (fil complet assumé).
+- **Fichiers** : `src/pages/dashboard/socle/components/{NotificationsTab,AiClientThreadModal}.tsx`, `src/lib/coreCommunication.ts`.
+
+#### B. Réponses IA riches : graphiques, filtres et tri (tous les chats IA) ✅
+- Nouveau composant partagé **`AiRichContent`** (`src/components/feature/AiRichContent.tsx`) : analyse le texte IA (titres, listes, paragraphes, **tableaux markdown**) et rend les tableaux en **carte de données** :
+  - **graphique en barres groupées** (jusqu'à 3 séries numériques détectées, couleur primary / accent / secondary),
+  - **tableau interactif** : champ de **filtre** plein texte, **tri par colonne** (clic sur l'en-tête), compteur de lignes,
+  - bascule **Graphique / Tableau**, légende des séries.
+- Branché dans **tous** les assistants : `ChatMessage` (assistant marchand complet **et** dock flottant), `ClientChatTab` (assistant client), `AiConversationView` (historique IA côté marchand), `BiChat` (assistant Zifek BI).
+- **Fichiers** : `src/components/feature/AiRichContent.tsx`, `src/pages/dashboard/apps/mon-assistant/components/ChatMessage.tsx`, `src/pages/client/dashboard/components/ClientChatTab.tsx`, `src/pages/dashboard/messages/components/AiConversationView.tsx`, `src/pages/dashboard/apps/zifekbi/components/BiChat.tsx`.
+
+#### C. Assistant marchand — comparatif de ventes et facture réelle ✅
+- **Comparatif semaine en cours vs semaine passée** : action serveur `sales_comparison` (`buildSalesComparison`) qui calcule depuis les commandes réelles (CA, commandes, panier moyen, rendez-vous ZCalendar) et renvoie un **tableau markdown** → affiché en carte interactive (graphique + filtre). Détection automatique côté UI (« compar », « semaine passée »…), y compris dans le dock flottant.
+- **Création de facture** : action serveur `create_invoice` (`createInvoiceForMerchant`) :
+  1. l'IA extrait **client, lignes, quantités, prix, échéance** (JSON strict, aucune invention) ;
+  2. résolution du client (`clientshop`, puis `users`) pour obtenir son compte Zifek ;
+  3. numérotation continue (`préfixe-année-00001` depuis `finance_settings`), TVA par défaut, insertion `finance_invoices` + `finance_invoice_items` (statut **envoyée**) ;
+  4. **notification du client** : ligne `notifications` (cloche) + **push PWA** via `send-push` avec l'origine du marchand.
+- Prompt système enrichi : tableaux markdown **obligatoires** pour toute analyse chiffrée / comparatif / classement, et confirmation d'action (sans inventer de numéro ni de montant) pour les factures.
+- Suggestions de l'assistant mises à jour (« Compare mes ventes avec la semaine passée », « Génère une facture pour mon client »).
+- **Fichiers** : `supabase/functions/mon-assistant/index.ts` (**redéployée**), `src/pages/dashboard/apps/mon-assistant/page.tsx`, `src/components/feature/AssistantDock.tsx`.
+
+### Phase 184 : PDF direct dans le chat, devis par l'assistant, recherches IA par offre & page MyLinks ✅
+- **Objectif** : rendre les documents créés par l'assistant immédiatement exploitables (PDF), permettre la création de **devis** (même parcours de validation que la facture), donner au marchand un récapitulatif **« recherches IA par offre »**, et offrir à chaque commerce une page **lien-en-bio** (`/mylinks`) à partager sur ses réseaux.
+
+#### A. Bouton « Télécharger en PDF » dans la réponse de l'assistant ✅
+- L'action serveur de création de document renvoie désormais `invoice: { id, number, docType }` en plus de la réponse texte.
+- Nouveau composant `InvoicePdfButton` : au clic, il relit le document **réel** (`finance_invoices` + `finance_invoice_items`) et le profil de l'entreprise, puis génère le PDF avec le **même moteur** que Finance → Factures / Devis (`downloadInvoicePdf`).
+- Affiché directement sous la réponse de l'assistant, dans la **page complète** (`/dashboard/mon-assistant`) et dans le **dock flottant** (`AssistantDock`).
+- **Fichiers** : `src/pages/dashboard/apps/mon-assistant/components/InvoicePdfButton.tsx`, `ChatMessage.tsx`, `types.ts`, `page.tsx`, `src/components/feature/AssistantDock.tsx`.
+
+#### B. Devis créé par l'assistant (même validation que la facture) ✅
+- `createInvoiceForMerchant` accepte `docType` (`invoice` | `quote`) : libellé IA adapté, **préfixe de numérotation** `DEV` (comptage par `doc_type`), insertion avec `doc_type` réel, titre de notification « Nouveau devis reçu », réponse « Devis … créé ».
+- Nouvelle action serveur `create_document` (l'ancienne `create_invoice` reste supportée) + détection côté UI des demandes de devis (« crée un devis », « génère un devis »…), y compris dans le dock.
+- Le **bouton PDF** s'adapte automatiquement (« Télécharger le devis en PDF »).
+- **Fichiers** : `supabase/functions/mon-assistant/index.ts` (**redéployée**), `src/pages/dashboard/apps/mon-assistant/page.tsx`, `src/components/feature/AssistantDock.tsx`.
+
+#### C. Récapitulatif « Recherches IA par offre » (dashboard) ✅
+- Nouveau composant `AiOfferSearches` intégré à **Statistiques** (`/dashboard/analytics`, sous le bloc Assistant IA) :
+  - KPI (recherches, offres recherchées, clients uniques, ajouts au panier) sur **7 / 30 / 90 jours** ;
+  - lecture **Par offre** : offre, nombre de recherches (barre de proportion), clients uniques, ajouts au panier, dernière recherche ;
+  - lecture **Par client** : qui a cherché, quelles offres, combien de fois, dernière activité ;
+  - **filtre plein texte** + états vide / erreur + réessai.
+- Source : `ai_chat_product_events` (scopée par `getCommerceId(user)`).
+- **Fichiers** : `src/pages/dashboard/analytics/components/AiOfferSearches.tsx`, `src/pages/dashboard/analytics/page.tsx`.
+
+#### D. Page « MyLinks » du commerce (`/mylinks`) ✅
+- Nouvelle page publique `/mylinks` sur chaque sous-domaine / domaine marchand (`username.zifek.fr/mylinks`) : profil (bannière, logo, nom, ville, type de compte, description), **lien principal vers le site de la boutique**, liens rapides (produits, services, annonces, réservation, WhatsApp), réseaux sociaux, aperçus des **produits / services / annonces** et pied « Propulsé par Zifek ».
+- Bouton **Partager** (Web Share API avec repli presse-papiers) et design aligné sur Zifek (tokens `background` / `primary` / `accent` / `secondary`, sans ombres).
+- Le lien est affiché et copiable dans **Ma boutique** (aperçu du site) pour que le marchand le partage en un clic.
+- **Fichiers** : `src/pages/tenant/MyLinksPage.tsx`, `src/pages/tenant/TenantStore.tsx` (route), `src/pages/dashboard/store/page.tsx` (carte de partage).

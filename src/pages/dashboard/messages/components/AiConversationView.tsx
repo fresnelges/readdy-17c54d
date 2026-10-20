@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { loadClientAiConversation, type ClientAiChatMessage } from '@/lib/coreClientChat';
+import AiRichContent from '@/components/feature/AiRichContent';
 
 interface Props {
   clientId: number;
@@ -78,7 +79,7 @@ export default function AiConversationView({ clientId }: Props) {
                   {mine ? 'Assistant IA' : 'Client'}
                 </span>
               </div>
-              <p style={{ whiteSpace: 'pre-wrap' }}>{m.content}</p>
+              <AiRichContent content={m.content} />
             </div>
           </div>
         );

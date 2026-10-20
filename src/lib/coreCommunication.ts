@@ -191,6 +191,67 @@ export async function listConversationMessages(conversationId: number): Promise<
   return (data || []) as CoreConversationMessage[];
 }
 
+/** Mots vides ignorés pour retrouver le message concerné par une demande. */
+const QUERY_STOPWORDS = new Set([
+  'dans', 'pour', 'avec', 'chez', 'quel', 'quelle', 'quels', 'quelles',
+  'est', 'sont', 'une', 'des', 'les', 'mon', 'mes', 'ton', 'tes', 'son',
+  'ses', 'que', 'qui', 'quoi', 'comment', 'pourquoi', 'plus', 'très',
+  'bonjour', 'salut', 'merci', 'stp', 'svp', 'moi', 'toi', 'nous', 'vous',
+]);
+
+/**
+ * Charge UNIQUEMENT les messages d'un fil qui correspondent à une demande
+ * précise (recherche plein texte sur le corps des messages).
+ *
+ * Utilisé par la vue marchand « demande liée à mon offre » : le commerçant
+ * voit la demande qui le concerne, jamais le reste de la conversation privée
+ * du client avec l'assistant. Le filtrage est fait côté base, donc les autres
+ * messages ne quittent pas le serveur.
+ */
+export async function listConversationMessagesForQuery(
+  conversationId: number,
+  queryText: string | null | undefined,
+  limit = 4,
+): Promise<CoreConversationMessage[]> {
+  if (!conversationId) return [];
+  const terms = String(queryText || '')
+    .toLowerCase()
+    .replace(/[«»"'?!.,;:()]/g, ' ')
+    .split(/\s+/)
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 4 && !QUERY_STOPWORDS.has(t))
+    .slice(0, 6);
+
+  try {
+    if (terms.length === 0) {
+      const { data } = await supabase
+        .from('core_conversation_messages')
+        .select('*')
+        .eq('conversation_id', conversationId)
+        .eq('author_type', 'customer')
+        .order('created_at', { ascending: false })
+        .limit(1);
+      return (data || []) as CoreConversationMessage[];
+    }
+    const filter = terms
+      .map((t) => t.replace(/[%,()*\\]/g, ' ').trim())
+      .filter(Boolean)
+      .map((t) => `body.ilike.%${t}%`)
+      .join(',');
+    const { data } = await supabase
+      .from('core_conversation_messages')
+      .select('*')
+      .eq('conversation_id', conversationId)
+      .eq('author_type', 'customer')
+      .or(filter)
+      .order('created_at', { ascending: false })
+      .limit(limit);
+    return (data || []) as CoreConversationMessage[];
+  } catch {
+    return [];
+  }
+}
+
 export interface MessageInput {
   conversationId: number;
   tenantId: number | null;

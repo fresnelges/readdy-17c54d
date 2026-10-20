@@ -54,6 +54,7 @@ export default function NotificationsTab({ org }: Props) {
   const [tplForm, setTplForm] = useState({ type: 'system', channel: 'in_app' as NotificationChannel, title: '', body: '' });
   const [aiClientId, setAiClientId] = useState<number | null>(null);
   const [aiContext, setAiContext] = useState<string | null>(null);
+  const [aiOffer, setAiOffer] = useState<{ itemName: string | null; itemType: string | null }>({ itemName: null, itemType: null });
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -120,11 +121,19 @@ export default function NotificationsTab({ org }: Props) {
     load();
   };
 
-  // Ouvre la conversation IA complète du client lié à la notification.
+  // Ouvre la demande du client liée à CETTE offre uniquement.
+  // La vue est volontairement ciblée : le marchand ne voit pas le reste de la
+  // conversation privée du client avec l'assistant.
   const openAiThread = (n: CoreNotification) => {
     const clientId = Number(n.entity_id);
     if (!Number.isFinite(clientId)) return;
-    setAiContext(n.body || null);
+    const meta = (n.metadata || {}) as { query?: string | null; itemName?: string | null; itemType?: string | null };
+    const query = (meta.query && String(meta.query).trim()) || '';
+    setAiContext(query || n.body || null);
+    setAiOffer({
+      itemName: meta.itemName ? String(meta.itemName) : null,
+      itemType: meta.itemType ? String(meta.itemType) : null,
+    });
     setAiClientId(clientId);
     if (n.status !== 'read') markNotificationRead(n.id).then(load);
   };
@@ -228,7 +237,7 @@ export default function NotificationsTab({ org }: Props) {
                 </div>
                 <div className="flex items-center gap-1 flex-shrink-0">
                   {(n.entity_type === 'ai_chat' || n.type === 'ai_customer_search') && (
-                    <button onClick={() => openAiThread(n)} title="Ouvrir la conversation IA" className="w-8 h-8 flex items-center justify-center rounded-full text-accent-600 hover:bg-accent-50 transition-colors cursor-pointer disabled:opacity-50"><i className="ri-chat-forward-line"></i></button>
+                    <button onClick={() => openAiThread(n)} title="Voir la demande liée à mon offre" className="w-8 h-8 flex items-center justify-center rounded-full text-accent-600 hover:bg-accent-50 transition-colors cursor-pointer disabled:opacity-50"><i className="ri-chat-forward-line"></i></button>
                   )}
                   {n.status !== 'read' && (
                     <button onClick={() => read(n)} disabled={busyId === n.id} title="Marquer comme lue" className="w-8 h-8 flex items-center justify-center rounded-full text-foreground-500 hover:bg-background-100 transition-colors cursor-pointer disabled:opacity-50"><i className="ri-check-double-line"></i></button>
@@ -372,7 +381,10 @@ export default function NotificationsTab({ org }: Props) {
           tenantId={org.tenant_id}
           clientId={aiClientId}
           contextLabel={aiContext}
-          onClose={() => setAiClientId(null)}
+          mode="scoped"
+          itemName={aiOffer.itemName}
+          itemType={aiOffer.itemType}
+          onClose={() => { setAiClientId(null); setAiOffer({ itemName: null, itemType: null }); }}
         />
       )}
     </div>

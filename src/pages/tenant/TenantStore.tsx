@@ -39,6 +39,7 @@ import FacebookPixel from '@/components/feature/FacebookPixel';
 import TenantVisitTracker, { ProductViewTracker } from '@/components/feature/TenantVisitTracker';
 import { getStoreCapabilities } from '@/lib/accountType';
 import CustomPage from '@/pages/public/CustomPage';
+import MyLinksPage from './MyLinksPage';
 
 // Pages gérées par le thème (rendues depuis sitewebthemepage) accessibles
 // via leurs propres chemins « classiques » utilisés par les gabarits.
@@ -199,6 +200,7 @@ export default function TenantStore() {
             <Route path="/marketplace/services" element={<MarketplaceCatalogPage annonceType="services" />} />
             <Route path="/marketplace/categorie/:id" element={<CategorySellersPage />} />
             <Route path="/boutique/:id" element={<VendorShopPage />} />
+            <Route path="/mylinks" element={<MyLinksPage />} />
             <Route path="*" element={<NotFound />} />
           </Routes>
         </TenantThemeShell>

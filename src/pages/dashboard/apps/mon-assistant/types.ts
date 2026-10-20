@@ -5,7 +5,16 @@ export interface HistoryEntry {
   date: string;
 }
 
+/** Document (facture ou devis) créé par l'assistant dans ce message. */
+export interface AssistantDocument {
+  id: number;
+  number: string;
+  docType: 'invoice' | 'quote';
+}
+
 export interface Message {
   role: 'user' | 'assistant';
   content: string;
+  /** Renseigné quand l'assistant vient de créer une facture ou un devis. */
+  invoice?: AssistantDocument;
 }

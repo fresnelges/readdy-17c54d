@@ -14,6 +14,7 @@ import {
 import TrafficByPage from './components/TrafficByPage';
 import ChatLiveUsage from './components/ChatLiveUsage';
 import AiChatStats from './components/AiChatStats';
+import AiOfferSearches from './components/AiOfferSearches';
 
 interface VisitData {
   date: string;
@@ -280,6 +281,8 @@ export default function AnalyticsPage() {
       )}
 
       <AiChatStats />
+
+      <AiOfferSearches />
 
       <TrafficByPage />
 

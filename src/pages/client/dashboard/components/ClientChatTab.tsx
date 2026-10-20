@@ -38,6 +38,7 @@ import ChatLocationBadge from './ChatLocationBadge';
 import VoiceInputButton from '@/components/feature/VoiceInputButton';
 import SpeakButton from '@/components/feature/SpeakButton';
 import ChatVoiceNote from './ChatVoiceNote';
+import AiRichContent from '@/components/feature/AiRichContent';
 import type { VoiceResult } from '@/hooks/useVoiceDictation';
 import { uploadVoiceNote } from '@/lib/voiceStorage';
 import {
@@ -1342,6 +1343,8 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
                 }`}>
                   {msg.audio ? (
                     <ChatVoiceNote src={msg.audio.url} durationSeconds={msg.audio.duration} transcript={msg.content} />
+                  ) : msg.role === 'assistant' ? (
+                    <AiRichContent content={msg.content} />
                   ) : (
                     <div style={{ whiteSpace: 'pre-wrap' }}>{msg.content}</div>
                   )}
