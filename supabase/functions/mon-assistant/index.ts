@@ -301,6 +301,155 @@ async function gatherShopContext(supabase: any, idcommerce: number): Promise<str
   return parts.join("\n");
 }
 
+const CATALOG_DAY_LABELS: Record<string, string> = {
+  monday: "Lun", tuesday: "Mar", wednesday: "Mer", thursday: "Jeu",
+  friday: "Ven", saturday: "Sam", sunday: "Dim",
+};
+
+/**
+ * 📚 CATALOGUE COMPLET DU COMMERÇANT
+ * L'assistant marchand ne voyait que le compteur de produits : il ne
+ * connaissait ni ses services, ni ses annonces de marketplace, ni ses
+ * prestations réservables, ni ses horaires de disponibilité. On lui donne
+ * ici le catalogue réel complet, quel que soit le type de compte.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function gatherCatalogContext(supabase: any, userId: number): Promise<string> {
+  const lines: string[] = [];
+
+  const safe = async <T>(label: string, fn: () => Promise<T>, fallback: T): Promise<T> => {
+    try { return await fn(); } catch { lines.push(`${label} : données indisponibles.`); return fallback; }
+  };
+
+  // 1) Produits (boutique / comptes créés depuis /register)
+  const products = await safe<Row[]>("Produits", async () => {
+    const { data } = await supabase
+      .from("product_items")
+      .select("id, name, price, currency, stock, status, product_type, description")
+      .eq("idcommerce", userId)
+      .order("id", { ascending: false })
+      .limit(60);
+    return (data || []) as Row[];
+  }, []);
+  if (products.length > 0) {
+    lines.push(
+      `Produits (${products.length}) : ` +
+      products
+        .map((p) => `${str(p.name)} — ${num(p.price)} ${str(p.currency || "")} [${str(p.status)}, stock ${p.stock ?? "—"}]`)
+        .join("; ") +
+      ".",
+    );
+  } else {
+    lines.push("Produits : aucun produit en catalogue.");
+  }
+
+  // 2) Services publiés (module Services)
+  const nosServices = await safe<Row[]>("Services", async () => {
+    const { data } = await supabase
+      .from("nospartenairesservices")
+      .select("id, titre, description, prix, currency, ville, categorie_id, duration_minutes, booking_enabled, status")
+      .or(`owner.eq.${userId},idcommerce.eq.${userId}`)
+      .order("id", { ascending: false })
+      .limit(60);
+    return (data || []) as Row[];
+  }, []);
+  if (nosServices.length > 0) {
+    const catIds = Array.from(new Set(
+      nosServices.map((s) => Number(s.categorie_id)).filter((n) => Number.isFinite(n) && n > 0),
+    ));
+    const catNames: Record<number, string> = {};
+    if (catIds.length > 0) {
+      try {
+        const { data: cats } = await supabase.from("categorie").select("id, nom").in("id", catIds);
+        ((cats || []) as Row[]).forEach((c) => { catNames[Number(c.id)] = str(c.nom); });
+      } catch { /* best-effort */ }
+    }
+    lines.push(
+      `Services (${nosServices.length}) : ` +
+      nosServices
+        .map((s) => {
+          const cat = catNames[Number(s.categorie_id)];
+          return `${str(s.titre)}${cat ? ` (${cat})` : ""} — ${num(s.prix)} ${str(s.currency || "")}` +
+            `${s.duration_minutes ? `, ${Number(s.duration_minutes)} min` : ""}` +
+            `${s.ville ? `, ${str(s.ville)}` : ""}${s.booking_enabled === true ? ", réservable en ligne" : ""} [${str(s.status || "active")}]`;
+        })
+        .join("; ") +
+      ".",
+    );
+  } else {
+    lines.push("Services (module Services) : aucun service publié.");
+  }
+
+  // 3) Annonces publiées (marketplace et boutique)
+  const annonces = await safe<Row[]>("Annonces", async () => {
+    const { data } = await supabase
+      .from("annonce")
+      .select("id, titre, type, description, prix, ville, disponible, publique")
+      .eq("idvendeur", userId)
+      .order("id", { ascending: false })
+      .limit(60);
+    return (data || []) as Row[];
+  }, []);
+  if (annonces.length > 0) {
+    lines.push(
+      `Annonces (${annonces.length}) : ` +
+      annonces
+        .map((a) => `${str(a.titre)} [${str(a.type)}] — ${num(a.prix)}${a.ville ? ` · ${str(a.ville)}` : ""}${a.disponible === false ? " · indisponible" : ""}`)
+        .join("; ") +
+      ".",
+    );
+  } else {
+    lines.push("Annonces : aucune annonce publiée.");
+  }
+
+  // 4) Prestations réservables + disponibilités ZCalendar
+  const bookingServices = await safe<Row[]>("ZCalendar", async () => {
+    const { data } = await supabase
+      .from("booking_services")
+      .select("id, service_name, description, duration, location, statut")
+      .eq("owner", userId)
+      .limit(60);
+    return (data || []) as Row[];
+  }, []);
+  if (bookingServices.length > 0) {
+    const ids = bookingServices.map((s) => Number(s.id)).filter((n) => Number.isFinite(n) && n > 0);
+    let availMap: Record<number, string[]> = {};
+    if (ids.length > 0) {
+      try {
+        const { data: avs } = await supabase
+          .from("booking_availabilities")
+          .select("service_id, day_of_week, start_time, end_time")
+          .in("service_id", ids);
+        ((avs || []) as Row[]).forEach((a) => {
+          const sid = Number(a.service_id);
+          const day = CATALOG_DAY_LABELS[str(a.day_of_week).toLowerCase()] || str(a.day_of_week);
+          const start = str(a.start_time).slice(0, 5);
+          const end = str(a.end_time).slice(0, 5);
+          if (!Number.isFinite(sid) || !day || !start || !end) return;
+          if (!availMap[sid]) availMap[sid] = [];
+          availMap[sid].push(`${day} ${start}-${end}`);
+        });
+      } catch { /* best-effort */ }
+    }
+    lines.push(
+      `Prestations réservables (${bookingServices.length}) : ` +
+      bookingServices
+        .map((s) => {
+          const av = availMap[Number(s.id)];
+          return `${str(s.service_name)}${s.duration ? ` (${Number(s.duration)} min)` : ""}` +
+            `${Number(s.statut) === 1 ? "" : " [inactif]"}` +
+            `${av && av.length > 0 ? ` — horaires : ${av.slice(0, 5).join(", ")}` : " — aucun horaire configuré"}`;
+        })
+        .join("; ") +
+      ".",
+    );
+  } else {
+    lines.push("Prestations réservables (ZCalendar) : aucun service de réservation.");
+  }
+
+  return lines.join("\n");
+}
+
 const PROJET_STATUS: Record<number, string> = { 1: "En cours", 2: "Terminé", 3: "Annulé", 4: "En attente" };
 const TASK_STATUS: Record<string, string> = { a_faire: "À faire", en_cours: "En cours", en_revision: "En révision", termine: "Terminé" };
 const APPT_STATUS: Record<string, string> = { confirmed: "Confirmé", pending: "En attente", cancelled: "Annulé", completed: "Terminé" };
@@ -1103,6 +1252,10 @@ Règles :
 - Ne renvoie JAMAIS de bloc de code markdown (pas de \`\`\`).
 - Utilise des listes à puces (• ou -) et des sauts de ligne pour la lisibilité.
 - Appuie tes réponses sur les données fournies (produits, commandes, clients, transactions, visites, projets, tâches, tickets, formulaires, documents, fidélité, rendez-vous, réunions, formations). Ne cite pas de chiffres si tu n'as pas la donnée.
+- Tu connais le CATALOGUE COMPLET du commerce, quel que soit le type de compte : produits, services publiés (module Services), annonces publiées (marketplace et boutique), prestations réservables de ton calendrier ZCalendar avec leurs horaires réels, et hébergements. Quand le commerçant demande « qu'est-ce que je vends ? », « ai-je déjà publié ce service ? », « quels sont mes horaires de réservation ? », « quel est mon catalogue ? », réponds en t'appuyant sur cette liste : noms exacts, prix, catégories, villes, durées et horaires.
+- Pour les disponibilités, appuie-toi UNIQUEMENT sur les horaires fournis (ex. « Lun 09:00-17:00 ») : ne dis jamais qu'un service est disponible à un moment qui ne figure pas dans ses horaires.
+- Comprends les formulations approximatives et les fautes de frappe du commerçant (« mes presta », « mes rdv », « mes article », « mes cliens », « mon stock »). Ne demande pas de reformulation pour une simple faute : déduis le besoin.
+- Si le commerçant parle d'une démarche ou d'un service (passeport, visa, assurance, réparation, coaching, beauté…) identifie s'il l'a déjà publié dans son catalogue et dis-le précisément avant de proposer une création.
 - Tu disposes du trafic réel de ton site public (source : tracker de thème Zifek : vues de pages, visiteurs uniques, pages les plus vues, temps passé) et des statistiques de l'Assistant IA ZIFEK (interactions des clients avec le chat IA : produits affichés, fiches ouvertes, ajouts au panier, clients uniques). Utilise-les pour TOUTE question sur la fréquentation, les visites, les visiteurs, les pages ou produits les plus consultés et l'activité du chat IA. Ne dis jamais que ces statistiques sont absentes ou à zéro si des chiffres te sont fournis.
 - Les applications installées et leurs données te sont fournies : réponds aux questions sur les projets et tâches (GESTIONPRO), les tickets support, les formulaires, les documents, la fidélité, les rendez-vous (ZCalendar), les réunions et appels vidéo (ZCall) et les formations.
 - Pour les applications Bouton WhatsApp, AI Shopper et IA Reporting, explique leur rôle, comment s'en servir et leur état (installée/active) — elles n'ont pas de chiffres à remonter.
@@ -1334,6 +1487,7 @@ Réponds UNIQUEMENT avec un objet JSON valide, sans texte autour, au format :
     }
 
     const shopContext = await gatherShopContext(supabase, userId);
+    const catalogContext = await gatherCatalogContext(supabase, userId);
     const installed = await gatherInstalledApps(supabase, userId);
     const appContext = await gatherAppContext(supabase, userId, installed.pages);
     const crossInsights = await gatherCrossInsights(supabase, userId);
@@ -1348,7 +1502,7 @@ Réponds UNIQUEMENT avec un objet JSON valide, sans texte autour, au format :
       ? "Génère mon résumé hebdomadaire avec les tops et les alertes."
       : message;
 
-    const systemPrompt = `${SYSTEM_PROMPT}${weeklyInstruction}\n\nVoici les données actuelles de la boutique :\n${shopContext}\n\nApplications installées : ${installed.labels.length > 0 ? installed.labels.join(", ") : "aucune application active"}\n\nDonnées des applications :\n${appContext || "—"}\n\nAnalyses croisées :\n${crossInsights || "—"}\n\nCarnet de crédit :\n${creditContext}${hebergementContext ? `\n\nHébergement :\n${hebergementContext}` : ""}`;
+    const systemPrompt = `${SYSTEM_PROMPT}${weeklyInstruction}\n\nVoici les données actuelles de la boutique :\n${shopContext}\n\nCATALOGUE COMPLET DU COMMERCE (produits, services, annonces, prestations réservables et horaires) :\n${catalogContext}\n\nApplications installées : ${installed.labels.length > 0 ? installed.labels.join(", ") : "aucune application active"}\n\nDonnées des applications :\n${appContext || "—"}\n\nAnalyses croisées :\n${crossInsights || "—"}\n\nCarnet de crédit :\n${creditContext}${hebergementContext ? `\n\nHébergement :\n${hebergementContext}` : ""}`;
 
     const isOllama = active.name.startsWith("Ollama");
     const body: Row = {

@@ -5,9 +5,12 @@ import { useAuth } from '@/hooks/useAuth';
 import { getCommerceId } from '@/lib/ownership';
 import { downloadCSV } from '@/lib/csv';
 import { buildExcelDocument } from '@/lib/excelExport';
+import ClientDetailModal from './components/ClientDetailModal';
 
 interface UnifiedClient {
   key: string;
+  /** Identifiant brut du client (boutique ou carnet de crédit). */
+  id: string;
   name: string;
   email: string | null;
   phone: string | null;
@@ -25,6 +28,8 @@ export default function CustomersPage() {
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [creatingExcel, setCreatingExcel] = useState(false);
+  // Fiche client ouverte au clic (au lieu d'un saut direct dans Zifek Crédit).
+  const [detailClient, setDetailClient] = useState<UnifiedClient | null>(null);
 
   // Filters
   const [filterDateStart, setFilterDateStart] = useState('');
@@ -65,6 +70,7 @@ export default function CustomersPage() {
         if (!id) return;
         merged.push({
           key: `shop-${c.id ?? id}`,
+          id,
           name: (c.nomclient as string) || 'Client',
           email: (c.email as string) || null,
           phone: (c.telephone as string) || null,
@@ -81,6 +87,7 @@ export default function CustomersPage() {
         if (!id) return;
         merged.push({
           key: `credit-${id}`,
+          id,
           name: (c.full_name as string) || 'Client',
           email: (c.email as string) || null,
           phone: (c.phone as string) || null,
@@ -317,7 +324,7 @@ export default function CustomersPage() {
           <div className="divide-y divide-background-200/70">
             {filteredClients.map((client) => (
               <div key={client.key} className="grid grid-cols-1 md:grid-cols-12 gap-2 md:gap-4 px-5 py-4 items-center hover:bg-background-50/50 transition-colors">
-                <div className="md:col-span-3 cursor-pointer" onClick={() => navigate(client.detailPath)}>
+                <div className="md:col-span-3 cursor-pointer" onClick={() => setDetailClient(client)}>
                   <div className="flex items-center gap-3">
                     <div className="w-9 h-9 rounded-full bg-accent-100 flex items-center justify-center flex-shrink-0">
                       <span className="text-accent-700 font-bold text-xs">{client.name.charAt(0).toUpperCase()}</span>
@@ -332,16 +339,16 @@ export default function CustomersPage() {
                     </div>
                   </div>
                 </div>
-                <div className="md:col-span-2 cursor-pointer" onClick={() => navigate(client.detailPath)}>
+                <div className="md:col-span-2 cursor-pointer" onClick={() => setDetailClient(client)}>
                   <span className="text-sm text-foreground-600">{client.email || '—'}</span>
                 </div>
-                <div className="md:col-span-2 cursor-pointer" onClick={() => navigate(client.detailPath)}>
+                <div className="md:col-span-2 cursor-pointer" onClick={() => setDetailClient(client)}>
                   <span className="text-sm text-foreground-600">{client.phone || '—'}</span>
                 </div>
-                <div className="md:col-span-2 cursor-pointer" onClick={() => navigate(client.detailPath)}>
+                <div className="md:col-span-2 cursor-pointer" onClick={() => setDetailClient(client)}>
                   <span className="text-sm text-foreground-600 truncate">{client.address || '—'}</span>
                 </div>
-                <div className="md:col-span-2 cursor-pointer" onClick={() => navigate(client.detailPath)}>
+                <div className="md:col-span-2 cursor-pointer" onClick={() => setDetailClient(client)}>
                   <span className="text-xs text-foreground-400">
                     {new Date(client.date).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' })}
                   </span>
@@ -373,9 +380,9 @@ export default function CustomersPage() {
                     </span>
                   )}
                   <button
-                    onClick={(e) => { e.stopPropagation(); navigate(client.detailPath); }}
+                    onClick={(e) => { e.stopPropagation(); setDetailClient(client); }}
                     className="w-8 h-8 rounded-full bg-primary-50 flex items-center justify-center hover:bg-primary-100 transition-colors cursor-pointer"
-                    title="Voir les détails"
+                    title="Voir la fiche du client"
                   >
                     <i className="ri-file-list-3-line text-primary-600 text-sm"></i>
                   </button>
@@ -390,6 +397,14 @@ export default function CustomersPage() {
         <div className="flex items-center justify-between mt-4 text-sm text-foreground-500">
           <span>{filteredClients.length} client{filteredClients.length > 1 ? 's' : ''}</span>
         </div>
+      )}
+
+      {detailClient && (
+        <ClientDetailModal
+          client={detailClient}
+          rawId={detailClient.id}
+          onClose={() => setDetailClient(null)}
+        />
       )}
     </div>
   );

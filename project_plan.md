@@ -3510,3 +3510,45 @@ Avant, seuls le CSS du thème était injecté ; la structure des pages restait d
 - **Migration** : `ALTER TABLE zifek ADD COLUMN active_ai_provider text DEFAULT 'xai'` + initialisation selon les clés existantes.
 - **Vérifié** : **build ✅**, fonctions `ollama-cloud`, `kokoro-tts`, `mon-assistant` et `zifek-client-chat` **déployées**.
 - **À vérifier en réel** : l'appel Ollama Cloud (nécessite la clé enregistrée dans la carte SuperAdmin) et la lecture audio (nécessite que `72.61.110.113:8880` soit joignable depuis l'extérieur).
+
+### Phase 181 : Catalogue complet lu par l'IA, disponibilités dans le chat & fiche client ✅
+- **Objectif** : l'assistant IA doit voir **tout** le catalogue de la plateforme (tous les types de compte, y compris les comptes créés depuis `/register` et les vendeurs de marketplace), connaître les **disponibilités réelles**, et le clic sur un client ne doit plus ouvrir l'application Zifek Crédit.
+
+#### A. Assistant client — catalogue complet ✅
+- **Cause racine identifiée** : les services du module Services (`nospartenairesservices`) étaient invisibles, et un service **sans ville renseignée** était écarté dès qu'une ville était demandée (cas fréquent des comptes créés depuis la page d'inscription).
+- `searchServices` : la localisation retombe désormais sur la **ville du commerce** et **conserve l'offre** quand aucune localisation n'est renseignée (au lieu de la supprimer).
+- `searchNosServices` : recherche élargie à `titre`, `description`, `detailssup`, **`tags`** et **`typeservice`**, plus correspondance par **catégories** (y compris sous-/sous-sous-catégories).
+- `fuzzyRecall` (rappel tolérant aux fautes) couvre maintenant **produits**, **annonces marketplace**, **services** ET **prestations réservables** — plus de « aucun résultat » injustifié.
+- Les disponibilités ZCalendar (`booking_availabilities`) restent injectées dans les résultats (`availability`) et dans le contexte envoyé à l'IA.
+
+#### B. Compréhension élargie & marqueur technique nettoyé ✅
+- **Lexique métier étendu** : administratif/consulaire, emploi/recrutement, assurance/comptabilité/fiscal, ménage/nettoyage, déménagement, nounou/garde d'enfants — en plus des domaines déjà couverts.
+- **Villes reconnues** étendues (Settat, Berrechid, Taroudant, Ouarzazate, Errachidia, Tinghir, Khenifra, Larache, Al Hoceima, Brazzaville, Pointe-Noire…).
+- **Formulations indirectes** comprises (« je recherche une personne pour mes démarches administratives » = service administratif).
+- **Bug corrigé** : quand le modèle écrivait le marqueur avec un tiret typographique (`—INTENT:services|passport|fes---`), la ligne technique restait **visible par le client**. Le parseur normalise désormais ces variantes et nettoie la réponse.
+- **Prompt système** : le catalogue complet (tous types de compte) et la règle d'usage des disponibilités réelles sont explicités ; interdiction de prétendre qu'une offre listée n'existe pas.
+
+#### C. Bouton « Voir les disponibilités » dans le chat ✅
+- Nouveau composant `ServiceAvailabilityModal` : lit le **vrai calendrier ZCalendar** (horaires, pauses, congés, rendez-vous déjà pris) et affiche les **6 prochains jours avec créneaux libres** (horaires d'ouverture + durée du rendez-vous).
+- Bouton **« Voir les disponibilités »** ajouté sur chaque **carte de service réservable** du chat et dans la fenêtre de détail, à côté de « Réserver maintenant ».
+- Le clic sur un créneau ouvre la réservation rapide **pré-remplie** (date + heure) : `QuickBookingModal` accepte désormais `initialDate` / `initialTime`.
+
+#### D. Assistant marchand — catalogue complet ✅
+- Nouvelle fonction `gatherCatalogContext` injectée dans le prompt : **produits**, **services publiés** (avec catégorie), **annonces** (marketplace et boutique), **prestations réservables** avec leurs **horaires réels**, en plus des hébergements déjà couverts.
+- Prompt enrichi : réponses sur « qu'est-ce que je vends ? », « ai-je publié ce service ? », « quels sont mes horaires de réservation ? », tolérance aux fautes du commerçant, interdiction d'affirmer une disponibilité hors horaires fournis.
+
+#### E. Données — catégorie des services administratifs ✅
+- Les services **« Refaire le passeport »**, « Assurance maladie » et « Carte entrepreneur » (informaplus) étaient classés **« Restauration »** (erreur de saisie) → reclassés dans la catégorie **« Services »** (`categorie_id = 168`).
+
+#### F. `/dashboard/customers` — fiche client au clic ✅
+- **Cause** : chaque client portait un `detailPath` fixe, et les clients du carnet de crédit pointaient directement vers `/dashboard/customer/credit/:id` → tout clic ouvrait l'app Zifek Crédit.
+- Nouveau composant `ClientDetailModal` : au clic sur un client, on affiche **ses informations** (nom, email, téléphone, adresse, ancienneté, source, **solde du carnet** s'il vient du crédit) avec les actions WhatsApp / email.
+- Le passage vers l'app Crédit ou vers la fiche détaillée devient une **action explicite** (« Ouvrir le carnet de crédit » / « Ouvrir la fiche détaillée »), plus jamais automatique.
+
+#### G. Fichiers clés
+- `supabase/functions/zifek-client-chat/index.ts` (redéployée), `supabase/functions/mon-assistant/index.ts` (redéployée)
+- `src/pages/client/dashboard/components/ServiceAvailabilityModal.tsx` (nouveau), `ClientChatTab.tsx`, `QuickBookingModal.tsx`
+- `src/pages/dashboard/customers/page.tsx`, `src/pages/dashboard/customers/components/ClientDetailModal.tsx` (nouveau)
+- **Migration** : `UPDATE nospartenairesservices SET categorie_id = 168 WHERE id IN (67,68,69)`.
+- **Vérifié** : **build ✅**, fonctions `zifek-client-chat` et `mon-assistant` **déployées**.
+- **À vérifier en réel** : reposez « je veux refaire le passport à Fès » (le service informaplus doit être proposé), cliquez sur « Voir les disponibilités » d'un service réservable, et ouvrez un client depuis `/dashboard/customers` (la fiche doit s'afficher, pas le carnet de crédit).

@@ -18,7 +18,12 @@ type ChatIntent =
   | "search_products"
   | "search_boutiques"
   | "search_bookings"
+  | "search_annonces"
+  | "search_availability"
   | "general";
+
+/** Intention de recherche comprise par l'assistant. */
+type SearchIntent = ChatIntent;
 
 interface CachedIntent {
   intent: ChatIntent;
@@ -167,16 +172,28 @@ function getProviders(): AiProvider[] {
   ];
 }
 
-function buildSystemPrompt(userCity?: string, userCountry?: string): string {
+function buildSystemPrompt(userCity?: string, userCountry?: string, catalogContext?: string): string {
   const locationCtx = [userCity, userCountry].filter(Boolean).join(', ');
   const ctxLine = locationCtx
     ? `\n\nCONTEXTE UTILISATEUR : le client est situé à ${locationCtx}. Lorsqu'il ne précise PAS lui-même de ville, considère PRIORITAIREMENT cette localisation pour lui proposer des services, réservations et boutiques proches de chez lui.`
     : '';
-  return `Tu es l'assistant IA conversationnel de Zifek, une plateforme qui connecte des professionnels (commerçants, prestataires de services, artisans, hôtels, tourisme) avec des clients.${ctxLine}
+  // 📚 Catalogue RÉEL extrait de la base pour ce message : l'assistant ne
+  // devine plus ce que contient la plateforme, il le lit.
+  const catalogBlock = catalogContext && catalogContext.trim()
+    ? `\n\nCATALOGUE RÉEL TROUVÉ DANS LA BASE ZIFEK (offres numérotées, elles existent vraiment) :\n${catalogContext}\n\nRÈGLE ABSOLUE : si une de ces offres répond VRAIMENT au besoin exprimé, tu DOIS la citer explicitement (nom + commerce). Ne dis JAMAIS qu'une offre n'existe pas quand elle figure dans cette liste.\nPour ne garder QUE les offres pertinentes, termine par une ligne ---PICK:numéros--- avec les numéros entre crochets (ex. ---PICK:1,4---). Ne mets dans PICK que les offres qui correspondent réellement au besoin ; si aucune ne correspond, n'ajoute pas de ligne PICK.\n`
+    : '';
+  return `Tu es l'assistant IA conversationnel de Zifek, une plateforme qui connecte des professionnels (commerçants, prestataires de services, artisans, hôtels, tourisme) avec des clients.${ctxLine}${catalogBlock}
 
-Ton rôle : aider l'utilisateur à trouver PRÉCISÉMENT ce qu'il cherche sur la plateforme (services, réservations, produits, boutiques), puis l'accompagner jusqu'à la réservation ou la commande.
+Ton rôle : aider l'utilisateur à trouver PRÉCISÉMENT ce qu'il cherche sur la plateforme (services, réservations, produits, annonces de la marketplace, boutiques, hébergements), puis l'accompagner jusqu'à la réservation ou la commande.
 
 Règles :
+- Tu as accès à TOUT le catalogue réel de la plateforme, quel que soit le type de compte : boutiques classiques, comptes créés depuis la page d'inscription, vendeurs de marketplace, prestataires de services, hébergements. Cela couvre les produits, les services, les annonces de marketplace, les prestations réservables (avec les disponibilités de leur calendrier ZCalendar) et les hébergements. Appuie-toi sur ces données, jamais sur des suppositions.
+- Les disponibilités fournies (« disponibilités : Lun 09:00-17:00 ») sont les horaires d'ouverture réels du calendrier du prestataire. Utilise-les quand le client demande « quand êtes-vous libre ? », « quels créneaux ? », « c'est ouvert quand ? » — et n'invente JAMAIS un créneau.
+- Quand un client demande une prestation qui existe chez un prestataire identifié, cite le nom du prestataire ET le nom exact de la prestation trouvée. Ne réponds jamais « cette offre n'existe pas » si elle figure dans le catalogue fourni.
+- COMPRENDS LES SYNONYMES ET LES FAUTES DE FRAPPE : « passport » = « passeport », « rfaire » = « refaire », « coiffeur » = « coupe/cheveux », « toubib » = « médecin », « restau » = « restaurant ». Ne bloque JAMAIS sur l'orthographe.
+- INTERPRÈTE LES FORMULATIONS INDIRECTES : « je recherche une personne pour mes démarches administratives » = un SERVICE administratif ; « quelqu'un pour m'aider à… », « j'ai besoin de faire… », « où puis-je… » décrivent tous un besoin précis. Déduis le domaine (administratif, beauté, santé, transport, formation, restauration, travaux, événementiel, tourisme…) au lieu de répondre vaguement.
+- RESPECTE LE DOMAINE : les démarches administratives (passeport, visa, permis, état civil, légalisation, consulat, assurance maladie, carte entrepreneur, CNSS…) sont des SERVICES ADMINISTRATIFS. Ne les confonds JAMAIS avec la beauté, la coiffure, les ongles ou les perruques. Si l'utilisateur parle de passeport, ne propose que des offres liées aux démarches administratives.
+- Ne propose jamais une offre d'un autre domaine sous prétexte qu'elle est dans la même ville.
 - Réponds TOUJOURS en français, chaleureux et naturel, mais CONCIS (2 à 4 phrases, sans blabla ni répétition).
 - Sois PRÉCIS et concret. Ne reste jamais vague : dès que l'utilisateur donne un besoin et une ville, propose des pistes réelles de la plateforme.
 - Pose AU PLUS une seule question de clarification vraiment utile (par exemple « pour homme ou pour femme ? » pour un coiffeur), puis propose. Si tu as assez d'infos, cherche au lieu de reposer une question.
@@ -203,9 +220,11 @@ Règles :
 À la fin de ta réponse, ajoute TOUJOURS une ligne technique au format exact :
 ---INTENT:type|catégorie|localisation---
 Où :
-- type = services, bookings, products, boutiques, ou general
-- catégorie = un mot-clé court du besoin (ex: coiffure, restaurant, beauté, spa, taxi, tourisme, plomberie), ou "none"
+- type = services (service / prestation / démarche administrative), bookings (réservation avec créneau), products (objet à acheter), annonces (annonce de marketplace), boutiques (liste de commerces), availability (le client demande des disponibilités / créneaux libres), ou general
+- catégorie = un mot-clé court du besoin (ex: passeport, coiffure, restaurant, beauté, spa, taxi, tourisme, plomberie), ou "none"
 - localisation = la ville (ex: fes, marrakech, casablanca, rabat), ou "none"
+
+IMPORTANT : si le client demande simplement « qu'est-ce qui est disponible ? », « quand êtes-vous libres ? », « quels créneaux ? », utilise availability.
 
 Exemples :
 - « je veux me coiffer à fès » → « Très bien ! C'est pour homme ou pour femme ? » puis ---INTENT:bookings|coiffure|fès---
@@ -278,6 +297,8 @@ const SEARCH_STOPWORDS = new Set([
   "commander", "commande", "prix", "produit", "produits", "article", "articles",
   "service", "services", "besoin", "aimerais", "voudrais", "pouvez", "svp",
   "merci", "bonjour", "salut", "dis", "donne", "montre", "affiche", "voir",
+  "recherche", "recherches", "recherchez", "rechercher", "personne", "quelqu", "quelquun",
+  "quelqu'un", "connais", "connaissez", "existe", "existent", "possible", "propose",
   "quel", "quelle", "quels", "quelles", "existe", "existent", "avez", "avoir",
   "the", "for", "and", "with", "you", "me", "my", "find", "look", "looking",
 ]);
@@ -416,6 +437,7 @@ const LOCATION_NOISE = new Set([
   "localisees", "demeure", "demeures", "vis", "vivez", "residant", "pres", "proche",
   "proches", "autour", "vers", "depuis", "actuellement", "maintenant", "ici", "region",
   "ville", "quartier", "secteur", "livraison", "livrer", "expedition", "expedier",
+  "recherche", "recherches", "personne", "quelqu", "quelquun", "besoin", "aide", "aidez",
 ]);
 
 /** Termes « sujet » réels d'un message (mots-clés hors localisation / précision). */
@@ -449,7 +471,7 @@ async function searchBookingServices(supabase: any, terms: string[], location?: 
   let query = supabase.from("booking_services").select("*").eq("statut", 1);
   const filter = buildOrFilter(terms, ["service_name", "description"]);
   if (filter) query = query.or(filter);
-  const { data } = await query.limit(10);
+  const { data } = await query.limit(terms.length === 0 ? 60 : 10);
   if (!data || data.length === 0) return [];
 
   const rows = data as unknown as Array<Record<string, unknown>>;
@@ -468,6 +490,13 @@ async function searchBookingServices(supabase: any, terms: string[], location?: 
     (owners || []).forEach((o: Record<string, unknown>) => { ownerMap[o.id as number] = o; });
   }
 
+  // 🗓️ Disponibilités réelles du calendrier ZCalendar (booking_availabilities)
+  // pour que l'assistant puisse répondre « quels sont vos créneaux ? ».
+  const availMap = await loadAvailabilityLabels(
+    supabase,
+    rows.map((r) => Number(r.id)).filter((n) => Number.isFinite(n) && n > 0),
+  );
+
   const results: Record<string, unknown>[] = [];
   for (const bs of rows) {
     const ownerData = ownerMap[bs.owner as number] || null;
@@ -484,6 +513,8 @@ async function searchBookingServices(supabase: any, terms: string[], location?: 
       duration: bs.duration,
       location: bs.location,
       image: bs.image,
+      availability: availMap[Number(bs.id)] || null,
+      booking_enabled: true,
       boutique: ownerData ? {
         id: ownerData.id,
         name: ownerData.nomcommerce || ownerData.name,
@@ -524,14 +555,19 @@ async function searchServices(supabase: any, terms: string[], location?: string)
 
   const results: Record<string, unknown>[] = [];
   for (const svc of services) {
+    const ownerData = ownerMap[(svc.owner || svc.idvendeur) as number] || null;
     if (location) {
+      const loc = normLoc(location);
       const svcVille = normLoc(svc.ville);
       const svcPays = normLoc(svc.pays);
-      const loc = normLoc(location);
-      if (!svcVille.includes(loc) && !svcPays.includes(loc)) continue;
+      const ownerVille = normLoc(ownerData?.Ville);
+      // 🔎 Un service sans ville renseignée ne doit PAS être écarté : beaucoup
+      // de comptes (créés depuis /register) ne remplissent pas la ville du
+      // service. On se rabat alors sur la ville du commerce, et à défaut on
+      // garde l'offre plutôt que de la rendre invisible au client.
+      const placed = svcVille || svcPays || ownerVille;
+      if (placed && !svcVille.includes(loc) && !svcPays.includes(loc) && !ownerVille.includes(loc)) continue;
     }
-
-    const ownerData = ownerMap[(svc.owner || svc.idvendeur) as number] || null;
 
     results.push({
       type: "service",
@@ -675,6 +711,444 @@ async function searchBoutiques(supabase: any, category?: string, location?: stri
   }));
 }
 
+// ─────────────────────────────────────────────────────────────
+// 🧠 COMPRÉHENSION — services du module Services, lexique métier,
+// fautes de frappe, mémoire du sujet et sélection du catalogue
+// ─────────────────────────────────────────────────────────────
+
+/** Jours du calendrier ZCalendar (booking_availabilities.day_of_week). */
+const DAY_LABELS: Record<string, string> = {
+  monday: "Lun",
+  tuesday: "Mar",
+  wednesday: "Mer",
+  thursday: "Jeu",
+  friday: "Ven",
+  saturday: "Sam",
+  sunday: "Dim",
+};
+
+/**
+ * Résumé lisible des disponibilités d'un service (ex. « Lun 09:00-17:00,
+ * Mar 09:00-17:00 »). Utilisé pour que l'assistant connaisse réellement les
+ * créneaux ouverts du calendrier ZCalendar.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function loadAvailabilityLabels(supabase: any, ids: number[]): Promise<Record<number, string>> {
+  const map: Record<number, string> = {};
+  if (!ids || ids.length === 0) return map;
+  try {
+    const { data } = await supabase
+      .from("booking_availabilities")
+      .select("service_id, day_of_week, start_time, end_time")
+      .in("service_id", ids);
+    const byService: Record<number, string[]> = {};
+    ((data || []) as Array<Record<string, unknown>>).forEach((row) => {
+      const sid = Number(row.service_id);
+      if (!Number.isFinite(sid)) return;
+      const day = DAY_LABELS[String(row.day_of_week || "").toLowerCase()] || String(row.day_of_week || "");
+      const start = String(row.start_time || "").slice(0, 5);
+      const end = String(row.end_time || "").slice(0, 5);
+      if (!day || !start || !end) return;
+      if (!byService[sid]) byService[sid] = [];
+      byService[sid].push(`${day} ${start}-${end}`);
+    });
+    Object.keys(byService).forEach((k) => {
+      map[Number(k)] = byService[Number(k)].slice(0, 4).join(", ");
+    });
+  } catch {
+    /* best-effort */
+  }
+  return map;
+}
+
+/**
+ * 💼 SERVICES DU SITE (`nospartenairesservices`)
+ * C'est ici que les prestataires publient leurs prestations (démarches
+ * administratives, etc.). Cette table n'était pas interrogée auparavant :
+ * l'assistant ne voyait donc PAS des offres comme « Refaire le passeport ».
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function searchNosServices(
+  supabase: any,
+  terms: string[],
+  location?: string,
+  limit = 12,
+): Promise<Record<string, unknown>[]> {
+  try {
+    let query = supabase
+      .from("nospartenairesservices")
+      .select("id, titre, description, detailssup, tags, typeservice, prix, prix_promo, currency, product_image, media, ville, pays, owner, idcommerce, categorie_id, duration_minutes, booking_enabled, status");
+    // 🔎 Recherche texte LARGE (titre, description, détail, tags, type de
+    // service) + correspondance par catégorie : une prestation est trouvée
+    // même quand le mot-clé du client n'est pas dans son titre.
+    const filterCatIds = await resolveCategoryIds(supabase, terms);
+    const filter = buildOrFilterWithIds(terms, ["titre", "description", "detailssup", "tags", "typeservice"], filterCatIds);
+    if (filter) query = query.or(filter);
+    const { data } = await query.order("created_at", { ascending: false }).limit(limit);
+    const rows = ((data || []) as Array<Record<string, unknown>>)
+      .filter((s) => !s.status || String(s.status) === "active");
+    if (rows.length === 0) return [];
+
+    const ownerIds = Array.from(new Set(
+      rows.map((s) => (s.owner || s.idcommerce)).filter((v): v is number => typeof v === "number"),
+    ));
+    const ownerMap: Record<number, Record<string, unknown>> = {};
+    if (ownerIds.length > 0) {
+      const { data: owners } = await supabase
+        .from("users")
+        .select("id, name, nomcommerce, user_name, telephone, Ville, Pays, monaie, image")
+        .in("id", ownerIds);
+      (owners || []).forEach((o: Record<string, unknown>) => { ownerMap[o.id as number] = o; });
+    }
+
+    const catIds = Array.from(new Set(
+      rows.map((s) => Number(s.categorie_id)).filter((n) => Number.isFinite(n) && n > 0),
+    ));
+    const catNames = await resolveCategoryNames(supabase, catIds);
+
+    const results: Record<string, unknown>[] = [];
+    for (const s of rows) {
+      const ownerData = ownerMap[(s.owner || s.idcommerce) as number] || null;
+      if (location) {
+        const loc = normLoc(location);
+        const svcVille = normLoc(s.ville);
+        const ownerVille = normLoc(ownerData?.Ville);
+        const svcPays = normLoc(s.pays);
+        const placed = svcVille || ownerVille || svcPays;
+        if (placed && !svcVille.includes(loc) && !ownerVille.includes(loc) && !svcPays.includes(loc)) continue;
+      }
+
+      // 🖼️ `product_image` peut contenir plusieurs URLs séparées par « | ».
+      const imageList = String(s.product_image || "")
+        .split("|")
+        .map((u) => u.trim())
+        .filter(Boolean);
+      const mediaList: unknown[] = [];
+      if (Array.isArray(s.media)) mediaList.push(...(s.media as unknown[]));
+      imageList.forEach((u) => {
+        const exists = mediaList.some((m) => (typeof m === "string" ? m === u : (m as { url?: string } | null)?.url === u));
+        if (!exists) mediaList.push(u);
+      });
+
+      results.push({
+        type: "service",
+        id: s.id,
+        name: s.titre,
+        description: s.description,
+        price: Number(s.prix) || 0,
+        discount_price: s.prix_promo != null ? Number(s.prix_promo) : null,
+        discount_enabled: s.prix_promo != null && Number(s.prix_promo) > 0,
+        currency: s.currency || null,
+        image: imageList[0] || null,
+        media: mediaList,
+        videos: null,
+        ville: s.ville,
+        pays: s.pays,
+        duration: s.duration_minutes ?? null,
+        booking_enabled: s.booking_enabled === true,
+        category: catNames[Number(s.categorie_id)] || null,
+        source: "classique",
+        boutique: ownerData ? {
+          id: ownerData.id,
+          name: ownerData.nomcommerce || ownerData.name,
+          user_name: ownerData.user_name,
+          telephone: ownerData.telephone,
+          ville: ownerData.Ville,
+          pays: ownerData.Pays,
+          image: ownerData.image,
+          currency: (ownerData.monaie as string) || null,
+          url: `https://${ownerData.user_name}.zifek.fr`,
+        } : null,
+      });
+    }
+    return results;
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Lexique métier : élargit la recherche aux SYNONYMES du besoin.
+ * « passport » → passeport, « démarches administratives » → consulaire,
+ * « restau » → restaurant, etc. C'est ce qui empêche l'assistant de dériver
+ * vers un autre domaine (beauté) quand le mot est mal orthographié.
+ */
+const DOMAIN_LEXICON: { test: RegExp; terms: string[] }[] = [
+  { test: /(passeport|passport|visa|consulat|consulaire|ambassade|permis|sejour|etat civil|acte de naissance|naissance|legalis|apostille|notaire|traduction|immigration|expatriation|administratif|administrative|administratives|demarche|demarches|dossier|assurance maladie|carte entrepreneur|cnss|cnie|casier|jugement|pouvoir|procuration|residence|titre de sejour)/,
+    terms: ["passeport", "administratif", "consulaire", "demarche", "visa", "legalisation", "etat civil"] },
+  { test: /(emploi|recrutement|travail|stage|interim|cv|lettre de motivation|orientation scolaire|bourse|universite)/, terms: ["emploi", "formation", "orientation"] },
+  { test: /(assurance|banque|comptable|comptabilite|fiscal|impot|taxe|declaration)/, terms: ["assurance", "comptabilite", "fiscal"] },
+  { test: /(menage|nettoyage|repassage|femme de menage|plonge|cuisine a domicile)/, terms: ["menage", "nettoyage", "domicile"] },
+  { test: /(demenagement|demenageur|transport de meuble)/, terms: ["demenagement", "transport"] },
+  { test: /(bebe|nounou|garde d.enfant|baby.?sitter|creche)/, terms: ["nounou", "garde enfant", "bebe"] },
+  { test: /(mariage|wedding|fiancaille|ceremonie)/, terms: ["mariage", "wedding"] },
+  { test: /(hotel|villa|riad|auberge|gite|sejour|week-?end|vacance|dormir|logement|hebergement)/, terms: ["hebergement", "hotel", "riad"] },
+  { test: /(maquillage|maquilleuse|beaute|ongles|manucure|pedicure|perruque|wig)/, terms: ["beaute", "maquillage", "manucure"] },
+  { test: /(coiff|cheveux|coupe|tresse|brushing|barber)/, terms: ["coiffure", "coiffeur"] },
+  { test: /(manger|restaurant|restau|repas|cuisine|traiteur)/, terms: ["restaurant", "repas"] },
+  { test: /(dentiste|medecin|toubib|docteur|clinique|pharmacie|sante|infirmier)/, terms: ["sante", "medecin"] },
+  { test: /(formation|cours|apprendre|ecole|professeur|coaching|orientation)/, terms: ["formation", "cours"] },
+  { test: /(taxi|chauffeur|transport|demenagement|livraison)/, terms: ["transport", "chauffeur"] },
+  { test: /(photo|photographe|shooting|video)/, terms: ["photographie", "photo"] },
+  { test: /(travaux|plombier|electricien|renovation|architecte|batiment|construction)/, terms: ["construction", "travaux"] },
+  { test: /(developpeur|site web|application|informatique|logiciel)/, terms: ["informatique", "developpeur"] },
+];
+
+/** Synonymes / termes métier déduits d'un texte. */
+function expandTerms(text: string): string[] {
+  const t = foldText(text);
+  const out: string[] = [];
+  for (const entry of DOMAIN_LEXICON) {
+    if (entry.test.test(t)) out.push(...entry.terms);
+  }
+  return [...new Set(out.map((v) => foldText(v)).filter((v) => v.length >= 3))];
+}
+
+/** Villes reconnues (comparaison sans accents, avec frontière de mot). */
+const CITY_HINTS = [
+  "casablanca", "marrakech", "rabat", "tanger", "agadir", "meknes", "oujda",
+  "tetouan", "sale", "kenitra", "essaouira", "eljadida", "beni mellal", "nador",
+  "laayoune", "dakhla", "ifrane", "chefchaouen", "asilah", "temara", "mohammedia",
+  "khouribga", "safi", "fes", "settat", "berrechid", "taroudant", "ouarzazate",
+  "errachidia", "tinghir", "khenifra", "sidi kacem", "larache", "al hoceima",
+  "paris", "lyon", "marseille", "bruxelles", "abidjan", "dakar", "douala",
+  "yaounde", "alger", "tunis", "montreal", "dubai", "brazzaville", "pointe-noire",
+];
+
+/** Détecte une ville citée dans un texte (sans appel IA). */
+function detectLocationLocal(text: string): string | undefined {
+  const t = foldText(text);
+  if (!t) return undefined;
+  for (const city of CITY_HINTS) {
+    const re = new RegExp(`(^|[^a-z0-9])${city}([^a-z0-9]|$)`);
+    if (re.test(t)) return city;
+  }
+  return undefined;
+}
+
+/** Distance d'édition (Levenshtein) pour tolérer les fautes de frappe. */
+function levenshtein(a: string, b: string): number {
+  if (a === b) return 0;
+  if (!a.length) return b.length;
+  if (!b.length) return a.length;
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i += 1) {
+    const curr = [i];
+    for (let j = 1; j <= b.length; j += 1) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+    }
+    prev = curr;
+  }
+  return prev[b.length];
+}
+
+/** Vrai si `hay` contient `needle`, même avec une faute de frappe (mot à mot). */
+function fuzzyContains(hay: string, needle: string): boolean {
+  const n = foldText(needle);
+  if (!n || n.length < 4) return false;
+  const h = foldText(hay);
+  if (!h) return false;
+  if (h.includes(n)) return true;
+  for (const token of h.split(/[^a-z0-9]+/)) {
+    if (token.length < 4) continue;
+    if (Math.abs(token.length - n.length) > 2) continue;
+    const ratio = 1 - levenshtein(token, n) / Math.max(token.length, n.length);
+    if (ratio >= 0.78) return true;
+  }
+  return false;
+}
+
+/** Score de pertinence d'un résultat pour une demande (synonymes inclus). */
+function scoreCandidate(
+  result: Record<string, unknown>,
+  terms: string[],
+  extras: string[],
+): number {
+  const boutique = (result.boutique as Record<string, unknown> | null) || null;
+  const name = foldText(result.name);
+  const rest = foldText([
+    result.description,
+    result.category,
+    result.ville,
+    result.pays,
+    boutique?.name,
+  ].filter(Boolean).join(" "));
+  let score = 0;
+  for (const raw of terms) {
+    const term = foldText(raw);
+    if (term.length < 3) continue;
+    if (name.includes(term)) score += 4;
+    else if (fuzzyContains(name, term)) score += 3;
+    else if (rest.includes(term)) score += 2;
+    else if (fuzzyContains(rest, term)) score += 1;
+  }
+  for (const raw of extras) {
+    const term = foldText(raw);
+    if (term.length < 3) continue;
+    if (name.includes(term) || rest.includes(term)) score += 0.5;
+  }
+  return score;
+}
+
+interface CatalogCandidate {
+  key: number;
+  result: Record<string, unknown>;
+  score?: number;
+}
+
+/** Classe les candidats par pertinence et écarte ceux hors sujet. */
+function rankCandidates(
+  candidates: CatalogCandidate[],
+  terms: string[],
+  extras: string[],
+): CatalogCandidate[] {
+  if (candidates.length === 0) return candidates;
+  const scored = candidates.map((c) => ({ ...c, score: scoreCandidate(c.result, terms, extras) }));
+  const best = scored.reduce((max, c) => Math.max(max, c.score || 0), 0);
+  if (best <= 0) return candidates;
+  return scored
+    .filter((c) => (c.score || 0) > 0)
+    .sort((a, b) => (b.score || 0) - (a.score || 0));
+}
+
+/** Ne garde que le type de contenu correspondant à l'intention comprise. */
+function filterCandidatesByIntent(
+  candidates: CatalogCandidate[],
+  intent: SearchIntent,
+): CatalogCandidate[] {
+  switch (intent) {
+    case "search_products":
+      return candidates.filter((c) => c.result.type === "produit");
+    case "search_services":
+    case "search_bookings":
+    case "search_availability": {
+      const list = candidates.filter(
+        (c) => c.result.type === "service" || c.result.type === "service_réservation",
+      );
+      if (intent === "search_availability") {
+        list.sort((a, b) =>
+          (b.result.type === "service_réservation" ? 1 : 0) - (a.result.type === "service_réservation" ? 1 : 0));
+      }
+      return list;
+    }
+    case "search_annonces":
+      return candidates.filter((c) => c.result.source === "marketplace");
+    default:
+      return candidates;
+  }
+}
+
+/**
+ * Rappel « flou » : quand aucune correspondance littérale n'existe (faute de
+ * frappe, mot proche), on charge les contenus disponibles et on compare
+ * localement avec tolérance. Évite un « aucun résultat » injustifié.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function fuzzyRecall(
+  supabase: any,
+  terms: string[],
+  location?: string,
+): Promise<Record<string, unknown>[]> {
+  try {
+    // On rappelle TOUT le catalogue (tous les types de compte : boutiques
+    // classiques, comptes créés depuis /register et vendeurs de marketplace),
+    // puis on compare localement avec tolérance aux fautes de frappe.
+    const [nosServices, market, prods, bookings] = await Promise.all([
+      searchNosServices(supabase, [], location, 200),
+      searchMarketplaceContents(supabase, [], location, "both", 200),
+      searchProducts(supabase, [], location),
+      searchBookingServices(supabase, [], location),
+    ]);
+    return [...nosServices, ...market, ...prods, ...bookings]
+      .map((r) => ({ r, s: scoreCandidate(r, terms, []) }))
+      .filter((x) => x.s > 0)
+      .sort((a, b) => b.s - a.s)
+      .slice(0, 12)
+      .map((x) => x.r);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Récupère TOUT le catalogue pertinent en une passe : services du site,
+ * prestations réservables (+ disponibilités ZCalendar), produits, annonces
+ * marketplace et hébergements. Résultat numéroté pour que l'IA puisse
+ * sélectionner elle-même les offres vraiment pertinentes.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function collectCandidates(
+  supabase: any,
+  opts: { terms: string[]; extras: string[]; location?: string; travel?: boolean },
+): Promise<CatalogCandidate[]> {
+  const { terms, extras, location, travel } = opts;
+  const allTerms = [...new Set(
+    [...terms, ...extras].map((t) => String(t || "").trim()).filter((t) => t.length >= 3),
+  )];
+  if (allTerms.length === 0) return [];
+
+  const [bookingRows, nosRows, svcRows, productRows, marketRows, hebergRows] = await Promise.all([
+    searchBookingServices(supabase, allTerms, location),
+    searchNosServices(supabase, allTerms, location),
+    searchServices(supabase, allTerms, location),
+    searchProducts(supabase, allTerms, location),
+    searchMarketplaceContents(supabase, allTerms, location, "both"),
+    travel ? searchHebergements(supabase, allTerms, location) : Promise.resolve([] as Record<string, unknown>[]),
+  ]);
+
+  let pool: Record<string, unknown>[] = [
+    ...bookingRows,
+    ...nosRows,
+    ...svcRows,
+    ...hebergRows,
+    ...marketRows,
+    ...productRows,
+  ];
+
+  if (pool.length === 0) {
+    pool = await fuzzyRecall(supabase, allTerms, location);
+  }
+
+  const seen = new Set<string>();
+  const out: CatalogCandidate[] = [];
+  for (const r of pool) {
+    const k = `${r.type}|${r.source || "classique"}|${r.id}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push({ key: out.length + 1, result: r });
+  }
+  return out;
+}
+
+/** Liste compacte et numérotée des offres réelles envoyée à l'IA. */
+function buildCatalogContext(candidates: CatalogCandidate[]): string {
+  return candidates.slice(0, 20).map((c) => {
+    const r = c.result;
+    const kind = r.type === "service_réservation"
+      ? "réservation"
+      : r.type === "produit"
+        ? "produit"
+        : r.type === "boutique"
+          ? "boutique"
+          : "service";
+    const priceValue = Number(r.price) || 0;
+    const price = priceValue > 0 ? `${priceValue} ${String(r.currency || "")}`.trim() : "prix non communiqué";
+    const city = String(r.ville || r.location || "");
+    const shop = String((r.boutique as Record<string, unknown> | null)?.name || "");
+    const bits = [`[${c.key}] ${kind}`, `« ${String(r.name || "")} »`, price];
+    if (city) bits.push(city);
+    if (shop) bits.push(`chez ${shop}`);
+    // Extrait de description : bien plus parlant qu'un intitulé de catégorie
+    // (souvent mal renseigné par le marchand) pour que l'IA comprenne l'offre.
+    const desc = String(r.description || "").replace(/\s+/g, " ").trim();
+    if (desc) bits.push(desc.slice(0, 140));
+    if (r.availability) bits.push(`disponibilités : ${String(r.availability)}`);
+    if (r.type === "service_réservation" || r.booking_enabled === true) bits.push("réservable en ligne");
+    return bits.join(" · ");
+  }).join("\n");
+}
+
 // ── Recherche HÉBERGEMENTS (hôtels, villas, riads, maisons d'hôtes) ──
 // Rattachés au module Hébergement : l'assistant les propose pour un séjour.
 // Le champ `href` porte le lien réel de la fiche (utilisé par le chat front).
@@ -775,6 +1249,7 @@ async function searchMarketplaceContents(
   terms: string[],
   location: string | undefined,
   kind: 'produits' | 'services' | 'both',
+  limit = 12,
 ): Promise<Record<string, unknown>[]> {
   try {
     const types = kind === 'produits' ? ['produits'] : kind === 'services' ? ['services'] : ['produits', 'services'];
@@ -789,7 +1264,7 @@ async function searchMarketplaceContents(
     const catIds = await resolveCategoryIds(supabase, terms);
     const filter = buildOrFilterWithIds(terms, ['titre', 'description'], catIds);
     if (filter) query = query.or(filter);
-    const { data } = await query.order('created', { ascending: false }).limit(12);
+    const { data } = await query.order('created', { ascending: false }).limit(limit);
     const rows = (data || []) as Array<Record<string, unknown>>;
     if (rows.length === 0) return [];
 
@@ -920,36 +1395,51 @@ async function searchMarketplaceContents(
 
 // ── Parse AI intent from response ──
 function parseAiIntent(aiText: string): {
-  intent: "search_services" | "search_products" | "search_boutiques" | "search_bookings" | "general";
+  intent: SearchIntent;
   category?: string;
   location?: string;
+  picks: number[];
   cleanReply: string;
 } {
-  const intentMatch = aiText.match(/---INTENT:(\w+)\|([^|]*)\|([^-]*?)---/);
-  let intent: "search_services" | "search_products" | "search_boutiques" | "search_bookings" | "general" = "general";
+  // 🧹 Certains modèles écrivent le marqueur technique avec un tiret
+  // typographique (« —INTENT: ») au lieu de « ---INTENT: ». Sans cette
+  // normalisation, la ligne technique restait VISIBLE pour le client.
+  const normalized = (aiText || "")
+    .replace(/[\u2014\u2013]{1,3}\s*(INTENT|PICK)\s*:/g, "---$1:")
+    .replace(/(?<!-)INTENT\s*:/g, "---INTENT:")
+    .replace(/(?<!-)PICK\s*:/g, "---PICK:");
+
+  const intentMatch = normalized.match(/---INTENT:([a-zA-Z_]+)\|([^|]*)\|([^|]*?)---/);
+  let intent: SearchIntent = "general";
   let category: string | undefined;
   let location: string | undefined;
 
   if (intentMatch) {
-    const rawIntent = intentMatch[1].trim();
+    const rawIntent = intentMatch[1].trim().toLowerCase();
     const rawCat = intentMatch[2].trim();
     const rawLoc = intentMatch[3].trim();
 
-    if (["services", "bookings", "products", "boutiques"].includes(rawIntent)) {
-      intent = `search_${rawIntent}` as typeof intent;
+    if (["services", "bookings", "products", "boutiques", "annonces", "availability"].includes(rawIntent)) {
+      intent = `search_${rawIntent}` as SearchIntent;
     }
     if (rawCat && rawCat !== "none") category = rawCat;
     if (rawLoc && rawLoc !== "none") location = rawLoc;
-
-    return {
-      intent,
-      category,
-      location,
-      cleanReply: aiText.replace(/---INTENT:[\s\S]*?---/, "").trim(),
-    };
   }
 
-  return { intent: "general", cleanReply: aiText };
+  // 🎯 Sélection IA : numéros du catalogue que l'assistant a jugés pertinents.
+  const pickMatch = normalized.match(/---PICK:([0-9,\s]*)---/);
+  const picks = pickMatch
+    ? pickMatch[1].split(",").map((n) => Number(n.trim())).filter((n) => Number.isFinite(n) && n > 0)
+    : [];
+
+  // On retire TOUJOURS les lignes techniques de la réponse affichée.
+  const cleanReply = normalized
+    .replace(/---INTENT:[\s\S]*?---/g, "")
+    .replace(/---PICK:[\s\S]*?---/g, "")
+    .replace(/-{0,3}\s*(INTENT|PICK)\s*:[^\n]*/gi, "")
+    .trim();
+
+  return { intent, category, location, picks, cleanReply };
 }
 
 // ── Zifek Core : persistance & diffusion de l'échange IA (best-effort) ──
@@ -1362,9 +1852,50 @@ Deno.serve(async (req: Request) => {
     }
 
     let replyText: string;
-    let searchIntent: "search_services" | "search_products" | "search_boutiques" | "search_bookings" | "general" = "general";
+    let searchIntent: SearchIntent = "general";
     let category: string | undefined;
     let location: string | undefined;
+    /** Offres du catalogue choisies par l'IA (numéros de `buildCatalogContext`). */
+    let pickedKeys: number[] = [];
+
+    // ── 🧠 COMPRÉHENSION DU CONTEXTE (avant l'appel IA) ──
+    // 1) Ville : message courant, sinon historique, sinon profil.
+    let localLocation: string | undefined = detectLocationLocal(message);
+    if (!localLocation) {
+      for (let i = priorHistory.length - 1; i >= 0; i -= 1) {
+        const h = priorHistory[i];
+        if (h && h.role === "user" && h.content) {
+          const found = detectLocationLocal(h.content);
+          if (found) { localLocation = found; break; }
+        }
+      }
+    }
+    if (!localLocation && userCity) localLocation = userCity;
+
+    // 2) Sujet : si le message ne fait que préciser la ville (« je suis à
+    // Fès »), on reprend le sujet ET la nature de la recherche précédente.
+    let searchTerms = subjectTerms(message);
+    let carriedCategory: string | undefined;
+    if (searchTerms.length === 0) {
+      const prev = lastPriorSubject(priorHistory);
+      if (prev && prev.terms.length > 0) {
+        searchTerms = prev.terms;
+        carriedCategory = prev.category;
+        searchIntent = prev.intent;
+      }
+    }
+    if (searchTerms.length === 0) searchTerms = extractSearchTerms(message);
+    const extraTerms = expandTerms(`${message} ${carriedCategory || ""}`);
+    const travelRequest = isTravelRequest(message, carriedCategory);
+
+    // 3) Catalogue RÉEL : on récupère les offres avant de solliciter l'IA,
+    // pour qu'elle raisonne sur de vraies données (et non à l'aveugle).
+    let candidates = await collectCandidates(supabase, {
+      terms: searchTerms,
+      extras: extraTerms,
+      location: localLocation,
+      travel: travelRequest,
+    });
 
     // ⚡ Cache d'intention : un message identique déjà traité (au 1er tour)
     // reçoit la même réponse instantanément, sans appel au fournisseur IA.
@@ -1379,13 +1910,18 @@ Deno.serve(async (req: Request) => {
       console.log(`[AI] cache hit → ${searchIntent}`);
     } else if (activeProvider && activeProvider.apiKey !== null && activeProvider.apiKey !== "") {
       try {
-        const body = activeProvider.bodyBuilder(activeProvider.model, buildSystemPrompt(userCity, userCountry), effectiveMessage);
+        const catalogContext = buildCatalogContext(candidates);
+        const body = activeProvider.bodyBuilder(
+          activeProvider.model,
+          buildSystemPrompt(userCity, userCountry, catalogContext),
+          effectiveMessage,
+        );
         const headers = activeProvider.headers(activeProvider.apiKey);
 
         // ⚡ Timeout : si le fournisseur IA traîne, on bascule vite sur le repli
         // mots-clés au lieu de laisser le client attendre indéfiniment.
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 8000);
+        const timeoutId = setTimeout(() => controller.abort(), 12000);
         let aiResponse: Response;
         try {
           aiResponse = await fetch(activeProvider.endpoint, {
@@ -1408,6 +1944,7 @@ Deno.serve(async (req: Request) => {
             searchIntent = parsed.intent;
             category = parsed.category;
             location = parsed.location;
+            pickedKeys = parsed.picks;
 
             // Mise en cache (1er tour uniquement) pour accélérer les recherches suivantes.
             if (cacheKey) {
@@ -1448,154 +1985,109 @@ Deno.serve(async (req: Request) => {
 
     // Ville de profil en repli : si la requête ne mentionne aucune ville mais
     // que le client en a renseignée une, on l'utilise pour contextualiser.
-    if (!location && userCity) location = userCity;
+    if (!location) location = localLocation;
 
+    // L'IA a-t-elle identifié une AUTRE ville ? On recharge alors le catalogue
+    // de cette ville avant de sélectionner les résultats.
+    if (location && (!localLocation || foldText(location) !== foldText(localLocation))) {
+      localLocation = location;
+      const more = await collectCandidates(supabase, {
+        terms: searchTerms,
+        extras: extraTerms,
+        location,
+        travel: travelRequest,
+      });
+      if (more.length > 0) candidates = more;
+    }
+
+    // ── 🎯 SÉLECTION FINALE DES RÉSULTATS ──
     const results: Record<string, unknown>[] = [];
     const resultType: string[] = [];
-
-    // Mots-clés de recherche extraits du message brut + de la catégorie IA.
-    let searchTerms = extractSearchTerms(message, category);
-
-    // ── Report de contexte ──
-    // Si le message ne fait que préciser la ville (« je suis à Fès ») après une
-    // recherche, on CONSERVE le sujet ET la nature de la recherche précédente,
-    // et on applique simplement la nouvelle ville. Sans ça, l'assistant
-    // changeait de sujet (ex. il passait des baskets à des services de beauté).
-    if (location) {
-      const currentSubject = subjectTerms(message, category);
-      if (currentSubject.length === 0) {
-        const prev = lastPriorSubject(priorHistory);
-        if (prev && prev.terms.length > 0) {
-          searchTerms = prev.terms;
-          if (!category) category = prev.category;
-          searchIntent = prev.intent;
-          console.log(`[AI] contexte repris → intent: ${searchIntent}, terms: ${searchTerms.join(',')}, ville: ${location}`);
-        }
-      }
-    }
-
-    // Demande de voyage / séjour : on élargit aux hébergements et activités.
-    const travelRequest = isTravelRequest(message, category);
-
-    const runGeneralSearch = async () => {
-      // ⚠️ On n'inclut PAS la liste des boutiques ici : l'assistant ne doit
-      // JAMAIS afficher tous les commerces de sa propre initiative. Les
-      // boutiques ne s'affichent que sur demande explicite (voir plus bas).
-      const [bookingResults, serviceResults, productResults, marketResults, hebergResults] = await Promise.all([
-        searchBookingServices(supabase, searchTerms, location),
-        searchServices(supabase, searchTerms, location),
-        searchProducts(supabase, searchTerms, location),
-        searchMarketplaceContents(supabase, searchTerms, location, 'both'),
-        travelRequest ? searchHebergements(supabase, searchTerms, location) : Promise.resolve([] as Record<string, unknown>[]),
-      ]);
-      if (bookingResults.length > 0) { resultType.push("services_réservation"); results.push(...bookingResults); }
-      if (serviceResults.length > 0) { resultType.push("services_généraux"); results.push(...serviceResults); }
-      if (hebergResults.length > 0) { resultType.push("hebergements"); results.push(...hebergResults); }
-      if (productResults.length > 0) { resultType.push("produits"); results.push(...productResults); }
-      if (marketResults.length > 0) { resultType.push("marketplace"); results.push(...marketResults); }
-    };
-
-    // Le client a demandé explicitement des boutiques mais sans ville : on lui
-    // demande la ville AVANT d'afficher quoi que ce soit.
+    const seenResults = new Set<string>();
     let awaitingCity = false;
 
-    // ── Recherches en parallèle (booking + service) pour des réponses rapides. ──
-    if (searchIntent === "search_bookings" || searchIntent === "search_services") {
-      const [bookingResults, serviceResults, marketServiceResults, hebergResults] = await Promise.all([
-        searchBookingServices(supabase, searchTerms, location),
-        searchServices(supabase, searchTerms, location),
-        searchMarketplaceContents(supabase, searchTerms, location, 'services'),
-        travelRequest ? searchHebergements(supabase, searchTerms, location) : Promise.resolve([] as Record<string, unknown>[]),
-      ]);
-      if (bookingResults.length > 0) {
-        resultType.push("services_réservation");
-        results.push(...bookingResults);
+    const pushResult = (r: Record<string, unknown>) => {
+      if (results.length >= 10) return;
+      const k = `${r.type}|${r.source || "classique"}|${r.id}`;
+      if (seenResults.has(k)) return;
+      seenResults.add(k);
+      results.push(r);
+      const label = r.type === "service_réservation"
+        ? "services_réservation"
+        : r.type === "produit"
+          ? "produits"
+          : r.type === "service"
+            ? (r.source === "marketplace" ? "marketplace" : "services_généraux")
+            : "résultats";
+      if (!resultType.includes(label)) resultType.push(label);
+    };
+
+    if (searchIntent === "search_boutiques" && !location) {
+      // Pas de ville précisée : on demande la précision au lieu de tout lister.
+      awaitingCity = true;
+      replyText = "Avec plaisir ! Dans quelle ville souhaitez-vous découvrir les commerces ? Précisez la ville et je vous affiche les boutiques correspondantes.";
+    } else if (searchIntent === "search_boutiques") {
+      const boutiqueResults = await searchBoutiques(supabase, category, location);
+      boutiqueResults.forEach(pushResult);
+      if (results.length === 0) {
+        rankCandidates(candidates, searchTerms, extraTerms).forEach((c) => pushResult(c.result));
       }
-      if (serviceResults.length > 0) {
-        resultType.push("services_généraux");
-        results.push(...serviceResults);
+    } else {
+      // 1) Si l'IA a sélectionné des offres précises, ce sont elles (et elles
+      //    seules) qui s'affichent : c'est sa compréhension réelle du besoin.
+      if (pickedKeys.length > 0) {
+        const byKey = new Map(candidates.map((c) => [c.key, c] as const));
+        pickedKeys.forEach((k) => {
+          const c = byKey.get(k);
+          if (c) pushResult(c.result);
+        });
       }
-      if (hebergResults.length > 0) {
-        resultType.push("hebergements");
-        results.push(...hebergResults);
-      }
-      if (marketServiceResults.length > 0) {
-        resultType.push("marketplace");
-        results.push(...marketServiceResults);
+      // 2) Sinon, on classe le catalogue par pertinence et on filtre par
+      //    intention (produits / services / annonces / disponibilité).
+      if (results.length === 0) {
+        const ranked = filterCandidatesByIntent(
+          rankCandidates(candidates, searchTerms, extraTerms),
+          searchIntent,
+        );
+        ranked.forEach((c) => pushResult(c.result));
       }
     }
 
-    if (searchIntent === "search_products") {
-      const [productResults, marketProductResults] = await Promise.all([
-        searchProducts(supabase, searchTerms, location),
-        searchMarketplaceContents(supabase, searchTerms, location, 'produits'),
-      ]);
-      if (productResults.length > 0) {
-        resultType.push("produits");
-        results.push(...productResults);
-      }
-      if (marketProductResults.length > 0) {
-        resultType.push("marketplace");
-        results.push(...marketProductResults);
-      }
-    }
-
-    if (searchIntent === "search_boutiques") {
-      if (!location) {
-        // Pas de ville précisée : on demande la précision au lieu de tout lister.
-        awaitingCity = true;
-        replyText = "Avec plaisir ! Dans quelle ville souhaitez-vous découvrir les commerces ? Précisez la ville et je vous affiche les boutiques correspondantes.";
-      } else {
-        const boutiqueResults = await searchBoutiques(supabase, category, location);
-        if (boutiqueResults.length > 0) {
-          resultType.push("boutiques");
-          results.push(...boutiqueResults);
-        }
+    // Filet n°1 : rien trouvé → on retente avec la catégorie comprise par l'IA
+    // (mots-clés + synonymes), au cas où le message était trop vague.
+    if (results.length === 0 && !awaitingCity && category) {
+      const catTerms = [...new Set([
+        ...extractSearchTerms(category),
+        ...expandTerms(category),
+      ])].filter((t) => !LOCATION_NOISE.has(t));
+      if (catTerms.length > 0) {
+        const more = await collectCandidates(supabase, {
+          terms: catTerms,
+          extras: [],
+          location,
+          travel: travelRequest,
+        });
+        filterCandidatesByIntent(rankCandidates(more, catTerms, []), searchIntent)
+          .forEach((c) => pushResult(c.result));
       }
     }
 
-    if (searchIntent === "general") {
-      await runGeneralSearch();
-    }
-
-    // Filet de sécurité : si l'intention détectée ne renvoie RIEN, on élargit
-    // automatiquement à tout le catalogue. Ainsi l'assistant ne répond jamais
-    // « il n'y a pas de résultat » alors qu'un produit/service correspond
-    // (recherche par titre ET description). On ne l'applique PAS quand on
-    // attend la ville du client pour les boutiques.
-    if (results.length === 0 && searchIntent !== "general" && !awaitingCity) {
-      await runGeneralSearch();
-    }
-
-    // Filet de sécurité n°2 : si rien n'a été trouvé mais qu'une ville est
-    // précisée, l'assistant présente les commerces / prestataires de cette
-    // ville avec leurs informations (nom, contact, boutique ouverte).
+    // Filet n°2 : toujours rien mais une ville est précisée → on présente les
+    // commerces / prestataires de cette ville avec leurs coordonnées.
     if (results.length === 0 && location && !awaitingCity) {
       const boutiqueResults = await searchBoutiques(supabase, category, location);
       if (boutiqueResults.length > 0) {
-        resultType.push("boutiques");
-        results.push(...boutiqueResults);
+        boutiqueResults.forEach(pushResult);
         const place = location.charAt(0).toUpperCase() + location.slice(1);
         replyText = `Voici ${boutiqueResults.length} commerce${boutiqueResults.length > 1 ? "s" : ""} et prestataire${boutiqueResults.length > 1 ? "s" : ""} à ${place}. Ouvrez une fiche pour découvrir ses produits, ses services et ses coordonnées.`;
       }
     }
 
-    // ── Classement par pertinence ──
-    // Les résultats qui correspondent au PLUS de mots-clés de la requête
-    // remontent en premier. Dès qu'une correspondance réelle existe, on écarte
-    // les résultats sans aucun mot-clé commun (score 0) — c'est ce qui évite
-    // qu'une recherche « manicure / soins du visage » renvoie une prestation de
-    // coiffure qui ne partageait qu'un mot générique.
-    if (results.length > 1 && searchTerms.length > 0) {
-      const scored = results.map((r) => ({ r, s: relevanceScore(r, searchTerms) }));
-      const best = scored.reduce((max, x) => (x.s > max ? x.s : max), 0);
-      if (best > 0) {
-        scored.sort((a, b) => b.s - a.s);
-        results.splice(0, results.length);
-        for (const { r, s } of scored) {
-          if (s > 0) results.push(r);
-        }
-      }
+    // Garantie : on ne renvoie JAMAIS une réponse vide au client.
+    if (!replyText || !replyText.trim()) {
+      replyText = results.length > 0
+        ? `✅ J'ai trouvé ${results.length} offre${results.length > 1 ? "s" : ""} qui correspond${results.length > 1 ? "ent" : ""} à votre demande${location ? ` à ${location}` : ""}.`
+        : `🔍 Je n'ai rien trouvé${location ? ` à ${location}` : ""} pour cette demande. Précisez le service ou la ville et je relance la recherche.`;
     }
 
     // Zifek Core — persiste le fil + diffuse Timeline/notifications (best-effort).

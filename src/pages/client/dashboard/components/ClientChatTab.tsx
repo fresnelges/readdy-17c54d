@@ -7,6 +7,7 @@ import { loadClientAiConversation } from '@/lib/coreClientChat';
 import { useCart } from '@/hooks/useCart';
 import { placeOrderFromCart, fetchClientOrders, type ClientOrderRow } from '@/lib/chatOrder';
 import QuickBookingModal from './QuickBookingModal';
+import ServiceAvailabilityModal from './ServiceAvailabilityModal';
 import { useFavorites } from '@/hooks/useFavorites';
 import {
   isAppointmentsRequest,
@@ -306,7 +307,9 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
   const [loading, setLoading] = useState(false);
   const [selected, setSelected] = useState<SearchResult | null>(null);
   const [merchant, setMerchant] = useState<ChatBoutique | null>(null);
-  const [booking, setBooking] = useState<{ id: number; name: string } | null>(null);
+  const [booking, setBooking] = useState<{ id: number; name: string; date?: string; time?: string } | null>(null);
+  // Panneau « Voir les disponibilités » d'un service réservable (calendrier ZCalendar).
+  const [availability, setAvailability] = useState<{ id: number; name: string } | null>(null);
   const [cartOpen, setCartOpen] = useState(false);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [checkoutAddress, setCheckoutAddress] = useState('');
@@ -1356,15 +1359,31 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
                           )}
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        onClick={(e) => { e.stopPropagation(); handleNotWhatISearch(result); }}
-                        className="mt-2 inline-flex items-center gap-1 text-[10px] font-medium text-foreground-400 hover:text-primary-600 transition-colors cursor-pointer"
-                        title="Réajuster la recherche"
-                      >
-                        <i className="ri-loop-left-line text-xs"></i>
-                        Ce n'est pas ce que je cherche
-                      </button>
+                      <div className="mt-2 flex flex-wrap items-center gap-2">
+                        {result.type === 'service_réservation' && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setAvailability({ id: result.id, name: result.name });
+                            }}
+                            className="inline-flex items-center gap-1.5 text-[10px] font-semibold text-primary-700 bg-primary-50 px-2 py-1 rounded-full hover:bg-primary-100 transition-colors cursor-pointer whitespace-nowrap"
+                            title="Voir les créneaux libres du calendrier"
+                          >
+                            <i className="ri-calendar-2-line text-xs"></i>
+                            Voir les disponibilités
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={(e) => { e.stopPropagation(); handleNotWhatISearch(result); }}
+                          className="inline-flex items-center gap-1 text-[10px] font-medium text-foreground-400 hover:text-primary-600 transition-colors cursor-pointer"
+                          title="Réajuster la recherche"
+                        >
+                          <i className="ri-loop-left-line text-xs"></i>
+                          Ce n'est pas ce que je cherche
+                        </button>
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -1686,6 +1705,16 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
                   </button>
                   <button
                     onClick={() => {
+                      setAvailability({ id: selected.id, name: selected.name });
+                      setSelected(null);
+                    }}
+                    className="w-full py-3 bg-background-100 border border-background-200/70 text-foreground-700 rounded-full text-sm font-medium hover:bg-background-200/70 transition-colors cursor-pointer flex items-center justify-center gap-2 whitespace-nowrap"
+                  >
+                    <i className="ri-calendar-2-line"></i>
+                    Voir les disponibilités
+                  </button>
+                  <button
+                    onClick={() => {
                       // Le bouton ouvre la fiche du commerce DANS l'application
                       // (au lieu de rediriger vers une page externe), pour
                       // retrouver ses produits, services et la réservation.
@@ -1764,11 +1793,27 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
         />
       )}
 
+      {/* Disponibilités réelles du calendrier ZCalendar (créneaux libres) */}
+      {availability && (
+        <ServiceAvailabilityModal
+          serviceId={availability.id}
+          serviceName={availability.name}
+          onClose={() => setAvailability(null)}
+          onBook={(date, time) => {
+            const target = availability;
+            setAvailability(null);
+            setBooking({ id: target.id, name: target.name, date, time });
+          }}
+        />
+      )}
+
       {/* Réservation directe (date + service pré-remplis, RDV en un clic) */}
       {booking && (
         <QuickBookingModal
           serviceId={booking.id}
           serviceName={booking.name}
+          initialDate={booking.date || null}
+          initialTime={booking.time || null}
           onClose={() => { setBooking(null); }}
           onViewDetail={() => { navigate(`/booking/${booking.id}`); setBooking(null); }}
         />

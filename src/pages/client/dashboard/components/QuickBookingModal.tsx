@@ -22,6 +22,9 @@ interface Props {
   serviceName: string;
   onClose: () => void;
   onViewDetail?: () => void;
+  /** Créneau déjà choisi depuis le panneau « Voir les disponibilités ». */
+  initialDate?: string | null;
+  initialTime?: string | null;
 }
 
 /**
@@ -29,7 +32,7 @@ interface Props {
  * Le service est pré-rempli, l'utilisateur choisit une date + un créneau,
  * puis le rendez-vous est créé en un clic (avec ses coordonnées de compte).
  */
-export default function QuickBookingModal({ serviceId, serviceName, onClose, onViewDetail }: Props) {
+export default function QuickBookingModal({ serviceId, serviceName, onClose, onViewDetail, initialDate, initialTime }: Props) {
   const { user } = useAuth();
   const [service, setService] = useState<BookingService | null>(null);
   const [ownerEmail, setOwnerEmail] = useState('');
@@ -50,6 +53,19 @@ export default function QuickBookingModal({ serviceId, serviceName, onClose, onV
   const [submitting, setSubmitting] = useState(false);
   const [success, setSuccess] = useState(false);
   const [formError, setFormError] = useState('');
+
+  useEffect(() => {
+    if (!initialDate) return;
+    setSelectedDate(initialDate);
+    setSelectedTime(initialTime || null);
+    try {
+      const d = new Date(`${initialDate}T00:00:00`);
+      setCalMonth(d.getMonth());
+      setCalYear(d.getFullYear());
+    } catch {
+      /* date invalide : on garde le mois courant */
+    }
+  }, [initialDate, initialTime]);
 
   useEffect(() => {
     let cancelled = false;
