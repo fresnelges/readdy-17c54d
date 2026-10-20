@@ -10,7 +10,7 @@ import { getCommerceId } from '@/lib/ownership';
 // de fois. Deux lectures : par offre et par client.
 // ─────────────────────────────────────────────────────────────
 
-type Period = '7' | '30' | '90';
+type Period = '7' | '30' | '90' | 'custom';
 type View = 'offers' | 'clients';
 
 interface EventRow {
@@ -45,12 +45,28 @@ const PERIODS: { value: Period; label: string }[] = [
   { value: '7', label: '7 j' },
   { value: '30', label: '30 j' },
   { value: '90', label: '90 j' },
+  { value: 'custom', label: 'Personnalisé' },
 ];
 
-function sinceIso(period: Period): string {
+/** Bornes ISO de la période analysée (7/30/90 jours ou plage personnalisée). */
+function rangeIso(period: Period, from: string, to: string): { start: string; end: string } {
+  if (period === 'custom' && from) {
+    const start = new Date(`${from}T00:00:00`);
+    const end = new Date(`${to || from}T23:59:59`);
+    return {
+      start: (Number.isNaN(start.getTime()) ? new Date() : start).toISOString(),
+      end: (Number.isNaN(end.getTime()) ? new Date() : end).toISOString(),
+    };
+  }
   const d = new Date();
   d.setDate(d.getDate() - parseInt(period, 10));
-  return d.toISOString();
+  return { start: d.toISOString(), end: new Date().toISOString() };
+}
+
+/** Échappe une valeur pour un CSV lisible dans Excel (séparateur ;). */
+function csvCell(value: string | number): string {
+  const text = String(value ?? '').replace(/"/g, '""');
+  return `"${text}"`;
 }
 
 function timeAgo(iso: string): string {
@@ -72,6 +88,8 @@ function clean(text: string | null | undefined): string {
 export default function AiOfferSearches() {
   const { user } = useAuth();
   const [period, setPeriod] = useState<Period>('30');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
   const [view, setView] = useState<View>('offers');
   const [filter, setFilter] = useState('');
   const [events, setEvents] = useState<EventRow[]>([]);
@@ -80,16 +98,18 @@ export default function AiOfferSearches() {
 
   const merchantId = getCommerceId(user);
 
-  const load = useCallback(async (p: Period) => {
+  const load = useCallback(async (p: Period, from: string, to: string) => {
     if (!merchantId) return;
     setLoading(true);
     setError(null);
     try {
+      const range = rangeIso(p, from, to);
       const { data, error: err } = await supabase
         .from('ai_chat_product_events')
         .select('id, client_user_id, client_name, event_type, product_id, product_name, query, created_at')
         .eq('merchant_id', merchantId)
-        .gte('created_at', sinceIso(p))
+        .gte('created_at', range.start)
+        .lte('created_at', range.end)
         .order('created_at', { ascending: false })
         .limit(1500);
       if (err) throw err;
@@ -102,7 +122,7 @@ export default function AiOfferSearches() {
     }
   }, [merchantId]);
 
-  useEffect(() => { void load(period); }, [load, period]);
+  useEffect(() => { void load(period, fromDate, toDate); }, [load, period, fromDate, toDate]);
 
   // ── Par offre ──
   const offers = useMemo<OfferStat[]>(() => {
@@ -158,6 +178,44 @@ export default function AiOfferSearches() {
     ? clients.filter((c) => c.label.toLowerCase().includes(needle) || c.offers.some((o) => o.toLowerCase().includes(needle)))
     : clients;
 
+  /** Export CSV de la lecture affichée (offres ou clients). */
+  const exportCsv = () => {
+    const range = rangeIso(period, fromDate, toDate);
+    const periodLabel = period === 'custom'
+      ? `${fromDate || '—'} → ${toDate || fromDate || '—'}`
+      : `${range.start.slice(0, 10)} → ${range.end.slice(0, 10)}`;
+
+    const lines: string[] = [];
+    if (view === 'offers') {
+      lines.push(['Offre recherchée', 'Recherches', 'Clients uniques', 'Ajouts au panier', 'Dernière recherche'].map(csvCell).join(';'));
+      filteredOffers.forEach((o) => {
+        lines.push([o.label, o.searches, o.clients.length, o.carts, new Date(o.lastAt).toLocaleString('fr-FR')].map(csvCell).join(';'));
+      });
+    } else {
+      lines.push(['Client', 'Recherches', 'Offres consultées', 'Dernière activité'].map(csvCell).join(';'));
+      filteredClients.forEach((c) => {
+        lines.push([c.label, c.searches, c.offers.join(' | '), new Date(c.lastAt).toLocaleString('fr-FR')].map(csvCell).join(';'));
+      });
+    }
+    if (lines.length === 1) return;
+
+    const meta = [
+      `# Recherches IA — ${view === 'offers' ? 'par offre' : 'par client'}`,
+      `# Période: ${periodLabel}`,
+      `# Généré le ${new Date().toLocaleString('fr-FR')}`,
+    ];
+    const csv = `\uFEFF${[...meta, ...lines].join('\r\n')}`;
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `recherches-ia-${view}-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
   const totalSearches = events.length;
   const uniqueOffers = offers.length;
   const uniqueClients = clients.length;
@@ -175,18 +233,41 @@ export default function AiOfferSearches() {
             <p className="text-[11px] text-foreground-500">Qui a cherché quoi, et combien de fois — depuis le chat IA</p>
           </div>
         </div>
-        <div className="flex items-center gap-0.5 bg-background-100 rounded-full p-1 self-start">
-          {PERIODS.map((p) => (
-            <button
-              key={p.value}
-              onClick={() => setPeriod(p.value)}
-              className={`px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
-                period === p.value ? 'bg-background-50 text-foreground-900' : 'text-foreground-500 hover:text-foreground-700'
-              }`}
-            >
-              {p.label}
-            </button>
-          ))}
+        <div className="flex flex-col items-end gap-2">
+          <div className="flex items-center gap-0.5 bg-background-100 rounded-full p-1">
+            {PERIODS.map((p) => (
+              <button
+                key={p.value}
+                onClick={() => setPeriod(p.value)}
+                className={`px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                  period === p.value ? 'bg-background-50 text-foreground-900' : 'text-foreground-500 hover:text-foreground-700'
+                }`}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+          {period === 'custom' && (
+            <div className="flex flex-wrap items-center justify-end gap-1.5">
+              <input
+                type="date"
+                value={fromDate}
+                max={toDate || undefined}
+                onChange={(e) => setFromDate(e.target.value)}
+                aria-label="Date de début"
+                className="px-2.5 py-1.5 rounded-full border border-background-200/70 bg-background-50 text-xs text-foreground-700 cursor-pointer focus:outline-none focus:border-primary-300"
+              />
+              <span className="text-foreground-400 text-xs">→</span>
+              <input
+                type="date"
+                value={toDate}
+                min={fromDate || undefined}
+                onChange={(e) => setToDate(e.target.value)}
+                aria-label="Date de fin"
+                className="px-2.5 py-1.5 rounded-full border border-background-200/70 bg-background-50 text-xs text-foreground-700 cursor-pointer focus:outline-none focus:border-primary-300"
+              />
+            </div>
+          )}
         </div>
       </div>
 
@@ -250,13 +331,22 @@ export default function AiOfferSearches() {
             <i className="ri-close-line"></i>Effacer
           </button>
         )}
+        <button
+          onClick={exportCsv}
+          disabled={loading || (view === 'offers' ? filteredOffers.length : filteredClients.length) === 0}
+          title="Exporter la lecture affichée en CSV (Excel)"
+          className="flex items-center gap-1 px-3 py-1.5 rounded-full bg-accent-50 text-accent-700 text-xs font-medium hover:bg-accent-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer whitespace-nowrap ml-auto"
+        >
+          <i className="ri-file-excel-2-line"></i>
+          Export CSV
+        </button>
       </div>
 
       {error && (
         <div className="flex flex-col items-center justify-center py-6">
           <p className="text-sm text-red-600 mb-3">{error}</p>
           <button
-            onClick={() => void load(period)}
+            onClick={() => void load(period, fromDate, toDate)}
             className="px-4 py-2 bg-primary-500 text-background-50 rounded-full text-sm font-medium cursor-pointer hover:bg-primary-600 transition-colors whitespace-nowrap"
           >
             Réessayer

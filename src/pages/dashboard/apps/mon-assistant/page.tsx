@@ -1,9 +1,12 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
-import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 import ChatMessage from './components/ChatMessage';
+import ChatVoiceNote from '@/pages/client/dashboard/components/ChatVoiceNote';
 import VoiceInputButton from '@/components/feature/VoiceInputButton';
 import { useMerchantVoice } from '@/hooks/useMerchantVoice';
+import { invokeAssistant, loadAssistantHistory } from '@/lib/assistantChat';
+import { uploadVoiceNote } from '@/lib/voiceStorage';
+import type { VoiceResult } from '@/hooks/useVoiceDictation';
 import type { Message } from './types';
 
 const WELCOME =
@@ -48,37 +51,19 @@ export default function MonAssistantPage() {
   const inputRef = useRef<HTMLInputElement>(null);
 
   // Charger l'historique dans le fil de conversation (ordre chronologique)
-  const loadHistory = useCallback(async () => {
-    if (!user) return;
-    try {
-      const { data, error: hError } = await supabase
-        .from('monassistantshop')
-        .select('id, messageshop, reponseai, date')
-        .eq('iduser', user.id)
-        .order('date', { ascending: true })
-        .limit(200);
-
-      if (hError) throw new Error(hError.message);
-
-      const historyMessages: Message[] = [];
-      for (const r of data || []) {
-        const q = String(r.messageshop ?? '').trim();
-        const a = String(r.reponseai ?? '').trim();
-        if (q) historyMessages.push({ role: 'user', content: q });
-        if (a) historyMessages.push({ role: 'assistant', content: a });
-      }
-
-      setMessages([{ role: 'assistant', content: WELCOME }, ...historyMessages]);
-    } catch {
-      // on garde le message d'accueil si l'historique ne charge pas
-    } finally {
-      setHistoryLoaded(true);
-    }
-  }, [user]);
-
   useEffect(() => {
-    if (user && !historyLoaded) loadHistory();
-  }, [user, historyLoaded, loadHistory]);
+    if (!user || historyLoaded) return;
+    let active = true;
+    void (async () => {
+      const history = await loadAssistantHistory(user.id, 200);
+      if (!active) return;
+      if (history.length > 0) {
+        setMessages([{ role: 'assistant', content: WELCOME }, ...history.map((m) => ({ role: m.role, content: m.content, audio: m.audio }))]);
+      }
+      setHistoryLoaded(true);
+    })();
+    return () => { active = false; };
+  }, [user, historyLoaded]);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
@@ -92,63 +77,20 @@ export default function MonAssistantPage() {
   }, []);
 
   const runAssistant = useCallback(
-    async (
-      body: { message?: string; weeklySummary?: boolean; userId: string; action?: string; docType?: 'invoice' | 'quote' },
-      userContent: string,
-    ) => {
-      setMessages((prev) => [...prev, { role: 'user', content: userContent }]);
+    async (body: Record<string, unknown>, userContent: string, audio?: { url: string; duration: number }) => {
+      setMessages((prev) => [...prev, { role: 'user', content: userContent, audio }]);
       setInput('');
       setError(null);
       setLoading(true);
-
       try {
-        const { data, error: fnError } = await supabase.functions.invoke('mon-assistant', { body });
-
-        if (fnError) {
-          let msg = fnError.message || "Impossible de contacter l'assistant";
-          try {
-            const ctx = (fnError as unknown as { context?: Response }).context;
-            if (ctx) {
-              const resBody = (await ctx.json()) as { error?: string };
-              if (resBody?.error) msg = resBody.error;
-            }
-          } catch {
-            /* message générique conservé */
-          }
-          throw new Error(msg);
-        }
-
-        const payload = data as {
-          reply?: string;
-          error?: string;
-          invoice?: { id?: number; number?: string; docType?: string } | null;
-        } | null;
-        const reply = payload?.reply;
-        if (!reply) {
-          const errMsg = payload?.error;
-          if (errMsg) throw new Error(errMsg);
-          throw new Error("Réponse vide de l'assistant");
-        }
-
-        const created = payload?.invoice;
-        const invoice = created && created.id && created.number
-          ? {
-              id: Number(created.id),
-              number: String(created.number),
-              docType: created.docType === 'quote' ? ('quote' as const) : ('invoice' as const),
-            }
-          : undefined;
-
-        setMessages((prev) => [...prev, { role: 'assistant', content: reply, invoice }]);
+        const payload = await invokeAssistant(body);
+        setMessages((prev) => [...prev, { role: 'assistant', content: payload.reply, invoice: payload.invoice }]);
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Une erreur est survenue';
         setError(msg);
         setMessages((prev) => [
           ...prev,
-          {
-            role: 'assistant',
-            content: 'Désolé, je n\u2019ai pas pu répondre. Réessayez dans un instant.',
-          },
+          { role: 'assistant', content: 'Désolé, je n\u2019ai pas pu répondre. Réessayez dans un instant.' },
         ]);
       } finally {
         setLoading(false);
@@ -159,28 +101,55 @@ export default function MonAssistantPage() {
   );
 
   const handleSend = useCallback(
-    (raw?: string) => {
+    async (
+      raw?: string,
+      voice?: { url: string; duration: number; blob?: Blob; mime?: string },
+    ) => {
       const text = (raw ?? input).trim();
       if (!text || loading || !user) return;
+
+      // 🎙️ On téléverse l'audio pour obtenir une URL persistante : la note
+      // reste réécoutable même après un rechargement de la page.
+      let audio: { url: string; duration: number } | undefined = voice
+        ? { url: voice.url, duration: voice.duration }
+        : undefined;
+      if (voice?.blob) {
+        try {
+          const persisted = await uploadVoiceNote(voice.blob, user.id, voice.mime);
+          if (persisted) audio = { url: persisted, duration: voice.duration };
+        } catch { /* on garde l'URL locale */ }
+      }
+      const extra = audio ? { audio } : {};
+
       // 🧾 Devis : action serveur réelle (création + notification du client).
       if (isQuoteRequest(text)) {
-        runAssistant({ action: 'create_document', docType: 'quote', message: text, userId: user.id }, text);
+        void runAssistant({ action: 'create_document', docType: 'quote', message: text, userId: user.id, ...extra }, text, audio);
         return;
       }
       // 🧾 Facture : action serveur réelle (création + notification du client).
       if (isInvoiceRequest(text)) {
-        runAssistant({ action: 'create_invoice', message: text, userId: user.id }, text);
+        void runAssistant({ action: 'create_invoice', message: text, userId: user.id, ...extra }, text, audio);
         return;
       }
       // 📊 Comparatif : chiffres réels calculés côté serveur.
       if (isComparisonRequest(text)) {
-        runAssistant({ action: 'sales_comparison', userId: user.id }, text);
+        void runAssistant({ action: 'sales_comparison', userId: user.id, ...extra }, text, audio);
         return;
       }
-      runAssistant({ message: text, userId: user.id }, text);
+      void runAssistant({ message: text, userId: user.id, ...extra }, text, audio);
     },
     [input, loading, user, runAssistant],
   );
+
+  // ── Note vocale : le texte part DIRECTEMENT à l'IA, jamais dans le champ ──
+  const handleVoiceNote = useCallback((result: VoiceResult) => {
+    void handleSend(result.text, {
+      url: result.audioUrl,
+      duration: result.durationSeconds,
+      blob: result.audioBlob,
+      mime: result.mimeType,
+    });
+  }, [handleSend]);
 
   const handleWeeklySummary = useCallback(() => {
     if (loading || !user) return;
@@ -195,7 +164,7 @@ export default function MonAssistantPage() {
   return (
     <div className="relative w-full min-w-0 max-w-full flex flex-col h-[calc(100dvh-3.5rem)] md:h-[calc(100dvh-4rem)] overflow-hidden bg-background-50">
       {/* En-tête compact */}
-      <header className="flex items-center gap-2.5 px-3 sm:px-4 md:px-6 py-2.5 sm:py-3 border-b border-background-200/70 flex-shrink-0">
+      <header className="flex items-center gap-2 sm:gap-2.5 px-3 sm:px-4 md:px-6 py-2.5 sm:py-3 border-b border-background-200/70 flex-shrink-0">
         <div className="relative flex-shrink-0">
           <div className="w-9 h-9 rounded-full bg-primary-100 text-primary-700 flex items-center justify-center">
             <i className="ri-robot-2-line text-base"></i>
@@ -242,7 +211,15 @@ export default function MonAssistantPage() {
       <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
         <div className="w-full max-w-3xl mx-auto px-3 sm:px-4 md:px-6 py-3 sm:py-5 space-y-4 sm:space-y-5">
           {messages.map((msg, i) => (
-            <ChatMessage key={i} role={msg.role} content={msg.content} voice={merchantVoice} invoice={msg.invoice} />
+            msg.audio ? (
+              <div key={i} className="flex justify-end">
+                <div className="max-w-[85%] sm:max-w-[75%] px-3.5 py-2.5 rounded-2xl rounded-tr-md bg-accent-500 text-background-50">
+                  <ChatVoiceNote src={msg.audio.url} durationSeconds={msg.audio.duration} transcript={msg.content} />
+                </div>
+              </div>
+            ) : (
+              <ChatMessage key={i} role={msg.role} content={msg.content} voice={merchantVoice} invoice={msg.invoice} />
+            )
           ))}
 
           {loading && (
@@ -322,13 +299,7 @@ export default function MonAssistantPage() {
               placeholder="Posez votre question…"
               className="flex-1 min-w-0 px-4 py-2.5 bg-background-50 border border-background-200/70 rounded-full text-sm focus:outline-none focus:border-primary-300 focus:ring-2 focus:ring-primary-100 text-foreground-900 placeholder:text-foreground-400"
             />
-            <VoiceInputButton
-              userId={user?.id}
-              onVoiceResult={(r) => {
-                setInput(r.text);
-                window.setTimeout(() => inputRef.current?.focus(), 50);
-              }}
-            />
+            <VoiceInputButton userId={user?.id} onVoiceResult={handleVoiceNote} />
             <button
               onClick={() => handleSend()}
               disabled={!input.trim() || loading}

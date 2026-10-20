@@ -1690,9 +1690,17 @@ Deno.serve(async (req: Request) => {
     const payload = (await req.json()) as Row;
     const message: string = str(payload?.message).trim();
     const weeklySummary: boolean = payload?.weeklySummary === true;
+    // ⚠️ Les actions serveur (comparatif, facture, devis, article) n'ont pas
+    // forcément de `message` : sans cette exception elles étaient rejetées en
+    // 400 « Message vide », ce qui produisait côté client l'erreur
+    // « Edge Function returned a non-2xx status code ».
+    const requestAction: string = str(payload?.action).trim();
     const userId: number = parseInt(str(payload?.userId || "0"), 10);
+    // 🎙️ Note vocale : URL persistante du fichier audio + durée.
+    const voiceUrl: string = str((payload?.audio as Row | undefined)?.url).trim();
+    const voiceDuration: number = Number((payload?.audio as Row | undefined)?.duration) || 0;
 
-    if (!message && !weeklySummary) {
+    if (!message && !weeklySummary && !requestAction) {
       return new Response(JSON.stringify({ error: "Message vide." }), { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } });
     }
     if (!userId) {
@@ -1892,6 +1900,16 @@ Réponds UNIQUEMENT avec un objet JSON valide, sans texte autour, au format :
         ? `Article publié sur le blog Zifek : « ${title} » (${words} mots). Il est déjà visible sur /blog. Vous pouvez le modifier depuis SuperAdmin → Blog.`
         : `Article rédigé et enregistré en brouillon : « ${title} » (${words} mots). Publiez-le depuis SuperAdmin → Blog.`;
 
+      // 💾 Historique de la conversation (conservé après rechargement).
+      try {
+        await supabase.from("monassistantshop").insert({
+          iduser: userId,
+          messageshop: `Rédige et publie un article de blog sur : ${topic}`,
+          reponseai: reply,
+          date: new Date().toISOString(),
+        });
+      } catch { /* historique optionnel */ }
+
       return new Response(
         JSON.stringify({
           reply,
@@ -1903,13 +1921,20 @@ Réponds UNIQUEMENT avec un objet JSON valide, sans texte autour, au format :
 
     // ── Action : comparatif de ventes (données réelles, semaine vs semaine) ──
     if (str(payload?.action) === 'sales_comparison') {
-      const reply = await buildSalesComparison(supabase, userId);
+      let reply = '';
+      try {
+        reply = await buildSalesComparison(supabase, userId);
+      } catch (e) {
+        reply = `Je n'ai pas pu calculer le comparatif pour le moment (${e instanceof Error ? e.message : 'erreur inconnue'}). Réessayez dans un instant.`;
+      }
       try {
         await supabase.from('monassistantshop').insert({
           iduser: userId,
           messageshop: 'Comparatif cette semaine / semaine passée',
           reponseai: reply,
           date: new Date().toISOString(),
+          audio_url: voiceUrl || null,
+          audio_duration: voiceDuration || null,
         });
       } catch { /* historique optionnel */ }
       return new Response(JSON.stringify({ reply }), {
@@ -2029,6 +2054,8 @@ Réponds UNIQUEMENT avec un objet JSON valide, sans texte autour, au format :
         messageshop: weeklySummary ? "Résumé hebdomadaire (tops + alertes)" : message,
         reponseai: text,
         date: new Date().toISOString(),
+        audio_url: voiceUrl || null,
+        audio_duration: voiceDuration || null,
       });
     } catch { /* l'historique est optionnel */ }
 

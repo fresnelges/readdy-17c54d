@@ -2,6 +2,7 @@ import { useState, useRef, useEffect } from 'react';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 import { uploadMediaFile } from '@/hooks/useUpload';
+import MyLinksSettings from './components/MyLinksSettings';
 import { getStoreCapabilities } from '@/lib/accountType';
 import { buildSubdomain } from '@/lib/domain';
 import {
@@ -680,6 +681,9 @@ export default function StorePage() {
               </a>
             )}
           </div>
+
+          {/* Personnalisation de la page MyLinks (fond, boutons libres, offre mise en avant) */}
+          <MyLinksSettings user={user} />
         </div>
       </div>
     </div>

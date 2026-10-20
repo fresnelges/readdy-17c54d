@@ -3,6 +3,7 @@ import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 import { getCommerceId } from '@/lib/ownership';
 import { parseFile, type ColumnMeta, type ParsedDataset, type Row } from '@/lib/biData';
+import { STORE_SOURCES, buildStoreDataset, type StoreSourceKey } from '@/lib/biStoreSources';
 import DataPreview from './components/DataPreview';
 import AutoDashboard from './components/AutoDashboard';
 import BiChat from './components/BiChat';
@@ -58,6 +59,8 @@ export default function ZifekBIPage() {
   const [pending, setPending] = useState<PendingImport | null>(null);
   const [importing, setImporting] = useState(false);
   const [dragOver, setDragOver] = useState(false);
+  const [notice, setNotice] = useState('');
+  const [storeLoading, setStoreLoading] = useState<StoreSourceKey | null>(null);
   const [filterState, setFilterState] = useState<BiFilterState>(EMPTY_FILTERS);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -143,30 +146,100 @@ export default function ZifekBIPage() {
     if (!pending || !user) return;
     setImporting(true);
     setError('');
+    setNotice('');
     try {
-      const { data, error: err } = await supabase
-        .from('bi_datasets')
-        .insert({
-          idcommerce: commerceId,
-          name: pending.name.trim() || pending.filename,
-          filename: pending.filename,
-          file_type: pending.fileType,
-          size_bytes: pending.size,
-          row_count: pending.parsed.rows.length,
-          columns: pending.parsed.columns,
-          rows: pending.parsed.rows,
-        })
-        .select('id')
-        .single();
-      if (err) throw err;
-      const newId = data?.id as number;
+      // On insère par paliers : si le volume est trop lourd pour la requête,
+      // on retente avec moins de lignes plutôt que d’échouer complètement.
+      const attempts = [pending.parsed.rows.length, 2000, 800, 200];
+      let lastError: unknown = null;
+      let insertedId: number | null = null;
+      let keptRows = pending.parsed.rows.length;
+
+      for (const limit of attempts) {
+        if (limit <= 0) break;
+        const rows = pending.parsed.rows.slice(0, limit);
+        try {
+          const { data, error: err } = await supabase
+            .from('bi_datasets')
+            .insert({
+              idcommerce: commerceId,
+              name: pending.name.trim() || pending.filename,
+              filename: pending.filename,
+              file_type: pending.fileType,
+              size_bytes: pending.size,
+              row_count: rows.length,
+              columns: pending.parsed.columns,
+              rows,
+            })
+            .select('id')
+            .maybeSingle();
+          if (err) throw err;
+          if (!data?.id) throw new Error("La source n'a pas été enregistrée (réponse vide du serveur).");
+          insertedId = data.id as number;
+          keptRows = rows.length;
+          break;
+        } catch (attemptError) {
+          lastError = attemptError;
+          if (rows.length === limit && limit === pending.parsed.rows.length) continue;
+          continue;
+        }
+      }
+
+      if (!insertedId) throw lastError instanceof Error ? lastError : new Error('Enregistrement impossible.');
+
       setPending(null);
       await loadSources();
-      if (newId) void selectSource(newId);
+      void selectSource(insertedId);
+      const truncated = keptRows < pending.parsed.rows.length;
+      setNotice(
+        truncated
+          ? `Source enregistrée avec ${keptRows.toLocaleString('fr-FR')} lignes (les ${(pending.parsed.rows.length - keptRows).toLocaleString('fr-FR')} lignes supplémentaires dépassaient la limite d’un seul import).`
+          : `Source enregistrée : ${keptRows.toLocaleString('fr-FR')} lignes importées dans la base.`,
+      );
+      window.setTimeout(() => setNotice(''), 6000);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erreur d’enregistrement de la source');
     } finally {
       setImporting(false);
+    }
+  };
+
+  /** Charge une source interne de la boutique dans Zifek BI. */
+  const loadStoreSource = async (key: StoreSourceKey) => {
+    setStoreLoading(key);
+    setError('');
+    setNotice('');
+    try {
+      const built = await buildStoreDataset(key, commerceId);
+      if (built.dataset.rows.length === 0) {
+        setError(`Aucune donnée à analyser pour « ${built.name} » pour le moment.`);
+        return;
+      }
+      // Remplace la version précédente de la même source boutique.
+      await supabase.from('bi_datasets').delete().eq('idcommerce', commerceId).eq('name', built.name);
+      const { data, error: err } = await supabase
+        .from('bi_datasets')
+        .insert({
+          idcommerce: commerceId,
+          name: built.name,
+          filename: built.name,
+          file_type: 'shop',
+          size_bytes: JSON.stringify(built.dataset.rows).length,
+          row_count: built.dataset.rows.length,
+          columns: built.dataset.columns,
+          rows: built.dataset.rows,
+        })
+        .select('id')
+        .maybeSingle();
+      if (err) throw err;
+      await loadSources();
+      if (data?.id) void selectSource(data.id as number);
+      setNotice(`${built.name} chargée : ${built.dataset.rows.length.toLocaleString('fr-FR')} lignes.`);
+      window.setTimeout(() => setNotice(''), 5000);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erreur de chargement des données boutique');
+    } finally {
+      setStoreLoading(null);
     }
   };
 
@@ -212,6 +285,40 @@ export default function ZifekBIPage() {
           <button onClick={() => setError('')} className="ml-auto cursor-pointer"><i className="ri-close-line"></i></button>
         </div>
       )}
+
+      {notice && (
+        <div className="mb-4 px-4 py-3 rounded-lg bg-secondary-50 text-secondary-800 text-sm flex items-center gap-2">
+          <i className="ri-checkbox-circle-line"></i>{notice}
+          <button onClick={() => setNotice('')} className="ml-auto cursor-pointer"><i className="ri-close-line"></i></button>
+        </div>
+      )}
+
+      {/* Sources internes de la boutique */}
+      <div className="mb-6 bg-background-50 border border-background-200/70 rounded-xl p-4">
+        <div className="flex items-center gap-2 mb-3">
+          <span className="w-8 h-8 rounded-lg bg-accent-100 text-accent-700 flex items-center justify-center flex-shrink-0">
+            <i className="ri-store-2-line"></i>
+          </span>
+          <div className="min-w-0">
+            <p className="text-sm font-semibold text-foreground-900">Données de la boutique</p>
+            <p className="text-[11px] text-foreground-500">Analysez directement vos ventes, produits, services, clients et factures</p>
+          </div>
+        </div>
+        <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-2">
+          {STORE_SOURCES.map((s) => (
+            <button
+              key={s.key}
+              onClick={() => void loadStoreSource(s.key)}
+              disabled={storeLoading !== null}
+              className="text-left p-3 rounded-lg border border-background-200/70 bg-background-50 hover:border-primary-300 hover:bg-primary-50/40 transition-colors cursor-pointer disabled:opacity-50"
+            >
+              <i className={`${storeLoading === s.key ? 'ri-loader-4-line animate-spin' : s.icon} text-base text-primary-600`}></i>
+              <p className="text-xs font-semibold text-foreground-900 mt-1.5 leading-tight">{s.label}</p>
+              <p className="text-[10px] text-foreground-500 mt-0.5 leading-tight">{s.description}</p>
+            </button>
+          ))}
+        </div>
+      </div>
 
       {/* Zone glisser-déposer */}
       <div

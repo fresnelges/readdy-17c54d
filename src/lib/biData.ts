@@ -171,7 +171,7 @@ export interface BiInsight {
   measure: string;
   dimension: string;
   agg: Aggregation;
-  chartType: 'bar' | 'line' | 'pie';
+  chartType: 'bar' | 'line' | 'pie' | 'column' | 'area';
   points: { label: string; value: number }[];
 }
 
@@ -232,7 +232,7 @@ export function buildAutoDashboard(columns: ColumnMeta[], rows: Row[]): AutoDash
       measure: numericColumns[1],
       dimension: primaryDim,
       agg: 'SUM',
-      chartType: 'bar',
+      chartType: 'column',
       points: groupBy(rows, primaryDim, numericColumns[1], 'SUM').slice(0, 20),
     });
   }
@@ -254,6 +254,20 @@ export function buildDataSummary(datasetName: string, columns: ColumnMeta[], row
     lines.push('Totaux des colonnes numériques :');
     numeric.slice(0, 8).forEach((n) => {
       lines.push(`- ${n} : somme=${Math.round(aggregate(rows, n, 'SUM') * 100) / 100}, moyenne=${Math.round(aggregate(rows, n, 'AVG') * 100) / 100}, min=${aggregate(rows, n, 'MIN')}, max=${aggregate(rows, n, 'MAX')}`);
+    });
+  }
+
+  // Répartitions réelles par dimension (pour que l'IA ne réponde pas au hasard).
+  const dims = columns
+    .filter((c) => (c.type === 'string' || c.type === 'date' || c.type === 'boolean') && c.uniqueCount > 1 && c.uniqueCount <= 40)
+    .slice(0, 3);
+  const mainMeasure = numeric[0];
+  if (mainMeasure) {
+    dims.forEach((d) => {
+      const groups = groupBy(rows, d.name, mainMeasure, 'SUM').slice(0, 10);
+      if (groups.length === 0) return;
+      lines.push(`Répartition de ${mainMeasure} par ${d.name} (top ${groups.length}) :`);
+      groups.forEach((g) => lines.push(`- ${g.label} : ${g.value}`));
     });
   }
   return lines.join('\n');

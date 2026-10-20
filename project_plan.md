@@ -1392,6 +1392,38 @@ Avant, seuls le CSS du thème était injecté ; la structure des pages restait d
 - Brancher l’**envoi réel** des notifications SMS/WhatsApp (intégrations) et l’**exécution effective** des actions de workflow (aujourd’hui le moteur journalise le déroulé).
 - Exploiter la timeline et les notes dans les fiches (client, commande, réservation) et exposer l’API du Core via Edge Functions avec authentification par clé.
 
+### Phase 185 : GestionPro Finance, pièces jointes in-chat, MyLinks copiable & Zifek BI complet ✅
+- **Objectif** : relier les projets GestionPro à Finance (budget, encaissé, restant, factures liées), garder les pièces jointes dans le chat, rendre le lien MyLinks copiable depuis le dashboard, et transformer Zifek BI en outil type Power BI (sources boutique, graphiques variés, chat IA sur les données).
+
+#### A. Onglet « Finance » d'un projet GestionPro ✅
+- Nouveau composant `ProjectFinanceTab` dans `src/pages/dashboard/apps/gestionpro/detail/components/`.
+- KPI **Budget / Facturé / Encaissé / Restant**, barre d'avancement du paiement, édition du budget (colonne existante `projet.budget`) et synchronisation de `montantpaye` / `montantrestant` depuis les factures.
+- Liste des **factures liées** (`finance_invoices.project_id`, ajouté en Phase 184) : statut, total, payé/restant, **détail dépliable** (lignes `finance_invoice_items` + règlements `finance_invoice_payments`), bouton **PDF**, liaison / détachement d'une facture existante, lien vers la création d'une facture.
+
+#### B. Pièces jointes ouvertes dans le chat ✅
+- `ClientPrivateThread` (espace `/mon-compte`) utilise désormais `AttachmentViewer` : images, PDF, vidéos et audio s'ouvrent **dans une modale plein écran**, sans redirection externe. Le côté marchand (`ConversationThread`) faisait déjà de même.
+
+#### C. Lien MyLinks copiable depuis le dashboard ✅
+- Encart **« Mon lien MyLinks »** ajouté à la page d'accueil du dashboard (lien direct + bouton **Copier**), et action rapide « Mon lien MyLinks » dans les Actions rapides.
+
+#### D. ZifekBI — sources boutique, graphiques & chat IA ✅
+- Nouveau `src/lib/biStoreSources.ts` : 6 sources internes prêtes à analyser (Ventes & commandes, Catalogue produits, Services, Clients, Factures & devis, Annonces). Elles sont enregistrées dans `bi_datasets` comme n'importe quel import → mêmes filtres, graphiques, builder et chat.
+- **Import fiabilisé** : insertion par paliers (jusqu'à la taille complète, puis 2000 / 800 / 200 lignes) avec message explicite quand le volume dépasse une requête, au lieu d'un échec silencieux.
+- **Graphiques étendus** : `Column` et `Area` ajoutés en plus de Barres / Ligne / Camembert (`ChartCard`, `AutoDashboard`, `buildAutoDashboard`).
+- **Chat IA sur les données** : le résumé transmis à `bi-ai` inclut désormais les **répartitions réelles par dimension** (top 10) → l'IA répond sur des agrégats mesurés, pas au hasard.
+- **Assistant marchand** : note vocale persistée (`monassistantshop.audio_url` / `audio_duration`), donc réécoutable après rechargement dans la page complète **et** le dock flottant ; l'audio est téléversé via `uploadVoiceNote` avant l'appel.
+
+#### E. Fichiers clés
+- `src/pages/dashboard/apps/gestionpro/detail/components/ProjectFinanceTab.tsx`, `detail/page.tsx`
+- `src/pages/client/dashboard/components/ClientPrivateThread.tsx`, `src/components/feature/AttachmentViewer.tsx`
+- `src/pages/dashboard/page.tsx`, `src/pages/dashboard/store/page.tsx`
+- `src/lib/biStoreSources.ts`, `src/lib/biData.ts`, `src/lib/assistantChat.ts`, `src/lib/voiceStorage.ts`
+- `src/pages/dashboard/apps/zifekbi/page.tsx`, `components/{ChartCard,AutoDashboard}.tsx`
+- `src/pages/dashboard/apps/mon-assistant/page.tsx`, `src/components/feature/AssistantDock.tsx`, `supabase/functions/mon-assistant/index.ts`
+
+#### F. Migration
+- `ALTER TABLE monassistantshop ADD COLUMN audio_url text, audio_duration integer`.
+
 ### Phase 59 : Zifek Core — événements auto, Timeline/Notes dans les fiches & API Core sécurisée ✅
 - **Objectif** : rendre les socles 30 → 42 réellement **consommés** : émettre automatiquement les événements du socle lors des créations métier, intégrer les panneaux **Timeline** et **Notes** directement dans les fiches (client / commande / réservation), et **exposer l’API du Core** via une Edge Function protégée par **clé d’API** (auth + scopes + rate limiting + logging réels).
 

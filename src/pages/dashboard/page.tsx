@@ -35,6 +35,7 @@ export default function DashboardPage() {
   const [customDomain, setCustomDomain] = useState<string | null>(null);
   const [domainActive, setDomainActive] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [mylinksCopied, setMylinksCopied] = useState(false);
   // Onboarding : nombre de produits / services pour détecter un compte vide.
   const [contentCounts, setContentCounts] = useState<{ products: number; services: number } | null>(null);
   // Onboarding « vivant » : étapes détectées automatiquement.
@@ -189,6 +190,16 @@ export default function DashboardPage() {
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     });
+  };
+
+  const myLinksUrl = user?.user_name ? `${buildSubdomain(user.user_name)}/mylinks` : '';
+
+  const copyMyLinks = () => {
+    if (!myLinksUrl) return;
+    navigator.clipboard.writeText(myLinksUrl).then(() => {
+      setMylinksCopied(true);
+      setTimeout(() => setMylinksCopied(false), 2200);
+    }).catch(() => {});
   };
 
   if (!user) {
@@ -597,6 +608,45 @@ export default function DashboardPage() {
               </button>
             </div>
           )}
+          {/* MyLinks — un seul lien pour les réseaux sociaux */}
+          {myLinksUrl && (
+            <div className="mt-2 p-3 rounded-lg bg-accent-50 border border-accent-200/50">
+              <div className="flex items-center gap-2 mb-2">
+                <span className="w-7 h-7 rounded-md bg-accent-100 text-accent-700 flex items-center justify-center flex-shrink-0">
+                  <i className="ri-links-line text-sm"></i>
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-semibold text-foreground-900">Mon lien MyLinks</p>
+                  <p className="text-[11px] text-foreground-500 truncate">À partager sur Instagram, Facebook, WhatsApp…</p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  readOnly
+                  value={myLinksUrl}
+                  onFocus={(e) => e.currentTarget.select()}
+                  className="flex-1 min-w-0 px-2.5 py-1.5 rounded-md bg-background-50 border border-background-200/70 text-[11px] text-foreground-600 focus:outline-none"
+                />
+                <button
+                  onClick={copyMyLinks}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-primary-500 text-background-50 text-[11px] font-medium whitespace-nowrap hover:bg-primary-600 transition-colors cursor-pointer flex-shrink-0"
+                >
+                  <i className={mylinksCopied ? 'ri-check-line' : 'ri-file-copy-line'}></i>
+                  {mylinksCopied ? 'Copié' : 'Copier'}
+                </button>
+                <a
+                  href={myLinksUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-8 h-8 flex items-center justify-center rounded-md bg-background-50 border border-background-200/70 text-foreground-500 hover:text-primary-600 transition-colors flex-shrink-0"
+                  title="Ouvrir ma page MyLinks"
+                >
+                  <i className="ri-external-link-line text-sm"></i>
+                </a>
+              </div>
+            </div>
+          )}
         </div>
       </div>
 
@@ -612,6 +662,7 @@ export default function DashboardPage() {
             { icon: 'ri-history-line', label: 'Journal d\'activité', link: '/dashboard/journal', color: 'bg-background-50 border border-background-200/70 text-foreground-700 hover:bg-background-100' },
             { icon: 'ri-global-line', label: 'Mon siteweb', link: '/dashboard/mon-siteweb', color: 'bg-background-50 border border-background-200/70 text-foreground-700 hover:bg-background-100' },
             { icon: 'ri-store-2-line', label: 'Ma boutique', link: '/dashboard/store', color: 'bg-background-50 border border-background-200/70 text-foreground-700 hover:bg-background-100' },
+            { icon: 'ri-links-line', label: 'Mon lien MyLinks', link: '/dashboard/store', color: 'bg-accent-100 text-accent-800 hover:bg-accent-200' },
             { icon: 'ri-palette-line', label: 'Statistiques', link: '/dashboard/analytics', color: 'bg-background-50 border border-background-200/70 text-foreground-700 hover:bg-background-100' },
           ] as Array<{ icon: string; label: string; link: string; color: string; badge?: number }>).map((action, i) => (
             <Link

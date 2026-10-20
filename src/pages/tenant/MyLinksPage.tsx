@@ -58,6 +58,33 @@ function firstSentence(text: string | null | undefined, max = 110): string {
   return `${clean.slice(0, max).trimEnd()}…`;
 }
 
+type FeaturedKind = '' | 'product' | 'service' | 'annonce';
+
+interface MyLinksButton {
+  label: string;
+  url: string;
+  icon?: string;
+}
+
+interface MyLinksRow {
+  cover_url: string | null;
+  headline: string | null;
+  featured_kind: string | null;
+  featured_id: number | null;
+  buttons: unknown;
+}
+
+interface Featured {
+  kind: Exclude<FeaturedKind, ''>;
+  id: number;
+  title: string;
+  description: string | null;
+  price: number | null;
+  currency: string;
+  image: string | null;
+  href: string;
+}
+
 export default function MyLinksPage() {
   const { tenant, theme } = useTenant();
   const [products, setProducts] = useState<ProductRow[]>([]);
@@ -65,6 +92,10 @@ export default function MyLinksPage() {
   const [annonces, setAnnonces] = useState<AnnonceRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [copied, setCopied] = useState(false);
+  const [headline, setHeadline] = useState('');
+  const [coverUrl, setCoverUrl] = useState('');
+  const [buttons, setButtons] = useState<MyLinksButton[]>([]);
+  const [featured, setFeatured] = useState<Featured | null>(null);
 
   const caps = getStoreCapabilities(tenant?.type);
   const currency = tenant?.monaie || 'MAD';
@@ -76,6 +107,23 @@ export default function MyLinksPage() {
     (async () => {
       setLoading(true);
       try {
+        // Personnalisation choisie par le commerçant (fond, accroche, offre, boutons).
+        const cfgRes = await supabase
+          .from('merchant_mylinks')
+          .select('cover_url, headline, featured_kind, featured_id, buttons')
+          .eq('merchant_id', tenant.id)
+          .maybeSingle();
+        const cfg = (cfgRes.data || null) as MyLinksRow | null;
+        if (active && cfg) {
+          setCoverUrl(String(cfg.cover_url || ''));
+          setHeadline(String(cfg.headline || ''));
+          setButtons(
+            Array.isArray(cfg.buttons)
+              ? (cfg.buttons as MyLinksButton[]).filter((b) => b && String(b.label || '').trim() && String(b.url || '').trim())
+              : [],
+          );
+        }
+
         const [prodRes, servRes, annRes] = await Promise.all([
           supabase
             .from('product_items')
@@ -101,6 +149,70 @@ export default function MyLinksPage() {
         setProducts((prodRes.data || []) as ProductRow[]);
         setServices((servRes.data || []) as ServiceRow[]);
         setAnnonces((annRes.data || []) as AnnonceRow[]);
+
+        // Offre mise en avant (chargée séparément pour ne pas dépendre des listes).
+        const kind = String(cfg?.featured_kind || '') as FeaturedKind;
+        const fid = Number(cfg?.featured_id) || 0;
+        if (kind && fid > 0) {
+          if (kind === 'product') {
+            const { data } = await supabase
+              .from('product_items')
+              .select('id, name, description, price, currency, discount_enabled, discount_price, media')
+              .eq('id', fid)
+              .maybeSingle();
+            const p = data as ProductRow | null;
+            if (active && p) {
+              setFeatured({
+                kind: 'product',
+                id: p.id,
+                title: p.name,
+                description: p.description,
+                price: p.discount_enabled && p.discount_price != null ? p.discount_price : p.price,
+                currency: p.currency || currency,
+                image: getProductImage(p.media),
+                href: `/product/${p.id}`,
+              });
+            }
+          } else if (kind === 'service') {
+            const { data } = await supabase
+              .from('nospartenairesservices')
+              .select('id, titre, description, prix, prix_promo, product_image')
+              .eq('id', fid)
+              .maybeSingle();
+            const s = data as ServiceRow | null;
+            if (active && s) {
+              setFeatured({
+                kind: 'service',
+                id: s.id,
+                title: s.titre,
+                description: s.description,
+                price: s.prix_promo != null && Number(s.prix_promo) > 0 ? s.prix_promo : s.prix,
+                currency,
+                image: s.product_image,
+                href: `/service/${s.id}`,
+              });
+            }
+          } else if (kind === 'annonce') {
+            const { data } = await supabase
+              .from('annonce')
+              .select('id, titre, description, prix, image')
+              .eq('id', fid)
+              .maybeSingle();
+            const a = data as AnnonceRow | null;
+            if (active && a) {
+              setFeatured({
+                kind: 'annonce',
+                id: a.id,
+                title: a.titre,
+                description: a.description,
+                price: a.prix,
+                currency,
+                image: a.image,
+                href: `/annonce/${a.id}`,
+              });
+            }
+          }
+        }
       } catch {
         if (active) {
           setProducts([]);
@@ -136,8 +248,10 @@ export default function MyLinksPage() {
 
   const displayName = tenant.nomcommerce || tenant.name || tenant.user_name;
   const initial = (displayName || 'Z').trim().charAt(0).toUpperCase();
-  const cover = tenant.imageaboutus || '';
+  const cover = coverUrl || tenant.imageaboutus || '';
   const whatsappNumber = String(tenant.telephone || '').replace(/[^0-9]/g, '');
+  const shareText = encodeURIComponent(`${displayName} sur Zifek`);
+  const encodedShareUrl = encodeURIComponent(shareUrl);
 
   const copyLink = async () => {
     try {
@@ -187,14 +301,36 @@ export default function MyLinksPage() {
                   <span className="text-2xl md:text-3xl font-bold text-primary-600 font-heading">{initial}</span>
                 )}
               </div>
-              <button
-                type="button"
-                onClick={copyLink}
-                className="flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-background-50 border border-background-200/70 text-xs font-medium text-foreground-700 hover:bg-background-100 transition-colors cursor-pointer whitespace-nowrap"
-              >
-                <i className={copied ? 'ri-check-line text-primary-600' : 'ri-share-forward-line'}></i>
-                {copied ? 'Lien copié !' : 'Partager'}
-              </button>
+              <div className="flex items-center gap-1.5 flex-wrap justify-end">
+                <a
+                  href={`https://www.facebook.com/sharer/sharer.php?u=${encodedShareUrl}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title="Partager sur Facebook"
+                  aria-label="Partager sur Facebook"
+                  className="w-9 h-9 rounded-full bg-background-50 border border-background-200/70 text-foreground-600 hover:bg-background-100 hover:text-primary-700 transition-colors flex items-center justify-center no-underline"
+                >
+                  <i className="ri-facebook-circle-fill text-base"></i>
+                </a>
+                <a
+                  href={`https://wa.me/?text=${encodeURIComponent(`${displayName} — ${shareUrl}`)}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title="Partager sur WhatsApp"
+                  aria-label="Partager sur WhatsApp"
+                  className="w-9 h-9 rounded-full bg-background-50 border border-background-200/70 text-foreground-600 hover:bg-background-100 hover:text-accent-700 transition-colors flex items-center justify-center no-underline"
+                >
+                  <i className="ri-whatsapp-line text-base"></i>
+                </a>
+                <button
+                  type="button"
+                  onClick={copyLink}
+                  className="flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-background-50 border border-background-200/70 text-xs font-medium text-foreground-700 hover:bg-background-100 transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <i className={copied ? 'ri-check-line text-primary-600' : 'ri-share-forward-line'}></i>
+                  {copied ? 'Lien copié !' : 'Partager'}
+                </button>
+              </div>
             </div>
 
             <div className="mt-3">
@@ -216,12 +352,56 @@ export default function MyLinksPage() {
                   </span>
                 )}
               </div>
+              {headline && (
+                <p className="text-sm font-medium text-primary-700 mt-2 leading-snug">{headline}</p>
+              )}
               {tenant.description && (
                 <p className="text-sm text-foreground-600 mt-2.5 leading-relaxed">{tenant.description}</p>
               )}
             </div>
           </div>
         </div>
+
+        {/* ── Offre mise en avant ── */}
+        {featured && (
+          <div className="mt-4 rounded-lg border border-primary-200/70 overflow-hidden bg-background-50">
+            <div className="px-4 pt-3 pb-1 flex items-center gap-1.5">
+              <i className="ri-flashlight-line text-primary-600 text-sm"></i>
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-primary-700">Offre à la une</span>
+            </div>
+            <div className="flex flex-col sm:flex-row gap-3 p-3 pt-2">
+              <div className="w-full sm:w-32 h-32 rounded-md overflow-hidden bg-background-100 flex items-center justify-center flex-shrink-0">
+                {featured.image ? (
+                  <img
+                    src={featured.image}
+                    alt={featured.title}
+                    title={`${featured.title} — ${displayName}`}
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <i className="ri-image-line text-2xl text-foreground-300"></i>
+                )}
+              </div>
+              <div className="min-w-0 flex-1 flex flex-col">
+                <h2 className="text-base font-semibold text-foreground-950">{featured.title}</h2>
+                <p className="text-xs text-foreground-500 mt-1 line-clamp-2">{firstSentence(featured.description, 120)}</p>
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <span className="text-sm font-bold text-primary-700">{formatPrice(featured.price, featured.currency)}</span>
+                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-secondary-100 text-secondary-900">
+                    {featured.kind === 'product' ? 'Produit' : featured.kind === 'service' ? 'Service' : 'Annonce'}
+                  </span>
+                </div>
+                <Link
+                  to={featured.href}
+                  className="mt-auto pt-3 inline-flex items-center gap-1.5 text-xs font-semibold text-background-50 bg-primary-500 hover:bg-primary-600 transition-colors no-underline rounded-full px-3.5 py-2 w-fit whitespace-nowrap"
+                >
+                  Voir l&apos;offre
+                  <i className="ri-arrow-right-line"></i>
+                </Link>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* ── Liens rapides ── */}
         <div className="mt-4 space-y-2.5">
@@ -317,6 +497,27 @@ export default function MyLinksPage() {
             )}
           </div>
         </div>
+
+        {/* ── Boutons libres du commerçant ── */}
+        {buttons.length > 0 && (
+          <div className="mt-2.5 space-y-2.5">
+            {buttons.map((b, i) => (
+              <a
+                key={i}
+                href={/^https?:\/\//i.test(b.url) ? b.url : `https://${b.url}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center gap-3 px-4 py-3 rounded-lg bg-accent-50 border border-accent-100 hover:bg-accent-100 transition-colors no-underline"
+              >
+                <span className="w-9 h-9 rounded-full bg-accent-500 text-background-50 flex items-center justify-center flex-shrink-0">
+                  <i className={`${b.icon || 'ri-link'} text-base`}></i>
+                </span>
+                <span className="min-w-0 flex-1 text-sm font-medium text-foreground-900 truncate">{b.label}</span>
+                <i className="ri-arrow-right-up-line text-foreground-400 flex-shrink-0"></i>
+              </a>
+            ))}
+          </div>
+        )}
 
         {/* ── Réseaux sociaux ── */}
         {socials.length > 0 && (

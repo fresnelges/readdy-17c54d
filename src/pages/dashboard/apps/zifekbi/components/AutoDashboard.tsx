@@ -35,7 +35,7 @@ export default function AutoDashboard({
   const [dimension, setDimension] = useState(auto.dimensionColumns[0] || '');
   const [measure, setMeasure] = useState(auto.numericColumns[0] || '');
   const [agg, setAgg] = useState<Aggregation>('SUM');
-  const [chartType, setChartType] = useState<'bar' | 'line' | 'pie'>('bar');
+  const [chartType, setChartType] = useState<'bar' | 'line' | 'pie' | 'column' | 'area'>('bar');
   const [manualPoints, setManualPoints] = useState<{ label: string; value: number }[] | null>(null);
 
   const [insights, setInsights] = useState<Insight[]>([]);
@@ -155,9 +155,11 @@ export default function AutoDashboard({
           </div>
           <div>
             <label className="block text-[11px] font-medium text-foreground-600 mb-1">Type</label>
-            <select value={chartType} onChange={(e) => setChartType(e.target.value as 'bar' | 'line' | 'pie')} className="w-full px-3 py-2 border border-background-200/70 rounded-lg text-sm bg-background-50">
-              <option value="bar">Barres</option>
+            <select value={chartType} onChange={(e) => setChartType(e.target.value as 'bar' | 'line' | 'pie' | 'column' | 'area')} className="w-full px-3 py-2 border border-background-200/70 rounded-lg text-sm bg-background-50">
+              <option value="bar">Barres horizontales</option>
+              <option value="column">Colonnes</option>
               <option value="line">Ligne</option>
+              <option value="area">Aire</option>
               <option value="pie">Camembert</option>
             </select>
           </div>

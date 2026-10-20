@@ -48,6 +48,8 @@ const tooltipStyle = {
   color: 'oklch(var(--foreground-900))',
 } as const;
 
+export type ChartType = 'bar' | 'line' | 'pie' | 'column' | 'area';
+
 export default function ChartCard({
   title,
   chartType,
@@ -56,7 +58,7 @@ export default function ChartCard({
   onSelect,
 }: {
   title: string;
-  chartType: 'bar' | 'line' | 'pie';
+  chartType: ChartType;
   points: ChartPoint[];
   height?: number;
   onSelect?: (label: string) => void;
@@ -92,13 +94,20 @@ export default function ChartCard({
               <Tooltip contentStyle={tooltipStyle} />
               <Legend wrapperStyle={{ fontSize: 11 }} />
             </PieChart>
-          ) : chartType === 'line' ? (
+          ) : chartType === 'line' || chartType === 'area' ? (
             <LineChart data={points} margin={{ top: 5, right: 12, left: -12, bottom: 5 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="oklch(var(--foreground-200) / 0.4)" />
               <XAxis dataKey="label" {...axisProps} axisLine={{ stroke: 'oklch(var(--foreground-200) / 0.4)' }} />
               <YAxis {...axisProps} axisLine={false} />
               <Tooltip contentStyle={tooltipStyle} />
-              <Line type="monotone" dataKey="value" stroke="oklch(var(--primary-500))" strokeWidth={2} dot={{ r: 3, fill: 'oklch(var(--primary-500))', strokeWidth: 0 }} />
+              <Line
+                type="monotone"
+                dataKey="value"
+                stroke="oklch(var(--primary-500))"
+                strokeWidth={2}
+                fill={chartType === 'area' ? 'oklch(var(--primary-500) / 0.18)' : 'transparent'}
+                dot={{ r: 3, fill: 'oklch(var(--primary-500))', strokeWidth: 0 }}
+              />
             </LineChart>
           ) : (
             <BarChart data={points} margin={{ top: 5, right: 12, left: -12, bottom: 5 }}>
@@ -106,7 +115,13 @@ export default function ChartCard({
               <XAxis dataKey="label" {...axisProps} axisLine={{ stroke: 'oklch(var(--foreground-200) / 0.4)' }} />
               <YAxis {...axisProps} axisLine={false} />
               <Tooltip contentStyle={tooltipStyle} cursor={{ fill: 'oklch(var(--foreground-200) / 0.2)' }} />
-              <Bar dataKey="value" fill="oklch(var(--primary-500))" radius={[6, 6, 0, 0]} maxBarSize={56} onClick={handleSelect} />
+              <Bar
+                dataKey="value"
+                fill={chartType === 'column' ? 'oklch(var(--accent-500))' : 'oklch(var(--primary-500))'}
+                radius={[6, 6, 0, 0]}
+                maxBarSize={chartType === 'column' ? 34 : 56}
+                onClick={handleSelect}
+              />
             </BarChart>
           )}
         </ResponsiveContainer>

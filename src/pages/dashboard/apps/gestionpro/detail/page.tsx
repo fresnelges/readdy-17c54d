@@ -5,6 +5,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { getCommerceId } from '@/lib/ownership';
 import { buildExcelDocument } from '@/lib/excelExport';
 import ProjectFilesTab from '../components/ProjectFilesTab';
+import ProjectFinanceTab from './components/ProjectFinanceTab';
 import TaskRow from './components/TaskRow';
 import TaskDetailPanel from './components/TaskDetailPanel';
 import MemberAvatar from './components/MemberAvatar';
@@ -22,13 +23,14 @@ import {
   isTaskOverdue,
 } from './types';
 
-type Tab = 'liste' | 'kanban' | 'gantt' | 'utilisateurs' | 'fichiers';
+type Tab = 'liste' | 'kanban' | 'gantt' | 'utilisateurs' | 'fichiers' | 'finance';
 
 const TABS: { key: Tab; icon: string; label: string }[] = [
   { key: 'liste', icon: 'ri-list-check', label: 'Liste' },
   { key: 'kanban', icon: 'ri-layout-column-line', label: 'Kanban' },
   { key: 'gantt', icon: 'ri-bar-chart-horizontal-line', label: 'Gantt' },
   { key: 'utilisateurs', icon: 'ri-team-line', label: 'Membres' },
+  { key: 'finance', icon: 'ri-money-dollar-circle-line', label: 'Finance' },
   { key: 'fichiers', icon: 'ri-folder-line', label: 'Fichiers' },
 ];
 
@@ -724,6 +726,16 @@ export default function ProjectDetailPage({ initialTab = 'liste' }: { initialTab
               </div>
             )}
           </div>
+        )}
+
+        {/* FINANCE */}
+        {tab === 'finance' && (
+          <ProjectFinanceTab
+            projectId={projectId}
+            project={project}
+            clientName={getClientName(project.clientid)}
+            onProjectUpdated={fetchProject}
+          />
         )}
 
         {/* FICHIERS */}

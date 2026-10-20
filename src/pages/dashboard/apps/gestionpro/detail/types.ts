@@ -7,6 +7,10 @@ export interface Project {
   datedefin: string;
   clientid: number;
   owner: number;
+  /** Budget convenu (stocké en texte dans la table projet). */
+  budget?: string | null;
+  montantpaye?: number | null;
+  montantrestant?: number | null;
 }
 
 export interface Task {

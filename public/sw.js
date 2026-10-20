@@ -272,10 +272,16 @@ self.addEventListener('notificationclick', (event) => {
   // On privilégie TOUJOURS une navigation sur l'origine du service worker
   // (celle du PWA installé). Ainsi, si l'application est installée, le clic
   // ouvre la page DANS le PWA plutôt que dans un nouvel onglet navigateur.
+  // ⚠️ On ne conserve QUE le chemin interne (pathname + query + hash). Si la
+  // notification pointe vers le domaine personnalisé du commerce alors que
+  // l'app installée vit sur un autre sous-domaine, ouvrir l'URL absolue
+  // sortait du PWA et lançait une page séparée dans le navigateur. En
+  // naviguant toujours sur l'origine du service worker, le clic reste DANS
+  // l'application installée.
   let targetPath = raw;
   try {
     const u = new URL(raw, self.location.origin);
-    targetPath = u.origin === self.location.origin ? `${u.pathname}${u.search}${u.hash}` : raw;
+    targetPath = `${u.pathname}${u.search}${u.hash}` || BASE;
   } catch (e) {
     targetPath = raw;
   }
@@ -309,7 +315,9 @@ self.addEventListener('notificationclick', (event) => {
       // 3) Aucune fenêtre ouverte : on ouvre la cible (PWA si installée, sinon
       //    le navigateur où la notification a été activée).
       if (self.clients.openWindow) {
-        await self.clients.openWindow(targetPath.startsWith('/') ? self.location.origin + targetPath : targetPath);
+        await self.clients.openWindow(
+          targetPath.startsWith('/') ? `${self.location.origin}${targetPath}` : targetPath,
+        );
       }
     })(),
   );
