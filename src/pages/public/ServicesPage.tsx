@@ -8,6 +8,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { useFavorites } from '@/hooks/useFavorites';
 import FavoriteBadge from '@/components/feature/FavoriteBadge';
 import { normalizeCurrency } from '@/lib/currency';
+import { useDisplayCurrency } from '@/hooks/useDisplayCurrency';
 
 interface ServiceItem {
   id: number;
@@ -55,6 +56,9 @@ export default function ServicesPublic() {
   };
 
   const monaie = normalizeCurrency(tenant?.monaie || 'MAD');
+  // Prix des services affichés dans la devise choisie par le visiteur
+  // (conversion au taux du jour), la monnaie du marchand restant la référence.
+  const { display, original } = useDisplayCurrency(monaie);
 
   const getServiceImages = (productImage: string): string[] => {
     if (!productImage) return [];
@@ -361,11 +365,11 @@ export default function ServicesPublic() {
                         <div className="text-right flex-shrink-0">
                           {service.prix_promo ? (
                             <>
-                              <span className="text-base font-bold text-primary-600 block">{service.prix_promo.toLocaleString()} {monaie}</span>
-                              <span className="text-xs text-foreground-400 line-through">{service.prix.toLocaleString()} {monaie}</span>
+                              <span className="text-base font-bold text-primary-600 block">{display(Number(service.prix_promo), monaie)}</span>
+                              <span className="text-xs text-foreground-400 line-through">{display(Number(service.prix), monaie)}</span>
                             </>
                           ) : (
-                            <span className="text-base font-bold text-primary-600">{service.prix.toLocaleString()} {monaie}</span>
+                            <span className="text-base font-bold text-primary-600">{display(Number(service.prix), monaie)}</span>
                           )}
                         </div>
                       </div>
@@ -386,6 +390,11 @@ export default function ServicesPublic() {
                             <span key={tag} className="px-2 py-0.5 bg-secondary-50 text-secondary-700 rounded-full text-xs">{tag.trim()}</span>
                           ))}
                         </div>
+                      )}
+                      {original(Number(service.prix_promo ?? service.prix), monaie) && (
+                        <span className="block -mt-2 mb-2 text-[11px] text-foreground-400">
+                          {original(Number(service.prix_promo ?? service.prix), monaie)}
+                        </span>
                       )}
                       {service.detailssup && (
                         <p className="text-xs text-foreground-400 mt-2 line-clamp-3">{service.detailssup}</p>

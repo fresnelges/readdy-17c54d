@@ -219,6 +219,8 @@ export default function TenantNavbar() {
     allLinks.push({ key: 'services', path: '/marketplace/services', label: 'Services', icon: 'ri-service-line', isExternal: false });
     allLinks.push({ key: 'produits', path: '/marketplace/produits', label: 'Produits', icon: 'ri-shopping-bag-line', isExternal: false });
     allLinks.push({ key: 'professionnels', path: '/vendeurs', label: 'Professionnels', icon: 'ri-store-2-line', isExternal: false });
+    // Publier une annonce : accès direct au formulaire public de dépôt d'annonce.
+    allLinks.push({ key: 'publier', path: '/publier-annonce', label: 'Publier une annonce', icon: 'ri-megaphone-line', isExternal: false });
   } else {
     // Ordre demandé : Services AVANT Produits (comptes Mixtes), puis Réserver.
     if (caps.services && navCounts.services > 0) {
@@ -246,6 +248,10 @@ export default function TenantNavbar() {
   // Sur une marketplace : catégories + vendeurs, et l'espace vendeur si connecté en tant que vendeur
   if (isMarketplaceTheme(theme) && !isMarketplaceMixedAccount(tenant.type, tenant.typecompte)) {
     allLinks.push({ key: 'categories', path: '/categories', label: 'Catégories', icon: 'ri-apps-2-line', isExternal: false });
+    allLinks.push({ key: 'annonces', path: '/annonces', label: 'Annonces', icon: 'ri-megaphone-line', isExternal: false });
+    // Publier une annonce : le visiteur (même sans compte) arrive sur le
+    // formulaire public de dépôt d'annonce de la marketplace.
+    allLinks.push({ key: 'publier', path: '/publier-annonce', label: 'Publier une annonce', icon: 'ri-add-circle-line', isExternal: false });
     allLinks.push({ key: 'vendeurs', path: '/vendeurs', label: 'Nos vendeurs', icon: 'ri-store-2-line', isExternal: false });
     if (user && isVendorHere) {
       allLinks.push({ key: 'espace', path: '/vendor-dashboard', label: 'Mon tableau de bord', icon: 'ri-dashboard-line', isExternal: false });

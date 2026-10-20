@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useTenant } from '@/hooks/useTenant';
 import { normalizeCurrency } from '@/lib/currency';
+import { useDisplayCurrency } from '@/hooks/useDisplayCurrency';
 import { resolveStoreName } from '@/lib/display';
 import { resolveMediaUrl } from '@/lib/mediaUrl';
 import { buildWhatsAppUrl, cleanWhatsAppNumber, useStoreWhatsApp } from '@/hooks/useStoreWhatsApp';
@@ -33,10 +34,10 @@ import {
 // et carte de localisation.
 // ─────────────────────────────────────────────────────────────
 
-function priceLabel(prix: string | null, monaie: string): string {
+function priceLabel(prix: string | null, display: (amount: number, from?: string) => string, native: string): string {
   const n = Number(prix);
   if (!prix || Number.isNaN(n) || n <= 0) return 'Prix à discuter';
-  return `${n.toLocaleString()} ${monaie}`;
+  return display(n, native);
 }
 
 function typeMeta(type: string | null | undefined): { label: string; icon: string; className: string } {
@@ -60,6 +61,8 @@ export default function DetailAnnoncePage() {
   useThemePageTracking('annonce', tenant?.id ?? null, isTenant && !!tenant);
   const storeWhatsApp = useStoreWhatsApp();
   const monaie = normalizeCurrency(tenant?.monaie || 'MAD');
+  // Prix affichés dans la devise choisie par le visiteur (taux du jour).
+  const { display, original } = useDisplayCurrency(monaie);
   const storeName = resolveStoreName(tenant, theme);
   // Nature attendue par la route : /produit, /service ou /annonce.
   const routeKind = location.pathname.split('/').filter(Boolean)[0] || 'annonce';
@@ -170,7 +173,7 @@ export default function DetailAnnoncePage() {
   const videos = useMemo(() => parseMediaList(annonce?.video), [annonce?.video]);
   const whatsappNumber = cleanWhatsAppNumber(contactPhone) || storeWhatsApp.number;
   const whatsappMessage = annonce
-    ? `Bonjour, je suis intéressé(e) par votre annonce « ${annonce.titre} »${Number(annonce.prix) > 0 ? ` (${priceLabel(annonce.prix, monaie)})` : ''}. Est-elle toujours disponible ?`
+    ? `Bonjour, je suis intéressé(e) par votre annonce « ${annonce.titre} »${Number(annonce.prix) > 0 ? ` (${priceLabel(annonce.prix, display, monaie)})` : ''}. Est-elle toujours disponible ?`
     : 'Bonjour, je vous contacte au sujet de votre annonce.';
   const whatsappUrl = buildWhatsAppUrl(whatsappNumber, whatsappMessage);
 
@@ -350,7 +353,10 @@ export default function DetailAnnoncePage() {
             )}
 
             <div className="flex items-end gap-3 mb-4">
-              <span className="text-2xl md:text-3xl font-bold text-primary-600">{priceLabel(annonce.prix, monaie)}</span>
+              <span className="text-2xl md:text-3xl font-bold text-primary-600">{priceLabel(annonce.prix, display, monaie)}</span>
+              {priceValue > 0 && original(priceValue, monaie) && (
+                <span className="text-sm text-foreground-400 mb-1">{original(priceValue, monaie)}</span>
+              )}
             </div>
 
             <div className="flex items-center gap-4 text-sm text-foreground-500 mb-6 flex-wrap">

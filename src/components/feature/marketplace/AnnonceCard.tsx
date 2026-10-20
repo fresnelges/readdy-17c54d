@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom';
 import { resolveMediaUrl } from '@/lib/mediaUrl';
+import { useDisplayCurrency } from '@/hooks/useDisplayCurrency';
 import { contentDetailPath, isProductType, isServiceType, isAnnonceUnavailable, type MarketplaceAnnonce } from '@/lib/marketplaceCatalog';
 import VendorRatingBadge from '@/components/feature/marketplace/VendorRatingBadge';
 import type { VendorRating } from '@/lib/vendorReviews';
@@ -26,10 +27,10 @@ interface AnnonceCardProps {
   categoryNames?: Record<number, string>;
 }
 
-function priceLabel(prix: string | null, monaie: string): string {
+function priceLabel(prix: string | null, display: (amount: number, from?: string) => string, native: string): string {
   const n = Number(prix);
   if (!prix || Number.isNaN(n) || n <= 0) return 'Prix à discuter';
-  return `${n.toLocaleString()} ${monaie}`;
+  return display(n, native);
 }
 
 function typeBadge(annonce: MarketplaceAnnonce): { label: string; icon: string; className: string } {
@@ -49,6 +50,12 @@ function typeBadge(annonce: MarketplaceAnnonce): { label: string; icon: string; 
 export default function AnnonceCard({ annonce, monaie, className = '', sellerName, sellerRating, reserveHref, categoryNames }: AnnonceCardProps) {
   const img = resolveMediaUrl(annonce.image);
   const badge = typeBadge(annonce);
+  // Prix convertis dans la devise d'affichage choisie par le visiteur
+  // (taux du jour), la monnaie du marchand restant la référence.
+  const { display, original } = useDisplayCurrency(monaie);
+  const rawPrice = Number(annonce.prix);
+  const hasPrice = Boolean(annonce.prix) && !Number.isNaN(rawPrice) && rawPrice > 0;
+  const convertedSub = hasPrice ? original(rawPrice, monaie) : null;
 
   // Chaîne de catégorie complète (du plus général au plus précis).
   const categoryChain = categoryNames
@@ -127,7 +134,10 @@ export default function AnnonceCard({ annonce, monaie, className = '', sellerNam
           <p className="text-xs text-foreground-500 line-clamp-2 mb-2">{annonce.description}</p>
         )}
         <div className="mt-auto pt-2">
-          <div className="text-base font-bold text-primary-600">{priceLabel(annonce.prix, monaie)}</div>
+          <div className="text-base font-bold text-primary-600">{priceLabel(annonce.prix, display, monaie)}</div>
+          {convertedSub && (
+            <div className="text-[10px] text-foreground-400">{convertedSub}</div>
+          )}
           <div className="flex items-center justify-between gap-2 mt-1.5">
             <span className="text-[11px] text-foreground-400 flex items-center gap-1 min-w-0 truncate">
               <i className="ri-map-pin-line"></i>

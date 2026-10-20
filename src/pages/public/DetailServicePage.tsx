@@ -4,6 +4,7 @@ import { supabase } from '@/lib/supabase';
 import { useTenant } from '@/hooks/useTenant';
 import { useStoreWhatsApp, buildWhatsAppUrl } from '@/hooks/useStoreWhatsApp';
 import { htmlToText } from '@/lib/display';
+import { useDisplayCurrency } from '@/hooks/useDisplayCurrency';
 import { getOrganizationByCommerce } from '@/lib/zifekCore';
 import ReviewsSection from '@/components/feature/ReviewsSection';
 import FavoriteButton from '@/components/feature/FavoriteButton';
@@ -40,6 +41,8 @@ export default function DetailServicePage() {
   const [categoryChain, setCategoryChain] = useState<{ id: number; nom: string }[]>([]);
 
   const monaie = tenant?.monaie || 'MAD';
+  // Prix affichés dans la devise choisie par le visiteur (taux du jour).
+  const { display, original } = useDisplayCurrency(monaie);
 
   useEffect(() => {
     if (!id) {
@@ -149,7 +152,7 @@ export default function DetailServicePage() {
   const whatsappUrl = service
     ? buildWhatsAppUrl(
         whatsapp.number,
-        `Bonjour ${tenant?.nomcommerce || ''}, je suis intéressé par votre service : ${service.titre} (${(promo ?? price).toLocaleString()} ${monaie}).`,
+        `Bonjour ${tenant?.nomcommerce || ''}, je suis intéressé par votre service : ${service.titre} (${display(promo ?? price, monaie)}).`,
       )
     : '#';
 
@@ -253,14 +256,17 @@ export default function DetailServicePage() {
             </div>
 
             {/* Prix */}
-            <div className="flex items-end gap-3 mb-4">
+            <div className="flex items-end gap-3 flex-wrap mb-4">
               <span className="text-2xl md:text-3xl font-bold text-primary-600">
-                {(promo ?? price).toLocaleString()} {monaie}
+                {display(promo ?? price, monaie)}
               </span>
               {promo != null && (
                 <span className="text-base text-foreground-400 line-through mb-1">
-                  {price.toLocaleString()} {monaie}
+                  {display(price, monaie)}
                 </span>
+              )}
+              {original(promo ?? price, monaie) && (
+                <span className="text-xs text-foreground-400 mb-1">{original(promo ?? price, monaie)}</span>
               )}
             </div>
 

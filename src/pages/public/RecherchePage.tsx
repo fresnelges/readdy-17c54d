@@ -3,6 +3,8 @@ import { useSearchParams } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useTenant } from '@/hooks/useTenant';
 import { getProductImage } from '@/lib/productMedia';
+import { normalizeCurrency } from '@/lib/currency';
+import { useDisplayCurrency } from '@/hooks/useDisplayCurrency';
 
 interface ProductItem {
   id: number;
@@ -88,7 +90,9 @@ export default function RecherchePublic() {
       .finally(() => setLoading(false));
   }, [q, isTenant, tenant]);
 
-  const monaie = tenant?.monaie || 'MAD';
+  const monaie = normalizeCurrency(tenant?.monaie || 'MAD');
+  // Résultats de recherche affichés dans la devise choisie par le visiteur.
+  const { display } = useDisplayCurrency(monaie);
   const total = products.length + services.length;
 
   return (
@@ -182,15 +186,15 @@ export default function RecherchePublic() {
                               {promo && product.discount_price != null ? (
                                 <>
                                   <span className="text-base font-bold text-primary-600">
-                                    {Number(product.discount_price).toLocaleString()} {monaie}
+                                    {display(Number(product.discount_price), monaie)}
                                   </span>
                                   <span className="text-xs text-foreground-400 line-through">
-                                    {price.toLocaleString()} {monaie}
+                                    {display(price, monaie)}
                                   </span>
                                 </>
                               ) : (
                                 <span className="text-base font-bold text-primary-600">
-                                  {price ? `${price.toLocaleString()} ${monaie}` : ''}
+                                  {price ? display(price, monaie) : ''}
                                 </span>
                               )}
                             </div>
@@ -241,15 +245,15 @@ export default function RecherchePublic() {
                                 {service.prix_promo ? (
                                   <>
                                     <span className="text-base font-bold text-primary-600 block">
-                                      {Number(service.prix_promo).toLocaleString()} {monaie}
+                                      {display(Number(service.prix_promo), monaie)}
                                     </span>
                                     <span className="text-xs text-foreground-400 line-through">
-                                      {prix.toLocaleString()} {monaie}
+                                      {display(prix, monaie)}
                                     </span>
                                   </>
                                 ) : (
                                   <span className="text-base font-bold text-primary-600">
-                                    {prix ? `${prix.toLocaleString()} ${monaie}` : ''}
+                                    {prix ? display(prix, monaie) : ''}
                                   </span>
                                 )}
                               </div>

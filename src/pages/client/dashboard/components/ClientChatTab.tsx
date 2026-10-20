@@ -176,6 +176,22 @@ function isShowCartRequest(text: string): boolean {
   return SHOW_CART_RE.test(text);
 }
 
+/**
+ * Détecte une COMMANDE DIRECTE désignant une offre précise
+ * (« commande-moi le service Assurance maladie d'informaplus »,
+ *  « achète ce produit », « je veux commander la carte entrepreneur »).
+ * Contrairement à « passe ma commande » (qui valide le panier), ici le client
+ * demande un contenu nommé : l'assistant doit l'ajouter au panier puis
+ * demander confirmation avant d'envoyer la commande.
+ */
+function isDirectOrderRequest(text: string): boolean {
+  const t = text.trim();
+  if (!t) return false;
+  if (isOrderRequest(t) || isOrderTrackRequest(t) || isShowCartRequest(t) || isAddToCartRequest(t)) return false;
+  return /^(?:je\s+)?(?:(?:veux|voudrais|souhaite|peux[- ]tu|pouvez[- ]vous|merci\s+de)\s+)?(?:me\s+)?(?:commande[- ]moi|commandes[- ]moi|commander|commande|ach[eè]te[- ]moi|ach[eè]te|acheter|prends|prendre|r[eé]serve[- ]moi|r[eé]server)\b[\s\S]{3,}$/i.test(t)
+    || /\b(?:commande[- ]moi|commandes[- ]moi|ach[eè]te[- ]moi|r[eé]serve[- ]moi)\b/i.test(t);
+}
+
 const ORDER_STATUS_LABELS: Record<string, string> = {
   'En attente': 'En attente',
   'en attente': 'En attente',
@@ -446,6 +462,72 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
 
   // ── Favoris : enregistrer un résultat du chat d'un seul clic (cœur). ──
   const { isFav, toggle: toggleFav } = useFavorites();
+
+  /**
+   * Retrouve l'offre visée par une commande directe (« commande-moi le service
+   * Assurance maladie d'informaplus ») : d'abord un contenu déjà affiché dans
+   * la conversation, sinon le résultat dont le nom / la boutique correspond le
+   * mieux au message.
+   */
+  const resolveOrderTarget = useCallback((text: string, results: SearchResult[]): SearchResult | null => {
+    const referenced = findReferencedResult(text, messages);
+    if (referenced) return referenced;
+
+    const candidates = results.filter((r) => r.type === 'produit' || r.type === 'service' || r.type === 'service_réservation');
+    if (candidates.length === 0) return null;
+
+    const t = foldText(text);
+    let best: SearchResult | null = null;
+    let bestScore = 0;
+    for (const r of candidates) {
+      const words = foldText(r.name).split(/[^a-z0-9]+/).filter((w) => w.length >= 3);
+      let score = 0;
+      for (const w of words) if (t.includes(w)) score += 2;
+      const shop = r.boutique?.name ? foldText(r.boutique.name) : '';
+      if (shop && t.includes(shop)) score += 3;
+      if (score > bestScore) { best = r; bestScore = score; }
+    }
+    // Aucune correspondance littérale : le backend a déjà classé par pertinence.
+    return best || candidates[0];
+  }, [messages]);
+
+  /**
+   * Ajoute l'offre visée au panier puis ouvre le récapitulatif de commande :
+   * le client confirme explicitement avant que la commande soit envoyée.
+   */
+  const startOrderWithTarget = useCallback(async (
+    target: SearchResult,
+    results: SearchResult[],
+  ): Promise<void> => {
+    const shop = target.boutique?.name ? ` (${target.boutique.name})` : '';
+    const already = items.some((i) => i.product.id === target.id);
+    if (already) {
+      setCartOpen(false);
+      setCheckoutOpen(true);
+      setMessages((prev) => [...prev, {
+        role: 'assistant',
+        content: `🧾 « ${target.name} »${shop} est déjà dans votre panier. Vérifiez le récapitulatif ci-dessous puis confirmez la commande.`,
+        results,
+      }]);
+      return;
+    }
+    const added = await addProductToCart(target);
+    if (!added) {
+      setMessages((prev) => [...prev, {
+        role: 'assistant',
+        content: `Je n'ai pas pu ajouter « ${target.name} » au panier (commerce fermé ou rupture de stock).`,
+        results,
+      }]);
+      return;
+    }
+    setCartOpen(false);
+    setCheckoutOpen(true);
+    setMessages((prev) => [...prev, {
+      role: 'assistant',
+      content: `🧾 J'ai ajouté « ${target.name} »${shop} à votre panier. Vérifiez le récapitulatif ci-dessous, ajoutez votre adresse si besoin, puis confirmez la commande — rien n'est envoyé avant votre validation.`,
+      results,
+    }]);
+  }, [items, addProductToCart]);
 
   const toggleFavoriteResult = useCallback(async (r: SearchResult) => {
     if (!user) return;
@@ -802,7 +884,35 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
     // et on confirme dans le fil. Aucune redirection hors du chat.
     if (isOrderRequest(text)) {
       if (items.length === 0) {
-        pushAssistant("🛒 Votre panier est vide pour l'instant. Demandez-moi de trouver un produit, puis cliquez sur « Commander » pour l'ajouter au panier.");
+        // Panier vide : le message désigne peut-être une offre précise
+        // (« passe la commande du service Assurance maladie d'informaplus »).
+        // On la retrouve puis on la met au panier au lieu de répondre « vide ».
+        const referenced = findReferencedResult(text, messages);
+        if (referenced && referenced.type !== 'boutique') {
+          await startOrderWithTarget(referenced, [referenced]);
+          setLoading(false);
+          return;
+        }
+        try {
+          const { data } = await supabase.functions.invoke('zifek-client-chat', {
+            body: {
+              message: text,
+              userId: user.id,
+              history: historyPayload,
+              userCity: user["Ville"] || '',
+              userCountry: user["Pays"] || '',
+            },
+          });
+          const results = (data?.results || []) as SearchResult[];
+          const target = results.length > 0 ? resolveOrderTarget(text, results) : null;
+          if (target) {
+            await startOrderWithTarget(target, results);
+          } else {
+            pushAssistant("🛒 Votre panier est vide et je n'ai pas identifié l'offre à commander. Nommez le produit ou le service (ex. « commande-moi le service Assurance maladie d'informaplus »).");
+          }
+        } catch {
+          pushAssistant("🛒 Votre panier est vide pour l'instant. Nommez le produit ou le service à commander et je l'ajoute.");
+        }
         setLoading(false);
         return;
       }
@@ -850,6 +960,24 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
         })));
       }
 
+      // 🛒 Commande directe désignant une offre précise
+      // (« commande-moi le service Assurance maladie d'informaplus ») :
+      // on l'ajoute réellement au panier puis on demande confirmation.
+      if (isDirectOrderRequest(text)) {
+        const target = resolveOrderTarget(text, results);
+        if (target) {
+          await startOrderWithTarget(target, results);
+        } else {
+          setMessages((prev) => [...prev, {
+            role: 'assistant',
+            content: reply || "Je n'ai pas identifié précisément l'offre à commander. Précisez le nom du produit ou du service.",
+            results,
+          }]);
+        }
+        setLoading(false);
+        return;
+      }
+
       // 🛒 Si le client demande explicitement de mettre un produit au panier,
       // on l'ajoute RÉELLEMENT (au lieu de laisser l'IA prétendre l'avoir fait).
       const inStockProducts = productResults.filter((r) => !isOutOfStock(r));
@@ -879,7 +1007,7 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
       }]);
     }
     setLoading(false);
-  }, [input, loading, user, messages, items, subtotal, currency, chatCurrency, clearCart, pushAssistant, addProductToCart]);
+  }, [input, loading, user, messages, items, subtotal, currency, chatCurrency, clearCart, pushAssistant, addProductToCart, resolveOrderTarget, startOrderWithTarget]);
 
   // Confirmation finale : c'est ici (et seulement ici) que la commande du chat
   // IA est réellement créée, après validation du récapitulatif par le client.
@@ -1374,6 +1502,20 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
                             Voir les disponibilités
                           </button>
                         )}
+                        {result.type === 'service' && (
+                          <button
+                            type="button"
+                            onClick={async (e) => {
+                              e.stopPropagation();
+                              await startOrderWithTarget(result, [result]);
+                            }}
+                            className="inline-flex items-center gap-1.5 text-[10px] font-semibold text-accent-700 bg-accent-50 px-2 py-1 rounded-full hover:bg-accent-100 transition-colors cursor-pointer whitespace-nowrap"
+                            title="Ajouter ce service au panier puis confirmer la commande"
+                          >
+                            <i className="ri-shopping-cart-2-line text-xs"></i>
+                            Commander
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={(e) => { e.stopPropagation(); handleNotWhatISearch(result); }}
@@ -1762,6 +1904,27 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
                     Commander
                   </button>
                 )
+              ) : selected.type === 'service' ? (
+                <div className="space-y-2">
+                  <button
+                    onClick={async () => {
+                      const target = selected;
+                      setSelected(null);
+                      await startOrderWithTarget(target, [target]);
+                    }}
+                    className="w-full py-3 bg-primary-500 text-background-50 rounded-full text-sm font-bold hover:bg-primary-600 transition-colors cursor-pointer flex items-center justify-center gap-2 whitespace-nowrap"
+                  >
+                    <i className="ri-shopping-cart-2-line"></i>
+                    Commander
+                  </button>
+                  <button
+                    onClick={() => { handleAction(selected); setSelected(null); }}
+                    className="w-full py-3 bg-background-100 border border-background-200/70 text-foreground-700 rounded-full text-sm font-medium hover:bg-background-200/70 transition-colors cursor-pointer flex items-center justify-center gap-2 whitespace-nowrap"
+                  >
+                    <i className="ri-store-2-line"></i>
+                    Voir la page du service
+                  </button>
+                </div>
               ) : (
                 <button
                   onClick={() => { handleAction(selected); setSelected(null); }}

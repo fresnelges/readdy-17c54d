@@ -4,6 +4,8 @@ import { supabase } from '@/lib/supabase';
 import { useTenant } from '@/hooks/useTenant';
 import { useSectionContent } from '@/hooks/useSectionContent';
 import { useThemePageTracking } from '@/hooks/useThemePageTracking';
+import { normalizeCurrency } from '@/lib/currency';
+import { useDisplayCurrency } from '@/hooks/useDisplayCurrency';
 
 interface PortfolioItem {
   id: number;
@@ -43,6 +45,9 @@ export default function PortfolioPublic() {
   const [searchParams] = useSearchParams();
   const openItemId = Number(searchParams.get('item') || 0);
   const autoOpenedRef = useRef(false);
+  // Prix affichés dans la devise choisie par le visiteur (taux du jour).
+  const monaie = normalizeCurrency(tenant?.monaie || 'MAD');
+  const { display } = useDisplayCurrency(monaie);
 
   useEffect(() => {
     setLoading(true);
@@ -211,7 +216,7 @@ export default function PortfolioPublic() {
                     <div className="flex items-start justify-between gap-2 mb-2">
                       <h3 className="text-base font-semibold text-foreground-900">{item.titre}</h3>
                       {item.prix > 0 && (
-                        <span className="text-sm font-bold text-primary-600 whitespace-nowrap flex-shrink-0">{item.prix.toLocaleString()} {tenant?.monaie || 'MAD'}</span>
+                        <span className="text-sm font-bold text-primary-600 whitespace-nowrap flex-shrink-0">{display(item.prix, monaie)}</span>
                       )}
                     </div>
                     {item.categorie_id && catNameMap.get(item.categorie_id) && (
@@ -305,7 +310,7 @@ export default function PortfolioPublic() {
 
               {detailItem.prix > 0 && (
                 <span className="text-xl font-bold text-primary-600 block">
-                  {detailItem.prix.toLocaleString()} {tenant?.monaie || 'MAD'}
+                  {display(detailItem.prix, monaie)}
                 </span>
               )}
 

@@ -173,7 +173,17 @@ export function loadExchangeRates(force = false): Promise<boolean> {
       const raw = localStorage.getItem(FX_STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as { ts: number; rates: Record<string, number> };
-        if (parsed?.rates && Date.now() - parsed.ts < FX_TTL_MS) {
+        // Le cache n'est réutilisé que s'il date du MÊME JOUR et reste dans la
+        // fenêtre TTL : les taux affichés sont ainsi toujours ceux du jour.
+        const sameDay = (() => {
+          if (!parsed?.ts) return false;
+          const cached = new Date(parsed.ts);
+          const now = new Date();
+          return cached.getFullYear() === now.getFullYear()
+            && cached.getMonth() === now.getMonth()
+            && cached.getDate() === now.getDate();
+        })();
+        if (parsed?.rates && sameDay && Date.now() - parsed.ts < FX_TTL_MS) {
           setLiveRates(parsed.rates);
           ratesPromise = Promise.resolve(true);
           return ratesPromise;

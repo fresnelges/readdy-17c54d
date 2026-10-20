@@ -3552,3 +3552,25 @@ Avant, seuls le CSS du thème était injecté ; la structure des pages restait d
 - **Migration** : `UPDATE nospartenairesservices SET categorie_id = 168 WHERE id IN (67,68,69)`.
 - **Vérifié** : **build ✅**, fonctions `zifek-client-chat` et `mon-assistant` **déployées**.
 - **À vérifier en réel** : reposez « je veux refaire le passport à Fès » (le service informaplus doit être proposé), cliquez sur « Voir les disponibilités » d'un service réservable, et ouvrez un client depuis `/dashboard/customers` (la fiche doit s'afficher, pas le carnet de crédit).
+
+### Phase 182 : Annonces dans la nav marketplace, conversion de devise généralisée & commande directe par l'IA ✅
+- **Objectif** : rendre « Publier une annonce » accessible depuis les sites marketplace, faire que **tous** les montants publics (services, annonces, marketplace, réservations, portfolio, recherche) se convertissent dans la devise choisie par le visiteur au **taux du jour**, et faire que l'assistant IA client **ajoute réellement au panier** une offre commandée par son nom avant de demander confirmation.
+
+#### A. Navigation marketplace — « Publier une annonce » ✅
+- Lien **« Publier une annonce »** (`/publier-annonce`) ajouté à la barre de navigation publique : pour les comptes **marketplace mixte** et pour les sites à **thème marketplace** (avec, dans ce second cas, un lien **« Annonces »** vers `/annonces`).
+- **Fichier** : `src/pages/tenant/TenantNavbar.tsx`.
+
+#### B. Conversion de devise sur tout le site public ✅
+- **Cause** : le sélecteur de devise changeait bien la devise d'affichage, mais plusieurs pages publiques affichaient encore le prix **brut** dans la monnaie du marchand (services, annonces, marketplace, recherche, portfolio).
+- `useDisplayCurrency` désormais consommé sur : `ServicesPage`, `DetailServicePage`, `AnnonceCard` (donc **annonces**, **catalogues marketplace** et **boutique vendeur**), `DetailAnnoncePage`, `RecherchePage`, `PortfolioPage`.
+- Prix principal converti + **montant d'origine** affiché en petit quand la devise diffère (transparence sur le prix réel du marchand).
+- **Taux du jour garanti** : le cache des taux (`localStorage`) n'est réutilisé que s'il date du **même jour** et reste dans la fenêtre TTL → rafraîchissement quotidien automatique (`src/lib/currency.ts`).
+
+#### C. Assistant IA client — commande directe avec confirmation ✅
+- **Cause** : le panier n'était alimenté que par des formulations d'ajout explicite (« mets dans mon panier ») ; « commande-moi le service X » partait en simple recherche, et « passe la commande du service X » répondait « panier vide ».
+- Nouvelle détection `isDirectOrderRequest` (« commande-moi X », « achète Y », « je veux commander Z ») + `resolveOrderTarget` (offre déjà citée dans le fil, sinon meilleure correspondance de nom/boutique parmi les résultats).
+- `startOrderWithTarget` : ajoute réellement l'offre au panier puis ouvre le **récapitulatif de commande** — la commande n'est créée qu'après **confirmation explicite** du client.
+- Panier vide + demande de commande nommée : l'assistant **retrouve l'offre** (contexte du fil puis nouvelle recherche) au lieu de répondre « panier vide ».
+- Bouton **« Commander »** ajouté sur les cartes de service du chat et dans la fenêtre de détail d'un service.
+- Prompt de `zifek-client-chat` ajusté : une demande de commande renvoie l'offre demandée, sans jamais prétendre que la commande est passée.
+- **Fichiers** : `src/pages/client/dashboard/components/ClientChatTab.tsx`, `supabase/functions/zifek-client-chat/index.ts` (redéployée).
