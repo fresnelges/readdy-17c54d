@@ -6,6 +6,7 @@ import { recordReferralCommission } from '@/lib/parrainage';
 import {
   FEEXPAY_CURRENCY,
   computeFeexPayAmount,
+  defaultXofRate,
   getFeexPayActiveCountries,
   isFeexPayAmountValid,
   resolveFeexPayNetworks,
@@ -41,6 +42,25 @@ const FALLBACK_PLANS: Plan[] = [
   { key: 'business', name: 'Business', monthly: 100, annual: null, features: ['Boutiques illimitées', 'Nom de domaine personnalisé', 'API & intégrations', 'Accompagnement dédié'], description: 'Pour les entreprises ambitieuses', moisGratuits: 0, personnalise: false },
   { key: 'personnalise', name: 'Personnalisé', monthly: 0, annual: null, features: [], description: 'Sur devis — contactez le service client Zifek', moisGratuits: 0, personnalise: true },
 ];
+
+/**
+ * Récupère le message d'erreur réel renvoyé par une Edge Function
+ * (supabase-js masque le corps de la réponse derrière `context`).
+ */
+async function readFunctionError(error: unknown, fallback: string): Promise<string> {
+  const ctx = (error as { context?: { json?: () => Promise<{ error?: string }> } }).context;
+  if (ctx && typeof ctx.json === 'function') {
+    try {
+      const body = await ctx.json();
+      if (body?.error) return String(body.error);
+    } catch {
+      /* corps illisible */
+    }
+  }
+  const message = (error as { message?: string })?.message;
+  if (message && !/non-2xx/i.test(message)) return message;
+  return fallback;
+}
 
 const PROVIDER_ICONS: Record<string, string> = {
   stripe: 'ri-bank-card-line',
@@ -173,6 +193,28 @@ export default function AbonnementPage({ embedded = false }: { embedded?: boolea
 
       const fmt = (d: Date) => d.toISOString().split('T')[0];
 
+      // FeexPay : on valide TOUT avant d'enregistrer la demande, pour ne pas
+      // laisser de ligne « en attente » orpheline quand la saisie est incomplète.
+      if (method === 'feexpay') {
+        if (fxMethod === 'mobile_money') {
+          if (!fxCountry || !fxNetwork) {
+            setError('Merci de choisir un pays et un opérateur Mobile Money.');
+            setSubmitting(false);
+            return;
+          }
+          if (!phone.trim()) {
+            setError('Merci d’indiquer votre numéro Mobile Money.');
+            setSubmitting(false);
+            return;
+          }
+        }
+        if (!isFeexPayAmountValid(xofAmount)) {
+          setError(`Le montant à payer (${xofAmount.toLocaleString()} ${FEEXPAY_CURRENCY}) est hors des limites FeexPay. Contactez le support.`);
+          setSubmitting(false);
+          return;
+        }
+      }
+
       // On crée d'abord la demande d'abonnement (en attente) afin de pouvoir
       // l'apparier au retour de paiement FeexPay via une référence unique.
       // FeexPay : on note le sous-moyen (Mobile Money / Carte) pour le suivi
@@ -203,23 +245,6 @@ export default function AbonnementPage({ embedded = false }: { embedded?: boolea
       // FeexPay : initiation du paiement réel (si activé et configuré).
       let feexpayUrl: string | null = null;
       if (method === 'feexpay') {
-        if (fxMethod === 'mobile_money') {
-          if (!fxCountry || !fxNetwork) {
-            setError('Merci de choisir un pays et un opérateur Mobile Money.');
-            setSubmitting(false);
-            return;
-          }
-          if (!phone.trim()) {
-            setError('Merci d’indiquer votre numéro Mobile Money.');
-            setSubmitting(false);
-            return;
-          }
-        }
-        if (!isFeexPayAmountValid(xofAmount)) {
-          setError(`Le montant à payer (${xofAmount.toLocaleString()} ${FEEXPAY_CURRENCY}) est hors des limites FeexPay. Contactez le support.`);
-          setSubmitting(false);
-          return;
-        }
         const reference = subscriptionId
           ? `ZIFSUB-${subscriptionId}-${Date.now()}`
           : `ZIFSUB-0-${Date.now()}`;
@@ -237,7 +262,7 @@ export default function AbonnementPage({ embedded = false }: { embedded?: boolea
               country: fxCountry,
               network: fxNetwork,
               method: fxMethod,
-              rate: feexConfig?.xof_rate,
+              rate: Number(feexConfig?.xof_rate) > 0 ? Number(feexConfig?.xof_rate) : defaultXofRate(merchantCurrency),
               plan: selectedPlan.name,
               period,
               email,
@@ -248,8 +273,8 @@ export default function AbonnementPage({ embedded = false }: { embedded?: boolea
             },
           });
           if (fnError) {
-            const msg = (data as { error?: string } | null)?.error;
-            throw new Error(msg || 'Impossible d’initier le paiement FeexPay.');
+            const fallback = (data as { error?: string } | null)?.error;
+            throw new Error(await readFunctionError(fnError, fallback || 'Impossible d’initier le paiement FeexPay.'));
           }
           const res = data as { url?: string | null; reference?: string } | null;
           if (res?.url) {

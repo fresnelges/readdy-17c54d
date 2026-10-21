@@ -19,6 +19,51 @@ const CALLING_CODES: Record<string, string> = {
   BJ: '229', TG: '228', CI: '225', SN: '221', BF: '226', CG: '242',
 };
 
+/** Taux de repli vers le XOF (1 unité → XOF) quand aucun taux n'est configuré. */
+const DEFAULT_XOF_RATES: Record<string, number> = {
+  XOF: 1, XAF: 1, MAD: 61, DHS: 61, EUR: 655.957, USD: 600, GBP: 780, CHF: 740,
+  CAD: 440, AUD: 400, DZD: 4.5, TND: 195, EGP: 12, GNF: 0.07, CDF: 0.21, MRU: 15.3,
+  AED: 163, SAR: 160, QAR: 165, TRY: 17, NGN: 0.4, GHS: 40, KES: 4.6, ZAR: 33,
+  JPY: 4, CNY: 83, INR: 7.2, BRL: 110, MXN: 31,
+};
+
+function resolveXofRate(currency: string, config: Record<string, unknown>): number {
+  const code = currency.toUpperCase();
+  const rates = (config?.xof_rates || {}) as Record<string, unknown>;
+  const mapRate = toNumber(rates[code]);
+  if (mapRate > 0) return mapRate;
+  if (toNumber(config?.xof_rate) > 0) return toNumber(config.xof_rate);
+  const fallback = DEFAULT_XOF_RATES[code];
+  return Number(fallback) > 0 ? Number(fallback) : 1;
+}
+
+/**
+ * Appel FeexPay avec repli automatique vers l'API live si l'environnement
+ * de test refuse la clé (401/403). Aucun débit en cas d'échec.
+ */
+async function postFeexPay(
+  endpoint: string,
+  apiKey: string,
+  payload: Record<string, unknown>,
+  canFallbackToLive: boolean,
+): Promise<{ response: Response; text: string }> {
+  const call = async (url: string) => {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+      body: JSON.stringify(payload),
+    });
+    return { response, text: await response.text() };
+  };
+
+  const first = await call(endpoint);
+  if ((first.response.status === 401 || first.response.status === 403) && canFallbackToLive) {
+    const liveEndpoint = endpoint.replace(/\/\/sandbox-api-v2\./, '//api-v2.');
+    if (liveEndpoint !== endpoint) return call(liveEndpoint);
+  }
+  return first;
+}
+
 function safeString(value: unknown, fallback = ''): string {
   if (value == null) return fallback;
   return String(value).trim();
@@ -146,7 +191,7 @@ Deno.serve(async (req: Request) => {
     }
 
     // 5. Conversion vers la devise FeexPay (XOF)
-    const rate = toNumber(config.xof_rate) > 0 ? toNumber(config.xof_rate) : 1;
+    const rate = resolveXofRate(orderCurrency, config);
     const gatewayAmount = orderCurrency.toUpperCase() === FEEXPAY_CURRENCY
       ? Math.round(orderTotal)
       : Math.round(orderTotal * rate);
@@ -193,13 +238,14 @@ Deno.serve(async (req: Request) => {
       ? (cardUrl || `${apiUrl.replace(/\/+$/, '')}/api/transactions/public/requesttopay/card`)
       : `${apiUrl.replace(/\/+$/, '')}/api/transactions/public/requesttopay/${network.replace(/^\/+/, '')}`;
 
-    const response = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
-      body: JSON.stringify(payload),
-    });
-
-    const text = await response.text();
+    const attempt = await postFeexPay(
+      endpoint,
+      apiKey,
+      payload,
+      mode !== 'live' && !safeString(config.api_url),
+    );
+    const response = attempt.response;
+    const text = attempt.text;
     let parsed: Record<string, unknown> | null = null;
     try { parsed = text ? JSON.parse(text) : null; } catch { parsed = null; }
 

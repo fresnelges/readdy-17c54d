@@ -2,8 +2,10 @@ import { useMemo } from 'react';
 import {
   FEEXPAY_COUNTRIES,
   FEEXPAY_CURRENCY,
+  XOF_RATE_CURRENCIES,
   buildFeexPayUrl,
   buildFeexPayCardUrl,
+  defaultXofRate,
   type FeexPayConfig,
   type FeexPayNetworkOption,
   resolveFeexPayNetworks,
@@ -62,6 +64,26 @@ export default function FeexPaySettingsPanel({ config, onPatch }: FeexPaySetting
   const defaultCountry = String(config.country || '') || activeCountries[0] || '';
   const operatorsOfDefault = networks.filter((o) => o.country === defaultCountry && o.enabled);
 
+  // Taux de conversion par devise (1 unité → XOF)
+  const rateMap = (feexConfig.xof_rates || {}) as Record<string, number | string>;
+  const rateCodes = useMemo(() => Object.keys(rateMap), [rateMap]);
+  const missingRates = useMemo(() => XOF_RATE_CURRENCIES.filter((c) => !rateCodes.includes(c)), [rateCodes]);
+
+  const updateRate = (code: string, value: string) => {
+    onPatch({ xof_rates: { ...rateMap, [code]: value } });
+  };
+
+  const removeRate = (code: string) => {
+    const next = { ...rateMap };
+    delete next[code];
+    onPatch({ xof_rates: next });
+  };
+
+  const addRate = (code: string) => {
+    if (!code || rateMap[code] !== undefined) return;
+    onPatch({ xof_rates: { ...rateMap, [code]: String(defaultXofRate(code)) } });
+  };
+
   return (
     <div className="mt-4 rounded-lg border border-accent-200/60 bg-accent-50/30 p-4">
       <div className="flex items-center gap-2 mb-3">
@@ -106,7 +128,7 @@ export default function FeexPaySettingsPanel({ config, onPatch }: FeexPaySetting
         </div>
         <div>
           <label className="block text-[11px] font-semibold text-foreground-600 mb-1">
-            Taux de conversion → {FEEXPAY_CURRENCY}
+            Taux par défaut → {FEEXPAY_CURRENCY}
           </label>
           <input
             type="number"
@@ -116,8 +138,65 @@ export default function FeexPaySettingsPanel({ config, onPatch }: FeexPaySetting
             placeholder="64"
             className={inputClass}
           />
-          <p className="text-[10px] text-foreground-400 mt-1">Montant envoyé = prix du plan × taux (FeexPay encaisse en XOF).</p>
+          <p className="text-[10px] text-foreground-400 mt-1">Utilisé si aucune devise n’a de taux dédié ci-dessous.</p>
         </div>
+      </div>
+
+      {/* Taux de conversion XOF par devise */}
+      <div className="mb-4 rounded-lg border border-background-200/70 bg-background-50 p-3">
+        <div className="flex items-center justify-between gap-3 mb-3">
+          <div className="min-w-0">
+            <p className="text-xs font-semibold text-foreground-800 flex items-center gap-1.5">
+              <i className="ri-exchange-dollar-line text-accent-600"></i>
+              Taux de conversion par devise → {FEEXPAY_CURRENCY}
+            </p>
+            <p className="text-[10px] text-foreground-400 mt-0.5">
+              Montant envoyé à FeexPay = montant de la commande × taux de sa devise.
+            </p>
+          </div>
+          <select
+            value=""
+            onChange={(e) => { if (e.target.value) addRate(e.target.value); }}
+            className="h-8 px-2 rounded-lg border border-background-200/70 bg-background-50 text-[11px] text-foreground-700 focus:outline-none cursor-pointer flex-shrink-0"
+          >
+            <option value="">+ Ajouter une devise</option>
+            {missingRates.map((code) => (
+              <option key={code} value={code}>{code} ({defaultXofRate(code)})</option>
+            ))}
+          </select>
+        </div>
+
+        {rateCodes.length === 0 ? (
+          <p className="text-[11px] text-foreground-400">
+            Aucune devise dédiée : le taux par défaut ({String(config.xof_rate || 'repli automatique')}) s’applique à toutes les devises.
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2">
+            {rateCodes.map((code) => (
+              <div key={code} className="flex items-center gap-2 rounded-lg border border-background-200/70 bg-background-50 px-2 py-1.5">
+                <span className="text-[11px] font-bold text-foreground-800 w-12 flex-shrink-0">{code}</span>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.0001"
+                  value={String(rateMap[code] ?? '')}
+                  onChange={(e) => updateRate(code, e.target.value)}
+                  placeholder={String(defaultXofRate(code))}
+                  className="flex-1 min-w-0 h-7 px-2 rounded-md border border-background-200/70 bg-background-50 text-[11px] text-foreground-900 focus:outline-none focus:border-primary-300"
+                />
+                <span className="text-[10px] text-foreground-400 flex-shrink-0">{FEEXPAY_CURRENCY}</span>
+                <button
+                  type="button"
+                  onClick={() => removeRate(code)}
+                  className="w-6 h-6 rounded-md flex items-center justify-center text-foreground-400 hover:text-red-500 hover:bg-red-50 transition-colors cursor-pointer flex-shrink-0"
+                  aria-label={`Supprimer ${code}`}
+                >
+                  <i className="ri-close-line text-xs"></i>
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       <div className="space-y-3">

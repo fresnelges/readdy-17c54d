@@ -11,6 +11,7 @@ import PlatformVersionBadge from '@/components/feature/PlatformVersionBadge';
 import MobileBottomNav from '@/components/feature/MobileBottomNav';
 import PlatformPermissionGuard from '@/components/feature/PlatformPermissionGuard';
 import { usePlatformPermissions } from '@/hooks/usePlatformPermissions';
+import usePlatformErrorAlerts from '@/hooks/usePlatformErrorAlerts';
 import { logPlatformActivity } from '@/lib/platformActivity';
 import { avatarOr } from '@/lib/defaultImages';
 
@@ -62,6 +63,8 @@ export default function SuperAdminLayout() {
   const location = useLocation();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const platform = usePlatformPermissions();
+  // 🚨 Alertes de pic d'erreurs : compteur live visible partout dans le back-office.
+  const { count: errorAlertCount } = usePlatformErrorAlerts(60000);
 
   const visibleNav = NAV_ITEMS.filter((item) => platform.has(item.permission));
 
@@ -174,7 +177,12 @@ export default function SuperAdminLayout() {
                   }`}
                 >
                   <i className={`${item.icon} text-lg w-5 h-5 flex items-center justify-center flex-shrink-0`}></i>
-                  <span className="leading-snug">{t(item.tkey, { defaultValue: item.label })}</span>
+                  <span className="leading-snug flex-1">{t(item.tkey, { defaultValue: item.label })}</span>
+                  {item.path === '/superadmin/logs' && errorAlertCount > 0 && (
+                    <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-red-500 text-background-50 text-[10px] font-bold flex items-center justify-center flex-shrink-0">
+                      {errorAlertCount > 99 ? '99+' : errorAlertCount}
+                    </span>
+                  )}
                 </Link>
               ))}
             </div>
@@ -228,6 +236,16 @@ export default function SuperAdminLayout() {
             </div>
 
             <div className="flex items-center gap-3">
+              {errorAlertCount > 0 && (
+                <Link
+                  to="/superadmin/logs"
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-semibold bg-red-50 text-red-600 hover:bg-red-100 transition-colors whitespace-nowrap"
+                  title="Pics d'erreurs détectés"
+                >
+                  <i className="ri-alarm-warning-line"></i>
+                  {errorAlertCount} alerte{errorAlertCount > 1 ? 's' : ''}
+                </Link>
+              )}
               <LanguageSwitcher compact />
               <CurrencySwitcher compact nativeCurrency={user?.monaie || 'MAD'} />
               <Link

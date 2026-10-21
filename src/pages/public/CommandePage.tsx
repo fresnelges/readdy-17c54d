@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useTenant } from '@/hooks/useTenant';
 import { useCart } from '@/hooks/useCart';
@@ -67,6 +67,93 @@ export default function CommandePublic() {
     });
     return () => { active = false; };
   }, []);
+
+  // ── Retour depuis la page de paiement FeexPay (?order=<id>) ──
+  // On interroge le statut réel de la transaction : le webhook confirme le
+  // paiement côté serveur, la page se rafraîchit donc toute seule.
+  const [searchParams] = useSearchParams();
+  const returnOrderId = Number(searchParams.get('order')) || 0;
+  const [returnInfo, setReturnInfo] = useState<{
+    state: 'loading' | 'pending' | 'paid' | 'failed' | 'unknown';
+    amount: number;
+    currency: string;
+    reference: string;
+  } | null>(null);
+  const [returnRefresh, setReturnRefresh] = useState(0);
+
+  useEffect(() => {
+    if (!returnOrderId) return;
+    let active = true;
+    let attempts = 0;
+    let timer: number | undefined;
+
+    const check = async () => {
+      attempts += 1;
+      try {
+        const [orderRes, payRes] = await Promise.all([
+          supabase
+            .from('commande')
+            .select('id, totalttc, monaie, statut_com_vendeur, sommepayee')
+            .eq('id', returnOrderId)
+            .maybeSingle(),
+          supabase
+            .from('zifek_payments')
+            .select('id, status, amount, currency, reference')
+            .eq('method', 'shop_feexpay')
+            .like('payload', `%"order_id":${returnOrderId}%`)
+            .order('created_at', { ascending: false })
+            .limit(1)
+            .maybeSingle(),
+        ]);
+        if (!active) return;
+
+        const order = orderRes.data as {
+          totalttc?: string | number | null;
+          monaie?: string | null;
+          statut_com_vendeur?: string | null;
+          sommepayee?: string | null;
+        } | null;
+        const payment = payRes.data as {
+          status?: string | null;
+          amount?: number | null;
+          currency?: string | null;
+          reference?: string | null;
+        } | null;
+
+        const payStatus = (payment?.status || '').toLowerCase();
+        const orderStatus = (order?.statut_com_vendeur || '').toLowerCase();
+        const alreadyPaid = Number(order?.sommepayee) > 0;
+
+        let state: 'loading' | 'pending' | 'paid' | 'failed' | 'unknown' = 'pending';
+        if (payStatus === 'paid' || alreadyPaid || ['confirmée', 'preparee', 'préparation', 'expédiée', 'livrée'].includes(orderStatus)) {
+          state = 'paid';
+        } else if (payStatus === 'failed' || payStatus === 'cancelled') {
+          state = 'failed';
+        } else if (!payment && !order) {
+          state = 'unknown';
+        }
+
+        setReturnInfo({
+          state,
+          amount: Number(payment?.amount ?? order?.totalttc) || 0,
+          currency: payment?.currency || order?.monaie || currency,
+          reference: payment?.reference || '',
+        });
+
+        if (state === 'pending' && attempts < 25) {
+          timer = window.setTimeout(check, 6000);
+        }
+      } catch {
+        if (active) setReturnInfo({ state: 'unknown', amount: 0, currency, reference: '' });
+      }
+    };
+
+    void check();
+    return () => {
+      active = false;
+      if (timer) window.clearTimeout(timer);
+    };
+  }, [returnOrderId, currency, returnRefresh]);
   // Clé d'idempotence mémorisée le temps d'un envoi (retry-safe, spec 47).
   const idemKeyRef = useRef<string>('');
 
@@ -371,6 +458,85 @@ export default function CommandePublic() {
               className="px-6 py-2.5 bg-primary-500 text-background-50 rounded-full text-sm font-medium hover:bg-primary-600 transition-colors cursor-pointer whitespace-nowrap"
             >
               Continuer mes achats
+            </button>
+            <Link
+              to="/"
+              className="px-6 py-2.5 bg-background-100 text-foreground-700 rounded-full text-sm font-medium hover:bg-background-200/70 transition-colors cursor-pointer no-underline whitespace-nowrap"
+            >
+              Retour à l&apos;accueil
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // Retour depuis la page de paiement (FeexPay) : on affiche l'état réel
+  // de la transaction, mis à jour automatiquement dès la confirmation.
+  if (returnOrderId) {
+    const state = returnInfo?.state || 'loading';
+    const paid = state === 'paid';
+    const failed = state === 'failed';
+    return (
+      <div className="min-h-screen bg-background-50 flex items-center justify-center px-4 py-16">
+        <div className="w-full max-w-md text-center">
+          <div className={`w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-4 ${paid ? 'bg-accent-100' : failed ? 'bg-red-50' : 'bg-secondary-100'}`}>
+            {paid ? (
+              <i className="ri-check-line text-3xl text-accent-600"></i>
+            ) : failed ? (
+              <i className="ri-close-line text-3xl text-red-500"></i>
+            ) : (
+              <i className="ri-loader-4-line animate-spin text-2xl text-secondary-700"></i>
+            )}
+          </div>
+
+          <h1 className="text-2xl md:text-3xl font-bold font-heading text-foreground-950 mb-2">
+            {paid ? 'Paiement confirmé' : failed ? 'Paiement refusé' : 'Vérification du paiement'}
+          </h1>
+
+          <p className="text-sm text-foreground-500 mb-5">
+            {paid
+              ? `Merci ! Votre commande n° ${returnOrderId} est payée et confirmée. Le marchand a été prévenu.`
+              : failed
+                ? `Le paiement de la commande n° ${returnOrderId} n'a pas abouti. Vous pouvez réessayer ou contacter le marchand.`
+                : `Nous vérifions le paiement de la commande n° ${returnOrderId}. Cette page se met à jour automatiquement dès la confirmation par l'opérateur.`}
+          </p>
+
+          {returnInfo && returnInfo.amount > 0 && (
+            <div className="px-4 py-3 bg-background-100/70 rounded-lg text-xs text-foreground-600 mb-6 text-left space-y-1">
+              <p className="flex items-center justify-between gap-3">
+                <span>Commande</span>
+                <span className="font-medium text-foreground-800">#{returnOrderId}</span>
+              </p>
+              <p className="flex items-center justify-between gap-3">
+                <span>Montant</span>
+                <span className="font-medium text-foreground-800">
+                  {returnInfo.amount.toLocaleString('fr-FR')} {returnInfo.currency}
+                </span>
+              </p>
+              {returnInfo.reference && (
+                <p className="flex items-center justify-between gap-3">
+                  <span>Référence</span>
+                  <span className="font-mono text-foreground-800 break-all text-right">{returnInfo.reference}</span>
+                </p>
+              )}
+              <p className="flex items-center justify-between gap-3">
+                <span>Statut</span>
+                <span className={`font-semibold ${paid ? 'text-accent-700' : failed ? 'text-red-600' : 'text-secondary-700'}`}>
+                  {paid ? 'Payé' : failed ? 'Échoué' : 'En attente de confirmation'}
+                </span>
+              </p>
+            </div>
+          )}
+
+          <div className="flex flex-col sm:flex-row gap-3 justify-center">
+            <button
+              type="button"
+              onClick={() => { setReturnInfo(null); setReturnRefresh((n) => n + 1); }}
+              className="px-6 py-2.5 bg-primary-500 text-background-50 rounded-full text-sm font-medium hover:bg-primary-600 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <i className="ri-refresh-line mr-1.5"></i>
+              Actualiser le statut
             </button>
             <Link
               to="/"

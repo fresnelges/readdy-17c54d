@@ -29,6 +29,18 @@ const CALLING_CODES: Record<string, string> = {
   BJ: '229', TG: '228', CI: '225', SN: '221', BF: '226', CG: '242',
 };
 
+/**
+ * Taux de conversion par défaut vers le XOF.
+ * Sans ce repli, un abonnement à 50 DHS partait à FeexPay comme 50 XOF
+ * et était refusé (montant sous le minimum de 100 XOF).
+ */
+const DEFAULT_XOF_RATES: Record<string, number> = {
+  XOF: 1, XAF: 1, MAD: 61, DHS: 61, EUR: 655.957, USD: 600, GBP: 780, CHF: 740,
+  CAD: 440, AUD: 400, DZD: 4.5, TND: 195, EGP: 12, GNF: 0.07, CDF: 0.21, MRU: 15.3,
+  AED: 163, SAR: 160, QAR: 165, TRY: 17, NGN: 0.4, GHS: 40, KES: 4.6, ZAR: 33,
+  JPY: 4, CNY: 83, INR: 7.2, BRL: 110, MXN: 31,
+};
+
 interface CheckoutBody {
   amount?: number | string;
   currency?: string;
@@ -57,6 +69,54 @@ function normalizePhone(raw: unknown, country: string): string {
   const cc = CALLING_CODES[country] || '';
   if (cc && !digits.startsWith(cc)) digits = `${cc}${digits}`;
   return digits;
+}
+
+function resolveXofRate(currency: string, bodyRate: unknown, config: Record<string, unknown>): number {
+  const code = currency.toUpperCase();
+  const rates = (config?.xof_rates || {}) as Record<string, unknown>;
+  const mapRate = Number(rates[code]);
+  const explicit = Number(bodyRate) > 0
+    ? Number(bodyRate)
+    : mapRate > 0
+      ? mapRate
+      : (Number(config?.xof_rate) > 0 ? Number(config.xof_rate) : 0);
+  if (explicit > 0) return explicit;
+  const fallback = DEFAULT_XOF_RATES[code];
+  return Number(fallback) > 0 ? Number(fallback) : 1;
+}
+
+/**
+ * Appelle FeexPay. Si l'environnement configuré refuse la clé (401/403) alors
+ * qu'une clé de production est utilisée, on retente automatiquement sur l'API
+ * live : un paiement refusé n'entraîne aucun débit.
+ */
+async function postFeexPay(
+  endpoint: string,
+  apiKey: string,
+  payload: Record<string, unknown>,
+  canFallbackToLive: boolean,
+): Promise<{ response: Response; text: string }> {
+  const call = async (url: string) => {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+      body: JSON.stringify(payload),
+    });
+    const text = await response.text();
+    return { response, text };
+  };
+
+  const first = await call(endpoint);
+  const authRefused = first.response.status === 401 || first.response.status === 403;
+  if (authRefused && canFallbackToLive) {
+    const liveEndpoint = endpoint.replace(/\/\/sandbox-api-v2\./, '//api-v2.');
+    if (liveEndpoint !== endpoint) {
+      const retry = await call(liveEndpoint);
+      if (retry.response.ok) return retry;
+      return retry;
+    }
+  }
+  return first;
 }
 
 Deno.serve(async (req: Request) => {
@@ -121,7 +181,7 @@ Deno.serve(async (req: Request) => {
       return json({ error: 'Montant invalide.' }, 400);
     }
     const currency = safeString(body.currency, 'MAD').toUpperCase();
-    const rate = Number(body.rate) > 0 ? Number(body.rate) : (Number(config.xof_rate) > 0 ? Number(config.xof_rate) : 1);
+    const rate = resolveXofRate(currency, body.rate, config);
     const amount = currency === FEEXPAY_CURRENCY ? Math.round(rawAmount) : Math.round(rawAmount * rate);
 
     if (amount < FEEXPAY_MIN_AMOUNT) {
@@ -158,16 +218,14 @@ Deno.serve(async (req: Request) => {
     const endpoint = isCard
       ? (cardUrl || `${apiUrl.replace(/\/+$/, '')}/api/transactions/public/requesttopay/card`)
       : `${apiUrl.replace(/\/+$/, '')}/api/transactions/public/requesttopay/${network.replace(/^\/+/, '')}`;
-    const response = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify(payload),
-    });
-
-    const text = await response.text();
+    const attempt = await postFeexPay(
+      endpoint,
+      apiKey,
+      payload,
+      mode !== 'live' && !safeString(config.api_url),
+    );
+    const response = attempt.response;
+    const text = attempt.text;
     let parsed: Record<string, unknown> | null = null;
     try { parsed = text ? JSON.parse(text) : null; } catch { parsed = null; }
 

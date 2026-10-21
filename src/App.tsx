@@ -15,6 +15,7 @@ import { PwaProvider } from "./components/feature/PwaProvider";
 import PwaEntryRedirect from "./components/feature/PwaEntryRedirect";
 import PwaManifestSync from "./components/feature/PwaManifestSync";
 import ErrorBoundary from "./components/feature/ErrorBoundary";
+import PlatformErrorReporter from "./components/feature/PlatformErrorReporter";
 import GoogleAnalytics, { RouteChangeTracker } from "./components/feature/GoogleAnalytics";
 import TenantStore from "./pages/tenant/TenantStore";
 import TenantNotFound from "./pages/tenant/TenantNotFound";
@@ -83,6 +84,7 @@ function App() {
   }, []);
   return (
     <I18nextProvider i18n={i18n}>
+      <PlatformErrorReporter />
       <GoogleAnalytics />
       <PwaManifestSync />
       <AuthProvider>

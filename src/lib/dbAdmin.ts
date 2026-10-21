@@ -81,7 +81,7 @@ export async function downloadCsvZip(files: { name: string; content: string }[])
   triggerBlobDownload(`zifek-database-${new Date().toISOString().slice(0, 10)}.zip`, blob);
 }
 
-function triggerBlobDownload(filename: string, blob: Blob): void {
+export function triggerBlobDownload(filename: string, blob: Blob): void {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;

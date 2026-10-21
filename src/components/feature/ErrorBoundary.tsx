@@ -1,4 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
+import { reportPlatformError } from '@/lib/platformLogs';
 
 interface Props {
   children: ReactNode;
@@ -27,6 +28,13 @@ export default class ErrorBoundary extends Component<Props, State> {
 
   componentDidCatch(error: Error, info: ErrorInfo) {
     console.error('[ErrorBoundary]', error, info);
+    void reportPlatformError({
+      level: 'error',
+      category: 'render',
+      source: 'react',
+      message: error?.message || 'Erreur de rendu React',
+      details: { stack: error?.stack, componentStack: info?.componentStack },
+    });
   }
 
   private handleRetry = () => {

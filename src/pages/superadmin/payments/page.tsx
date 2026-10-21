@@ -55,6 +55,19 @@ interface MerchantPaymentRow {
   status: string | null;
   reference: string | null;
   created_at: string | null;
+  payload: string | null;
+}
+
+/** Numéro de commande boutique stocké dans le payload de la transaction. */
+function orderRefOf(row: MerchantPaymentRow): string {
+  if (!row.payload) return '—';
+  try {
+    const parsed = JSON.parse(row.payload) as { order_id?: number | string };
+    const id = Number(parsed?.order_id);
+    return id > 0 ? `#${id}` : '—';
+  } catch {
+    return '—';
+  }
 }
 
 const DEFAULT_BREAKDOWN: FeeLine[] = [
@@ -143,7 +156,7 @@ export default function SuperAdminPaymentsPage() {
           .limit(300),
         supabase
           .from('zifek_payments')
-          .select('id, user_id, amount, currency, method, status, reference, created_at')
+          .select('id, user_id, amount, currency, method, status, reference, created_at, payload')
           .order('created_at', { ascending: false })
           .limit(300),
       ]);
@@ -560,6 +573,7 @@ export default function SuperAdminPaymentsPage() {
                     <tr className="text-left text-xs text-foreground-400 border-b border-background-200/70">
                       <th className="py-2 px-4 font-medium">Date</th>
                       <th className="py-2 px-3 font-medium">Commerce</th>
+                      <th className="py-2 px-3 font-medium">Commande</th>
                       <th className="py-2 px-3 font-medium">Moyen</th>
                       <th className="py-2 px-3 font-medium">Montant</th>
                       <th className="py-2 px-3 font-medium">Commission</th>
@@ -575,6 +589,16 @@ export default function SuperAdminPaymentsPage() {
                         <tr key={p.id} className="border-b border-background-200/50 last:border-0">
                           <td className="py-2.5 px-4 text-foreground-500 whitespace-nowrap">{formatDate(p.created_at)}</td>
                           <td className="py-2.5 px-3 text-foreground-800 max-w-[180px] truncate">{userNames[Number(p.user_id)] || `#${p.user_id ?? '—'}`}</td>
+                          <td className="py-2.5 px-3 whitespace-nowrap">
+                            {orderRefOf(p) === '—' ? (
+                              <span className="text-foreground-400">—</span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-secondary-100 text-secondary-900 text-xs font-medium">
+                                <i className="ri-receipt-line"></i>
+                                {orderRefOf(p)}
+                              </span>
+                            )}
+                          </td>
                           <td className="py-2.5 px-3 text-foreground-600 whitespace-nowrap">{methodLabel(p.method)}</td>
                           <td className="py-2.5 px-3 font-semibold text-foreground-900 whitespace-nowrap">{money(amount, p.currency || 'MAD')}</td>
                           <td className="py-2.5 px-3 text-primary-700 font-medium whitespace-nowrap">{money(commission, p.currency || 'MAD')}</td>

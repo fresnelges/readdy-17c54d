@@ -1,10 +1,11 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   EDGE_FUNCTIONS,
   buildFunctionsManifest,
   buildFunctionsDeployScript,
   functionCategoryClass,
 } from '@/lib/edgeFunctions';
+import { downloadEdgeFunctionsZip, listEdgeFunctions } from '@/lib/edgeFunctionSources';
 import { downloadText } from '@/lib/dbAdmin';
 
 const FN_BASE = `${import.meta.env.VITE_PUBLIC_SUPABASE_URL as string}/functions/v1`;
@@ -12,12 +13,30 @@ const FN_BASE = `${import.meta.env.VITE_PUBLIC_SUPABASE_URL as string}/functions
 export default function FunctionsPanel() {
   const [copied, setCopied] = useState<string | null>(null);
   const [query, setQuery] = useState('');
+  const [zipping, setZipping] = useState(false);
+  const [zipStatus, setZipStatus] = useState('');
 
-  const filtered = EDGE_FUNCTIONS.filter((fn) => {
+  const allFunctions = useMemo(() => listEdgeFunctions(), []);
+  const total = allFunctions.length || EDGE_FUNCTIONS.length;
+
+  const filtered = allFunctions.filter((fn) => {
     const q = query.trim().toLowerCase();
     if (!q) return true;
     return fn.name.toLowerCase().includes(q) || fn.slug.toLowerCase().includes(q) || fn.description.toLowerCase().includes(q);
   });
+
+  const downloadZip = async () => {
+    setZipping(true);
+    setZipStatus('');
+    try {
+      const count = await downloadEdgeFunctionsZip();
+      setZipStatus(`${count} fonction(s) exportée(s) dans le ZIP.`);
+    } catch {
+      setZipStatus('Export impossible pour le moment.');
+    } finally {
+      setZipping(false);
+    }
+  };
 
   const copy = async (slug: string) => {
     try {
@@ -44,7 +63,15 @@ export default function FunctionsPanel() {
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
+          <button
+            onClick={() => void downloadZip()}
+            disabled={zipping}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-full bg-primary-500 text-background-50 text-xs font-semibold whitespace-nowrap hover:bg-primary-600 disabled:opacity-50 transition-colors cursor-pointer"
+          >
+            {zipping ? <i className="ri-loader-4-line animate-spin"></i> : <i className="ri-download-2-line"></i>}
+            Télécharger le code (ZIP)
+          </button>
           <button
             onClick={() => downloadText(`zifek-edge-functions-${Date.now()}.json`, buildFunctionsManifest(), 'application/json')}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-full bg-secondary-100 text-secondary-900 text-xs font-semibold whitespace-nowrap hover:bg-secondary-200/70 transition-colors cursor-pointer"
@@ -61,6 +88,12 @@ export default function FunctionsPanel() {
           </button>
         </div>
       </div>
+
+      {zipStatus && (
+        <p className="mb-3 text-[11px] text-accent-700 flex items-center gap-1.5">
+          <i className="ri-checkbox-circle-line"></i>{zipStatus}
+        </p>
+      )}
 
       <div className="relative mb-3">
         <i className="ri-search-line absolute left-3 top-1/2 -translate-y-1/2 text-foreground-400 text-sm"></i>
@@ -109,6 +142,10 @@ export default function FunctionsPanel() {
           <p className="text-sm text-foreground-400 py-6 text-center md:col-span-2">Aucune fonction correspondante.</p>
         )}
       </div>
+      <p className="text-[11px] text-foreground-400 mt-3 flex items-start gap-1.5">
+        <i className="ri-information-line mt-0.5"></i>
+        L&apos;export contient {total} fichier(s) <code>index.ts</code>, prêts à être redéployés. Les clés et secrets ne sont jamais inclus.
+      </p>
     </div>
   );
 }

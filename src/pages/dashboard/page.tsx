@@ -7,6 +7,7 @@ import { useReserveStats } from '@/hooks/useReserveStats';
 import { buildSubdomain, buildSubdomainHost } from '@/lib/domain';
 import { getStoreCapabilities } from '@/lib/accountType';
 import InstallAppCard from '@/components/feature/InstallAppCard';
+import MyLinksSummaryCard from '@/pages/dashboard/components/MyLinksSummaryCard';
 
 interface DashboardStats {
   todayVisits: number;
@@ -469,6 +470,9 @@ export default function DashboardPage() {
           </Link>
         ))}
       </div>
+
+      {/* Statistiques MyLinks */}
+      <MyLinksSummaryCard merchantId={merchantId} />
 
       {/* Statistiques du bouton Réserver */}
       <div className="bg-background-50 border border-background-200/70 rounded-lg p-5 md:p-6 mb-6 md:mb-8">

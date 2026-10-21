@@ -131,6 +131,8 @@ export interface FeexPayConfig {
   network?: string;
   /** Taux de conversion vers le XOF pour les montants dans une autre devise. */
   xof_rate?: number | string;
+  /** Taux de conversion par devise (1 unité → XOF). Prioritaire sur `xof_rate`. */
+  xof_rates?: Record<string, number | string>;
   networks?: FeexPayNetworkOverride[];
   /** Le paiement par carte bancaire (Card collection) est-il proposé ? */
   card_enabled?: boolean;
@@ -236,11 +238,87 @@ export function normalizeFeexPayPhone(raw: string, callingCode: string): string 
 }
 
 /** Convertit un montant (devise du plan) en montant XOF pour FeexPay. */
-export function computeFeexPayAmount(price: number, rate: number | string | undefined, currency?: string): number {
+export function computeFeexPayAmount(
+  price: number,
+  rate: number | string | undefined,
+  currency?: string,
+  rates?: Record<string, number | string>,
+): number {
   const amount = Number(price) || 0;
-  if (currency && currency.toUpperCase() === FEEXPAY_CURRENCY) return Math.round(amount);
-  const safeRate = Number(rate) > 0 ? Number(rate) : 1;
+  const code = (currency || '').toUpperCase();
+  if (currency && code === FEEXPAY_CURRENCY) return Math.round(amount);
+  const mapRate = Number(rates?.[code]);
+  const safeRate = mapRate > 0 ? mapRate : Number(rate) > 0 ? Number(rate) : defaultXofRate(code);
   return Math.round(amount * safeRate);
+}
+
+/** Devises proposées dans l'éditeur de taux (1 unité → XOF). */
+export const XOF_RATE_CURRENCIES: string[] = [
+  'MAD', 'DHS', 'EUR', 'USD', 'GBP', 'CHF', 'CAD', 'AUD', 'TND', 'DZD', 'EGP',
+  'NGN', 'GHS', 'KES', 'ZAR', 'AED', 'SAR', 'QAR', 'TRY', 'CNY', 'INR', 'BRL',
+  'MXN', 'XAF', 'GNF', 'CDF', 'MRU', 'JPY',
+];
+
+/**
+ * Taux appliqué à une devise :
+ * 1. taux de cette devise (`xof_rates`), 2. taux par défaut (`xof_rate`),
+ * 3. taux de repli intégré. Renvoie toujours une valeur exploitable.
+ */
+export function resolveXofRateFor(
+  currency: string | null | undefined,
+  config?: FeexPayConfig | null,
+): number {
+  const code = (currency || 'XOF').toUpperCase();
+  const mapRate = Number(config?.xof_rates?.[code]);
+  if (mapRate > 0) return mapRate;
+  const fallbackRate = Number(config?.xof_rate);
+  if (fallbackRate > 0) return fallbackRate;
+  return defaultXofRate(code);
+}
+
+/**
+ * Taux de conversion par défaut vers le XOF (1 unité → XOF).
+ * Sert de repli lorsque le SuperAdmin n'a pas renseigné de taux dans
+ * les réglages FeexPay : sans cela, un abonnement à 50 DHS était envoyé
+ * à FeexPay comme 50 XOF et refusé (montant sous le minimum).
+ */
+const DEFAULT_XOF_RATES: Record<string, number> = {
+  XOF: 1,
+  XAF: 1,
+  MAD: 61,
+  DHS: 61,
+  EUR: 655.957,
+  USD: 600,
+  GBP: 780,
+  CHF: 740,
+  CAD: 440,
+  AUD: 400,
+  DZD: 4.5,
+  TND: 195,
+  EGP: 12,
+  GNF: 0.07,
+  CDF: 0.21,
+  MRU: 15.3,
+  AED: 163,
+  SAR: 160,
+  QAR: 165,
+  TRY: 17,
+  NGN: 0.4,
+  GHS: 40,
+  KES: 4.6,
+  ZAR: 33,
+  JPY: 4,
+  CNY: 83,
+  INR: 7.2,
+  BRL: 110,
+  MXN: 31,
+};
+
+/** Taux de repli vers le XOF pour une devise donnée. */
+export function defaultXofRate(currency?: string | null): number {
+  const code = (currency || 'XOF').toUpperCase();
+  const rate = DEFAULT_XOF_RATES[code];
+  return Number(rate) > 0 ? rate : 1;
 }
 
 /** Vérifie que le montant XOF est dans les bornes FeexPay. */

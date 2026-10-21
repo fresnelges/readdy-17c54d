@@ -87,6 +87,15 @@ Deno.serve(async (req: Request) => {
       return json({ ok: false, reason: 'reference_manquante' });
     }
 
+    // ── Paiement d'une commande de BOUTIQUE (référence « SHOP-<id>-… »).
+    // On confirme la commande, on marque la transaction payée et on prévient
+    // le marchand : jusqu'ici, seuls les abonnements étaient traités.
+    const shopRef = candidates.find((c) => /^SHOP-\d+-/i.test(c));
+    if (shopRef) {
+      const shopResult = await confirmShopPayment(admin, shopRef, candidates, status);
+      return json(shopResult);
+    }
+
     let subRow: Record<string, unknown> | null = null;
 
     const { data: byRef } = await admin
@@ -170,6 +179,136 @@ Deno.serve(async (req: Request) => {
     return json({ ok: false, error: err instanceof Error ? err.message : 'Erreur inattendue.' }, 500);
   }
 });
+
+/**
+ * Confirme le paiement d'une commande de boutique :
+ *  • marque la transaction `zifek_payments` comme payée ;
+ *  • passe la commande en « Confirmée » avec le montant encaissé ;
+ *  • notifie le marchand (cloche du dashboard + notification du socle).
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function confirmShopPayment(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  admin: any,
+  internalReference: string,
+  candidates: string[],
+  status: string,
+): Promise<Record<string, unknown>> {
+  const orderMatch = internalReference.match(/^SHOP-(\d+)-/i);
+  let orderId = orderMatch ? Number(orderMatch[1]) : 0;
+
+  let payment: Record<string, unknown> | null = null;
+  const { data: byReference } = await admin
+    .from('zifek_payments')
+    .select('id, user_id, amount, currency, status, reference, payload')
+    .in('reference', candidates)
+    .limit(1)
+    .maybeSingle();
+  payment = (byReference as Record<string, unknown> | null) || null;
+
+  if (!payment && orderId) {
+    const { data: byPayload } = await admin
+      .from('zifek_payments')
+      .select('id, user_id, amount, currency, status, reference, payload')
+      .eq('method', 'shop_feexpay')
+      .like('payload', `%"order_id":${orderId}%`)
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    payment = (byPayload as Record<string, unknown> | null) || null;
+  }
+
+  if (!payment) {
+    return { ok: false, reason: 'paiement_boutique_introuvable', orderId, candidates };
+  }
+
+  let payload: Record<string, unknown> = {};
+  try {
+    payload = payment.payload ? JSON.parse(String(payment.payload)) : {};
+  } catch {
+    payload = {};
+  }
+  orderId = Number(payload.order_id) || orderId;
+
+  const paymentId = Number(payment.id) || 0;
+  const merchantId = Number(payment.user_id) || 0;
+
+  if (status && !SUCCESS_STATES.has(status)) {
+    await admin
+      .from('zifek_payments')
+      .update({ status: 'failed', updated_at: new Date().toISOString() })
+      .eq('id', paymentId);
+    return { ok: false, reason: 'paiement_non_reussi', orderId, status };
+  }
+
+  if (toStr(payment.status).toLowerCase() === 'paid') {
+    return { ok: true, already: true, kind: 'shop_order', orderId };
+  }
+
+  const amount = Number(payment.amount) || 0;
+  const currency = toStr(payment.currency) || 'MAD';
+  const now = new Date().toISOString();
+
+  await admin
+    .from('zifek_payments')
+    .update({
+      status: 'paid',
+      updated_at: now,
+      payload: JSON.stringify({ ...payload, paid_at: now, gateway_status: status || 'success' }),
+    })
+    .eq('id', paymentId);
+
+  if (!orderId) {
+    return { ok: true, kind: 'shop_order', orderId: 0, paymentId, amount, currency };
+  }
+
+  const { data: order } = await admin
+    .from('commande')
+    .select('id, idvendeur, totalttc, monaie, nomclient')
+    .eq('id', orderId)
+    .maybeSingle();
+
+  const total = Number(order?.totalttc) || amount;
+  const orderCurrency = toStr(order?.monaie) || currency;
+
+  await admin
+    .from('commande')
+    .update({ statut_com_vendeur: 'Confirmée', sommepayee: String(total), restant: '0' })
+    .eq('id', orderId);
+
+  const ownerId = Number(order?.idvendeur) || merchantId;
+  const message = `Paiement reçu — commande #${orderId} — ${total.toLocaleString('fr-FR')} ${orderCurrency}`;
+
+  if (ownerId > 0) {
+    try {
+      await admin.from('notifications').insert({
+        user_id: ownerId,
+        sender_id: 0,
+        type: 'order_payment',
+        message,
+        is_read: 0,
+        created_at: now,
+      });
+    } catch { /* best-effort */ }
+
+    try {
+      await admin.from('core_notifications').insert({
+        recipient_user_id: ownerId,
+        channel: 'in_app',
+        type: 'order_payment',
+        title: 'Paiement reçu',
+        body: message,
+        entity_type: 'order',
+        entity_id: String(orderId),
+        status: 'pending',
+        metadata: { order_id: orderId, amount: total, currency: orderCurrency, payment_id: paymentId },
+        created_at: now,
+      });
+    } catch { /* best-effort */ }
+  }
+
+  return { ok: true, kind: 'shop_order', orderId, paymentId, amount: total, currency: orderCurrency };
+}
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 async function creditReferralCommission(

@@ -2,6 +2,8 @@ import { useState, useEffect, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
+import { getCommerceId } from '@/lib/ownership';
+import ReceivedPaymentsTab from '@/pages/dashboard/payments/components/ReceivedPaymentsTab';
 
 interface Transaction {
   id: number;
@@ -31,6 +33,8 @@ export default function PaymentsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [typeFilter, setTypeFilter] = useState<string>('all');
+  const [tab, setTab] = useState<'transactions' | 'received'>('transactions');
+  const merchantId = user ? getCommerceId(user) : null;
   const [platform, setPlatform] = useState<PlatformPaymentInfo | null>(null);
 
   useEffect(() => {
@@ -102,6 +106,28 @@ export default function PaymentsPage() {
         </div>
       </div>
 
+      <div className="flex items-center gap-1 p-1 rounded-full bg-background-100 border border-background-200/70 mb-6 w-fit">
+        {[
+          { key: 'transactions' as const, label: 'Transactions', icon: 'ri-exchange-dollar-line' },
+          { key: 'received' as const, label: 'Paiements reçus', icon: 'ri-secure-payment-line' },
+        ].map((item) => (
+          <button
+            key={item.key}
+            onClick={() => setTab(item.key)}
+            className={`flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+              tab === item.key ? 'bg-background-50 text-foreground-900 shadow-sm' : 'text-foreground-500 hover:text-foreground-800'
+            }`}
+          >
+            <i className={`${item.icon} text-sm`}></i>
+            {item.label}
+          </button>
+        ))}
+      </div>
+
+      {tab === 'received' ? (
+        <ReceivedPaymentsTab merchantId={merchantId} currency={user?.monaie} />
+      ) : (
+        <>
       {/* Revenue Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 md:gap-4 mb-6">
         <div className="bg-background-50 border border-background-200/70 rounded-lg p-4 md:p-5">
@@ -271,6 +297,8 @@ export default function PaymentsPage() {
         <div className="flex items-center justify-between mt-4 text-sm text-foreground-500">
           <span>{transactions.length} transaction{transactions.length > 1 ? 's' : ''}</span>
         </div>
+      )}
+        </>
       )}
     </div>
   );
