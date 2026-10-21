@@ -5,11 +5,12 @@ import { useAuth } from '@/hooks/useAuth';
 import { recordReferralCommission } from '@/lib/parrainage';
 import {
   FEEXPAY_CURRENCY,
+  FEEXPAY_MIN_AMOUNT,
   computeFeexPayAmount,
-  defaultXofRate,
   getFeexPayActiveCountries,
   isFeexPayAmountValid,
   resolveFeexPayNetworks,
+  resolveXofRateFor,
   type FeexPayConfig,
 } from '@/lib/feexpay';
 import { fetchSubscriptionPlans } from '@/lib/subscriptionPlans';
@@ -59,6 +60,23 @@ async function readFunctionError(error: unknown, fallback: string): Promise<stri
   }
   const message = (error as { message?: string })?.message;
   if (message && !/non-2xx/i.test(message)) return message;
+  return fallback;
+}
+
+/**
+ * Message lisible à partir de n'importe quelle erreur.
+ * Les erreurs PostgREST renvoyées par le SDK sont de simples objets (pas des
+ * instances d'Error) : sans cela, l'utilisateur voyait « Une erreur est
+ * survenue. » alors que la base expliquait précisément le problème.
+ */
+function messageOf(err: unknown, fallback: string): string {
+  if (!err) return fallback;
+  if (typeof err === 'string') return err || fallback;
+  const candidate = err as { message?: string; details?: string; hint?: string; error?: string; code?: string };
+  const raw = candidate.message || candidate.error || candidate.details || candidate.hint;
+  if (raw && String(raw).trim()) {
+    return candidate.code ? `${String(raw)} (code ${candidate.code})` : String(raw);
+  }
   return fallback;
 }
 
@@ -169,7 +187,11 @@ export default function AbonnementPage({ embedded = false }: { embedded?: boolea
   const feexCountries = getFeexPayActiveCountries(feexConfig);
   const feexOperators = resolveFeexPayNetworks(feexConfig).filter((o) => o.enabled && o.country === fxCountry);
   const feexCardEnabled = Boolean(feexConfig?.card_enabled);
-  const xofAmount = computeFeexPayAmount(price, feexConfig?.xof_rate, merchantCurrency);
+  // ⚠️ Taux unique source de vérité : on résout d'abord le taux propre à la
+  // devise (xof_rates), puis le taux par défaut. Sans cela, la page et le
+  // serveur pouvaient convertir avec deux taux différents (montant refusé).
+  const xofRate = resolveXofRateFor(merchantCurrency, feexConfig);
+  const xofAmount = computeFeexPayAmount(price, xofRate, merchantCurrency);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -209,7 +231,9 @@ export default function AbonnementPage({ embedded = false }: { embedded?: boolea
           }
         }
         if (!isFeexPayAmountValid(xofAmount)) {
-          setError(`Le montant à payer (${xofAmount.toLocaleString()} ${FEEXPAY_CURRENCY}) est hors des limites FeexPay. Contactez le support.`);
+          setError(xofAmount < FEEXPAY_MIN_AMOUNT
+            ? `Le montant à payer (${xofAmount.toLocaleString()} ${FEEXPAY_CURRENCY}) est inférieur au minimum FeexPay de ${FEEXPAY_MIN_AMOUNT} ${FEEXPAY_CURRENCY}. Choisissez une formule plus élevée ou réglez par carte bancaire.`
+            : `Le montant à payer (${xofAmount.toLocaleString()} ${FEEXPAY_CURRENCY}) dépasse le maximum autorisé par FeexPay. Contactez le support.`);
           setSubmitting(false);
           return;
         }
@@ -262,7 +286,7 @@ export default function AbonnementPage({ embedded = false }: { embedded?: boolea
               country: fxCountry,
               network: fxNetwork,
               method: fxMethod,
-              rate: Number(feexConfig?.xof_rate) > 0 ? Number(feexConfig?.xof_rate) : defaultXofRate(merchantCurrency),
+              rate: xofRate,
               plan: selectedPlan.name,
               period,
               email,
@@ -286,7 +310,15 @@ export default function AbonnementPage({ embedded = false }: { embedded?: boolea
             return;
           }
         } catch (err) {
-          setError(err instanceof Error ? err.message : 'Impossible d’initier le paiement FeexPay.');
+          // La demande d'abonnement ne doit pas rester « en attente » quand le
+          // paiement n'a jamais pu être initié : on la clôture.
+          if (subscriptionId) {
+            await supabase
+              .from('package_subscriptions')
+              .update({ status: 'failed', note: `Paiement FeexPay non initié — ${name || '—'} (${email})` })
+              .eq('id', subscriptionId);
+          }
+          setError(messageOf(err, 'Impossible d’initier le paiement FeexPay.'));
           setSubmitting(false);
           return;
         }
@@ -312,7 +344,7 @@ export default function AbonnementPage({ embedded = false }: { embedded?: boolea
 
       setDone(true);
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Une erreur est survenue.');
+      setError(messageOf(err, 'Une erreur est survenue. Réessayez dans un instant.'));
     } finally {
       setSubmitting(false);
     }

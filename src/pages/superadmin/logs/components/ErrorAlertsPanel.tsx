@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   acknowledgeAllErrorAlerts,
   acknowledgeErrorAlert,
+  fetchErrorAlerts,
   saveErrorAlertConfig,
   type ErrorAlertConfig,
   type PlatformErrorAlert,
@@ -16,6 +17,21 @@ interface ErrorAlertsPanelProps {
   onFocusPage: (page: string) => void;
 }
 
+type AlertPeriod = '24h' | '7d' | '30d' | 'all';
+
+const PERIODS: { key: AlertPeriod; label: string }[] = [
+  { key: '24h', label: '24 h' },
+  { key: '7d', label: '7 j' },
+  { key: '30d', label: '30 j' },
+  { key: 'all', label: 'Tout' },
+];
+
+function sinceMs(period: AlertPeriod): number {
+  if (period === 'all') return 0;
+  const hours = period === '24h' ? 24 : period === '7d' ? 24 * 7 : 24 * 30;
+  return Date.now() - hours * 3600 * 1000;
+}
+
 function relativeTime(iso: string): string {
   const diff = Date.now() - new Date(iso).getTime();
   const min = Math.round(diff / 60000);
@@ -26,6 +42,10 @@ function relativeTime(iso: string): string {
   return `il y a ${Math.round(hours / 24)} j`;
 }
 
+function fullDate(iso: string): string {
+  return new Date(iso).toLocaleString('fr-FR', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+}
+
 export default function ErrorAlertsPanel({ alerts, config, onConfigSaved, onRefresh, onFocusPage }: ErrorAlertsPanelProps) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [draft, setDraft] = useState<ErrorAlertConfig>(config);
@@ -33,11 +53,42 @@ export default function ErrorAlertsPanel({ alerts, config, onConfigSaved, onRefr
   const [message, setMessage] = useState<string | null>(null);
   const [working, setWorking] = useState<number | null>(null);
 
+  const [period, setPeriod] = useState<AlertPeriod>('24h');
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [history, setHistory] = useState<PlatformErrorAlert[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+
   const openSettings = () => {
     setDraft(config);
     setMessage(null);
     setSettingsOpen(true);
   };
+
+  const loadHistory = async () => {
+    setHistoryLoading(true);
+    try {
+      const rows = await fetchErrorAlerts(false, 100);
+      setHistory(rows.filter((a) => a.acknowledged));
+    } catch {
+      setHistory([]);
+    } finally {
+      setHistoryLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (historyOpen && history.length === 0) void loadHistory();
+  }, [historyOpen, history.length]);
+
+  const visibleAlerts = useMemo(() => {
+    const from = sinceMs(period);
+    return alerts.filter((a) => new Date(a.created_at).getTime() >= from);
+  }, [alerts, period]);
+
+  const visibleHistory = useMemo(() => {
+    const from = sinceMs(period);
+    return history.filter((a) => new Date(a.acknowledged_at || a.created_at).getTime() >= from);
+  }, [history, period]);
 
   const handleSave = async () => {
     setSaving(true);
@@ -59,6 +110,7 @@ export default function ErrorAlertsPanel({ alerts, config, onConfigSaved, onRefr
     try {
       await acknowledgeErrorAlert(id);
       onRefresh();
+      void loadHistory();
     } catch {
       /* best-effort */
     } finally {
@@ -70,6 +122,7 @@ export default function ErrorAlertsPanel({ alerts, config, onConfigSaved, onRefr
     try {
       await acknowledgeAllErrorAlerts();
       onRefresh();
+      void loadHistory();
     } catch {
       /* best-effort */
     }
@@ -79,14 +132,27 @@ export default function ErrorAlertsPanel({ alerts, config, onConfigSaved, onRefr
     <div className="mb-6">
       <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
         <h3 className="text-xs font-semibold text-foreground-700 flex items-center gap-2">
-          <i className={`ri-alarm-warning-line ${alerts.length > 0 ? 'text-red-500' : 'text-accent-500'}`}></i>
+          <i className={`ri-alarm-warning-line ${visibleAlerts.length > 0 ? 'text-red-500' : 'text-accent-500'}`}></i>
           Alertes automatiques
           <span className="text-[10px] font-normal text-foreground-400">
             seuil : {config.threshold} erreur(s) / {config.windowMinutes} min sur une même page
           </span>
         </h3>
-        <div className="flex items-center gap-2">
-          {alerts.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1 p-1 rounded-full bg-background-100 border border-background-200/70">
+            {PERIODS.map((p) => (
+              <button
+                key={p.key}
+                onClick={() => setPeriod(p.key)}
+                className={`px-2.5 py-0.5 rounded-full text-[10px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                  period === p.key ? 'bg-background-50 text-foreground-900 shadow-sm' : 'text-foreground-500 hover:text-foreground-700'
+                }`}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+          {visibleAlerts.length > 0 && (
             <button
               onClick={handleAckAll}
               className="flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-medium bg-background-50 border border-background-200/70 text-foreground-600 hover:bg-background-100 transition-colors cursor-pointer whitespace-nowrap"
@@ -103,18 +169,18 @@ export default function ErrorAlertsPanel({ alerts, config, onConfigSaved, onRefr
         </div>
       </div>
 
-      {alerts.length === 0 ? (
+      {visibleAlerts.length === 0 ? (
         <div className="rounded-lg border border-background-200/70 bg-background-50 px-4 py-3 flex items-center gap-2">
           <i className="ri-shield-check-line text-accent-500"></i>
           <p className="text-[11px] text-foreground-500">
-            Aucune page ne dépasse le seuil d’erreurs pour l’instant. Une alerte apparaîtra ici dès qu’une page dépassera
+            Aucune page ne dépasse le seuil d’erreurs sur cette période. Une alerte apparaîtra ici dès qu’une page dépassera
             {' '}
             {config.threshold} erreur(s) en {config.windowMinutes} minutes.
           </p>
         </div>
       ) : (
         <div className="space-y-2">
-          {alerts.map((alert) => (
+          {visibleAlerts.map((alert) => (
             <div key={alert.id} className="rounded-lg border border-red-200/70 bg-red-50/60 p-3 md:p-4">
               <div className="flex flex-col md:flex-row md:items-start gap-3">
                 <span className="w-8 h-8 rounded-lg bg-red-100 text-red-600 flex items-center justify-center flex-shrink-0">
@@ -158,6 +224,75 @@ export default function ErrorAlertsPanel({ alerts, config, onConfigSaved, onRefr
           ))}
         </div>
       )}
+
+      {/* Historique des alertes acquittées */}
+      <div className="mt-2">
+        <button
+          onClick={() => setHistoryOpen((v) => !v)}
+          className="flex items-center gap-2 text-[11px] font-medium text-foreground-600 hover:text-foreground-900 transition-colors cursor-pointer"
+        >
+          <i className={historyOpen ? 'ri-eye-off-line' : 'ri-history-line'}></i>
+          Historique des alertes acquittées
+          {history.length > 0 && (
+            <span className="px-1.5 py-0.5 rounded-full bg-background-100 text-foreground-600 text-[10px] font-semibold">
+              {visibleHistory.length}
+            </span>
+          )}
+          <i className={historyOpen ? 'ri-arrow-up-s-line' : 'ri-arrow-down-s-line'}></i>
+        </button>
+
+        {historyOpen && (
+          <div className="mt-2 rounded-lg border border-background-200/70 bg-background-50 overflow-hidden">
+            {historyLoading ? (
+              <div className="flex items-center justify-center py-6">
+                <i className="ri-loader-4-line animate-spin text-lg text-primary-500"></i>
+              </div>
+            ) : visibleHistory.length === 0 ? (
+              <p className="px-4 py-3 text-[11px] text-foreground-500">
+                Aucune alerte acquittée sur cette période.
+              </p>
+            ) : (
+              <div className="divide-y divide-background-200/60 max-h-72 overflow-auto">
+                {visibleHistory.map((alert) => (
+                  <div key={alert.id} className="flex flex-col sm:flex-row sm:items-center gap-2 px-4 py-2">
+                    <span className="w-6 h-6 rounded-md bg-accent-100 text-accent-700 flex items-center justify-center flex-shrink-0">
+                      <i className="ri-check-line text-[11px]"></i>
+                    </span>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-[11px] font-medium text-foreground-800 truncate">{prettyPage(alert.page)}</p>
+                      <p className="text-[10px] text-foreground-500 truncate">{alert.sample_message || 'Erreur sans message'}</p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 flex-shrink-0">
+                      <span className="text-[10px] text-foreground-500 whitespace-nowrap">
+                        {alert.occurrences} erreurs · seuil {alert.threshold}
+                      </span>
+                      <span className="text-[10px] text-foreground-400 whitespace-nowrap">
+                        acquittée {fullDate(alert.acknowledged_at || alert.created_at)}
+                      </span>
+                      <button
+                        onClick={() => openErrorPage({ page: alert.page })}
+                        className="w-7 h-7 flex items-center justify-center rounded-full text-foreground-400 hover:bg-background-100 hover:text-primary-700 transition-colors cursor-pointer"
+                        title="Ouvrir la page"
+                      >
+                        <i className="ri-external-link-line text-[11px]"></i>
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+            <div className="flex items-center justify-between px-4 py-2 border-t border-background-200/70 bg-background-100/40">
+              <span className="text-[10px] text-foreground-400">Les 100 dernières alertes acquittées</span>
+              <button
+                onClick={() => void loadHistory()}
+                className="text-[10px] text-foreground-600 hover:text-foreground-900 flex items-center gap-1 cursor-pointer"
+              >
+                <i className={`ri-refresh-line ${historyLoading ? 'animate-spin' : ''}`}></i>Rafraîchir
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
 
       {settingsOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40">

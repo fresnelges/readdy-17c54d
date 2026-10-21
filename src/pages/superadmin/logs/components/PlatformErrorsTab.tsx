@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { supabase } from '@/lib/supabase';
+import { downloadCSV } from '@/lib/csv';
 import {
   DEFAULT_ALERT_CONFIG,
   errorFingerprint,
@@ -272,6 +273,34 @@ export default function PlatformErrorsTab() {
     setExpanded(null);
   };
 
+  /** Export CSV des incidents affichés (filtres appliqués), prêt à transmettre. */
+  const exportCsv = () => {
+    if (filtered.length === 0) return;
+    const headers = [
+      'Incident', 'Page', 'Chemin', 'Niveau', 'Categorie', 'Occurrences',
+      'Premiere_occurrence', 'Derniere_occurrence', 'Resolu', 'Message',
+      'Dernier_utilisateur', 'Derniere_URL', 'Navigateur', 'Contexte_technique',
+    ];
+    const rows = filtered.map((incident, index) => [
+      String(index + 1),
+      prettyPage(incident.page),
+      incident.page,
+      LEVEL_CONFIG[incident.level]?.label || incident.level,
+      incident.category || '',
+      String(incident.occurrences),
+      new Date(incident.firstAt).toISOString(),
+      new Date(incident.lastAt).toISOString(),
+      incident.resolved ? 'oui' : 'non',
+      incident.message,
+      incident.latest.user_label || incident.latest.user_id || '',
+      incident.latest.url || '',
+      incident.latest.user_agent || '',
+      JSON.stringify(incident.latest.details || {}, null, 2),
+    ]);
+    const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+    downloadCSV(`zifek-incidents-${stamp}.csv`, headers, rows);
+  };
+
   return (
     <div>
       <ErrorAlertsPanel
@@ -406,6 +435,17 @@ export default function PlatformErrorsTab() {
           <input type="checkbox" checked={showResolved} onChange={(e) => setShowResolved(e.target.checked)} className="accent-primary-500" />
           Afficher les résolus
         </label>
+
+        <button
+          onClick={exportCsv}
+          disabled={filtered.length === 0}
+          className="flex items-center gap-1.5 h-9 px-3 rounded-full border border-background-200/70 bg-background-50 text-[11px] font-medium text-foreground-700 hover:bg-background-100 transition-colors cursor-pointer whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed flex-shrink-0"
+          title="Exporter les incidents affichés au format CSV"
+        >
+          <i className="ri-file-excel-2-line"></i>
+          Exporter CSV
+          <span className="text-foreground-400">({filtered.length})</span>
+        </button>
 
         <button
           onClick={() => {

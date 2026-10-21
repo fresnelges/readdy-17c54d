@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import PlatformErrorsTab from './components/PlatformErrorsTab';
+import PlatformHealthTab from './components/PlatformHealthTab';
 import AiApiLogsTab from './components/AiApiLogsTab';
 
-type Tab = 'errors' | 'ai';
+type Tab = 'errors' | 'health' | 'ai';
 
 export default function SuperAdminLogsPage() {
   const [tab, setTab] = useState<Tab>('errors');
@@ -25,6 +26,7 @@ export default function SuperAdminLogsPage() {
       <div className="flex items-center gap-1 p-1 rounded-full bg-background-100 border border-background-200/70 mb-6 w-fit">
         {[
           { key: 'errors' as Tab, label: 'Erreurs plateforme', icon: 'ri-bug-line' },
+          { key: 'health' as Tab, label: 'Santé de la plateforme', icon: 'ri-heart-pulse-line' },
           { key: 'ai' as Tab, label: 'Appels API IA', icon: 'ri-robot-2-line' },
         ].map((t) => (
           <button
@@ -40,7 +42,9 @@ export default function SuperAdminLogsPage() {
         ))}
       </div>
 
-      {tab === 'errors' ? <PlatformErrorsTab /> : <AiApiLogsTab />}
+      {tab === 'errors' && <PlatformErrorsTab />}
+      {tab === 'health' && <PlatformHealthTab />}
+      {tab === 'ai' && <AiApiLogsTab />}
     </div>
   );
 }

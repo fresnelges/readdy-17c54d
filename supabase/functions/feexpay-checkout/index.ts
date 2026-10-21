@@ -73,12 +73,16 @@ function normalizePhone(raw: unknown, country: string): string {
 
 function resolveXofRate(currency: string, bodyRate: unknown, config: Record<string, unknown>): number {
   const code = currency.toUpperCase();
+  // Le XOF (et le XAF, à parité fixe) ne se convertissent pas.
+  if (code === 'XOF' || code === 'XAF') return 1;
   const rates = (config?.xof_rates || {}) as Record<string, unknown>;
   const mapRate = Number(rates[code]);
-  const explicit = Number(bodyRate) > 0
-    ? Number(bodyRate)
-    : mapRate > 0
-      ? mapRate
+  // Priorité au taux spécifique à la devise configuré par le SuperAdmin,
+  // puis au taux envoyé par la page, puis au taux par défaut global.
+  const explicit = mapRate > 0
+    ? mapRate
+    : Number(bodyRate) > 0
+      ? Number(bodyRate)
       : (Number(config?.xof_rate) > 0 ? Number(config.xof_rate) : 0);
   if (explicit > 0) return explicit;
   const fallback = DEFAULT_XOF_RATES[code];
@@ -182,7 +186,9 @@ Deno.serve(async (req: Request) => {
     }
     const currency = safeString(body.currency, 'MAD').toUpperCase();
     const rate = resolveXofRate(currency, body.rate, config);
-    const amount = currency === FEEXPAY_CURRENCY ? Math.round(rawAmount) : Math.round(rawAmount * rate);
+    const amount = currency === 'XOF' || currency === 'XAF'
+      ? Math.round(rawAmount)
+      : Math.round(rawAmount * rate);
 
     if (amount < FEEXPAY_MIN_AMOUNT) {
       return json({ error: `Montant trop faible : le minimum FeexPay est de ${FEEXPAY_MIN_AMOUNT} ${FEEXPAY_CURRENCY}.` }, 400);
@@ -230,8 +236,27 @@ Deno.serve(async (req: Request) => {
     try { parsed = text ? JSON.parse(text) : null; } catch { parsed = null; }
 
     if (!response.ok) {
-      const message = safeString(parsed?.message) || safeString(parsed?.detail) || safeString(parsed?.error) || text || 'Échec de l’initialisation FeexPay.';
-      return json({ error: message }, 400);
+      const errorBag = (parsed?.errors || parsed?.error) as unknown;
+      const bagMessage = (() => {
+        if (!errorBag) return '';
+        if (typeof errorBag === 'string') return errorBag;
+        try {
+          return JSON.stringify(errorBag);
+        } catch {
+          return '';
+        }
+      })();
+      const message =
+        safeString(parsed?.message) ||
+        safeString(parsed?.data && typeof parsed.data === 'object'
+          ? (parsed.data as Record<string, unknown>).message
+          : '') ||
+        safeString(parsed?.detail) ||
+        safeString(parsed?.error) ||
+        bagMessage ||
+        text ||
+        'Échec de l’initialisation FeexPay.';
+      return json({ error: message, status: response.status, endpoint, amount, currency: FEEXPAY_CURRENCY }, 400);
     }
 
     const nested = (parsed?.data && typeof parsed.data === 'object' ? parsed.data : {}) as Record<string, unknown>;
