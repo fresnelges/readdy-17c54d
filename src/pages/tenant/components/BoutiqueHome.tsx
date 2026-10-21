@@ -14,6 +14,7 @@ import { htmlToText, resolveStoreName } from '@/lib/display';
 import { useHomeConfig } from '@/hooks/useHomeConfig';
 import { normalizeBlockConfig, orderedEnabledBlocks, productsGridClass } from '@/lib/homeBlocks';
 import { AboutSection } from './HomeSections';
+import { CtaSection, BookingCalendarSection } from './HomeExtraSections';
 import ZifekBlogSection from '@/components/feature/ZifekBlogSection';
 
 // ─────────────────────────────────────────────────────────────
@@ -268,11 +269,27 @@ export default function BoutiqueHome() {
     <AboutSection key="about" title={aboutTitle} content={aboutText} />
   ) : null;
 
+  const ctaSection = config.ctaTitle.trim() || config.ctaText.trim() ? (
+    <CtaSection
+      key="cta"
+      title={config.ctaTitle}
+      text={config.ctaText}
+      buttonLabel={config.ctaButtonLabel}
+      url={config.ctaUrl}
+    />
+  ) : null;
+
+  const bookingSection = (
+    <BookingCalendarSection key="booking_calendar" serviceId={config.defaultBookingServiceId} />
+  );
+
   const sectionByKey: Record<string, ReactNode> = {
     banner: bannerSection,
     featured_products: featuredSection,
     products: productsSection,
     about: aboutSection,
+    cta: ctaSection,
+    booking_calendar: bookingSection,
   };
 
   const rendered = order.map((key) => sectionByKey[key]).filter(Boolean);

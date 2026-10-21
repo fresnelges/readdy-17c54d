@@ -45,6 +45,7 @@ const NAV_ITEMS: NavItem[] = [
   { icon: 'ri-share-circle-line', label: 'Codes de parrainage', tkey: 'sa.parrainage', path: '/superadmin/parrainage', permission: null },
   { icon: 'ri-price-tag-2-line', label: "Formules d'abonnement", tkey: 'sa.plans', path: '/superadmin/plans', permission: null },
   { icon: 'ri-bill-line', label: 'Mes abonnements', tkey: 'sa.subscriptions', path: '/superadmin/subscriptions', permission: null },
+  { icon: 'ri-secure-payment-line', label: 'Paiements plateforme', tkey: 'sa.payments', path: '/superadmin/payments', permission: null },
   { icon: 'ri-database-2-line', label: 'Base de données & API', tkey: 'sa.database', path: '/superadmin/database', permission: 'database.read' },
   { icon: 'ri-terminal-line', label: 'Logs Système', tkey: 'sa.logs', path: '/superadmin/logs', permission: 'logs.read' },
   { icon: 'ri-hard-drive-3-line', label: 'Stockage', tkey: 'sa.storage', path: '/superadmin/storage', permission: 'storage.read' },

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   fetchSubscriptionPlans,
+  annualPrice,
   createSubscriptionPlan,
   updateSubscriptionPlan,
   deleteSubscriptionPlan,
@@ -18,6 +19,7 @@ import {
 const EMPTY_FORM: SubscriptionPlanInput = {
   nom: '',
   prix: 35,
+  prixAnnuel: null,
   description: '',
   moisGratuits: 0,
   actif: true,
@@ -66,6 +68,7 @@ export default function SuperAdminPlansPage() {
     setForm({
       nom: p.nom,
       prix: p.prix,
+      prixAnnuel: p.prixAnnuel,
       description: p.description,
       moisGratuits: p.moisGratuits,
       actif: p.actif,
@@ -170,7 +173,12 @@ export default function SuperAdminPlansPage() {
                     <span className="text-[10px] px-2 py-0.5 rounded-full font-semibold bg-accent-100 text-accent-900 whitespace-nowrap">Sur devis</span>
                   ) : (
                     <span className="text-[10px] px-2 py-0.5 rounded-full font-semibold bg-primary-100 text-primary-700 whitespace-nowrap">
-                      {p.prix.toLocaleString('fr-FR')} DHS
+                      {p.prix.toLocaleString('fr-FR')} DHS / mois
+                    </span>
+                  )}
+                  {!p.personnalise && (
+                    <span className="text-[10px] px-2 py-0.5 rounded-full font-medium bg-secondary-100 text-secondary-900 whitespace-nowrap">
+                      {annualPrice(p).toLocaleString('fr-FR')} DHS / an
                     </span>
                   )}
                   <span className={`text-[10px] px-2 py-0.5 rounded-full font-medium inline-flex items-center gap-1 whitespace-nowrap ${p.actif ? 'bg-accent-100 text-accent-900' : 'bg-foreground-100 text-foreground-600'}`}>
@@ -221,7 +229,7 @@ export default function SuperAdminPlansPage() {
 
       <p className="mt-4 text-[11px] text-foreground-400 flex items-start gap-1.5 leading-relaxed">
         <i className="ri-information-line mt-0.5"></i>
-        Ces formules s&apos;affichent sur la page publique <strong>/abonnement</strong>. Les prix sont en DHS (MAD) par mois ; l&apos;annuel applique 2 mois offerts.
+        Ces formules s&apos;affichent sur la page publique <strong>/abonnement</strong>. Les prix sont exprimés en DHS (MAD) ; ils sont convertis dans la devise de chaque commerce au moment du paiement. L&apos;annuel utilise le prix annuel défini, ou 10 × le mensuel (2 mois offerts).
       </p>
 
       {/* Formulaire */}
@@ -274,6 +282,20 @@ export default function SuperAdminPlansPage() {
                     className="w-full px-3 py-2.5 bg-background-100 border border-background-200/70 rounded-lg text-sm text-foreground-900 focus:outline-none focus:border-primary-300"
                   />
                 </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-foreground-500 mb-1.5">Prix annuel (DHS / an)</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={form.prixAnnuel ?? ''}
+                  onChange={(e) => setForm({ ...form, prixAnnuel: e.target.value === '' ? null : Number(e.target.value) })}
+                  disabled={form.personnalise}
+                  placeholder={`Auto — ${(Number(form.prix) || 0) * 10} DHS`}
+                  className="w-full px-3 py-2.5 bg-background-100 border border-background-200/70 rounded-lg text-sm text-foreground-900 focus:outline-none focus:border-primary-300 disabled:opacity-50"
+                />
+                <p className="text-[11px] text-foreground-400 mt-1">Laisser vide pour appliquer 10 × le prix mensuel (2 mois offerts).</p>
               </div>
 
               <div>

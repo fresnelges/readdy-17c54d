@@ -17,6 +17,13 @@ interface Transaction {
   asc_field: string | null;
 }
 
+interface PlatformPaymentInfo {
+  commission: number;
+  scope: string;
+  breakdown: { label: string; percent: number }[];
+  methods: string[];
+}
+
 export default function PaymentsPage() {
   const { user } = useAuth();
   const { t } = useTranslation();
@@ -24,6 +31,27 @@ export default function PaymentsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [typeFilter, setTypeFilter] = useState<string>('all');
+  const [platform, setPlatform] = useState<PlatformPaymentInfo | null>(null);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const [settingsRes, providersRes] = await Promise.all([
+          supabase.from('platform_payment_settings').select('scope, commission_percent, fee_breakdown').eq('id', 1).maybeSingle(),
+          supabase.from('payment_providers').select('label, enabled').eq('enabled', true).order('sort_order'),
+        ]);
+        const s = settingsRes.data as { scope?: string; commission_percent?: number; fee_breakdown?: unknown } | null;
+        setPlatform({
+          commission: Number(s?.commission_percent) || 6,
+          scope: s?.scope === 'all' ? 'all' : 'subscriptions',
+          breakdown: Array.isArray(s?.fee_breakdown) ? (s?.fee_breakdown as { label: string; percent: number }[]) : [],
+          methods: (providersRes.data || []).map((p) => String(p.label || '')).filter(Boolean),
+        });
+      } catch {
+        setPlatform(null);
+      }
+    })();
+  }, []);
 
   const fetchTransactions = useCallback(async () => {
     setLoading(true);
@@ -104,6 +132,47 @@ export default function PaymentsPage() {
           </div>
         </div>
       </div>
+
+      {/* Paiement Zifek : commission et frais inclus */}
+      {platform && (
+        <div className="mb-6 rounded-lg border border-background-200/70 bg-background-50 p-4">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <span className="w-9 h-9 rounded-lg bg-primary-100 text-primary-700 flex items-center justify-center flex-shrink-0">
+                <i className="ri-secure-payment-line"></i>
+              </span>
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-foreground-900">Encaissements via Zifek</p>
+                <p className="text-xs text-foreground-500 mt-0.5">
+                  {platform.scope === 'all'
+                    ? 'Vous et vos clients pouvez payer avec les moyens de paiement activés par la plateforme.'
+                    : 'Les moyens de paiement de la plateforme servent actuellement aux abonnements Zifek.'}
+                </p>
+                {platform.methods.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 mt-2">
+                    {platform.methods.map((m) => (
+                      <span key={m} className="text-[10px] px-2 py-0.5 rounded-full bg-secondary-100 text-secondary-900">{m}</span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+            <div className="sm:text-right flex-shrink-0">
+              <p className="text-2xl font-bold font-heading text-foreground-950">{platform.commission} %</p>
+              <p className="text-[11px] text-foreground-500">de frais par transaction</p>
+            </div>
+          </div>
+          <div className="mt-3 pt-3 border-t border-background-200/70 flex flex-wrap gap-x-5 gap-y-1 text-[11px] text-foreground-500">
+            {platform.breakdown.map((line, i) => (
+              <span key={`${line.label}-${i}`} className="flex items-center gap-1">
+                <i className="ri-checkbox-blank-circle-fill text-[5px] text-foreground-300"></i>
+                {line.label} — {line.percent} %
+              </span>
+            ))}
+            <span className="font-medium text-foreground-700">Tous les frais (FeexPay et Mobile Money) sont inclus dans ces {platform.commission} %.</span>
+          </div>
+        </div>
+      )}
 
       {/* Filters */}
       <div className="flex flex-wrap gap-2 mb-6">

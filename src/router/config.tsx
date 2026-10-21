@@ -34,6 +34,7 @@ import MerchantMessagesPage from "../pages/dashboard/messages/page";
 import PaymentsPage from "../pages/dashboard/payments/page";
 import WalletPage from "../pages/dashboard/wallet/page";
 import StorePage from "../pages/dashboard/store/page";
+import MyLinksStatsPage from "../pages/dashboard/mylinks-stats/page";
 import SiteContentPage from "../pages/dashboard/site-content/page";
 import BannersPage from "../pages/dashboard/banners/page";
 import CustomPagesPage from "../pages/dashboard/custom-pages/page";
@@ -102,6 +103,7 @@ import ZStudioCampaignsPage from "../pages/dashboard/apps/zstudio/campaigns/page
 import MarketplaceAdminPage from "../pages/dashboard/marketplace/page";
 import RevendeurPage from "../pages/dashboard/revendeur/page";
 import DashboardAbonnementPage from "../pages/dashboard/abonnement/page";
+import DashboardChoisirAbonnementPage from "../pages/dashboard/abonnement/choisir/page";
 import DashboardStoragePage from "../pages/dashboard/storage/page";
 import DynamicAppPage from "../pages/dashboard/app/dynamic/page";
 import SuperAdminLayout from "../components/feature/SuperAdminLayout";
@@ -134,6 +136,7 @@ import SuperAdminAccountTypes from "../pages/superadmin/account-types/page";
 import SuperAdminReseaux from "../pages/superadmin/reseaux/page";
 import SuperAdminParrainage from "../pages/superadmin/parrainage/page";
 import SuperAdminSubscriptions from "../pages/superadmin/subscriptions/page";
+import SuperAdminPayments from "../pages/superadmin/payments/page";
 import SuperAdminPlans from "../pages/superadmin/plans/page";
 import SuperAdminCore from "../pages/superadmin/core/page";
 import ThemeDevPage from "../pages/developpeur/page";
@@ -431,7 +434,9 @@ const routes: RouteObject[] = [
       { path: "wallet", element: <WalletPage /> },
       { path: "revendeur", element: <RevendeurPage /> },
       { path: "abonnement", element: <DashboardAbonnementPage /> },
+      { path: "abonnement/choisir", element: <DashboardChoisirAbonnementPage /> },
       { path: "store", element: <StorePage /> },
+      { path: "mylinks-stats", element: <MyLinksStatsPage /> },
       { path: "site-content", element: <SiteContentPage /> },
       { path: "banners", element: <BannersPage /> },
       { path: "custom-pages", element: <CustomPagesPage /> },
@@ -528,6 +533,7 @@ const routes: RouteObject[] = [
       { path: "parrainage", element: <SuperAdminParrainage /> },
       { path: "plans", element: <SuperAdminPlans /> },
       { path: "subscriptions", element: <SuperAdminSubscriptions /> },
+      { path: "payments", element: <SuperAdminPayments /> },
       { path: "core", element: <SuperAdminCore /> },
       { path: "database", element: <SuperAdminDatabase /> },
       { path: "settings", element: <SuperAdminSettings /> },

@@ -40,6 +40,13 @@ interface PendingImport {
   parsed: ParsedDataset;
 }
 
+interface SavedDashboard {
+  id: number;
+  name: string;
+  dataset_id: number | null;
+  config: { template?: string; widgets?: unknown[] } | null;
+}
+
 const ACCEPT = '.csv,.xlsx,.xls,.json';
 
 function fileTypeOf(name: string): string {
@@ -62,6 +69,8 @@ export default function ZifekBIPage() {
   const [notice, setNotice] = useState('');
   const [storeLoading, setStoreLoading] = useState<StoreSourceKey | null>(null);
   const [filterState, setFilterState] = useState<BiFilterState>(EMPTY_FILTERS);
+  const [dashboards, setDashboards] = useState<SavedDashboard[]>([]);
+  const [applyingTemplate, setApplyingTemplate] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const commerceId = useMemo(() => getCommerceId(user), [user]);
@@ -99,6 +108,22 @@ export default function ZifekBIPage() {
   }, [user, commerceId]);
 
   useEffect(() => { loadSources(); }, [loadSources]);
+
+  const loadDashboards = useCallback(async () => {
+    if (!user) return;
+    try {
+      const { data } = await supabase
+        .from('bi_dashboards')
+        .select('id, name, dataset_id, config')
+        .eq('idcommerce', commerceId)
+        .order('updated_at', { ascending: false });
+      setDashboards((data || []) as SavedDashboard[]);
+    } catch {
+      setDashboards([]);
+    }
+  }, [user, commerceId]);
+
+  useEffect(() => { void loadDashboards(); }, [loadDashboards]);
 
   const selectSource = async (id: number) => {
     setSelectedId(id);
@@ -253,6 +278,97 @@ export default function ZifekBIPage() {
     }
   };
 
+  /**
+   * Modèle « Ventes de la boutique » : recharge les ventes réelles puis
+   * enregistre (ou met à jour) un dashboard BI prêt à l'emploi. Rejouer le
+   * modèle d'un clic recharge les données et ouvre l'analyse.
+   */
+  const applySalesTemplate = async () => {
+    if (!user) return;
+    setApplyingTemplate(true);
+    setError('');
+    setNotice('');
+    try {
+      const templateName = 'Ventes de la boutique';
+      const built = await buildStoreDataset('ventes', commerceId);
+      if (built.dataset.rows.length === 0) {
+        setError('Aucune vente à analyser pour le moment. Enregistrez des commandes puis réessayez.');
+        return;
+      }
+
+      await supabase.from('bi_datasets').delete().eq('idcommerce', commerceId).eq('name', built.name);
+      const { data: inserted, error: insertError } = await supabase
+        .from('bi_datasets')
+        .insert({
+          idcommerce: commerceId,
+          name: built.name,
+          filename: built.name,
+          file_type: 'shop',
+          size_bytes: JSON.stringify(built.dataset.rows).length,
+          row_count: built.dataset.rows.length,
+          columns: built.dataset.columns,
+          rows: built.dataset.rows,
+        })
+        .select('id')
+        .maybeSingle();
+      if (insertError) throw insertError;
+      const datasetId = Number(inserted?.id || 0) || null;
+
+      const widgets = [
+        { id: 'tpl-sales-kpi-1', type: 'kpi', title: 'Chiffre d’affaires', chartType: 'bar', dimension: '', measure: 'Montant', agg: 'SUM', x: 0, y: 0, w: 3, h: 2 },
+        { id: 'tpl-sales-kpi-2', type: 'kpi', title: 'Encaissé', chartType: 'bar', dimension: '', measure: 'Montant payé', agg: 'SUM', x: 3, y: 0, w: 3, h: 2 },
+        { id: 'tpl-sales-kpi-3', type: 'kpi', title: 'Restant à encaisser', chartType: 'bar', dimension: '', measure: 'Restant', agg: 'SUM', x: 6, y: 0, w: 3, h: 2 },
+        { id: 'tpl-sales-kpi-4', type: 'kpi', title: 'Commandes', chartType: 'bar', dimension: '', measure: 'Numéro', agg: 'COUNT', x: 9, y: 0, w: 3, h: 2 },
+        { id: 'tpl-sales-line', type: 'chart', title: 'Évolution du chiffre d’affaires', chartType: 'line', dimension: 'Date', measure: 'Montant', agg: 'SUM', x: 0, y: 2, w: 8, h: 4 },
+        { id: 'tpl-sales-pie', type: 'chart', title: 'Répartition par moyen de paiement', chartType: 'pie', dimension: 'Paiement', measure: 'Montant', agg: 'SUM', x: 8, y: 2, w: 4, h: 4 },
+        { id: 'tpl-sales-client', type: 'chart', title: 'Top clients', chartType: 'bar', dimension: 'Client', measure: 'Montant', agg: 'SUM', x: 0, y: 6, w: 6, h: 4 },
+        { id: 'tpl-sales-type', type: 'chart', title: 'Ventes par type', chartType: 'bar', dimension: 'Type', measure: 'Montant', agg: 'SUM', x: 6, y: 6, w: 6, h: 4 },
+      ];
+
+      const { data: existing } = await supabase
+        .from('bi_dashboards')
+        .select('id')
+        .eq('idcommerce', commerceId)
+        .eq('name', templateName)
+        .maybeSingle();
+
+      const payload = {
+        idcommerce: commerceId,
+        name: templateName,
+        dataset_id: datasetId,
+        config: { template: 'ventes-boutique', widgets },
+        updated_at: new Date().toISOString(),
+      };
+      if (existing?.id) {
+        const { error: updateError } = await supabase.from('bi_dashboards').update(payload).eq('id', existing.id);
+        if (updateError) throw updateError;
+      } else {
+        const { error: createError } = await supabase.from('bi_dashboards').insert(payload);
+        if (createError) throw createError;
+      }
+
+      await loadSources();
+      await loadDashboards();
+      if (datasetId) void selectSource(datasetId);
+      setTab('builder');
+      setNotice(`Modèle « ${templateName} » prêt : ${built.dataset.rows.length.toLocaleString('fr-FR')} ventes chargées et dashboard enregistré.`);
+      window.setTimeout(() => setNotice(''), 6000);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Impossible de préparer le modèle de dashboard.');
+    } finally {
+      setApplyingTemplate(false);
+    }
+  };
+
+  const openSavedDashboard = async (dashboard: SavedDashboard) => {
+    if (!dashboard.dataset_id) {
+      setError('La source de ce dashboard n\u2019existe plus. Rejouez le modèle pour la recréer.');
+      return;
+    }
+    await selectSource(dashboard.dataset_id);
+    setTab('builder');
+  };
+
   const fmtSize = (bytes: number | null) => {
     if (!bytes) return '—';
     if (bytes < 1024) return `${bytes} o`;
@@ -317,6 +433,52 @@ export default function ZifekBIPage() {
               <p className="text-[10px] text-foreground-500 mt-0.5 leading-tight">{s.description}</p>
             </button>
           ))}
+        </div>
+      </div>
+
+      {/* Modèles de dashboards réutilisables */}
+      <div className="mb-6 bg-background-50 border border-background-200/70 rounded-xl p-4">
+        <div className="flex items-center gap-2 mb-3">
+          <span className="w-8 h-8 rounded-lg bg-primary-100 text-primary-700 flex items-center justify-center flex-shrink-0">
+            <i className="ri-bookmark-3-line"></i>
+          </span>
+          <div className="min-w-0">
+            <p className="text-sm font-semibold text-foreground-900">Modèles de dashboard</p>
+            <p className="text-[11px] text-foreground-500">Un dashboard complet prêt à l&apos;emploi, rechargeable d&apos;un clic avec vos données à jour</p>
+          </div>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+          <button
+            onClick={() => void applySalesTemplate()}
+            disabled={applyingTemplate}
+            className="text-left p-3 rounded-lg border border-primary-200/70 bg-primary-50/40 hover:border-primary-300 transition-colors cursor-pointer disabled:opacity-50"
+          >
+            <div className="flex items-center gap-2">
+              <i className={`${applyingTemplate ? 'ri-loader-4-line animate-spin' : 'ri-shopping-bag-3-line'} text-primary-600 text-base`}></i>
+              <span className="text-xs font-semibold text-foreground-900">Ventes de la boutique</span>
+              <span className="ml-auto text-[10px] px-2 py-0.5 rounded-full bg-primary-100 text-primary-700 whitespace-nowrap">Modèle</span>
+            </div>
+            <p className="text-[10px] text-foreground-500 mt-1 leading-snug">
+              CA, encaissé, restant, évolution dans le temps, moyens de paiement, top clients et types de ventes.
+            </p>
+          </button>
+          {dashboards
+            .filter((d) => d.config?.template !== 'ventes-boutique')
+            .slice(0, 3)
+            .map((d) => (
+              <button
+                key={d.id}
+                onClick={() => void openSavedDashboard(d)}
+                className="text-left p-3 rounded-lg border border-background-200/70 bg-background-50 hover:border-primary-300 transition-colors cursor-pointer"
+              >
+                <div className="flex items-center gap-2">
+                  <i className="ri-dashboard-3-line text-foreground-500 text-base"></i>
+                  <span className="text-xs font-semibold text-foreground-900 truncate">{d.name}</span>
+                  <span className="ml-auto text-[10px] px-2 py-0.5 rounded-full bg-background-100 text-foreground-500 whitespace-nowrap">Enregistré</span>
+                </div>
+                <p className="text-[10px] text-foreground-500 mt-1">Ouvrir ce dashboard et sa source de données.</p>
+              </button>
+            ))}
         </div>
       </div>
 

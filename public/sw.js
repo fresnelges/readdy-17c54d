@@ -54,7 +54,24 @@ self.addEventListener('install', (event) => {
       try {
         const cache = await openCache();
         if (cache) {
-          await cache.add(new Request(START_URL, { cache: 'reload' }));
+          const shell = await fetch(new Request(START_URL, { cache: 'reload' }));
+          if (shell && shell.ok) {
+            await cache.put(START_URL, shell.clone());
+            // Pré-cache des ressources du bundle (JS/CSS) référencées par
+            // l'app-shell : l'app fonctionne hors ligne dès la première
+            // installation, sans devoir visiter chaque page.
+            try {
+              const html = await shell.clone().text();
+              const urls = Array.from(html.matchAll(/(?:src|href)="([^"]+)"/g))
+                .map((m) => m[1])
+                .filter((u) => u.startsWith('/') || u.startsWith(BASE))
+                .filter((u) => !u.includes('/functions/') && !u.includes('/rest/v1/'))
+                .slice(0, 20);
+              await Promise.all(urls.map((u) => cache.add(new Request(new URL(u, self.location.origin).toString())).catch(() => false)));
+            } catch (e) {
+              /* pré-cache optionnel */
+            }
+          }
         }
       } catch (e) {
         /* le précache initial peut échouer : jamais bloquant */

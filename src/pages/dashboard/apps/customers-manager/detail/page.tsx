@@ -7,7 +7,9 @@ import ClientBalanceCards from '@/components/feature/ClientBalanceCards';
 import StoreTransferHistory from '@/components/feature/StoreTransferHistory';
 import CustomerContextPanel from '@/pages/dashboard/apps/customers-manager/detail/components/CustomerContextPanel';
 import ClientZifekActions from '@/pages/dashboard/apps/customers-manager/detail/components/ClientZifekActions';
+import ClientInvoiceLinkModal from '@/pages/dashboard/apps/customers-manager/detail/components/ClientInvoiceLinkModal';
 import { getLoyaltyPoints } from '@/lib/loyalty';
+import { getCommerceId } from '@/lib/ownership';
 import { buildExcelWorkbook } from '@/lib/excelExport';
 
 interface Commande {
@@ -128,7 +130,21 @@ interface DigitalDownload {
   date: string;
 }
 
-type TabKey = 'context' | 'orders' | 'transactions' | 'visits' | 'cart' | 'contacts' | 'fidelite' | 'downloads' | 'finances' | 'activity' | 'notes';
+interface ProjetFinance {
+  id: number;
+  titre: string;
+  description: string | null;
+  status: number;
+  budget: string | null;
+  montantpaye: number | null;
+  montantrestant: number | null;
+  datedebut: string | null;
+  datedefin: string | null;
+  facture: number;
+  factureCount: number;
+}
+
+type TabKey = 'context' | 'orders' | 'transactions' | 'visits' | 'cart' | 'contacts' | 'fidelite' | 'downloads' | 'projets' | 'finances' | 'activity' | 'notes';
 
 const tabs: { key: TabKey; label: string; icon: string }[] = [
   { key: 'context', label: 'Contexte client', icon: 'ri-links-line' },
@@ -139,6 +155,7 @@ const tabs: { key: TabKey; label: string; icon: string }[] = [
   { key: 'contacts', label: 'Messages', icon: 'ri-message-3-line' },
   { key: 'fidelite', label: 'Fidélité', icon: 'ri-star-line' },
   { key: 'downloads', label: 'Téléchargements', icon: 'ri-download-cloud-2-line' },
+  { key: 'projets', label: 'Projets & finance', icon: 'ri-projector-line' },
   { key: 'finances', label: 'Finances', icon: 'ri-bank-line' },
   { key: 'activity', label: 'Timeline & Notes', icon: 'ri-history-line' },
   { key: 'notes', label: 'Notes commandes', icon: 'ri-sticky-note-line' },
@@ -176,6 +193,7 @@ export default function CustomerDetailPage({ initialTab = 'orders' }: { initialT
   const [factures, setFactures] = useState<Facture[]>([]);
   const [devis, setDevis] = useState<Devis[]>([]);
   const [digitalDownloads, setDigitalDownloads] = useState<DigitalDownload[]>([]);
+  const [projets, setProjets] = useState<ProjetFinance[]>([]);
 
   const fetchAll = useCallback(async (silent = false) => {
     if (!user || !customerId) return;
@@ -368,6 +386,42 @@ export default function CustomerDetailPage({ initialTab = 'orders' }: { initialT
           .eq('idcommerce', commerceId)
           .order('created_at', { ascending: false });
         setDevis((devisData || []) as Devis[]);
+
+        // Projets GestionPro du client + leur finance (budget / facturé / encaissé)
+        // `projet.clientid` référence la fiche `clientshop`, tandis que la route
+        // porte l'identifiant du compte client : on interroge les deux.
+        const projetClientIds = [clientInt];
+        if (shopClient?.id && !projetClientIds.includes(Number(shopClient.id))) {
+          projetClientIds.push(Number(shopClient.id));
+        }
+        const { data: projetsData } = await supabase
+          .from('projet')
+          .select('id, titre, description, status, budget, montantpaye, montantrestant, datedebut, datedefin')
+          .in('clientid', projetClientIds)
+          .eq('owner', getCommerceId(user))
+          .order('datedebut', { ascending: false });
+        const projetRows = (projetsData || []) as Omit<ProjetFinance, 'facture' | 'factureCount'>[];
+        if (projetRows.length > 0) {
+          const ids = projetRows.map((p) => p.id);
+          const { data: invData } = await supabase
+            .from('finance_invoices')
+            .select('project_id, total, amount_paid, doc_type, status')
+            .in('project_id', ids);
+          const byProject = new Map<number, { total: number; count: number }>();
+          (invData || []).forEach((inv) => {
+            const pid = Number(inv.project_id);
+            if (!pid || inv.doc_type === 'quote' || inv.status === 'cancelled') return;
+            const prev = byProject.get(pid) || { total: 0, count: 0 };
+            byProject.set(pid, { total: prev.total + toNum(inv.total), count: prev.count + 1 });
+          });
+          setProjets(projetRows.map((p) => ({
+            ...p,
+            facture: byProject.get(p.id)?.total || 0,
+            factureCount: byProject.get(p.id)?.count || 0,
+          })));
+        } else {
+          setProjets([]);
+        }
       }
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Erreur lors du chargement');
@@ -751,6 +805,16 @@ export default function CustomerDetailPage({ initialTab = 'orders' }: { initialT
         )}
         {activeTab === 'downloads' && (
           <DownloadsTab downloads={digitalDownloads} formatDate={formatDate} />
+        )}
+        {activeTab === 'projets' && (
+          <ProjetsFinanceTab
+            projets={projets}
+            formatDate={formatDate}
+            onOpen={(id) => navigate(`/dashboard/gestionpro/${id}`)}
+            commerceId={getCommerceId(user)}
+            client={{ name: clientInfo.name, email: clientInfo.email, phone: clientInfo.phone }}
+            onChanged={() => { void fetchAll(true); }}
+          />
         )}
         {activeTab === 'finances' && (
           <FinancesTab creances={creances} factures={factures} devis={devis} formatDate={formatDate} />
@@ -1228,6 +1292,162 @@ function DownloadsTab({ downloads, formatDate }: { downloads: DigitalDownload[];
           </div>
         ))}
       </div>
+    </div>
+  );
+}
+
+/* ──────────────── Projets & Finance Tab ──────────────── */
+const PROJET_STATUS: Record<number, { label: string; className: string }> = {
+  1: { label: 'En cours', className: 'bg-accent-100 text-accent-700' },
+  2: { label: 'Terminé', className: 'bg-secondary-100 text-secondary-700' },
+  3: { label: 'Annulé', className: 'bg-background-200/70 text-foreground-500' },
+  4: { label: 'En attente', className: 'bg-background-100 text-foreground-600' },
+};
+
+function ProjetsFinanceTab({
+  projets,
+  formatDate,
+  onOpen,
+  commerceId,
+  client,
+  onChanged,
+}: {
+  projets: ProjetFinance[];
+  formatDate: (d: string) => string;
+  onOpen: (id: number) => void;
+  commerceId: number | null;
+  client: { name?: string; email?: string; phone?: string };
+  onChanged: () => void;
+}) {
+  const [linkTarget, setLinkTarget] = useState<ProjetFinance | null>(null);
+  const totals = projets.reduce((acc, p) => {
+    const budget = toNum(p.budget);
+    const base = budget > 0 ? budget : p.facture;
+    const paid = toNum(p.montantpaye);
+    return {
+      budget: acc.budget + base,
+      facture: acc.facture + p.facture,
+      paid: acc.paid + paid,
+      restant: acc.restant + Math.max(0, base - paid),
+    };
+  }, { budget: 0, facture: 0, paid: 0, restant: 0 });
+
+  if (projets.length === 0) {
+    return (
+      <div className="py-14 text-center px-4">
+        <i className="ri-projector-line text-3xl text-foreground-300 block mb-2"></i>
+        <p className="text-sm text-foreground-600">Aucun projet GestionPro lié à ce client.</p>
+        <p className="text-xs text-foreground-400 mt-1">Créez un projet depuis GestionPro en sélectionnant ce client pour suivre son budget ici.</p>
+      </div>
+    );
+  }
+
+  return (
+    <div>
+      {/* Synthèse */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 p-4 border-b border-background-200/70">
+        <div className="bg-background-100/70 rounded-lg p-3">
+          <p className="text-[11px] font-medium text-foreground-500 uppercase tracking-wide">Budget total</p>
+          <p className="text-base font-bold text-foreground-950">{totals.budget.toLocaleString('fr-FR')} MAD</p>
+        </div>
+        <div className="bg-background-100/70 rounded-lg p-3">
+          <p className="text-[11px] font-medium text-foreground-500 uppercase tracking-wide">Facturé</p>
+          <p className="text-base font-bold text-foreground-950">{totals.facture.toLocaleString('fr-FR')} MAD</p>
+        </div>
+        <div className="bg-background-100/70 rounded-lg p-3">
+          <p className="text-[11px] font-medium text-foreground-500 uppercase tracking-wide">Encaissé</p>
+          <p className="text-base font-bold text-primary-700">{totals.paid.toLocaleString('fr-FR')} MAD</p>
+        </div>
+        <div className="bg-background-100/70 rounded-lg p-3">
+          <p className="text-[11px] font-medium text-foreground-500 uppercase tracking-wide">Reste à payer</p>
+          <p className={`text-base font-bold ${totals.restant > 0 ? 'text-amber-700' : 'text-secondary-700'}`}>{totals.restant.toLocaleString('fr-FR')} MAD</p>
+        </div>
+      </div>
+
+      {/* Projets */}
+      <div className="divide-y divide-background-200/70">
+        {projets.map((p) => {
+          const budget = toNum(p.budget);
+          const base = budget > 0 ? budget : p.facture;
+          const paid = toNum(p.montantpaye);
+          const rest = Math.max(0, base - paid);
+          const ratio = base > 0 ? Math.min(100, Math.round((paid / base) * 100)) : 0;
+          const meta = PROJET_STATUS[p.status] || PROJET_STATUS[1];
+          return (
+            <div key={p.id} className="p-4 hover:bg-background-50/60 transition-colors">
+              <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <p className="text-sm font-semibold text-foreground-900">{p.titre}</p>
+                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-medium ${meta.className}`}>{meta.label}</span>
+                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-background-100 text-foreground-500">{p.factureCount} facture(s)</span>
+                  </div>
+                  {p.description && <p className="text-xs text-foreground-500 mt-1 line-clamp-2">{p.description}</p>}
+                  <p className="text-[11px] text-foreground-400 mt-1 flex items-center gap-1.5 flex-wrap">
+                    <i className="ri-calendar-line"></i>
+                    {p.datedebut ? formatDate(p.datedebut) : '—'}
+                    <span className="text-foreground-300">→</span>
+                    {p.datedefin ? formatDate(p.datedefin) : '—'}
+                  </p>
+                </div>
+                <div className="flex flex-col sm:flex-row gap-1.5 self-start flex-shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setLinkTarget(p)}
+                    className="flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-full bg-primary-500 text-background-50 text-xs font-semibold hover:bg-primary-600 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <i className="ri-link-m"></i>Relier une facture
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onOpen(p.id)}
+                    className="flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-full bg-background-100 text-xs font-medium text-foreground-700 hover:bg-background-200/70 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <i className="ri-external-link-line"></i>Ouvrir le projet
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-3">
+                <div>
+                  <p className="text-[10px] uppercase tracking-wide text-foreground-400">Budget</p>
+                  <p className="text-xs font-semibold text-foreground-900">{base.toLocaleString('fr-FR')} MAD</p>
+                </div>
+                <div>
+                  <p className="text-[10px] uppercase tracking-wide text-foreground-400">Facturé</p>
+                  <p className="text-xs font-semibold text-foreground-900">{p.facture.toLocaleString('fr-FR')} MAD</p>
+                </div>
+                <div>
+                  <p className="text-[10px] uppercase tracking-wide text-foreground-400">Payé</p>
+                  <p className="text-xs font-semibold text-primary-700">{paid.toLocaleString('fr-FR')} MAD</p>
+                </div>
+                <div>
+                  <p className="text-[10px] uppercase tracking-wide text-foreground-400">Restant</p>
+                  <p className={`text-xs font-semibold ${rest > 0 ? 'text-amber-700' : 'text-secondary-700'}`}>{rest.toLocaleString('fr-FR')} MAD</p>
+                </div>
+              </div>
+
+              <div className="mt-2 flex items-center gap-2">
+                <div className="flex-1 h-1.5 rounded-full bg-background-100 overflow-hidden">
+                  <div className={`h-full rounded-full ${ratio >= 100 ? 'bg-secondary-500' : 'bg-accent-500'}`} style={{ width: `${ratio}%` }}></div>
+                </div>
+                <span className="text-[11px] font-medium text-foreground-600 w-10 text-right">{ratio}%</span>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {linkTarget && (
+        <ClientInvoiceLinkModal
+          commerceId={commerceId}
+          projectId={linkTarget.id}
+          projectTitle={linkTarget.titre}
+          client={client}
+          onClose={() => setLinkTarget(null)}
+          onLinked={onChanged}
+        />
+      )}
     </div>
   );
 }

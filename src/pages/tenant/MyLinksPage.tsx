@@ -1,10 +1,13 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useTenant } from '@/hooks/useTenant';
+import { useAuth } from '@/hooks/useAuth';
 import { getProductImage } from '@/lib/productMedia';
 import { getStoreCapabilities } from '@/lib/accountType';
 import { getMainSiteUrl } from '@/lib/domain';
+import { resolveMediaUrl } from '@/lib/mediaUrl';
+import { loadMyLinksStats, trackMyLinksClick, trackMyLinksView, type MyLinksStats } from '@/lib/mylinksStats';
 
 // ─────────────────────────────────────────────────────────────
 // /mylinks — page « lien en bio » de chaque commerce.
@@ -85,8 +88,24 @@ interface Featured {
   href: string;
 }
 
+/** Fiche affichée dans la modale de détail d'une offre. */
+interface OfferDetail {
+  kind: 'product' | 'service' | 'annonce';
+  id: number;
+  title: string;
+  description: string | null;
+  price: number | null;
+  currency: string;
+  image: string | null;
+  extra: string | null;
+  href: string;
+}
+
+
 export default function MyLinksPage() {
   const { tenant, theme } = useTenant();
+  const { user } = useAuth();
+  const navigate = useNavigate();
   const [products, setProducts] = useState<ProductRow[]>([]);
   const [services, setServices] = useState<ServiceRow[]>([]);
   const [annonces, setAnnonces] = useState<AnnonceRow[]>([]);
@@ -96,6 +115,9 @@ export default function MyLinksPage() {
   const [coverUrl, setCoverUrl] = useState('');
   const [buttons, setButtons] = useState<MyLinksButton[]>([]);
   const [featured, setFeatured] = useState<Featured | null>(null);
+  const [detail, setDetail] = useState<OfferDetail | null>(null);
+  const [stats, setStats] = useState<MyLinksStats | null>(null);
+  const [statsOpen, setStatsOpen] = useState(false);
 
   const caps = getStoreCapabilities(tenant?.type);
   const currency = tenant?.monaie || 'MAD';
@@ -227,6 +249,31 @@ export default function MyLinksPage() {
     return () => { active = false; };
   }, [tenant]);
 
+  // ── Capteur de trafic : chaque visite de /mylinks est enregistrée ──
+  useEffect(() => {
+    if (!tenant?.id) return;
+    void trackMyLinksView({
+      id: tenant.id,
+      nomcommerce: tenant.nomcommerce,
+      name: tenant.name,
+      user_name: tenant.user_name,
+    });
+  }, [tenant?.id, tenant?.nomcommerce, tenant?.name, tenant?.user_name]);
+
+  // ── Statistiques de la page, visibles par le commerçant uniquement ──
+  const loadStats = useCallback(async () => {
+    if (!tenant?.id) return;
+    try {
+      setStats(await loadMyLinksStats(tenant.id, 30));
+    } catch {
+      setStats(null);
+    }
+  }, [tenant?.id]);
+
+  useEffect(() => {
+    if (user?.id && tenant?.id && user.id === tenant.id) void loadStats();
+  }, [user?.id, tenant?.id, loadStats]);
+
   const shareUrl = useMemo(() => {
     if (typeof window === 'undefined') return '';
     return `${window.location.origin}${window.location.pathname}`;
@@ -247,11 +294,75 @@ export default function MyLinksPage() {
   if (!tenant) return null;
 
   const displayName = tenant.nomcommerce || tenant.name || tenant.user_name;
+  const isOwner = Boolean(user?.id && tenant?.id && Number(user.id) === Number(tenant.id));
   const initial = (displayName || 'Z').trim().charAt(0).toUpperCase();
-  const cover = coverUrl || tenant.imageaboutus || '';
+  const cover = resolveMediaUrl(coverUrl || tenant.imageaboutus || '');
   const whatsappNumber = String(tenant.telephone || '').replace(/[^0-9]/g, '');
-  const shareText = encodeURIComponent(`${displayName} sur Zifek`);
   const encodedShareUrl = encodeURIComponent(shareUrl);
+
+  /** Ouvre la fiche détaillée d'une offre sans quitter la page MyLinks. */
+  const openOffer = (offer: OfferDetail) => {
+    setDetail(offer);
+    if (tenant) {
+      void trackMyLinksClick({
+        tenant: { id: tenant.id, nomcommerce: tenant.nomcommerce, name: tenant.name, user_name: tenant.user_name },
+        kind: offer.kind,
+        id: offer.id,
+        title: offer.title,
+      });
+    }
+  };
+
+  const openProduct = (p: ProductRow) => openOffer({
+    kind: 'product',
+    id: p.id,
+    title: p.name,
+    description: p.description,
+    price: p.discount_enabled && p.discount_price != null ? p.discount_price : p.price,
+    currency: p.currency || currency,
+    image: getProductImage(p.media),
+    extra: null,
+    href: `/product/${p.id}`,
+  });
+
+  const openService = (s: ServiceRow) => openOffer({
+    kind: 'service',
+    id: s.id,
+    title: s.titre,
+    description: s.description,
+    price: s.prix_promo != null && Number(s.prix_promo) > 0 ? s.prix_promo : s.prix,
+    currency,
+    image: s.product_image,
+    extra: s.ville,
+    href: `/service/${s.id}`,
+  });
+
+  const openAnnonce = (a: AnnonceRow) => openOffer({
+    kind: 'annonce',
+    id: a.id,
+    title: a.titre,
+    description: a.description,
+    price: a.prix,
+    currency,
+    image: a.image,
+    extra: a.ville,
+    href: `/annonce/${a.id}`,
+  });
+
+  const openFeatured = () => {
+    if (!featured) return;
+    openOffer({
+      kind: featured.kind,
+      id: featured.id,
+      title: featured.title,
+      description: featured.description,
+      price: featured.price,
+      currency: featured.currency,
+      image: featured.image,
+      extra: null,
+      href: featured.href,
+    });
+  };
 
   const copyLink = async () => {
     try {
@@ -292,7 +403,7 @@ export default function MyLinksPage() {
               <div className="w-20 h-20 md:w-24 md:h-24 rounded-full overflow-hidden border-4 border-background-50 bg-background-100 flex items-center justify-center flex-shrink-0">
                 {tenant.image ? (
                   <img
-                    src={tenant.image}
+                    src={resolveMediaUrl(tenant.image)}
                     alt={`Logo ${displayName}`}
                     title={displayName}
                     className="w-full h-full object-contain p-1"
@@ -362,6 +473,74 @@ export default function MyLinksPage() {
           </div>
         </div>
 
+        {/* ── Statistiques du lien (commerçant uniquement) ── */}
+        {isOwner && stats && (
+          <div className="mt-4 rounded-lg border border-background-200/70 bg-background-50 overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setStatsOpen((v) => !v)}
+              className="w-full flex items-center gap-3 px-4 py-3 text-left cursor-pointer hover:bg-background-100/60 transition-colors"
+            >
+              <span className="w-8 h-8 rounded-full bg-secondary-100 text-secondary-700 flex items-center justify-center flex-shrink-0">
+                <i className="ri-line-chart-line"></i>
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-xs font-semibold text-foreground-900">Statistiques de ce lien</span>
+                <span className="block text-[11px] text-foreground-500">{stats.weekViews} visite{stats.weekViews > 1 ? 's' : ''} sur 7 jours · {stats.totalViews} au total</span>
+              </span>
+              <i className={`${statsOpen ? 'ri-arrow-up-s-line' : 'ri-arrow-down-s-line'} text-foreground-400`}></i>
+            </button>
+            {statsOpen && (
+              <div className="px-4 pb-4">
+                <div className="grid grid-cols-2 gap-2 mb-3">
+                  <div className="rounded-md bg-background-100 px-3 py-2">
+                    <p className="text-[10px] uppercase tracking-wide text-foreground-500">7 derniers jours</p>
+                    <p className="text-lg font-bold text-foreground-950">{stats.weekViews}</p>
+                  </div>
+                  <div className="rounded-md bg-background-100 px-3 py-2">
+                    <p className="text-[10px] uppercase tracking-wide text-foreground-500">Total cumulé</p>
+                    <p className="text-lg font-bold text-foreground-950">{stats.totalViews}</p>
+                  </div>
+                  <div className="rounded-md bg-background-100 px-3 py-2">
+                    <p className="text-[10px] uppercase tracking-wide text-foreground-500">Clics sur les offres</p>
+                    <p className="text-lg font-bold text-primary-700">{stats.totalClicks}</p>
+                  </div>
+                  <div className="rounded-md bg-background-100 px-3 py-2">
+                    <p className="text-[10px] uppercase tracking-wide text-foreground-500">Taux de clic</p>
+                    <p className="text-lg font-bold text-accent-700">{stats.conversion} %</p>
+                  </div>
+                </div>
+                <p className="text-[11px] font-semibold text-foreground-600 uppercase tracking-wide mb-1.5">Sources de trafic</p>
+                {stats.sources.length === 0 ? (
+                  <p className="text-xs text-foreground-400">Aucune source enregistrée pour le moment.</p>
+                ) : (
+                  <div className="space-y-1.5">
+                    {stats.sources.map((s) => {
+                      const max = stats.sources[0]?.count || 1;
+                      return (
+                        <div key={s.label} className="flex items-center gap-2">
+                          <span className="w-20 text-[11px] text-foreground-600 capitalize truncate">{s.label}</span>
+                          <span className="flex-1 h-1.5 rounded-full bg-background-100 overflow-hidden">
+                            <span className="block h-full rounded-full bg-secondary-500" style={{ width: `${Math.round((s.count / max) * 100)}%` }}></span>
+                          </span>
+                          <span className="text-[11px] text-foreground-500 w-8 text-right">{s.count}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+                <button
+                  type="button"
+                  onClick={() => void loadStats()}
+                  className="mt-3 flex items-center gap-1.5 text-[11px] font-medium text-primary-700 hover:text-primary-600 cursor-pointer"
+                >
+                  <i className="ri-refresh-line"></i>Actualiser
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
         {/* ── Offre mise en avant ── */}
         {featured && (
           <div className="mt-4 rounded-lg border border-primary-200/70 overflow-hidden bg-background-50">
@@ -373,7 +552,7 @@ export default function MyLinksPage() {
               <div className="w-full sm:w-32 h-32 rounded-md overflow-hidden bg-background-100 flex items-center justify-center flex-shrink-0">
                 {featured.image ? (
                   <img
-                    src={featured.image}
+                    src={resolveMediaUrl(featured.image)}
                     alt={featured.title}
                     title={`${featured.title} — ${displayName}`}
                     className="w-full h-full object-cover"
@@ -391,13 +570,14 @@ export default function MyLinksPage() {
                     {featured.kind === 'product' ? 'Produit' : featured.kind === 'service' ? 'Service' : 'Annonce'}
                   </span>
                 </div>
-                <Link
-                  to={featured.href}
-                  className="mt-auto pt-3 inline-flex items-center gap-1.5 text-xs font-semibold text-background-50 bg-primary-500 hover:bg-primary-600 transition-colors no-underline rounded-full px-3.5 py-2 w-fit whitespace-nowrap"
+                <button
+                  type="button"
+                  onClick={openFeatured}
+                  className="mt-3 inline-flex items-center gap-1.5 text-xs font-semibold text-background-50 bg-primary-500 hover:bg-primary-600 transition-colors rounded-full px-3.5 py-2 w-fit whitespace-nowrap cursor-pointer"
                 >
                   Voir l&apos;offre
                   <i className="ri-arrow-right-line"></i>
-                </Link>
+                </button>
               </div>
             </div>
           </div>
@@ -407,6 +587,16 @@ export default function MyLinksPage() {
         <div className="mt-4 space-y-2.5">
           <Link
             to="/"
+            onClick={() => {
+              if (tenant) {
+                void trackMyLinksClick({
+                  tenant: { id: tenant.id, nomcommerce: tenant.nomcommerce, name: tenant.name, user_name: tenant.user_name },
+                  kind: 'site',
+                  id: 0,
+                  title: 'Site de la boutique',
+                });
+              }
+            }}
             className="flex items-center gap-3 px-4 py-3.5 rounded-lg bg-primary-500 text-background-50 hover:bg-primary-600 transition-colors no-underline"
           >
             <span className="w-9 h-9 rounded-full bg-background-50/20 flex items-center justify-center flex-shrink-0">
@@ -561,13 +751,14 @@ export default function MyLinksPage() {
                 </div>
                 <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
                   {products.map((p) => {
-                    const image = getProductImage(p.media);
+                    const image = resolveMediaUrl(getProductImage(p.media));
                     const price = p.discount_enabled && p.discount_price != null ? p.discount_price : p.price;
                     return (
-                      <Link
+                      <button
                         key={p.id}
-                        to={`/product/${p.id}`}
-                        className="group rounded-lg border border-background-200/70 overflow-hidden bg-background-50 hover:border-primary-300 transition-colors no-underline"
+                        type="button"
+                        onClick={() => openProduct(p)}
+                        className="group text-left rounded-lg border border-background-200/70 overflow-hidden bg-background-50 hover:border-primary-300 transition-colors cursor-pointer"
                       >
                         <div className="w-full h-28 md:h-32 bg-background-100 overflow-hidden">
                           {image ? (
@@ -589,7 +780,7 @@ export default function MyLinksPage() {
                             {formatPrice(price, p.currency || currency)}
                           </div>
                         </div>
-                      </Link>
+                      </button>
                     );
                   })}
                 </div>
@@ -610,15 +801,16 @@ export default function MyLinksPage() {
                 </div>
                 <div className="space-y-2.5">
                   {services.map((s) => (
-                    <Link
+                    <button
                       key={s.id}
-                      to={`/service/${s.id}`}
-                      className="flex items-center gap-3 p-2.5 rounded-lg border border-background-200/70 bg-background-50 hover:border-primary-300 transition-colors no-underline"
+                      type="button"
+                      onClick={() => openService(s)}
+                      className="flex items-center gap-3 p-2.5 rounded-lg border border-background-200/70 bg-background-50 hover:border-primary-300 transition-colors text-left cursor-pointer w-full"
                     >
                       <div className="w-14 h-14 rounded-md bg-background-100 overflow-hidden flex items-center justify-center flex-shrink-0">
                         {s.product_image ? (
                           <img
-                            src={s.product_image}
+                            src={resolveMediaUrl(s.product_image)}
                             alt={s.titre}
                             title={`${s.titre} — ${displayName}`}
                             className="w-full h-full object-cover"
@@ -642,7 +834,7 @@ export default function MyLinksPage() {
                         </div>
                       </div>
                       <i className="ri-arrow-right-s-line text-foreground-400 flex-shrink-0"></i>
-                    </Link>
+                    </button>
                   ))}
                 </div>
               </section>
@@ -662,15 +854,16 @@ export default function MyLinksPage() {
                 </div>
                 <div className="space-y-2.5">
                   {annonces.map((a) => (
-                    <Link
+                    <button
                       key={a.id}
-                      to={`/annonce/${a.id}`}
-                      className="flex items-center gap-3 p-2.5 rounded-lg border border-background-200/70 bg-background-50 hover:border-primary-300 transition-colors no-underline"
+                      type="button"
+                      onClick={() => openAnnonce(a)}
+                      className="flex items-center gap-3 p-2.5 rounded-lg border border-background-200/70 bg-background-50 hover:border-primary-300 transition-colors text-left cursor-pointer w-full"
                     >
                       <div className="w-14 h-14 rounded-md bg-background-100 overflow-hidden flex items-center justify-center flex-shrink-0">
                         {a.image ? (
                           <img
-                            src={a.image}
+                            src={resolveMediaUrl(a.image)}
                             alt={a.titre}
                             title={`${a.titre} — ${displayName}`}
                             className="w-full h-full object-cover"
@@ -697,7 +890,7 @@ export default function MyLinksPage() {
                         </div>
                       </div>
                       <i className="ri-arrow-right-s-line text-foreground-400 flex-shrink-0"></i>
-                    </Link>
+                    </button>
                   ))}
                 </div>
               </section>
@@ -713,6 +906,76 @@ export default function MyLinksPage() {
               </div>
             )}
           </>
+        )}
+
+        {/* ── Modale de détail d'une offre ── */}
+        {detail && (
+          <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 p-0 sm:p-4" onClick={() => setDetail(null)}>
+            <div
+              className="w-full sm:max-w-lg max-h-[90dvh] overflow-y-auto bg-background-50 rounded-t-xl sm:rounded-xl border border-background-200/70"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="relative h-48 w-full bg-background-100 overflow-hidden">
+                {detail.image ? (
+                  <img
+                    src={resolveMediaUrl(detail.image)}
+                    alt={detail.title}
+                    title={`${detail.title} — ${displayName}`}
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <div className="w-full h-full flex items-center justify-center">
+                    <i className="ri-image-line text-3xl text-foreground-300"></i>
+                  </div>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setDetail(null)}
+                  aria-label="Fermer"
+                  className="absolute top-3 right-3 w-9 h-9 rounded-full bg-background-50/90 text-foreground-700 flex items-center justify-center cursor-pointer hover:bg-background-50 transition-colors"
+                >
+                  <i className="ri-close-line"></i>
+                </button>
+                <span className="absolute bottom-3 left-3 text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full bg-background-50/90 text-foreground-700">
+                  {detail.kind === 'product' ? 'Produit' : detail.kind === 'service' ? 'Service' : 'Annonce'}
+                </span>
+              </div>
+              <div className="p-5">
+                <h2 className="text-lg font-bold font-heading text-foreground-950">{detail.title}</h2>
+                <div className="flex flex-wrap items-center gap-2 mt-1.5">
+                  <span className="text-sm font-bold text-primary-700">{formatPrice(detail.price, detail.currency)}</span>
+                  {detail.extra && (
+                    <span className="text-[11px] text-foreground-500 flex items-center gap-1">
+                      <i className="ri-map-pin-line"></i>{detail.extra}
+                    </span>
+                  )}
+                </div>
+                <p className="text-sm text-foreground-600 leading-relaxed mt-3 whitespace-pre-line">
+                  {detail.description ? firstSentence(detail.description, 1200) : 'Aucune description fournie pour cette offre.'}
+                </p>
+                <div className="flex flex-col sm:flex-row gap-2 mt-5">
+                  <button
+                    type="button"
+                    onClick={() => navigate(detail.href)}
+                    className="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-full bg-primary-500 text-background-50 text-sm font-semibold hover:bg-primary-600 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <i className="ri-global-line"></i>
+                    Voir sur le site
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDetail(null)}
+                    className="px-4 py-2.5 rounded-full bg-background-100 text-foreground-600 text-sm font-medium hover:bg-background-200/70 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    Fermer
+                  </button>
+                </div>
+                <p className="text-[11px] text-foreground-400 mt-3 text-center">
+                  Vous restez sur la page {displayName} — le site s&apos;ouvre juste après.
+                </p>
+              </div>
+            </div>
+          </div>
         )}
 
         {/* ── Pied ── */}

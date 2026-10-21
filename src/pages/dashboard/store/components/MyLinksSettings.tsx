@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { getCommerceId } from '@/lib/ownership';
 import type { ZifekUser } from '@/hooks/useAuth';
@@ -221,6 +222,13 @@ export default function MyLinksSettings({ user }: { user: ZifekUser | null }) {
           <p className="text-sm font-semibold text-foreground-900">Personnaliser ma page MyLinks</p>
           <p className="text-[11px] text-foreground-500">Image de fond, titre, offre mise en avant et boutons libres</p>
         </div>
+        <Link
+          to="/dashboard/mylinks-stats"
+          className="ml-auto flex items-center gap-1.5 px-3 py-2 rounded-full bg-background-100 text-xs font-medium text-foreground-700 hover:bg-background-200/70 transition-colors cursor-pointer whitespace-nowrap no-underline"
+        >
+          <i className="ri-bar-chart-box-line"></i>
+          Voir les statistiques
+        </Link>
       </div>
 
       {/* Image de fond */}

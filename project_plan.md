@@ -1424,6 +1424,49 @@ Avant, seuls le CSS du thème était injecté ; la structure des pages restait d
 #### F. Migration
 - `ALTER TABLE monassistantshop ADD COLUMN audio_url text, audio_duration integer`.
 
+### Phase 186 : Finance projet côté client, export CSV GestionPro, modèle BI, MyLinks enrichi & paiements plateforme ✅
+- **Objectif** : voir la finance des projets depuis la fiche client, exporter le comparatif budget/facturé/encaissé, enregistrer un modèle BI réutilisable, fiabiliser la page MyLinks (images, modale, trafic), et donner au SuperAdmin le pilotage complet des paiements (activation, portée, commission, frais, transactions) tout en ramenant l'abonnement dans le dashboard.
+
+#### A. Fiche client — onglet « Projets & finance » ✅
+- Nouvel onglet dans `/dashboard/customers-manager/:customerId` : projets GestionPro du client (`projet.clientid` + owner commerce) avec **Budget / Facturé / Encaissé / Restant**, taux d'encaissement, nombre de factures liées et lien direct vers le projet.
+- Synthèse en tête (totaux budget, facturé, encaissé, restant) et comptage des factures depuis `finance_invoices.project_id`.
+- Fichier : `src/pages/dashboard/apps/customers-manager/detail/page.tsx` (`ProjetsFinanceTab`).
+
+#### B. GestionPro — export CSV du comparatif finance ✅
+- Bouton **« Export finance CSV »** sur `/dashboard/gestionpro` : pour chaque projet affiché, budget, facturé, encaissé, restant, taux et nombre de factures, plus une ligne **TOTAL**. CSV UTF-8 (BOM) séparateur `;` compatible Excel.
+- Fichier : `src/pages/dashboard/apps/gestionpro/page.tsx` (`handleExportFinanceCsv`).
+
+#### C. ZifekBI — modèle « Ventes de la boutique » ✅
+- Nouvelle barre **Modèles de dashboard** dans `/dashboard/zifekbi` : un clic recharge les ventes réelles et enregistre (ou met à jour) un dashboard `bi_dashboards` prêt à l'emploi (4 KPI + évolution, moyens de paiement, top clients, types de ventes).
+- Les dashboards enregistrés sont listés et se rouvrent en un clic (chargement de leur source).
+- Fichier : `src/pages/dashboard/apps/zifekbi/page.tsx` (`applySalesTemplate`, `openSavedDashboard`).
+
+#### D. MyLinks — images, modale de détail & capteur de trafic ✅
+- **Images réparées** : logo (`users.image`), bannière (`merchant_mylinks.cover_url` / `users.imageaboutus`), visuels produits / services / annonces passent par `resolveMediaUrl` (chemins relatifs historiques → URL absolue).
+- **Modale de détail** : cliquer un produit, service, annonce (ou l'offre à la une) ouvre une fiche dans la page (image, description, prix, lieu) avec bouton **« Voir sur le site »** — aucune sortie brutale vers une page externe.
+- **Capteur de trafic** : chaque visite de `/mylinks` est enregistrée dans `visitesiteweb` avec `source = mylinks:<canal>` (direct, facebook, instagram, tiktok, whatsapp, google), une seule fois par session, canal détecté via le référent.
+- **Statistiques commerçant** : bloc repliable visible par le propriétaire — visites 7 jours / total cumulé et répartition par source (barres).
+- Fichier : `src/pages/tenant/MyLinksPage.tsx`.
+
+#### E. SuperAdmin — paiements de la plateforme ✅
+- Nouvelle table **`platform_payment_settings`** (singleton) : `scope` (`subscriptions` | `all`), `commission_percent` (6 % par défaut), `fee_breakdown` (jsonb).
+- Nouvelle page **`/superadmin/payments`** (+ entrée de nav « Paiements plateforme ») :
+  - KPI encaissé total / abonnements / paiements commerces / **commission Zifek** ;
+  - **activation** de chaque moyen de paiement (interrupteur, `payment_providers.enabled`) ;
+  - **portée** : abonnements Zifek uniquement, ou toute la plateforme (commerces et clients finaux) ;
+  - **commission modifiable** + **détail des frais** éditable (FeexPay, opérateur Mobile Money, commission Zifek) avec contrôle du total et mention « tous les frais sont inclus » ;
+  - **tableau des transactions** (abonnements + paiements commerces) avec statut, moyen, montant et commission calculée.
+- Le **dashboard marchand → Paiements** affiche désormais la commission en vigueur, les moyens activés, le détail des frais et la portée.
+- Fichiers : `src/pages/superadmin/payments/page.tsx`, `src/pages/dashboard/payments/page.tsx`, `src/components/feature/SuperAdminLayout.tsx`, `src/router/config.tsx`.
+
+#### F. Abonnement marchand — tout reste dans le dashboard ✅
+- Le bouton **« Choisir / renouveler »** de `/dashboard/abonnement` pointe désormais vers **`/dashboard/abonnement/choisir`** (au lieu de `/abonnement`).
+- `AbonnementPage` accepte un mode **`embedded`** : rendu compact, sans `min-h-screen`, retours vers `/dashboard/abonnement`. Le parcours complet (formules, moyens activés, FeexPay / Mobile Money / carte) est conservé.
+- Fichiers : `src/pages/AbonnementPage.tsx`, `src/pages/dashboard/abonnement/page.tsx`, `src/pages/dashboard/abonnement/choisir/page.tsx`.
+
+#### G. Migrations
+- `CREATE TABLE platform_payment_settings (id, scope, commission_percent, fee_breakdown, updated_at)` + policies `SELECT` public / `INSERT`/`UPDATE` authenticated.
+
 ### Phase 59 : Zifek Core — événements auto, Timeline/Notes dans les fiches & API Core sécurisée ✅
 - **Objectif** : rendre les socles 30 → 42 réellement **consommés** : émettre automatiquement les événements du socle lors des créations métier, intégrer les panneaux **Timeline** et **Notes** directement dans les fiches (client / commande / réservation), et **exposer l’API du Core** via une Edge Function protégée par **clé d’API** (auth + scopes + rate limiting + logging réels).
 

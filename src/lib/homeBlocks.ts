@@ -90,6 +90,22 @@ export const HOME_BLOCKS: HomeBlockDef[] = [
     defaultEnabled: true,
   },
   {
+    key: 'cta',
+    label: 'Appel à l’action',
+    description: 'Une bannière avec un bouton (formulaire, contact, réservation, lien externe…).',
+    icon: 'ri-megaphone-line',
+    scope: 'both',
+    defaultEnabled: false,
+  },
+  {
+    key: 'booking_calendar',
+    label: 'Calendrier de réservation',
+    description: 'Affiche le calendrier par défaut (service choisi ci-dessous) sur la page d’accueil.',
+    icon: 'ri-calendar-check-line',
+    scope: 'both',
+    defaultEnabled: false,
+  },
+  {
     key: 'portfolio',
     label: 'Nos réalisations',
     description: 'Vos projets déjà réalisés (grille 3×3).',
@@ -225,6 +241,11 @@ export interface MerchantHomeConfig {
   aboutTitle: string;
   /** Texte du bloc « À propos / présentation » (facultatif). */
   aboutContent: string;
+  /** Bloc appel à l’action : titre, texte, libellé du bouton et lien (facultatifs). */
+  ctaTitle: string;
+  ctaText: string;
+  ctaButtonLabel: string;
+  ctaUrl: string;
   /** Produit choisi comme « Promo du moment » (restauration). */
   promoProductId: number | null;
   /** Horaires d'ouverture (restauration). null = non configuré. */
@@ -280,6 +301,10 @@ export const EMPTY_HOME_CONFIG: MerchantHomeConfig = {
   productsColumns: DEFAULT_PRODUCT_COLUMNS,
   aboutTitle: '',
   aboutContent: '',
+  ctaTitle: '',
+  ctaText: '',
+  ctaButtonLabel: '',
+  ctaUrl: '',
   promoProductId: null,
   openingHours: null,
 };

@@ -4,6 +4,7 @@ import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 import { FEEXPAY_CURRENCY, computeFeexPayAmount, type FeexPayConfig } from '@/lib/feexpay';
 import { fetchSubscriptionPlans } from '@/lib/subscriptionPlans';
+import { convertAmount, normalizeCurrency } from '@/lib/currency';
 
 // ─────────────────────────────────────────────────────────────
 // ZIFEK — Mon abonnement (tableau de bord marchand).
@@ -59,7 +60,16 @@ export default function DashboardAbonnementPage() {
   const [xofRate, setXofRate] = useState<number>(1);
   const [planFreeMonths, setPlanFreeMonths] = useState(0);
 
-  const monaie = user?.monaie || 'MAD';
+  const monaie = normalizeCurrency(user?.monaie || 'MAD');
+
+  /** Convertit un montant dans la devise du commerce. */
+  const toMerchant = (amount: number, from?: string | null): number => {
+    const value = Number(amount) || 0;
+    const source = normalizeCurrency(from || monaie);
+    if (source === monaie) return value;
+    const converted = convertAmount(value, source, monaie);
+    return converted != null ? converted : value;
+  };
 
   const load = useCallback(async () => {
     if (!user) return;
@@ -95,7 +105,7 @@ export default function DashboardAbonnementPage() {
   useEffect(() => { load(); }, [load]);
 
   const paidRows = rows.filter((r) => (r.status || '').toLowerCase() === 'paid');
-  const totalPaid = paidRows.reduce((s, r) => s + (Number(r.prix) || 0), 0);
+  const totalPaid = paidRows.reduce((s, r) => s + toMerchant(Number(r.prix) || 0, r.monaie), 0);
   const nextBilling = rows.find((r) => r.next_billing_date && (r.status || '').toLowerCase() === 'paid');
   const referralFreeMonths = user?.parrainage_mois_gratuits || 0;
   const totalFreeMonths = planFreeMonths + referralFreeMonths;
@@ -108,7 +118,7 @@ export default function DashboardAbonnementPage() {
           <p className="text-sm text-foreground-500 mt-1">Formules, paiements et échéances de votre compte Zifek.</p>
         </div>
         <Link
-          to="/abonnement"
+          to="/dashboard/abonnement/choisir"
           className="flex items-center gap-2 px-4 py-2.5 rounded-full bg-primary-500 text-background-50 text-sm font-medium hover:bg-primary-600 transition-colors cursor-pointer whitespace-nowrap"
         >
           <i className="ri-add-line"></i>Choisir / renouveler
@@ -187,7 +197,7 @@ export default function DashboardAbonnementPage() {
               <i className="ri-bank-card-line text-2xl text-foreground-400"></i>
             </div>
             <p className="text-sm text-foreground-500">Aucun paiement d&apos;abonnement pour le moment.</p>
-            <Link to="/abonnement" className="mt-3 text-sm text-primary-600 hover:text-primary-700 font-medium">Choisir une formule →</Link>
+            <Link to="/dashboard/abonnement/choisir" className="mt-3 text-sm text-primary-600 hover:text-primary-700 font-medium">Choisir une formule →</Link>
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -205,7 +215,7 @@ export default function DashboardAbonnementPage() {
               <tbody>
                 {rows.map((r) => {
                   const meta = statusMeta(r.status);
-                  const xof = computeFeexPayAmount(Number(r.prix) || 0, xofRate, r.monaie || monaie);
+                  const xof = computeFeexPayAmount(toMerchant(Number(r.prix) || 0, r.monaie), xofRate, monaie);
                   return (
                     <tr key={r.id} className="border-b border-background-200/50 last:border-0">
                       <td className="py-2.5 px-5 text-foreground-500 whitespace-nowrap">{formatDate(r.created_at)}</td>
@@ -216,7 +226,12 @@ export default function DashboardAbonnementPage() {
                       <td className="py-2.5 px-3 text-foreground-600 whitespace-nowrap">{methodLabel(r.payment_method)}</td>
                       <td className="py-2.5 px-3 whitespace-nowrap">
                         <div className="font-semibold text-foreground-900">{(Number(r.prix) || 0).toLocaleString('fr-FR')} {r.monaie || monaie}</div>
-                        <div className="text-[11px] text-foreground-400">≈ {xof.toLocaleString('fr-FR')} {FEEXPAY_CURRENCY}</div>
+                        <div className="text-[11px] text-foreground-400">
+                          {normalizeCurrency(r.monaie || monaie) !== monaie && (
+                            <>≈ {toMerchant(Number(r.prix) || 0, r.monaie).toLocaleString('fr-FR')} {monaie} · </>
+                          )}
+                          ≈ {xof.toLocaleString('fr-FR')} {FEEXPAY_CURRENCY}
+                        </div>
                       </td>
                       <td className="py-2.5 px-3 text-foreground-600 max-w-[220px]">
                         <code className="text-xs break-all">{r.last_payment_id || '—'}</code>

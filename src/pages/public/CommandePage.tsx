@@ -13,6 +13,23 @@ import { dispatchCoreAction, newIdempotencyKey } from '@/lib/coreActionBridge';
 import { notifyMerchantNewOrder } from '@/lib/orderNotify';
 import { triggerPushForUser } from '@/lib/notifyPush';
 import { notificationTargetUrl } from '@/lib/pushDevices';
+import {
+  createShopOnlinePayment,
+  loadPlatformPaymentConfig,
+  type PlatformPaymentConfig,
+} from '@/lib/platformPayments';
+
+/** Opérateurs Mobile Money proposés quand le paiement Zifek est ouvert. */
+const MOBILE_NETWORKS = [
+  { value: 'mtn', label: 'MTN MoMo' },
+  { value: 'moov', label: 'Moov Money' },
+  { value: 'orange', label: 'Orange Money' },
+  { value: 'wave', label: 'Wave' },
+  { value: 'free', label: 'Free Money' },
+  { value: 'celtiis', label: 'Celtiis Cash' },
+  { value: 'coris', label: 'Coris Money' },
+  { value: 'tmoney', label: 'T-Money' },
+];
 
 export default function CommandePublic() {
   const navigate = useNavigate();
@@ -33,6 +50,23 @@ export default function CommandePublic() {
   const [placed, setPlaced] = useState(false);
   const [orderId, setOrderId] = useState<number | null>(null);
   const [digitalDownloads, setDigitalDownloads] = useState<{ name: string; url: string | null }[]>([]);
+
+  // Paiement en ligne de la boutique (activé par le SuperAdmin : portée « toute la plateforme »).
+  const [platform, setPlatform] = useState<PlatformPaymentConfig | null>(null);
+  const [payMode, setPayMode] = useState<'offline' | 'online'>('offline');
+  const [payNetwork, setPayNetwork] = useState('mtn');
+  const [payResult, setPayResult] = useState<{ url: string | null; reference: string; instructions: string } | null>(null);
+  const [payError, setPayError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void loadPlatformPaymentConfig().then((cfg) => {
+      if (!active) return;
+      setPlatform(cfg);
+      if (cfg.shopOnlineEnabled) setPayMode('online');
+    });
+    return () => { active = false; };
+  }, []);
   // Clé d'idempotence mémorisée le temps d'un envoi (retry-safe, spec 47).
   const idemKeyRef = useRef<string>('');
 
@@ -117,7 +151,7 @@ export default function CommandePublic() {
             details,
             user_id: accountUserId,
             monaie: currency,
-            methodepayment: 'A convenir',
+            methodepayment: payMode === 'online' ? 'Zifek en ligne' : 'A convenir',
             totalht: String(subtotal),
             totalttc: String(grandTotal),
             quantite: totalCount,
@@ -221,6 +255,22 @@ export default function CommandePublic() {
       setDigitalDownloads(
         digitalItems.map((i) => ({ name: i.product.name, url: i.product.digital_file_url || null })),
       );
+
+      // Paiement en ligne : la demande n'est créée qu'après la commande.
+      if (payMode === 'online' && platform?.shopOnlineEnabled && createdId) {
+        try {
+          const res = await createShopOnlinePayment(createdId, { network: payNetwork });
+          setPayResult({
+            url: res.url,
+            reference: res.reference || '',
+            instructions: res.instructions
+              || 'Validez la demande de paiement reçue sur votre téléphone pour confirmer votre commande.',
+          });
+        } catch (payErr) {
+          setPayError(payErr instanceof Error ? payErr.message : "Le paiement en ligne n'a pas pu être initié.");
+        }
+      }
+
       setPlaced(true);
       clearCart();
     } catch (err: unknown) {
@@ -249,6 +299,45 @@ export default function CommandePublic() {
               ? ' Vos fichiers sont disponibles ci-dessous sous forme de liens de téléchargement.'
               : ' Nous vous contacterons rapidement pour convenir de la livraison et du paiement.'}
           </p>
+
+          {payResult && (
+            <div className="mb-6 text-left bg-primary-50 border border-primary-200/70 rounded-xl p-5">
+              <div className="flex items-center gap-2 mb-2">
+                <i className="ri-secure-payment-line text-primary-600"></i>
+                <span className="text-sm font-bold text-foreground-900">Paiement en ligne Zifek</span>
+              </div>
+              <p className="text-sm text-foreground-700 leading-relaxed">{payResult.instructions}</p>
+              {payResult.url && (
+                <a
+                  href={payResult.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="mt-3 inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-primary-500 text-background-50 text-sm font-semibold hover:bg-primary-600 transition-colors no-underline whitespace-nowrap"
+                >
+                  <i className="ri-external-link-line"></i>
+                  Ouvrir la page de paiement
+                </a>
+              )}
+              {payResult.reference && (
+                <p className="mt-3 text-[11px] text-foreground-500 break-all">Référence : {payResult.reference}</p>
+              )}
+            </div>
+          )}
+
+          {payError && (
+            <div className="mb-6 text-left bg-accent-50 border border-accent-100 rounded-xl p-4">
+              <div className="flex items-start gap-2">
+                <i className="ri-error-warning-line text-accent-700 mt-0.5"></i>
+                <div>
+                  <p className="text-sm font-semibold text-foreground-900">Paiement en ligne indisponible</p>
+                  <p className="text-xs text-foreground-600 mt-0.5 leading-relaxed">
+                    Votre commande est bien enregistrée. Le paiement en ligne n&apos;a pas pu être initié : {payError}
+                    {' '}Le marchand vous contactera pour finaliser le règlement.
+                  </p>
+                </div>
+              </div>
+            </div>
+          )}
 
           {digitalDownloads.length > 0 && (
             <div className="mb-6 text-left bg-secondary-50 border border-secondary-100 rounded-xl p-5">
@@ -436,6 +525,61 @@ export default function CommandePublic() {
                 ></textarea>
               </div>
 
+              {platform?.shopOnlineEnabled && (
+                <div>
+                  <span className="block text-sm font-medium text-foreground-700 mb-1.5">Mode de paiement</span>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setPayMode('online')}
+                      className={`flex items-start gap-2.5 rounded-lg border p-3 text-left transition-colors cursor-pointer ${payMode === 'online' ? 'border-primary-300 bg-primary-50/60' : 'border-background-200/70 hover:border-background-300/60'}`}
+                    >
+                      <span className={`w-8 h-8 rounded-full flex items-center justify-center flex-shrink-0 ${payMode === 'online' ? 'bg-primary-500 text-background-50' : 'bg-background-100 text-foreground-500'}`}>
+                        <i className="ri-bank-card-line"></i>
+                      </span>
+                      <span className="min-w-0">
+                        <span className="block text-sm font-semibold text-foreground-900">Payer maintenant</span>
+                        <span className="block text-[11px] text-foreground-500">Mobile Money ou carte, en ligne</span>
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPayMode('offline')}
+                      className={`flex items-start gap-2.5 rounded-lg border p-3 text-left transition-colors cursor-pointer ${payMode === 'offline' ? 'border-primary-300 bg-primary-50/60' : 'border-background-200/70 hover:border-background-300/60'}`}
+                    >
+                      <span className={`w-8 h-8 rounded-full flex items-center justify-center flex-shrink-0 ${payMode === 'offline' ? 'bg-primary-500 text-background-50' : 'bg-background-100 text-foreground-500'}`}>
+                        <i className="ri-hand-coin-line"></i>
+                      </span>
+                      <span className="min-w-0">
+                        <span className="block text-sm font-semibold text-foreground-900">À la livraison</span>
+                        <span className="block text-[11px] text-foreground-500">Paiement à convenir avec le marchand</span>
+                      </span>
+                    </button>
+                  </div>
+                  {payMode === 'online' && (
+                    <div className="mt-2.5 rounded-lg border border-background-200/70 bg-background-100/50 p-3">
+                      <label htmlFor="pay-network" className="block text-xs font-medium text-foreground-600 mb-1.5">
+                        Opérateur Mobile Money
+                      </label>
+                      <select
+                        id="pay-network"
+                        value={payNetwork}
+                        onChange={(e) => setPayNetwork(e.target.value)}
+                        className="w-full px-3 py-2 rounded-lg border border-background-200/70 bg-background-50 text-sm text-foreground-900 cursor-pointer focus:outline-none focus:border-primary-300"
+                      >
+                        {MOBILE_NETWORKS.map((n) => (
+                          <option key={n.value} value={n.value}>{n.label}</option>
+                        ))}
+                      </select>
+                      <p className="text-[11px] text-foreground-500 mt-1.5 leading-relaxed">
+                        Une demande de paiement sera envoyée sur le numéro indiqué ci-dessus. Des frais de
+                        {' '}{platform.commission} % (FeexPay et Mobile Money inclus) s&apos;appliquent à la transaction.
+                      </p>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {error && (
                 <div className="px-4 py-3 bg-red-50 text-red-600 rounded-lg text-sm flex items-center gap-2">
                   <i className="ri-error-warning-line"></i>
@@ -520,8 +664,9 @@ export default function CommandePublic() {
                 </div>
 
                 <p className="text-xs text-foreground-400 mt-3 leading-relaxed">
-                  Aucun paiement en ligne n&apos;est demandé. Le paiement se fera à la livraison ou selon
-                  vos convenances.
+                  {platform?.shopOnlineEnabled && payMode === 'online'
+                    ? `Paiement sécurisé via Zifek (frais de ${platform.commission} % inclus). La demande est envoyée sur votre téléphone juste après la commande.`
+                    : 'Aucun paiement en ligne n’est demandé. Le paiement se fera à la livraison ou selon vos convenances.'}
                 </p>
               </div>
             </div>

@@ -21,6 +21,7 @@ interface UseHomeConfigResult {
   setServicesColumns: (columns: number) => Promise<boolean>;
   setProductsColumns: (columns: number) => Promise<boolean>;
   saveAbout: (title: string, content: string) => Promise<boolean>;
+  saveCta: (data: { title: string; text: string; buttonLabel: string; url: string }) => Promise<boolean>;
   setPromoProduct: (productId: number | null) => Promise<boolean>;
   saveOpeningHours: (hours: unknown | null) => Promise<boolean>;
   refresh: () => Promise<void>;
@@ -47,7 +48,7 @@ export function useHomeConfig(merchantId: number | null): UseHomeConfigResult {
     try {
       const { data, error: fetchError } = await supabase
         .from(TABLE)
-        .select('blocks, default_booking_service_id, services_columns, products_columns, about_title, about_content, promo_product_id, opening_hours')
+        .select('blocks, default_booking_service_id, services_columns, products_columns, about_title, about_content, cta_title, cta_text, cta_button_label, cta_url, promo_product_id, opening_hours')
         .eq('idcommerce', merchantId)
         .maybeSingle();
       if (fetchError) throw fetchError;
@@ -58,6 +59,10 @@ export function useHomeConfig(merchantId: number | null): UseHomeConfigResult {
         products_columns?: number | null;
         about_title?: string | null;
         about_content?: string | null;
+        cta_title?: string | null;
+        cta_text?: string | null;
+        cta_button_label?: string | null;
+        cta_url?: string | null;
         promo_product_id?: number | null;
         opening_hours?: unknown;
       } | null;
@@ -69,6 +74,10 @@ export function useHomeConfig(merchantId: number | null): UseHomeConfigResult {
         productsColumns: normalizeProductsColumns(row?.products_columns),
         aboutTitle: typeof row?.about_title === 'string' ? row.about_title : '',
         aboutContent: typeof row?.about_content === 'string' ? row.about_content : '',
+        ctaTitle: typeof row?.cta_title === 'string' ? row.cta_title : '',
+        ctaText: typeof row?.cta_text === 'string' ? row.cta_text : '',
+        ctaButtonLabel: typeof row?.cta_button_label === 'string' ? row.cta_button_label : '',
+        ctaUrl: typeof row?.cta_url === 'string' ? row.cta_url : '',
         promoProductId: row?.promo_product_id != null ? Number(row.promo_product_id) : null,
         openingHours: row?.opening_hours ?? null,
       });
@@ -151,6 +160,28 @@ export function useHomeConfig(merchantId: number | null): UseHomeConfigResult {
     [upsert],
   );
 
+  const saveCta = useCallback(
+    async (data: { title: string; text: string; buttonLabel: string; url: string }): Promise<boolean> => {
+      const ok = await upsert({
+        cta_title: data.title,
+        cta_text: data.text,
+        cta_button_label: data.buttonLabel,
+        cta_url: data.url,
+      });
+      if (ok) {
+        setConfig((prev) => ({
+          ...prev,
+          ctaTitle: data.title,
+          ctaText: data.text,
+          ctaButtonLabel: data.buttonLabel,
+          ctaUrl: data.url,
+        }));
+      }
+      return ok;
+    },
+    [upsert],
+  );
+
   const setPromoProduct = useCallback(
     async (productId: number | null): Promise<boolean> => {
       const ok = await upsert({ promo_product_id: productId });
@@ -178,6 +209,7 @@ export function useHomeConfig(merchantId: number | null): UseHomeConfigResult {
     setServicesColumns,
     setProductsColumns,
     saveAbout,
+    saveCta,
     setPromoProduct,
     saveOpeningHours,
     refresh,

@@ -12,11 +12,15 @@ import {
   type FeexPayConfig,
 } from '@/lib/feexpay';
 import { fetchSubscriptionPlans } from '@/lib/subscriptionPlans';
+import { convertAmount, normalizeCurrency } from '@/lib/currency';
 
 interface Plan {
   key: string;
   name: string;
+  /** Prix mensuel (référence DHS/MAD). */
   monthly: number;
+  /** Prix annuel explicite en DHS. null = 10 × mensuel. */
+  annual?: number | null;
   features: string[];
   description: string;
   moisGratuits: number;
@@ -32,10 +36,10 @@ interface PaymentProvider {
 }
 
 const FALLBACK_PLANS: Plan[] = [
-  { key: 'starter', name: 'Starter', monthly: 35, features: ['1 boutique en ligne', 'Produits illimités', 'Paiement en ligne', 'Support par email'], description: 'Pour démarrer votre activité en ligne', moisGratuits: 0, personnalise: false },
-  { key: 'pro', name: 'Pro', monthly: 50, features: ['3 boutiques', 'Marketplace', 'Applications avancées', 'Support prioritaire'], description: 'Pour les commerces qui grandissent', moisGratuits: 0, personnalise: false },
-  { key: 'business', name: 'Business', monthly: 100, features: ['Boutiques illimitées', 'Nom de domaine personnalisé', 'API & intégrations', 'Accompagnement dédié'], description: 'Pour les entreprises ambitieuses', moisGratuits: 0, personnalise: false },
-  { key: 'personnalise', name: 'Personnalisé', monthly: 0, features: [], description: 'Sur devis — contactez le service client Zifek', moisGratuits: 0, personnalise: true },
+  { key: 'starter', name: 'Starter', monthly: 35, annual: null, features: ['1 boutique en ligne', 'Produits illimités', 'Paiement en ligne', 'Support par email'], description: 'Pour démarrer votre activité en ligne', moisGratuits: 0, personnalise: false },
+  { key: 'pro', name: 'Pro', monthly: 50, annual: null, features: ['3 boutiques', 'Marketplace', 'Applications avancées', 'Support prioritaire'], description: 'Pour les commerces qui grandissent', moisGratuits: 0, personnalise: false },
+  { key: 'business', name: 'Business', monthly: 100, annual: null, features: ['Boutiques illimitées', 'Nom de domaine personnalisé', 'API & intégrations', 'Accompagnement dédié'], description: 'Pour les entreprises ambitieuses', moisGratuits: 0, personnalise: false },
+  { key: 'personnalise', name: 'Personnalisé', monthly: 0, annual: null, features: [], description: 'Sur devis — contactez le service client Zifek', moisGratuits: 0, personnalise: true },
 ];
 
 const PROVIDER_ICONS: Record<string, string> = {
@@ -47,7 +51,7 @@ const PROVIDER_ICONS: Record<string, string> = {
   feexpay: 'ri-smartphone-line',
 };
 
-export default function AbonnementPage() {
+export default function AbonnementPage({ embedded = false }: { embedded?: boolean }) {
   const { user } = useAuth();
   const [plans, setPlans] = useState<Plan[]>(FALLBACK_PLANS);
   const [providers, setProviders] = useState<PaymentProvider[]>([]);
@@ -85,6 +89,7 @@ export default function AbonnementPage() {
             key: String(p.id),
             name: p.nom,
             monthly: p.prix,
+            annual: p.prixAnnuel,
             features: p.features,
             description: p.description,
             moisGratuits: p.moisGratuits,
@@ -128,12 +133,23 @@ export default function AbonnementPage() {
   }, [user]);
 
   const selectedPlan = plans.find((p) => p.key === planKey) || plans[0];
-  const price = period === 'monthly' ? selectedPlan.monthly : selectedPlan.monthly * 10; // 2 mois offerts
+  // Les formules sont stockées en DHS (MAD) : on les convertit dans la devise du commerce.
+  const merchantCurrency = normalizeCurrency(user?.monaie || 'MAD');
+  const toMerchant = (madAmount: number): number => {
+    const raw = Number(madAmount) || 0;
+    if (merchantCurrency === 'MAD') return Math.round(raw);
+    const converted = convertAmount(raw, 'MAD', merchantCurrency);
+    return Math.round(converted != null ? converted : raw);
+  };
+  const planAnnual = selectedPlan.annual != null && Number(selectedPlan.annual) > 0
+    ? Number(selectedPlan.annual)
+    : selectedPlan.monthly * 10;
+  const price = toMerchant(period === 'monthly' ? selectedPlan.monthly : planAnnual);
 
   const feexCountries = getFeexPayActiveCountries(feexConfig);
   const feexOperators = resolveFeexPayNetworks(feexConfig).filter((o) => o.enabled && o.country === fxCountry);
   const feexCardEnabled = Boolean(feexConfig?.card_enabled);
-  const xofAmount = computeFeexPayAmount(price, feexConfig?.xof_rate, 'MAD');
+  const xofAmount = computeFeexPayAmount(price, feexConfig?.xof_rate, merchantCurrency);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -172,7 +188,7 @@ export default function AbonnementPage() {
           plan: selectedPlan.name,
           period,
           prix: price,
-          monaie: 'MAD',
+          monaie: merchantCurrency,
           start_date: fmt(today),
           next_billing_date: fmt(nextBilling),
           status: 'pending',
@@ -217,7 +233,7 @@ export default function AbonnementPage() {
           const { data, error: fnError } = await supabase.functions.invoke('feexpay-checkout', {
             body: {
               amount: price,
-              currency: 'MAD',
+              currency: merchantCurrency,
               country: fxCountry,
               network: fxNetwork,
               method: fxMethod,
@@ -307,7 +323,7 @@ export default function AbonnementPage() {
 
   if (pending) {
     return (
-      <div className="min-h-screen bg-background-50 flex items-center justify-center px-4 py-16">
+      <div className="bg-background-50 flex items-center justify-center px-4 py-16 min-h-[60vh]">
         <div className="w-full max-w-md text-center">
           <div className="w-16 h-16 rounded-full bg-accent-100 flex items-center justify-center mx-auto mb-4">
             <i className="ri-smartphone-line text-3xl text-accent-600"></i>
@@ -347,7 +363,7 @@ export default function AbonnementPage() {
               Vérifier le statut
             </button>
             <Link
-              to="/"
+              to={embedded ? '/dashboard/abonnement' : '/'}
               className="w-full sm:w-auto px-6 py-2.5 bg-background-100 text-foreground-700 rounded-full text-sm font-medium no-underline hover:bg-background-200/70 transition-colors whitespace-nowrap"
             >
               Retour à l&apos;accueil
@@ -360,7 +376,7 @@ export default function AbonnementPage() {
 
   if (done) {
     return (
-      <div className="min-h-screen bg-background-50 flex items-center justify-center px-4 py-16">
+      <div className="bg-background-50 flex items-center justify-center px-4 py-16 min-h-[60vh]">
         <div className="w-full max-w-md text-center">
           <div className="w-16 h-16 rounded-full bg-accent-100 flex items-center justify-center mx-auto mb-4">
             <i className="ri-check-line text-3xl text-accent-600"></i>
@@ -372,7 +388,7 @@ export default function AbonnementPage() {
             Nous vous contacterons pour finaliser le paiement.
           </p>
           <Link
-            to="/"
+            to={embedded ? '/dashboard/abonnement' : '/'}
             className="px-6 py-2.5 bg-primary-500 text-background-50 rounded-full text-sm font-medium no-underline hover:bg-primary-600 transition-colors whitespace-nowrap"
           >
             Retour à l&apos;accueil
@@ -383,8 +399,8 @@ export default function AbonnementPage() {
   }
 
   return (
-    <div className="min-h-screen bg-background-50">
-      <section className="relative py-14 md:py-20 overflow-hidden">
+    <div className="bg-background-50">
+      <section className="relative py-8 md:py-12 overflow-hidden">
         <div className="absolute inset-0 bg-gradient-to-b from-background-100/50 to-transparent"></div>
         <div className="relative w-full px-4 md:px-6 max-w-3xl mx-auto text-center">
           <h1 className="text-3xl md:text-4xl font-bold font-heading text-foreground-950 mb-3">
@@ -441,9 +457,14 @@ export default function AbonnementPage() {
                   {plan.personnalise ? (
                     <span className="text-lg">Sur devis</span>
                   ) : (
-                    <>{plan.monthly.toLocaleString()} <span className="text-sm font-medium text-foreground-500">MAD/mois</span></>
+                    <>{toMerchant(plan.monthly).toLocaleString()} <span className="text-sm font-medium text-foreground-500">{merchantCurrency}/mois</span></>
                   )}
                 </div>
+                {!plan.personnalise && (
+                  <div className="text-[11px] text-foreground-500 mb-1">
+                    Annuel : <span className="font-semibold text-foreground-700">{toMerchant(plan.annual != null && Number(plan.annual) > 0 ? Number(plan.annual) : plan.monthly * 10).toLocaleString()} {merchantCurrency}</span>
+                  </div>
+                )}
                 {plan.moisGratuits > 0 && (
                   <div className="text-xs text-accent-600 font-medium mb-1.5 flex items-center gap-1">
                     <i className="ri-gift-line"></i>
@@ -501,7 +522,7 @@ export default function AbonnementPage() {
                   Contacter le service client
                 </Link>
                 <Link
-                  to="/"
+                  to={embedded ? '/dashboard/abonnement' : '/'}
                   className="px-6 py-2.5 rounded-full bg-background-100 text-foreground-700 text-sm font-medium no-underline whitespace-nowrap hover:bg-background-200/70 transition-colors"
                 >
                   Retour à l&apos;accueil
@@ -681,7 +702,7 @@ export default function AbonnementPage() {
               <span className="text-sm text-foreground-600">
                 {selectedPlan.name} · {period === 'monthly' ? 'mensuel' : 'annuel'}
               </span>
-              <span className="text-lg font-bold text-primary-600">{price.toLocaleString()} MAD</span>
+              <span className="text-lg font-bold text-primary-600">{price.toLocaleString()} {merchantCurrency}</span>
             </div>
 
             {error && (

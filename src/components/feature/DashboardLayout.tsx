@@ -76,6 +76,7 @@ const BASE_NAV_ITEMS: BaseNavItem[] = [
   { icon: 'ri-share-circle-line', label: 'Revendeur', path: '/dashboard/revendeur' },
   { icon: 'ri-vip-crown-line', label: 'Abonnement', path: '/dashboard/abonnement' },
   { icon: 'ri-global-line', label: 'Mon siteweb', tkey: 'dash.my_website', path: '/dashboard/mon-siteweb' },
+  { icon: 'ri-bar-chart-box-line', label: 'Statistiques MyLinks', path: '/dashboard/mylinks-stats' },
   { icon: 'ri-organization-chart', label: 'Mon entreprise', path: '/dashboard/core' },
   { icon: 'ri-user-settings-line', label: "Gestion d'utilisateurs", path: '/dashboard/users' },
   { icon: 'ri-history-line', label: "Journal d'activité", path: '/dashboard/journal' },

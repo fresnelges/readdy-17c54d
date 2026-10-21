@@ -310,5 +310,9 @@ export function notificationTargetUrl(
 ): string {
   const path = notificationTargetPath(type, options);
   if (typeof window === 'undefined') return path;
-  return `${window.location.origin}${path}`;
+  // Le PWA peut être servi sous un chemin de base (sous-domaine / préfixe).
+  // On préfixe donc le chemin pour que le clic ouvre la bonne page DANS
+  // l'application installée, sans retomber sur une 404.
+  const base = (import.meta.env.BASE_URL || '/').replace(/\/+$/, '');
+  return `${window.location.origin}${base}${path}`;
 }

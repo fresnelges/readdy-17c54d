@@ -22,6 +22,9 @@ interface Project {
   datedefin: string;
   clientid: number;
   owner: number;
+  budget?: string | null;
+  montantpaye?: number | null;
+  montantrestant?: number | null;
 }
 
 const STATUS_MAP: Record<number, string> = { 1: 'en_cours', 2: 'termine', 3: 'annule', 4: 'en_attente' };
@@ -43,6 +46,7 @@ export default function GestionProPage() {
   const [filterStatus, setFilterStatus] = useState<number>(0);
   const [filterClient, setFilterClient] = useState<number>(0);
   const [creatingExcel, setCreatingExcel] = useState(false);
+  const [exportingCsv, setExportingCsv] = useState(false);
 
   const fetchProjects = useCallback(async () => {
     if (!user) return;
@@ -130,6 +134,93 @@ export default function GestionProPage() {
   };
 
   const getStatusLabel = (status: number) => STATUS_LABEL[status] || 'Inconnu';
+
+  /** Télécharge un CSV (séparateur « ; », BOM Excel) à partir de lignes. */
+  const downloadCsv = (filename: string, rows: (string | number)[][]) => {
+    const escape = (value: string | number) => `"${String(value ?? '').replace(/"/g, '""')}"`;
+    const content = `\uFEFF${rows.map((r) => r.map(escape).join(';')).join('\r\n')}`;
+    const blob = new Blob([content], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
+  /** Compare, pour les projets affichés, le budget, le facturé et l'encaissé. */
+  const handleExportFinanceCsv = async () => {
+    if (!user || filteredProjects.length === 0) return;
+    setExportingCsv(true);
+    try {
+      const ids = filteredProjects.map((p) => p.id);
+      const { data: invData } = await supabase
+        .from('finance_invoices')
+        .select('project_id, total, amount_paid, doc_type, status')
+        .in('project_id', ids);
+      const byProject = new Map<number, { facture: number; encaisse: number; count: number }>();
+      (invData || []).forEach((inv) => {
+        const pid = Number(inv.project_id);
+        if (!pid || inv.doc_type === 'quote' || inv.status === 'cancelled') return;
+        const prev = byProject.get(pid) || { facture: 0, encaisse: 0, count: 0 };
+        byProject.set(pid, {
+          facture: prev.facture + (Number(inv.total) || 0),
+          encaisse: prev.encaisse + (Number(inv.amount_paid) || 0),
+          count: prev.count + 1,
+        });
+      });
+
+      const rows: (string | number)[][] = [
+        ['Projet', 'Client', 'Statut', 'Date début', 'Date fin', 'Budget', 'Facturé', 'Encaissé', 'Restant', 'Taux d\'encaissement (%)', 'Nb factures'],
+      ];
+      let sumBudget = 0;
+      let sumFacture = 0;
+      let sumEncaisse = 0;
+      let sumRestant = 0;
+
+      filteredProjects.forEach((p) => {
+        const inv = byProject.get(p.id) || { facture: 0, encaisse: 0, count: 0 };
+        const rawBudget = Number(String(p.budget ?? '').replace(/[^\d.-]/g, '')) || 0;
+        const budget = rawBudget > 0 ? rawBudget : inv.facture;
+        const encaisse = inv.encaisse;
+        const restant = Math.max(0, budget - encaisse);
+        const taux = budget > 0 ? Math.round((encaisse / budget) * 100) : 0;
+        sumBudget += budget;
+        sumFacture += inv.facture;
+        sumEncaisse += encaisse;
+        sumRestant += restant;
+        rows.push([
+          p.titre || '',
+          getClientName(p.clientid) || '',
+          getStatusLabel(p.status),
+          p.datedebut ? new Date(p.datedebut).toLocaleDateString('fr-FR') : '',
+          p.datedefin ? new Date(p.datedefin).toLocaleDateString('fr-FR') : '',
+          Math.round(budget),
+          Math.round(inv.facture),
+          Math.round(encaisse),
+          Math.round(restant),
+          taux,
+          inv.count,
+        ]);
+      });
+
+      rows.push([
+        'TOTAL', '', '', '', '',
+        Math.round(sumBudget), Math.round(sumFacture), Math.round(sumEncaisse), Math.round(sumRestant),
+        sumBudget > 0 ? Math.round((sumEncaisse / sumBudget) * 100) : 0,
+        '',
+      ]);
+
+      downloadCsv(`GestionPro-finance-${new Date().toISOString().slice(0, 10)}.csv`, rows);
+    } catch {
+      /* export best-effort */
+    } finally {
+      setExportingCsv(false);
+    }
+  };
+
   const getClientName = (clientId: number) => {
     if (!clientId) return null;
     const c = clients.find((cl) => cl.id === clientId);
@@ -192,6 +283,14 @@ export default function GestionProPage() {
           <p className="text-sm text-foreground-500 mt-1">Gestion de projets complète</p>
         </div>
         <div className="flex items-center gap-2">
+          {projects.length > 0 && (
+            <button onClick={handleExportFinanceCsv} disabled={exportingCsv || filteredProjects.length === 0}
+              title="Exporter le comparatif budget / facturé / encaissé en CSV"
+              className="flex items-center gap-1.5 px-3 py-2.5 rounded-full text-sm font-medium whitespace-nowrap cursor-pointer transition-colors bg-background-100 text-foreground-700 hover:bg-background-200/70 disabled:opacity-50">
+              {exportingCsv ? <i className="ri-loader-4-line animate-spin"></i> : <i className="ri-file-chart-2-line"></i>}
+              <span className="hidden sm:inline">Export finance CSV</span>
+            </button>
+          )}
           {projects.length > 0 && (
             <button onClick={handleOpenInExcel} disabled={creatingExcel || filteredProjects.length === 0}
               title="Créer une feuille Excel modifiable dans l'application Documents"

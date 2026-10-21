@@ -9,7 +9,10 @@ import { supabase } from '@/lib/supabase';
 export interface SubscriptionPlan {
   id: number;
   nom: string;
+  /** Prix mensuel (référence : MAD). */
   prix: number;
+  /** Prix annuel explicite. null = calculé (10 × mensuel, soit 2 mois offerts). */
+  prixAnnuel: number | null;
   description: string;
   moisGratuits: number;
   actif: boolean;
@@ -20,7 +23,18 @@ export interface SubscriptionPlan {
 }
 
 const SELECT_COLUMNS =
-  'id, nom, prix, description, mois_gratuits, actif, ordre, features, personnalise';
+  'id, nom, prix, prix_annuel, description, mois_gratuits, actif, ordre, features, personnalise';
+
+/** Prix annuel effectif : valeur explicite, sinon 10 mois (2 offerts). */
+export function annualPrice(plan: Pick<SubscriptionPlan, 'prix' | 'prixAnnuel'>): number {
+  if (plan.prixAnnuel != null && Number(plan.prixAnnuel) > 0) return Number(plan.prixAnnuel);
+  return Number(plan.prix || 0) * 10;
+}
+
+/** Prix à payer selon la période choisie. */
+export function priceForPeriod(plan: Pick<SubscriptionPlan, 'prix' | 'prixAnnuel'>, period: 'monthly' | 'yearly'): number {
+  return period === 'yearly' ? annualPrice(plan) : Number(plan.prix || 0);
+}
 
 function parseFeatures(value: unknown): string[] {
   if (Array.isArray(value)) return value.map((v) => String(v)).filter(Boolean);
@@ -40,6 +54,7 @@ function mapPlan(row: Record<string, unknown>): SubscriptionPlan {
     id: Number(row.id),
     nom: (row.nom as string) || '',
     prix: Number(row.prix) || 0,
+    prixAnnuel: row.prix_annuel == null ? null : Number(row.prix_annuel) || 0,
     description: (row.description as string) || '',
     moisGratuits: Number(row.mois_gratuits) || 0,
     actif: row.actif == null ? true : Boolean(row.actif),
@@ -68,6 +83,8 @@ export async function fetchSubscriptionPlans(
 export interface SubscriptionPlanInput {
   nom: string;
   prix: number;
+  /** Prix annuel explicite (facultatif : laisser vide = 10 × mensuel). */
+  prixAnnuel: number | null;
   description: string;
   moisGratuits: number;
   actif: boolean;
@@ -80,6 +97,10 @@ function toRow(input: SubscriptionPlanInput): Record<string, unknown> {
   return {
     nom: input.nom.trim(),
     prix: Math.max(0, Number(input.prix) || 0),
+    prix_annuel:
+      input.prixAnnuel != null && Number(input.prixAnnuel) > 0
+        ? Math.max(0, Number(input.prixAnnuel))
+        : null,
     description: input.description.trim(),
     mois_gratuits: Math.max(0, Math.floor(Number(input.moisGratuits) || 0)),
     actif: input.actif !== false,

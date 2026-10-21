@@ -35,7 +35,7 @@ interface FeaturedServiceRow {
 export default function HomeBlocksPage() {
   const { user } = useAuth();
   const merchantId = user ? getCommerceId(user) : null;
-  const { config, loading, error, saveBlocks, setServicesColumns, setProductsColumns, saveAbout } = useHomeConfig(merchantId);
+  const { config, loading, error, saveBlocks, setServicesColumns, setProductsColumns, saveAbout, saveCta } = useHomeConfig(merchantId);
   const [blocks, setBlocks] = useState<HomeBlockConfig[]>([]);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -62,6 +62,14 @@ export default function HomeBlocksPage() {
   const [savingAbout, setSavingAbout] = useState(false);
   const [aboutSaved, setAboutSaved] = useState(false);
 
+  // Bloc « Appel à l'action »
+  const [ctaTitle, setCtaTitle] = useState('');
+  const [ctaText, setCtaText] = useState('');
+  const [ctaButtonLabel, setCtaButtonLabel] = useState('');
+  const [ctaUrl, setCtaUrl] = useState('');
+  const [savingCta, setSavingCta] = useState(false);
+  const [ctaSaved, setCtaSaved] = useState(false);
+
   // Éléments à marquer « vedette » (produits / services)
   const [featuredProducts, setFeaturedProducts] = useState<FeaturedProductRow[]>([]);
   const [featuredServices, setFeaturedServices] = useState<FeaturedServiceRow[]>([]);
@@ -73,6 +81,10 @@ export default function HomeBlocksPage() {
     setProductColumns(config.productsColumns);
     setAboutTitle(config.aboutTitle);
     setAboutContent(config.aboutContent);
+    setCtaTitle(config.ctaTitle);
+    setCtaText(config.ctaText);
+    setCtaButtonLabel(config.ctaButtonLabel);
+    setCtaUrl(config.ctaUrl);
   }, [config]);
 
   useEffect(() => {
@@ -235,6 +247,22 @@ export default function HomeBlocksPage() {
     if (ok) {
       setAboutSaved(true);
       setTimeout(() => setAboutSaved(false), 2500);
+    }
+  };
+
+  const handleSaveCta = async () => {
+    setSavingCta(true);
+    setCtaSaved(false);
+    const ok = await saveCta({
+      title: ctaTitle.trim(),
+      text: ctaText.trim(),
+      buttonLabel: ctaButtonLabel.trim(),
+      url: ctaUrl.trim(),
+    });
+    setSavingCta(false);
+    if (ok) {
+      setCtaSaved(true);
+      setTimeout(() => setCtaSaved(false), 2500);
     }
   };
 
@@ -571,6 +599,83 @@ export default function HomeBlocksPage() {
             )}
           </button>
           {aboutSaved && (
+            <span className="text-sm text-accent-600 flex items-center gap-1">
+              <i className="ri-checkbox-circle-line"></i>
+              Enregistré !
+            </span>
+          )}
+        </div>
+      </div>
+
+      {/* Bloc « Appel à l'action » */}
+      <div className="bg-background-50 border border-background-200/70 rounded-xl p-4 md:p-5 mb-6">
+        <h3 className="text-sm font-semibold text-foreground-900 flex items-center gap-1.5 mb-1">
+          <i className="ri-megaphone-line text-accent-500"></i>
+          Bloc « Appel à l'action »
+        </h3>
+        <p className="text-xs text-foreground-500 mb-4">
+          Une bannière sur votre page d'accueil avec un bouton : demande d'avis, formulaire de contact, réservation, lien externe…
+          Activez le bloc « Appel à l'action » dans la liste ci-dessus pour l'afficher.
+        </p>
+
+        <label className="block text-xs font-medium text-foreground-600 mb-1.5">Titre</label>
+        <input
+          type="text"
+          value={ctaTitle}
+          onChange={(e) => setCtaTitle(e.target.value)}
+          maxLength={80}
+          placeholder="Ex : Une question ? Parlons-en"
+          className="w-full px-3 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-800 placeholder:text-foreground-300 focus:outline-none focus:border-primary-300 mb-4"
+        />
+
+        <label className="block text-xs font-medium text-foreground-600 mb-1.5">Texte</label>
+        <textarea
+          value={ctaText}
+          onChange={(e) => setCtaText(e.target.value.slice(0, 300))}
+          rows={3}
+          maxLength={300}
+          placeholder="Expliquez en une phrase ce que vous proposez au visiteur…"
+          className="w-full px-3 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-800 placeholder:text-foreground-300 focus:outline-none focus:border-primary-300 resize-none mb-1"
+        ></textarea>
+        <p className="text-xs text-foreground-400 mb-4">{ctaText.length}/300 caractères</p>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
+          <div>
+            <label className="block text-xs font-medium text-foreground-600 mb-1.5">Libellé du bouton</label>
+            <input
+              type="text"
+              value={ctaButtonLabel}
+              onChange={(e) => setCtaButtonLabel(e.target.value)}
+              maxLength={40}
+              placeholder="Ex : Nous contacter"
+              className="w-full px-3 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-800 placeholder:text-foreground-300 focus:outline-none focus:border-primary-300"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-foreground-600 mb-1.5">Destination du bouton</label>
+            <input
+              type="text"
+              value={ctaUrl}
+              onChange={(e) => setCtaUrl(e.target.value)}
+              placeholder="/contact ou https://…"
+              className="w-full px-3 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-800 placeholder:text-foreground-300 focus:outline-none focus:border-primary-300"
+            />
+          </div>
+        </div>
+
+        <div className="flex items-center gap-3">
+          <button
+            onClick={handleSaveCta}
+            disabled={savingCta}
+            className="flex items-center gap-2 px-5 py-2.5 bg-accent-500 text-background-50 rounded-full text-sm font-medium whitespace-nowrap hover:bg-accent-600 disabled:opacity-50 transition-colors cursor-pointer"
+          >
+            {savingCta ? (
+              <><i className="ri-loader-4-line animate-spin"></i>Enregistrement...</>
+            ) : (
+              <><i className="ri-check-line"></i>Enregistrer l'appel à l'action</>
+            )}
+          </button>
+          {ctaSaved && (
             <span className="text-sm text-accent-600 flex items-center gap-1">
               <i className="ri-checkbox-circle-line"></i>
               Enregistré !

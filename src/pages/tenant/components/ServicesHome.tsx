@@ -21,6 +21,7 @@ import {
   type ProjectRow,
   type PersonRow,
 } from './HomeSections';
+import { CtaSection, BookingCalendarSection } from './HomeExtraSections';
 
 // ─────────────────────────────────────────────────────────────
 // Page d'accueil publique — type de compte « Services » (cas 2)
@@ -216,6 +217,20 @@ export default function ServicesHome() {
             </div>
           </section>
         ) : null;
+
+      case 'cta':
+        return config.ctaTitle.trim() || config.ctaText.trim() ? (
+          <CtaSection
+            key="cta"
+            title={config.ctaTitle}
+            text={config.ctaText}
+            buttonLabel={config.ctaButtonLabel}
+            url={config.ctaUrl}
+          />
+        ) : null;
+
+      case 'booking_calendar':
+        return <BookingCalendarSection key="booking_calendar" serviceId={config.defaultBookingServiceId} />;
 
       case 'about':
         return aboutText ? (
