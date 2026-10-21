@@ -37,6 +37,24 @@ function addMonths(date: Date, months: number): Date {
   return d;
 }
 
+/**
+ * Journalise un paiement refusé/échoué reçu par le webhook FeexPay.
+ * On conserve la réponse brute du fournisseur pour le diagnostic.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function logDeclinedPayment(admin: any, row: Record<string, unknown>): Promise<void> {
+  try {
+    await admin.from('payment_attempt_logs').insert({
+      provider: 'feexpay',
+      status: 'declined',
+      created_at: new Date().toISOString(),
+      ...row,
+    });
+  } catch (e) {
+    console.error('[feexpay-callback] payment attempt log', e);
+  }
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
@@ -124,6 +142,17 @@ Deno.serve(async (req: Request) => {
     }
 
     if (status && !SUCCESS_STATES.has(status)) {
+      await logDeclinedPayment(admin, {
+        flow: 'subscription',
+        subscription_id: Number(subRow.id) || null,
+        user_id: subRow.user_id != null ? String(subRow.user_id) : null,
+        amount: Number(subRow.prix) || null,
+        currency: toStr(subRow.monaie) || null,
+        reference: candidates[0] || null,
+        error_message: `Paiement non réussi — statut « ${status} ».`,
+        http_status: 200,
+        raw_response: JSON.stringify(payload).slice(0, 4000),
+      });
       await admin
         .from('package_subscriptions')
         .update({ status: 'failed', updated_at: new Date().toISOString() })
@@ -234,6 +263,17 @@ async function confirmShopPayment(
   const merchantId = Number(payment.user_id) || 0;
 
   if (status && !SUCCESS_STATES.has(status)) {
+    await logDeclinedPayment(admin, {
+      flow: 'shop_order',
+      order_id: orderId || null,
+      user_id: merchantId > 0 ? String(merchantId) : null,
+      amount: Number(payment.amount) || null,
+      currency: toStr(payment.currency) || null,
+      reference: internalReference || candidates[0] || null,
+      error_message: `Paiement boutique non réussi — statut « ${status} ».`,
+      http_status: 200,
+      raw_response: JSON.stringify({ internalReference, candidates, status }).slice(0, 4000),
+    });
     await admin
       .from('zifek_payments')
       .update({ status: 'failed', updated_at: new Date().toISOString() })

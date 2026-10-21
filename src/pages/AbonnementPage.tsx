@@ -15,6 +15,8 @@ import {
 } from '@/lib/feexpay';
 import { fetchSubscriptionPlans } from '@/lib/subscriptionPlans';
 import { convertAmount, normalizeCurrency } from '@/lib/currency';
+import { logPaymentAttempt } from '@/lib/paymentAttempts';
+import { logger } from '@/lib/logger';
 
 interface Plan {
   key: string;
@@ -305,6 +307,15 @@ export default function AbonnementPage({ embedded = false }: { embedded?: boolea
             feexpayUrl = res.url;
           } else {
             // Push USSD : le client valide sur son téléphone.
+            logger.info('paiement', 'Demande FeexPay envoyée (Mobile Money)', {
+              montant: price,
+              devise: merchantCurrency,
+              montant_envoye: xofAmount,
+              operateur: fxNetwork,
+              pays: fxCountry,
+              formule: selectedPlan.name,
+              reference: res?.reference || reference,
+            });
             setPending({ reference: res?.reference || reference, phone: fxMethod === 'card' ? 'Carte bancaire' : phone, amount: xofAmount, subscriptionId });
             setSubmitting(false);
             return;
@@ -318,7 +329,30 @@ export default function AbonnementPage({ embedded = false }: { embedded?: boolea
               .update({ status: 'failed', note: `Paiement FeexPay non initié — ${name || '—'} (${email})` })
               .eq('id', subscriptionId);
           }
-          setError(messageOf(err, 'Impossible d’initier le paiement FeexPay.'));
+          const realMessage = messageOf(err, 'Impossible d’initier le paiement FeexPay.');
+          // Journal des paiements : montant, devise, opérateur et message réel.
+          void logPaymentAttempt({
+            provider: 'feexpay',
+            flow: 'subscription',
+            amount: price,
+            currency: merchantCurrency,
+            gatewayAmount: xofAmount,
+            gatewayCurrency: FEEXPAY_CURRENCY,
+            operator: fxMethod === 'card' ? 'card' : fxNetwork,
+            country: fxCountry,
+            phone,
+            subscriptionId,
+            errorMessage: realMessage,
+            rawResponse: (err as { message?: string })?.message,
+            requestPayload: {
+              plan: selectedPlan.name,
+              period,
+              method: fxMethod,
+              network: fxNetwork,
+              country: fxCountry,
+            },
+          });
+          setError(realMessage);
           setSubmitting(false);
           return;
         }
@@ -343,6 +377,12 @@ export default function AbonnementPage({ embedded = false }: { embedded?: boolea
       }
 
       setDone(true);
+      logger.info('paiement', `Demande d’abonnement enregistrée (${method})`, {
+        montant: price,
+        devise: merchantCurrency,
+        formule: selectedPlan.name,
+        abonnement: subscriptionId,
+      });
     } catch (err: unknown) {
       setError(messageOf(err, 'Une erreur est survenue. Réessayez dans un instant.'));
     } finally {

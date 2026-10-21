@@ -22,7 +22,38 @@ const FEEXPAY_MIN_AMOUNT = 100;
 const FEEXPAY_MAX_AMOUNT = 2000000;
 const FEEXPAY_CURRENCY = 'XOF';
 const LIVE_API_URL = 'https://api-v2.feexpay.me';
-const SANDBOX_API_URL = 'https://sandbox-api-v2.feexpay.me';
+
+/**
+ * L'hôte « sandbox-api-v2.feexpay.me » ne résout plus en DNS (erreur
+ * « Name or service not known »). FeexPay n'expose plus qu'un seul hôte
+ * d'API : on ramène systématiquement toute URL vers api-v2.feexpay.me.
+ */
+function normalizeFeexPayBaseUrl(raw: unknown): string {
+  const value = safeString(raw);
+  if (!value) return LIVE_API_URL;
+  return value
+    .replace(/sandbox-api-v2\.feexpay\.me/gi, 'api-v2.feexpay.me')
+    .replace(/sandbox\.feexpay\.me/gi, 'api-v2.feexpay.me')
+    .replace(/\/+$/, '');
+}
+
+/**
+ * Enregistre une tentative FeexPay échouée dans le journal des paiements.
+ * Best-effort : le tunnel de paiement ne doit jamais être bloqué par un log.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function logFailedAttempt(admin: any, row: Record<string, unknown>): Promise<void> {
+  try {
+    await admin.from('payment_attempt_logs').insert({
+      provider: 'feexpay',
+      status: 'failed',
+      created_at: new Date().toISOString(),
+      ...row,
+    });
+  } catch (e) {
+    console.error('[feexpay-checkout] payment attempt log', e);
+  }
+}
 
 /** Indicatifs téléphoniques par pays FeexPay. */
 const CALLING_CODES: Record<string, string> = {
@@ -90,37 +121,38 @@ function resolveXofRate(currency: string, bodyRate: unknown, config: Record<stri
 }
 
 /**
- * Appelle FeexPay. Si l'environnement configuré refuse la clé (401/403) alors
- * qu'une clé de production est utilisée, on retente automatiquement sur l'API
- * live : un paiement refusé n'entraîne aucun débit.
+ * Appelle FeexPay. En cas d'échec réseau (DNS, TLS, timeout), on retente une
+ * fois sur l'hôte live api-v2 avant de remonter l'erreur réelle.
  */
 async function postFeexPay(
   endpoint: string,
   apiKey: string,
   payload: Record<string, unknown>,
-  canFallbackToLive: boolean,
-): Promise<{ response: Response; text: string }> {
+): Promise<{ response: Response; text: string; networkError: string }> {
   const call = async (url: string) => {
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
-      body: JSON.stringify(payload),
-    });
-    const text = await response.text();
-    return { response, text };
+    try {
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+        body: JSON.stringify(payload),
+      });
+      const text = await response.text();
+      return { response, text, networkError: '' };
+    } catch (e) {
+      return {
+        response: new Response('', { status: 599 }),
+        text: '',
+        networkError: e instanceof Error ? e.message : String(e),
+      };
+    }
   };
 
   const first = await call(endpoint);
-  const authRefused = first.response.status === 401 || first.response.status === 403;
-  if (authRefused && canFallbackToLive) {
-    const liveEndpoint = endpoint.replace(/\/\/sandbox-api-v2\./, '//api-v2.');
-    if (liveEndpoint !== endpoint) {
-      const retry = await call(liveEndpoint);
-      if (retry.response.ok) return retry;
-      return retry;
-    }
-  }
-  return first;
+  if (!first.networkError) return first;
+  const liveEndpoint = endpoint.replace(/sandbox-api-v2\.feexpay\.me/gi, 'api-v2.feexpay.me');
+  if (liveEndpoint === endpoint) return first;
+  const retry = await call(liveEndpoint);
+  return retry.networkError ? first : retry;
 }
 
 Deno.serve(async (req: Request) => {
@@ -140,6 +172,10 @@ Deno.serve(async (req: Request) => {
       auth: { persistSession: false, autoRefreshToken: false },
     });
 
+    // Contexte de la tentative, complété au fil des validations : il est
+    // journalisé tel quel en cas d'échec (montant, opérateur, réponse brute).
+    const attemptLog: Record<string, unknown> = { flow: 'subscription' };
+
     const { data: provider } = await admin
       .from('payment_providers')
       .select('enabled, mode, public_key, config')
@@ -147,21 +183,65 @@ Deno.serve(async (req: Request) => {
       .maybeSingle();
 
     if (!provider || provider.enabled === false) {
+      await logFailedAttempt(admin, {
+        ...attemptLog,
+        error_message: 'FeexPay n’est pas activé sur la plateforme.',
+      });
       return json({ error: 'FeexPay n’est pas activé.' }, 400);
     }
 
     const config = (provider.config || {}) as Record<string, unknown>;
     const shopId = safeString(provider.public_key);
     const apiKey = safeString(config.api_key);
-    const mode = safeString(provider.mode, 'sandbox');
-    const apiUrl = safeString(config.api_url) || (mode === 'live' ? LIVE_API_URL : SANDBOX_API_URL);
+    // Plus de mode « sandbox » : FeexPay n'a qu'un hôte d'API exploitable.
+    const apiUrl = normalizeFeexPayBaseUrl(config.api_url);
 
     if (!shopId || !apiKey) {
+      await logFailedAttempt(admin, {
+        ...attemptLog,
+        error_message: 'Identifiants FeexPay incomplets (Shop ID / clé API).',
+      });
       return json({ error: 'Identifiants FeexPay incomplets (Shop ID / clé API).' }, 400);
     }
 
     const body = (await req.json().catch(() => null)) as CheckoutBody | null;
-    if (!body) return json({ error: 'Corps de requête invalide.' }, 400);
+    if (!body) {
+      await logFailedAttempt(admin, {
+        ...attemptLog,
+        error_message: 'Corps de requête invalide.',
+      });
+      return json({ error: 'Corps de requête invalide.' }, 400);
+    }
+
+    // Contexte enrichi dès que la requête est lisible.
+    attemptLog.currency = safeString(body.currency, 'MAD').toUpperCase();
+    attemptLog.amount = Number(body.amount) || null;
+    attemptLog.country = (safeString(body.country) || safeString(config.country)).toUpperCase();
+    attemptLog.operator = safeString(body.network) || safeString(config.network);
+    attemptLog.phone = safeString(body.phone);
+    attemptLog.reference = safeString(body.reference);
+    attemptLog.subscription_id = Number(body.subscriptionId) || null;
+    attemptLog.request_payload = {
+      method: safeString(body.method, 'mobile_money'),
+      plan: safeString(body.plan),
+      period: safeString(body.period),
+      country: attemptLog.country,
+      operator: attemptLog.operator,
+    };
+    const subscriptionOwner = Number(body.subscriptionId) || 0;
+    if (subscriptionOwner) {
+      try {
+        const { data: subOwner } = await admin
+          .from('package_subscriptions')
+          .select('user_id')
+          .eq('id', subscriptionOwner)
+          .maybeSingle();
+        if (subOwner?.user_id != null) attemptLog.user_id = String(subOwner.user_id);
+      } catch {
+        /* simple contexte */
+      }
+    }
+    if (safeString(body.email)) attemptLog.user_label = safeString(body.email);
 
     // Moyen : « mobile_money » (push USSD) ou « card » (collection carte).
     const method = safeString(body.method, 'mobile_money').toLowerCase();
@@ -170,18 +250,30 @@ Deno.serve(async (req: Request) => {
     // Opérateur : requis uniquement pour le Mobile Money.
     const network = safeString(body.network) || safeString(config.network);
     if (!isCard && !network) {
+      await logFailedAttempt(admin, {
+        ...attemptLog,
+        error_message: 'Aucun opérateur Mobile Money sélectionné.',
+      });
       return json({ error: 'Aucun opérateur Mobile Money sélectionné.' }, 400);
     }
 
     const country = (safeString(body.country) || safeString(config.country)).toUpperCase();
     const phone = isCard ? '' : normalizePhone(body.phone, country);
     if (!isCard && (!phone || phone.length < 8)) {
+      await logFailedAttempt(admin, {
+        ...attemptLog,
+        error_message: 'Numéro Mobile Money invalide.',
+      });
       return json({ error: 'Numéro Mobile Money invalide.' }, 400);
     }
 
     // Montant : FeexPay encaisse en XOF. Conversion si le plan est dans une autre devise.
     const rawAmount = Number(body.amount);
     if (!Number.isFinite(rawAmount) || rawAmount <= 0) {
+      await logFailedAttempt(admin, {
+        ...attemptLog,
+        error_message: 'Montant invalide.',
+      });
       return json({ error: 'Montant invalide.' }, 400);
     }
     const currency = safeString(body.currency, 'MAD').toUpperCase();
@@ -190,10 +282,21 @@ Deno.serve(async (req: Request) => {
       ? Math.round(rawAmount)
       : Math.round(rawAmount * rate);
 
+    attemptLog.gateway_amount = amount;
+    attemptLog.gateway_currency = FEEXPAY_CURRENCY;
+
     if (amount < FEEXPAY_MIN_AMOUNT) {
+      await logFailedAttempt(admin, {
+        ...attemptLog,
+        error_message: `Montant trop faible : minimum ${FEEXPAY_MIN_AMOUNT} ${FEEXPAY_CURRENCY}.`,
+      });
       return json({ error: `Montant trop faible : le minimum FeexPay est de ${FEEXPAY_MIN_AMOUNT} ${FEEXPAY_CURRENCY}.` }, 400);
     }
     if (amount > FEEXPAY_MAX_AMOUNT) {
+      await logFailedAttempt(admin, {
+        ...attemptLog,
+        error_message: `Montant trop élevé : maximum ${FEEXPAY_MAX_AMOUNT} ${FEEXPAY_CURRENCY}.`,
+      });
       return json({ error: `Montant trop élevé : le maximum FeexPay est de ${FEEXPAY_MAX_AMOUNT} ${FEEXPAY_CURRENCY}.` }, 400);
     }
 
@@ -222,16 +325,25 @@ Deno.serve(async (req: Request) => {
     // URL par opérateur (Mobile Money) ou URL de collecte carte.
     const cardUrl = safeString(config.card_url);
     const endpoint = isCard
-      ? (cardUrl || `${apiUrl.replace(/\/+$/, '')}/api/transactions/public/requesttopay/card`)
-      : `${apiUrl.replace(/\/+$/, '')}/api/transactions/public/requesttopay/${network.replace(/^\/+/, '')}`;
-    const attempt = await postFeexPay(
-      endpoint,
-      apiKey,
-      payload,
-      mode !== 'live' && !safeString(config.api_url),
-    );
+      ? normalizeFeexPayBaseUrl(cardUrl || `${apiUrl}/api/transactions/public/requesttopay/card`)
+      : `${apiUrl}/api/transactions/public/requesttopay/${network.replace(/^\/+/, '')}`;
+    const attempt = await postFeexPay(endpoint, apiKey, payload);
     const response = attempt.response;
     const text = attempt.text;
+
+    if (attempt.networkError) {
+      await logFailedAttempt(admin, {
+        ...attemptContextWith(attemptLog, endpoint),
+        http_status: 599,
+        error_code: 'network_error',
+        error_message: `Impossible de joindre FeexPay : ${attempt.networkError}`,
+        raw_response: attempt.text || null,
+      });
+      return json({
+        error: `Impossible de joindre FeexPay (${endpoint}). ${attempt.networkError}`,
+        endpoint,
+      }, 502);
+    }
     let parsed: Record<string, unknown> | null = null;
     try { parsed = text ? JSON.parse(text) : null; } catch { parsed = null; }
 
@@ -256,6 +368,13 @@ Deno.serve(async (req: Request) => {
         bagMessage ||
         text ||
         'Échec de l’initialisation FeexPay.';
+      await logFailedAttempt(admin, {
+        ...attemptContextWith(attemptLog, endpoint),
+        http_status: response.status,
+        error_code: safeString(parsed?.code) || safeString(parsed?.status) || null,
+        error_message: message,
+        raw_response: text || null,
+      });
       return json({ error: message, status: response.status, endpoint, amount, currency: FEEXPAY_CURRENCY }, 400);
     }
 
@@ -285,3 +404,8 @@ Deno.serve(async (req: Request) => {
     return json({ error: err instanceof Error ? err.message : 'Erreur inattendue.' }, 500);
   }
 });
+
+/** Contexte d'échec complet, avec l'endpoint réellement appelé. */
+function attemptContextWith(attempt: Record<string, unknown>, endpoint: string): Record<string, unknown> {
+  return { ...attempt, endpoint };
+}

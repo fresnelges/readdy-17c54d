@@ -13,11 +13,42 @@ const FEEXPAY_MIN_AMOUNT = 100;
 const FEEXPAY_MAX_AMOUNT = 2000000;
 const FEEXPAY_CURRENCY = 'XOF';
 const LIVE_API_URL = 'https://api-v2.feexpay.me';
-const SANDBOX_API_URL = 'https://sandbox-api-v2.feexpay.me';
+
+/**
+ * L'hôte « sandbox-api-v2.feexpay.me » ne résout plus (DNS introuvable).
+ * FeexPay n'expose qu'un seul hôte d'API : on normalise toutes les URL.
+ */
+function normalizeFeexPayBaseUrl(raw: unknown): string {
+  const value = safeString(raw);
+  if (!value) return LIVE_API_URL;
+  return value
+    .replace(/sandbox-api-v2\.feexpay\.me/gi, 'api-v2.feexpay.me')
+    .replace(/sandbox\.feexpay\.me/gi, 'api-v2.feexpay.me')
+    .replace(/\/+$/, '');
+}
 
 const CALLING_CODES: Record<string, string> = {
   BJ: '229', TG: '228', CI: '225', SN: '221', BF: '226', CG: '242',
 };
+
+/**
+ * Enregistre une tentative de paiement boutique échouée (montant, opérateur,
+ * statut HTTP et réponse brute du fournisseur). Best-effort uniquement.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function logFailedAttempt(admin: any, row: Record<string, unknown>): Promise<void> {
+  try {
+    await admin.from('payment_attempt_logs').insert({
+      provider: 'feexpay',
+      flow: 'shop_order',
+      status: 'failed',
+      created_at: new Date().toISOString(),
+      ...row,
+    });
+  } catch (e) {
+    console.error('[zifek-shop-checkout] payment attempt log', e);
+  }
+}
 
 /** Taux de repli vers le XOF (1 unité → XOF) quand aucun taux n'est configuré. */
 const DEFAULT_XOF_RATES: Record<string, number> = {
@@ -38,30 +69,37 @@ function resolveXofRate(currency: string, config: Record<string, unknown>): numb
 }
 
 /**
- * Appel FeexPay avec repli automatique vers l'API live si l'environnement
- * de test refuse la clé (401/403). Aucun débit en cas d'échec.
+ * Appel FeexPay avec repli automatique sur l'hôte live en cas d'échec réseau.
+ * Aucun débit en cas d'échec.
  */
 async function postFeexPay(
   endpoint: string,
   apiKey: string,
   payload: Record<string, unknown>,
-  canFallbackToLive: boolean,
-): Promise<{ response: Response; text: string }> {
+): Promise<{ response: Response; text: string; networkError: string }> {
   const call = async (url: string) => {
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
-      body: JSON.stringify(payload),
-    });
-    return { response, text: await response.text() };
+    try {
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+        body: JSON.stringify(payload),
+      });
+      return { response, text: await response.text(), networkError: '' };
+    } catch (e) {
+      return {
+        response: new Response('', { status: 599 }),
+        text: '',
+        networkError: e instanceof Error ? e.message : String(e),
+      };
+    }
   };
 
   const first = await call(endpoint);
-  if ((first.response.status === 401 || first.response.status === 403) && canFallbackToLive) {
-    const liveEndpoint = endpoint.replace(/\/\/sandbox-api-v2\./, '//api-v2.');
-    if (liveEndpoint !== endpoint) return call(liveEndpoint);
-  }
-  return first;
+  if (!first.networkError) return first;
+  const liveEndpoint = endpoint.replace(/sandbox-api-v2\.feexpay\.me/gi, 'api-v2.feexpay.me');
+  if (liveEndpoint === endpoint) return first;
+  const retry = await call(liveEndpoint);
+  return retry.networkError ? first : retry;
 }
 
 function safeString(value: unknown, fallback = ''): string {
@@ -101,11 +139,35 @@ Deno.serve(async (req: Request) => {
       auth: { persistSession: false, autoRefreshToken: false },
     });
 
+    // Contexte de la tentative, journalisé en cas d'échec.
+    const attemptLog: Record<string, unknown> = { flow: 'shop_order' };
+
     const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
-    if (!body) return json({ error: 'Corps de requête invalide.' }, 400);
+    if (!body) {
+      await logFailedAttempt(admin, {
+        ...attemptLog,
+        error_message: 'Corps de requête invalide.',
+      });
+      return json({ error: 'Corps de requête invalide.' }, 400);
+    }
 
     const orderId = Number(body.orderId);
-    if (!Number.isFinite(orderId) || orderId <= 0) return json({ error: 'Commande invalide.' }, 400);
+    attemptLog.order_id = Number.isFinite(orderId) && orderId > 0 ? orderId : null;
+    attemptLog.operator = safeString(body.network);
+    attemptLog.country = safeString(body.country).toUpperCase();
+    attemptLog.phone = safeString(body.phone);
+    attemptLog.request_payload = {
+      method: safeString(body.method, 'mobile_money'),
+      network: safeString(body.network),
+      country: safeString(body.country),
+    };
+    if (!Number.isFinite(orderId) || orderId <= 0) {
+      await logFailedAttempt(admin, {
+        ...attemptLog,
+        error_message: 'Commande invalide.',
+      });
+      return json({ error: 'Commande invalide.' }, 400);
+    }
 
     // 1. Portée du paiement Zifek
     const { data: settings } = await admin
@@ -116,6 +178,11 @@ Deno.serve(async (req: Request) => {
 
     const scope = settings?.scope === 'all' ? 'all' : 'subscriptions';
     if (scope !== 'all') {
+      await logFailedAttempt(admin, {
+        ...attemptLog,
+        error_message: "Le paiement en ligne n'est pas activé pour les boutiques.",
+        error_code: 'scope_subscriptions',
+      });
       return json({
         error: "Le paiement en ligne n'est pas activé pour les boutiques.",
         reason: 'scope_subscriptions',
@@ -132,15 +199,22 @@ Deno.serve(async (req: Request) => {
       .maybeSingle();
 
     if (!provider || provider.enabled === false) {
+      await logFailedAttempt(admin, {
+        ...attemptLog,
+        error_message: "Le paiement Mobile Money / carte n'est pas activé par la plateforme.",
+      });
       return json({ error: "Le paiement Mobile Money / carte n'est pas activé par la plateforme." }, 400);
     }
 
     const config = (provider.config || {}) as Record<string, unknown>;
     const shopId = safeString(provider.public_key);
     const apiKey = safeString(config.api_key);
-    const mode = safeString(provider.mode, 'sandbox');
-    const apiUrl = safeString(config.api_url) || (mode === 'live' ? LIVE_API_URL : SANDBOX_API_URL);
+    const apiUrl = normalizeFeexPayBaseUrl(config.api_url);
     if (!shopId || !apiKey) {
+      await logFailedAttempt(admin, {
+        ...attemptLog,
+        error_message: 'Identifiants FeexPay incomplets côté plateforme.',
+      });
       return json({ error: 'Identifiants FeexPay incomplets côté plateforme.' }, 400);
     }
 
@@ -151,13 +225,29 @@ Deno.serve(async (req: Request) => {
       .eq('id', orderId)
       .maybeSingle();
 
-    if (!order) return json({ error: 'Commande introuvable.' }, 404);
+    if (!order) {
+      await logFailedAttempt(admin, {
+        ...attemptLog,
+        error_message: 'Commande introuvable.',
+      });
+      return json({ error: 'Commande introuvable.' }, 404);
+    }
 
     const orderTotal = toNumber(order.totalttc);
-    if (orderTotal <= 0) return json({ error: 'Montant de commande invalide.' }, 400);
-
     const merchantId = Number(order.idvendeur) || 0;
     const orderCurrency = safeString(order.monaie, 'MAD') || 'MAD';
+    attemptLog.amount = orderTotal;
+    attemptLog.currency = orderCurrency.toUpperCase();
+    if (merchantId > 0) attemptLog.user_id = String(merchantId);
+    if (safeString(order.nomclient)) attemptLog.user_label = safeString(order.nomclient);
+
+    if (orderTotal <= 0) {
+      await logFailedAttempt(admin, {
+        ...attemptLog,
+        error_message: 'Montant de commande invalide.',
+      });
+      return json({ error: 'Montant de commande invalide.' }, 400);
+    }
 
     // 4. Anti-doublon : réutilise une demande récente en attente
     const referencePrefix = `SHOP-${orderId}-`;
@@ -197,9 +287,21 @@ Deno.serve(async (req: Request) => {
       : Math.round(orderTotal * rate);
 
     if (gatewayAmount < FEEXPAY_MIN_AMOUNT) {
+      await logFailedAttempt(admin, {
+        ...attemptLog,
+        gateway_amount: gatewayAmount,
+        gateway_currency: FEEXPAY_CURRENCY,
+        error_message: `Montant trop faible : minimum ${FEEXPAY_MIN_AMOUNT} ${FEEXPAY_CURRENCY}.`,
+      });
       return json({ error: `Montant trop faible : le minimum est de ${FEEXPAY_MIN_AMOUNT} ${FEEXPAY_CURRENCY}.` }, 400);
     }
     if (gatewayAmount > FEEXPAY_MAX_AMOUNT) {
+      await logFailedAttempt(admin, {
+        ...attemptLog,
+        gateway_amount: gatewayAmount,
+        gateway_currency: FEEXPAY_CURRENCY,
+        error_message: `Montant trop élevé : maximum ${FEEXPAY_MAX_AMOUNT} ${FEEXPAY_CURRENCY}.`,
+      });
       return json({ error: `Montant trop élevé : le maximum est de ${FEEXPAY_MAX_AMOUNT} ${FEEXPAY_CURRENCY}.` }, 400);
     }
 
@@ -208,13 +310,32 @@ Deno.serve(async (req: Request) => {
     const country = (safeString(body.country) || safeString(config.country)).toUpperCase();
     const network = safeString(body.network) || safeString(config.network);
     const phone = normalizePhone(body.phone || order.tel, country);
+    const reference = `${referencePrefix}${Date.now()}`;
+
+    attemptLog.gateway_amount = gatewayAmount;
+    attemptLog.gateway_currency = FEEXPAY_CURRENCY;
+    attemptLog.operator = network || attemptLog.operator;
+    attemptLog.country = country || attemptLog.country;
+    attemptLog.phone = phone || attemptLog.phone;
+    attemptLog.reference = reference;
 
     if (method === 'mobile_money') {
-      if (!network) return json({ error: 'Aucun opérateur Mobile Money sélectionné.' }, 400);
-      if (!phone || phone.length < 8) return json({ error: 'Numéro Mobile Money invalide.' }, 400);
+      if (!network) {
+        await logFailedAttempt(admin, {
+          ...attemptLog,
+          error_message: 'Aucun opérateur Mobile Money sélectionné.',
+        });
+        return json({ error: 'Aucun opérateur Mobile Money sélectionné.' }, 400);
+      }
+      if (!phone || phone.length < 8) {
+        await logFailedAttempt(admin, {
+          ...attemptLog,
+          error_message: 'Numéro Mobile Money invalide.',
+        });
+        return json({ error: 'Numéro Mobile Money invalide.' }, 400);
+      }
     }
 
-    const reference = `${referencePrefix}${Date.now()}`;
     const nameParts = safeString(order.nomclient, 'Client Zifek').split(' ');
     const firstName = nameParts[0] || 'Client';
     const lastName = nameParts.slice(1).join(' ') || 'Zifek';
@@ -235,23 +356,41 @@ Deno.serve(async (req: Request) => {
 
     const cardUrl = safeString(config.card_url);
     const endpoint = method === 'card'
-      ? (cardUrl || `${apiUrl.replace(/\/+$/, '')}/api/transactions/public/requesttopay/card`)
-      : `${apiUrl.replace(/\/+$/, '')}/api/transactions/public/requesttopay/${network.replace(/^\/+/, '')}`;
+      ? normalizeFeexPayBaseUrl(cardUrl || `${apiUrl}/api/transactions/public/requesttopay/card`)
+      : `${apiUrl}/api/transactions/public/requesttopay/${network.replace(/^\/+/, '')}`;
 
-    const attempt = await postFeexPay(
-      endpoint,
-      apiKey,
-      payload,
-      mode !== 'live' && !safeString(config.api_url),
-    );
+    const attempt = await postFeexPay(endpoint, apiKey, payload);
     const response = attempt.response;
     const text = attempt.text;
+
+    if (attempt.networkError) {
+      await logFailedAttempt(admin, {
+        ...attemptLog,
+        endpoint,
+        http_status: 599,
+        error_code: 'network_error',
+        error_message: `Impossible de joindre FeexPay : ${attempt.networkError}`,
+        raw_response: attempt.text || null,
+      });
+      return json({
+        error: `Impossible de joindre FeexPay (${endpoint}). ${attempt.networkError}`,
+        endpoint,
+      }, 502);
+    }
     let parsed: Record<string, unknown> | null = null;
     try { parsed = text ? JSON.parse(text) : null; } catch { parsed = null; }
 
     if (!response.ok) {
       const message = safeString(parsed?.message) || safeString(parsed?.detail) || safeString(parsed?.error) || text
         || 'Échec de la demande de paiement.';
+      await logFailedAttempt(admin, {
+        ...attemptLog,
+        endpoint,
+        http_status: response.status,
+        error_code: safeString(parsed?.code) || safeString(parsed?.status) || null,
+        error_message: message,
+        raw_response: text || null,
+      });
       return json({ error: message }, 400);
     }
 

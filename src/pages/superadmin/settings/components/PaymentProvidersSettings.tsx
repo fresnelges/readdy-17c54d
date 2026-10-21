@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '@/lib/supabase';
 import FeexPaySettingsPanel from './FeexPaySettingsPanel';
+import { normalizeFeexPayApiUrl } from '@/lib/feexpay';
 
 interface PaymentProvider {
   id: number;
@@ -47,7 +48,7 @@ const PROVIDER_FIELDS: Record<string, ConfigField[]> = {
   feexpay: [
     { key: 'public_key', label: 'Shop ID FeexPay', placeholder: 'Votre shop id', primary: true },
     { key: 'api_key', label: 'Clé API FeexPay', placeholder: 'fp_...', help: 'Envoyée en Authorization: Bearer par le serveur. Jamais exposée au navigateur.' },
-    { key: 'api_url', label: 'URL de l’API (v2)', placeholder: 'https://api-v2.feexpay.me', help: 'Laissez vide pour l’URL par défaut selon le mode (Test/Production).' },
+    { key: 'api_url', label: 'URL de l’API (v2)', placeholder: 'https://api-v2.feexpay.me', help: 'Hôte unique de l’API FeexPay : https://api-v2.feexpay.me. L’ancien hôte « sandbox » ne fonctionne plus.' },
     { key: 'callback_url', label: 'URL de callback (webhook)', placeholder: 'https://.../functions/v1/feexpay-callback', help: 'À recopier dans votre tableau de bord FeexPay.' },
   ],
 };
@@ -101,13 +102,19 @@ export default function PaymentProvidersSettings() {
     setSavingId(provider.id);
     setError(null);
     try {
+      // FeexPay n'a qu'un seul hôte d'API : on corrige toute URL « sandbox »
+      // enregistrée (l'ancien hôte ne résout plus en DNS).
+      const nextConfig = { ...(provider.config || {}) };
+      if (provider.provider === 'feexpay') {
+        nextConfig.api_url = normalizeFeexPayApiUrl(String(nextConfig.api_url ?? ''));
+      }
       const { error: saveError } = await supabase
         .from('payment_providers')
         .update({
           enabled: provider.enabled,
           mode: provider.mode,
           public_key: provider.public_key || '',
-          config: provider.config || {},
+          config: nextConfig,
           updated_at: new Date().toISOString(),
         })
         .eq('id', provider.id);
@@ -209,24 +216,26 @@ export default function PaymentProvidersSettings() {
 
               {/* Champs de configuration */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-4">
-                {/* Mode */}
-                <div>
-                  <label className="block text-[11px] font-semibold text-foreground-600 mb-1">Mode</label>
-                  <div className="flex items-center gap-0.5 bg-background-100 rounded-full p-0.5 w-fit">
-                    {(['sandbox', 'live'] as const).map((m) => (
-                      <button
-                        key={m}
-                        type="button"
-                        onClick={() => updateProvider(provider.id, { mode: m })}
-                        className={`px-3 py-1.5 rounded-full text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
-                          provider.mode === m ? 'bg-background-50 text-foreground-900 shadow-sm' : 'text-foreground-500 hover:text-foreground-700'
-                        }`}
-                      >
-                        {m === 'sandbox' ? 'Test' : 'Production'}
-                      </button>
-                    ))}
+                {/* Mode : FeexPay n'expose plus qu'un hôte live (plus de sandbox) */}
+                {provider.provider !== 'feexpay' && (
+                  <div>
+                    <label className="block text-[11px] font-semibold text-foreground-600 mb-1">Mode</label>
+                    <div className="flex items-center gap-0.5 bg-background-100 rounded-full p-0.5 w-fit">
+                      {(['sandbox', 'live'] as const).map((m) => (
+                        <button
+                          key={m}
+                          type="button"
+                          onClick={() => updateProvider(provider.id, { mode: m })}
+                          className={`px-3 py-1.5 rounded-full text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                            provider.mode === m ? 'bg-background-50 text-foreground-900 shadow-sm' : 'text-foreground-500 hover:text-foreground-700'
+                          }`}
+                        >
+                          {m === 'sandbox' ? 'Test' : 'Production'}
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                </div>
+                )}
 
                 {fields.map((field) => {
                   const value = field.primary

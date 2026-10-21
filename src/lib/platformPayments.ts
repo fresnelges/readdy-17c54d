@@ -1,4 +1,6 @@
 import { supabase } from '@/lib/supabase';
+import { logPaymentAttempt } from '@/lib/paymentAttempts';
+import { logger } from '@/lib/logger';
 
 // ─────────────────────────────────────────────────────────────
 // platformPayments — configuration de paiement pilotée par le SuperAdmin.
@@ -112,13 +114,22 @@ export interface ShopCheckoutResult {
  */
 export async function createShopOnlinePayment(
   orderId: number,
-  options: { network?: string; method?: 'mobile_money' | 'card' } = {},
+  options: {
+    network?: string;
+    method?: 'mobile_money' | 'card';
+    amount?: number;
+    currency?: string;
+    phone?: string;
+    country?: string;
+  } = {},
 ): Promise<ShopCheckoutResult> {
   const { data, error } = await supabase.functions.invoke('zifek-shop-checkout', {
     body: {
       orderId,
       network: options.network || '',
       method: options.method || 'mobile_money',
+      phone: options.phone || '',
+      country: options.country || '',
       origin: typeof window !== 'undefined' ? window.location.origin : '',
       basePath: typeof __BASE_PATH__ !== 'undefined' ? __BASE_PATH__ : '',
     },
@@ -126,17 +137,42 @@ export async function createShopOnlinePayment(
 
   if (error) {
     let message = "Le paiement en ligne n'est pas disponible pour le moment.";
+    let rawBody: unknown = null;
     try {
       const ctx = (error as { context?: { json?: () => Promise<{ error?: string }> } }).context;
       if (ctx && typeof ctx.json === 'function') {
         const body = await ctx.json();
+        rawBody = body;
         if (body?.error) message = body.error;
       }
     } catch {
       /* message par défaut */
     }
+    // Journal des paiements : on garde la trace de l'échec côté navigateur
+    // (le serveur journalise déjà sa propre réponse brute).
+    void logPaymentAttempt({
+      provider: 'feexpay',
+      flow: 'shop_order',
+      orderId,
+      amount: options.amount ?? null,
+      currency: options.currency ?? null,
+      operator: options.network ?? null,
+      country: options.country ?? null,
+      phone: options.phone ?? null,
+      errorMessage: message,
+      rawResponse: rawBody || (error as { message?: string })?.message,
+      requestPayload: { orderId, method: options.method || 'mobile_money', network: options.network },
+    });
     throw new Error(message);
   }
 
-  return (data || { url: null, reference: null, status: 'pending' }) as ShopCheckoutResult;
+  const result = (data || { url: null, reference: null, status: 'pending' }) as ShopCheckoutResult;
+  logger.info('paiement', 'Paiement boutique initié', {
+    commande: orderId,
+    operateur: options.network || null,
+    montant: result.amount ?? options.amount ?? null,
+    devise: result.currency ?? options.currency ?? null,
+    reference: result.reference,
+  });
+  return result;
 }

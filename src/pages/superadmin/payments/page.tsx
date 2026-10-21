@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 
 // ─────────────────────────────────────────────────────────────
@@ -268,13 +269,22 @@ export default function SuperAdminPaymentsPage() {
 
   return (
     <div className="p-4 md:p-6">
-      <div className="mb-6">
-        <h2 className="text-xl md:text-2xl font-bold font-heading text-foreground-950">
-          <i className="ri-secure-payment-line mr-2 text-primary-500"></i>Paiements de la plateforme
-        </h2>
-        <p className="text-sm text-foreground-500 mt-1">
-          Moyens de paiement, portée, commission Zifek et suivi des transactions.
-        </p>
+      <div className="mb-6 flex flex-col md:flex-row md:items-start md:justify-between gap-3">
+        <div>
+          <h2 className="text-xl md:text-2xl font-bold font-heading text-foreground-950">
+            <i className="ri-secure-payment-line mr-2 text-primary-500"></i>Paiements de la plateforme
+          </h2>
+          <p className="text-sm text-foreground-500 mt-1">
+            Moyens de paiement, portée, commission Zifek et suivi des transactions.
+          </p>
+        </div>
+        <Link
+          to="/superadmin/logs?tab=payments"
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-background-200/70 bg-background-50 text-xs font-medium text-foreground-700 no-underline hover:bg-background-100 transition-colors whitespace-nowrap self-start"
+        >
+          <i className="ri-error-warning-line text-red-500"></i>
+          Journal des paiements échoués
+        </Link>
       </div>
 
       {error && (

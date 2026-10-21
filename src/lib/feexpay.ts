@@ -19,7 +19,8 @@
 // ─────────────────────────────────────────────────────────────
 
 export const FEEXPAY_DEFAULT_API_URL = 'https://api-v2.feexpay.me';
-export const FEEXPAY_DEFAULT_SANDBOX_API_URL = 'https://sandbox-api-v2.feexpay.me';
+/** @deprecated L'hôte sandbox ne résout plus en DNS : conservé pour compatibilité, jamais utilisé. */
+export const FEEXPAY_DEFAULT_SANDBOX_API_URL = 'https://api-v2.feexpay.me';
 export const FEEXPAY_MIN_AMOUNT = 100;
 export const FEEXPAY_MAX_AMOUNT = 2000000;
 export const FEEXPAY_CURRENCY = 'XOF';
@@ -201,9 +202,23 @@ export function getFeexPayActiveCountries(config?: FeexPayConfig | null): FeexPa
   return FEEXPAY_COUNTRIES.filter((c) => codes.has(c.code));
 }
 
+/**
+ * Normalise une URL d'API FeexPay.
+ * L'hôte « sandbox-api-v2.feexpay.me » ne résout plus (DNS introuvable) :
+ * toute URL est ramenée sur l'unique hôte exploitable, api-v2.feexpay.me.
+ */
+export function normalizeFeexPayApiUrl(apiUrl?: string | null): string {
+  const value = (apiUrl || '').trim();
+  if (!value) return FEEXPAY_DEFAULT_API_URL;
+  return value
+    .replace(/sandbox-api-v2\.feexpay\.me/gi, 'api-v2.feexpay.me')
+    .replace(/sandbox\.feexpay\.me/gi, 'api-v2.feexpay.me')
+    .replace(/\/+$/, '');
+}
+
 /** Construit l'URL v2 de « request to pay » pour un opérateur donné. */
 export function buildFeexPayUrl(apiUrl: string | undefined, slug: string): string {
-  const base = (apiUrl || FEEXPAY_DEFAULT_API_URL).replace(/\/+$/, '');
+  const base = normalizeFeexPayApiUrl(apiUrl);
   const safeSlug = (slug || '').replace(/^\/+/, '');
   return `${base}/api/transactions/public/requesttopay/${safeSlug}`;
 }
@@ -215,14 +230,14 @@ export function buildFeexPayUrl(apiUrl: string | undefined, slug: string): strin
  */
 export function buildFeexPayCardUrl(apiUrl: string | undefined, cardUrl?: string): string {
   const custom = (cardUrl || '').trim();
-  if (custom) return custom;
-  const base = (apiUrl || FEEXPAY_DEFAULT_API_URL).replace(/\/+$/, '');
+  if (custom) return normalizeFeexPayApiUrl(custom);
+  const base = normalizeFeexPayApiUrl(apiUrl);
   return `${base}/api/transactions/public/requesttopay/card`;
 }
 
-/** URL d'API par défaut selon le mode. */
-export function defaultFeexPayApiUrl(mode: string | undefined): string {
-  return mode === 'live' ? FEEXPAY_DEFAULT_API_URL : FEEXPAY_DEFAULT_SANDBOX_API_URL;
+/** URL d'API par défaut (un seul environnement FeexPay exploitable). */
+export function defaultFeexPayApiUrl(_mode?: string): string {
+  return FEEXPAY_DEFAULT_API_URL;
 }
 
 /**
