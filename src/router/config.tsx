@@ -137,6 +137,7 @@ import SuperAdminReseaux from "../pages/superadmin/reseaux/page";
 import SuperAdminParrainage from "../pages/superadmin/parrainage/page";
 import SuperAdminSubscriptions from "../pages/superadmin/subscriptions/page";
 import SuperAdminPayments from "../pages/superadmin/payments/page";
+import FeexPayWebhookPage from "../pages/superadmin/webhooks/feexpay/page";
 import SuperAdminPlans from "../pages/superadmin/plans/page";
 import SuperAdminCore from "../pages/superadmin/core/page";
 import ThemeDevPage from "../pages/developpeur/page";
@@ -177,6 +178,7 @@ import FinanceFournisseursPage from "../pages/dashboard/finance/fournisseurs/pag
 import FinanceRapportsPage from "../pages/dashboard/finance/rapports/page";
 import FinanceAiPage from "../pages/dashboard/finance/ai/page";
 import FinanceParametresPage from "../pages/dashboard/finance/parametres/page";
+import PaymentReturnPage from "../pages/paiement/retour/page";
 import BlogPage from "../pages/public/BlogPage";
 import BlogArticlePage from "../pages/public/BlogArticlePage";
 import DocumentationPage from "../pages/public/DocumentationPage";
@@ -289,6 +291,20 @@ const routes: RouteObject[] = [
   {
     path: "/abonnement",
     element: <AbonnementPage />,
+  },
+  // ── Retour de paiement FeexPay (page hébergée / lien de retour) ──
+  // ?type=abonnement → espace commerçant · ?type=achat → espace client
+  {
+    path: "/paiement/retour",
+    element: <PaymentReturnPage />,
+  },
+  {
+    path: "/paiement-retour",
+    element: <PaymentReturnPage />,
+  },
+  {
+    path: "/retour-paiement",
+    element: <PaymentReturnPage />,
   },
   {
     path: "/credit/join",
@@ -534,6 +550,7 @@ const routes: RouteObject[] = [
       { path: "plans", element: <SuperAdminPlans /> },
       { path: "subscriptions", element: <SuperAdminSubscriptions /> },
       { path: "payments", element: <SuperAdminPayments /> },
+      { path: "webhooks/feexpay", element: <FeexPayWebhookPage /> },
       { path: "core", element: <SuperAdminCore /> },
       { path: "database", element: <SuperAdminDatabase /> },
       { path: "settings", element: <SuperAdminSettings /> },

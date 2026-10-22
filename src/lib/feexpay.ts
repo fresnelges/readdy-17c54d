@@ -241,6 +241,26 @@ export function defaultFeexPayApiUrl(_mode?: string): string {
 }
 
 /**
+ * Devise réellement encaissée par FeexPay pour un pays donné.
+ * Afrique de l'Ouest → XOF, Afrique centrale (Congo…) → XAF.
+ * Les deux monnaies sont à parité fixe (1 XAF = 1 XOF), donc la conversion
+ * numérique ne change pas, mais l'affichage et le suivi doivent être exacts.
+ */
+export function getFeexPayGatewayCurrency(country?: string | null): string {
+  return getFeexPayCountry(country)?.currency || FEEXPAY_CURRENCY;
+}
+
+/**
+ * Le « Shop ID » FeexPay est un identifiant de 24 caractères hexadécimaux
+ * (ex. 63e581fe4c35f54de9749c). Une valeur d'une autre forme signifie
+ * presque toujours qu'on a collé autre chose (clé API tronquée, slug…),
+ * et les transactions n'apparaissent alors jamais dans le tableau de bord.
+ */
+export function isValidFeexPayShopId(shop?: string | null): boolean {
+  return /^[a-f0-9]{24}$/i.test((shop || '').trim());
+}
+
+/**
  * Normalise un numéro Mobile Money au format attendu par FeexPay
  * (indicatif pays + numéro, sans caractères spéciaux).
  */
@@ -258,10 +278,14 @@ export function computeFeexPayAmount(
   rate: number | string | undefined,
   currency?: string,
   rates?: Record<string, number | string>,
+  targetCurrency?: string,
 ): number {
   const amount = Number(price) || 0;
   const code = (currency || '').toUpperCase();
-  if (currency && code === FEEXPAY_CURRENCY) return Math.round(amount);
+  const target = (targetCurrency || FEEXPAY_CURRENCY).toUpperCase();
+  const isCfa = (c: string) => c === 'XOF' || c === 'XAF';
+  // XOF ↔ XAF : parité fixe, aucun taux à appliquer.
+  if (currency && isCfa(code) && isCfa(target)) return Math.round(amount);
   const mapRate = Number(rates?.[code]);
   const safeRate = mapRate > 0 ? mapRate : Number(rate) > 0 ? Number(rate) : defaultXofRate(code);
   return Math.round(amount * safeRate);

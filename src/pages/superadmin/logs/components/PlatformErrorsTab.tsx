@@ -5,6 +5,7 @@ import {
   DEFAULT_ALERT_CONFIG,
   errorFingerprint,
   fetchErrorAlerts,
+  isNoiseError,
   loadErrorAlertConfig,
   type ErrorAlertConfig,
   type PlatformErrorAlert,
@@ -141,11 +142,15 @@ export default function PlatformErrorsTab() {
     };
   }, [refreshAlerts]);
 
+  // 🧹 Balises analytics, requêtes annulées, HTTP 0 : ce n'est pas une panne.
+  const visibleLogs = useMemo(() => logs.filter((l) => !isNoiseError(l.message)), [logs]);
+  const noiseCount = logs.length - visibleLogs.length;
+
   // ⚠️ Regroupement : les erreurs identiques (même page + même catégorie +
   // même message normalisé) forment un seul incident avec son compteur.
   const incidents = useMemo<Incident[]>(() => {
     const map = new Map<string, Incident>();
-    logs.forEach((log) => {
+    visibleLogs.forEach((log) => {
       const key = errorFingerprint(log);
       const existing = map.get(key);
       if (!existing) {
@@ -185,20 +190,20 @@ export default function PlatformErrorsTab() {
       incident.logs.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
     });
     return list;
-  }, [logs]);
+  }, [visibleLogs]);
 
   const stats = useMemo(() => {
     const now = Date.now();
-    const last24h = logs.filter((l) => now - new Date(l.created_at).getTime() < 86400000);
+    const last24h = visibleLogs.filter((l) => now - new Date(l.created_at).getTime() < 86400000);
     return {
       incidents: incidents.length,
-      occurrences: logs.length,
+      occurrences: visibleLogs.length,
       last24h: last24h.length,
-      errors: logs.filter((l) => l.level === 'error').length,
-      pages: new Set(logs.map((l) => l.page || '/')).size,
+      errors: visibleLogs.filter((l) => l.level === 'error').length,
+      pages: new Set(visibleLogs.map((l) => l.page || '/')).size,
       unresolved: incidents.filter((i) => !i.resolved).length,
     };
-  }, [logs, incidents]);
+  }, [visibleLogs, incidents]);
 
   // Classement des pages : on compte les occurrences ET les incidents.
   const byPage = useMemo(() => {
@@ -435,7 +440,6 @@ export default function PlatformErrorsTab() {
           <input type="checkbox" checked={showResolved} onChange={(e) => setShowResolved(e.target.checked)} className="accent-primary-500" />
           Afficher les résolus
         </label>
-
         <button
           onClick={exportCsv}
           disabled={filtered.length === 0}
@@ -458,6 +462,17 @@ export default function PlatformErrorsTab() {
           <i className={`ri-refresh-line text-sm ${loading ? 'animate-spin' : ''}`}></i>
         </button>
       </div>
+
+      {/* Bruit technique écarté */}
+      {noiseCount > 0 && (
+        <div className="mb-4 flex items-center gap-2 px-3 py-2 rounded-lg bg-background-100/70 border border-background-200/70 text-[11px] text-foreground-500">
+          <i className="ri-filter-off-line text-foreground-400"></i>
+          <span>
+            <strong className="text-foreground-700">{noiseCount}</strong> entrée(s) de bruit technique écartée(s) :
+            balises analytics et requêtes annulées (statut 0) ne sont pas des pannes de la plateforme.
+          </span>
+        </div>
+      )}
 
       {/* Liste des incidents */}
       {loading ? (

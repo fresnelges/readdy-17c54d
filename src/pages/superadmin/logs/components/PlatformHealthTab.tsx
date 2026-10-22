@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { supabase } from '@/lib/supabase';
-import { errorFingerprint, fetchErrorAlerts, type PlatformErrorAlert } from '@/lib/platformLogs';
+import { errorFingerprint, fetchErrorAlerts, isNoiseError, type PlatformErrorAlert } from '@/lib/platformLogs';
 import { openErrorPage, prettyPage } from './logUtils';
 
 // ─────────────────────────────────────────────────────────────
@@ -79,9 +79,14 @@ export default function PlatformHealthTab() {
     void load();
   }, [load]);
 
+  // 🧹 Les balises analytics / requêtes annulées (statut 0) ne sont pas des
+  // pannes : on les retire de l'indice de santé et du Top 5.
+  const visibleLogs = useMemo(() => logs.filter((l) => !isNoiseError(l.message)), [logs]);
+  const noiseCount = logs.length - visibleLogs.length;
+
   const incidents = useMemo<MonthlyIncident[]>(() => {
     const map = new Map<string, MonthlyIncident>();
-    logs.forEach((log) => {
+    visibleLogs.forEach((log) => {
       const key = errorFingerprint(log);
       const existing = map.get(key);
       if (!existing) {
@@ -113,17 +118,16 @@ export default function PlatformHealthTab() {
     () => [...incidents].sort((a, b) => b.occurrences - a.occurrences).slice(0, 5),
     [incidents],
   );
-
   const stats = useMemo(() => {
     const now = Date.now();
-    const last7 = logs.filter((l) => now - new Date(l.created_at).getTime() < 7 * DAY).length;
-    const prev7 = logs.filter((l) => {
+    const last7 = visibleLogs.filter((l) => now - new Date(l.created_at).getTime() < 7 * DAY).length;
+    const prev7 = visibleLogs.filter((l) => {
       const diff = now - new Date(l.created_at).getTime();
       return diff >= 7 * DAY && diff < 14 * DAY;
     }).length;
     const trend = prev7 === 0 ? (last7 > 0 ? 100 : 0) : Math.round(((last7 - prev7) / prev7) * 100);
-    const errors = logs.filter((l) => l.level === 'error').length;
-    const pages = new Set(logs.map((l) => l.page || '/')).size;
+    const errors = visibleLogs.filter((l) => l.level === 'error').length;
+    const pages = new Set(visibleLogs.map((l) => l.page || '/')).size;
     const openIncidents = incidents.filter((i) => i.open).length;
     const monthAlerts = alerts.filter((a) => now - new Date(a.created_at).getTime() < 30 * DAY);
     // Score simple : proportion d'incidents déjà traités + stabilité des 7 jours.
@@ -131,7 +135,7 @@ export default function PlatformHealthTab() {
     const stability = trend <= 0 ? 1 : Math.max(0, 1 - Math.min(trend, 100) / 100);
     const score = Math.round(Math.min(100, (resolvedRatio * 0.6 + stability * 0.4) * 100));
     return {
-      occurrences: logs.length,
+      occurrences: visibleLogs.length,
       errors,
       incidents: incidents.length,
       pages,
@@ -143,7 +147,7 @@ export default function PlatformHealthTab() {
       monthAlerts: monthAlerts.length,
       score,
     };
-  }, [logs, incidents, alerts]);
+  }, [visibleLogs, incidents, alerts]);
 
   const totalTop = top5.reduce((sum, i) => sum + i.occurrences, 0) || 1;
 
@@ -221,6 +225,9 @@ export default function PlatformHealthTab() {
             </h3>
             <p className="text-[11px] text-foreground-500 mt-0.5">
               Les erreurs identiques sont regroupées : classement par nombre d’occurrences sur 30 jours.
+              {noiseCount > 0 && (
+                <span className="text-foreground-400"> · {noiseCount} bruit(s) technique(s) ignoré(s) (analytics, requêtes annulées)</span>
+              )}
             </p>
           </div>
           <span className="text-[10px] px-2 py-1 rounded-full bg-secondary-100 text-secondary-900 font-medium whitespace-nowrap">

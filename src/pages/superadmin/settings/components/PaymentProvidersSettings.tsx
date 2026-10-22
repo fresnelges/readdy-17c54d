@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '@/lib/supabase';
 import FeexPaySettingsPanel from './FeexPaySettingsPanel';
-import { normalizeFeexPayApiUrl } from '@/lib/feexpay';
+import { normalizeFeexPayApiUrl, isValidFeexPayShopId } from '@/lib/feexpay';
 
 interface PaymentProvider {
   id: number;
@@ -46,7 +46,7 @@ const PROVIDER_FIELDS: Record<string, ConfigField[]> = {
     { key: 'public_key', label: 'Clé publique (FLWPUBK)', placeholder: 'FLWPUBK-...', primary: true, help: 'La clé secrète (FLWSECK) va dans les secrets du backend.' },
   ],
   feexpay: [
-    { key: 'public_key', label: 'Shop ID FeexPay', placeholder: 'Votre shop id', primary: true },
+    { key: 'public_key', label: 'Shop ID FeexPay', placeholder: '63e581fe4c35f54de9749c', primary: true, help: 'Identifiant du SHOP (24 caractères hexadécimaux), visible dans « Boutique » de votre tableau de bord FeexPay. Ce n’est pas la clé API.' },
     { key: 'api_key', label: 'Clé API FeexPay', placeholder: 'fp_...', help: 'Envoyée en Authorization: Bearer par le serveur. Jamais exposée au navigateur.' },
     { key: 'api_url', label: 'URL de l’API (v2)', placeholder: 'https://api-v2.feexpay.me', help: 'Hôte unique de l’API FeexPay : https://api-v2.feexpay.me. L’ancien hôte « sandbox » ne fonctionne plus.' },
     { key: 'callback_url', label: 'URL de callback (webhook)', placeholder: 'https://.../functions/v1/feexpay-callback', help: 'À recopier dans votre tableau de bord FeexPay.' },
@@ -259,6 +259,21 @@ export default function PaymentProvidersSettings() {
                   );
                 })}
               </div>
+
+              {provider.provider === 'feexpay' && !isValidFeexPayShopId(provider.public_key) && (
+                <div className="mt-3 flex items-start gap-2.5 px-3 py-2.5 rounded-lg border border-amber-200 bg-amber-50">
+                  <i className="ri-error-warning-line text-amber-600 mt-0.5"></i>
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-semibold text-foreground-900">Shop ID probablement incorrect</p>
+                    <p className="text-[10px] text-foreground-600 mt-0.5">
+                      La valeur enregistrée ne ressemble pas à un Shop ID FeexPay (24 caractères hexadécimaux).
+                      Dans ce cas, la demande part bien mais aucune transaction n’apparaît dans votre
+                      tableau de bord FeexPay, et le client ne reçoit ni SMS ni confirmation.
+                      Recopiez le « Shop ID » depuis votre tableau de bord FeexPay (et non la clé API).
+                    </p>
+                  </div>
+                </div>
+              )}
 
               {provider.provider === 'feexpay' && (
                 <FeexPaySettingsPanel

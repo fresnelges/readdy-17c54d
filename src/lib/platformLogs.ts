@@ -24,6 +24,47 @@ const DEDUPE_WINDOW_MS = 20000;
 const MAX_MESSAGE = 900;
 const MAX_DETAIL_STRING = 1500;
 
+// ─────────────────────────────────────────────────────────────
+// Bruit technique : balises analytics/publicitaires, balises de mesure
+// (gtag utilise fetch en mode no-cors → réponse opaque, statut 0),
+// requêtes annulées et extensions navigateur. Ces événements ne sont PAS
+// des pannes de la plateforme : ils ne doivent ni remplir le journal, ni
+// faire baisser l'indice de santé, ni déclencher d'alerte.
+// ─────────────────────────────────────────────────────────────
+const NOISE_PATTERNS: RegExp[] = [
+  /google-analytics\.com/i,
+  /googletagmanager\.com/i,
+  /analytics\.google\.com/i,
+  /\/g\/collect\b/i,
+  /doubleclick\.net/i,
+  /googleadservices\.com/i,
+  /connect\.facebook\.net/i,
+  /facebook\.com\/tr\b/i,
+  /hotjar\.com/i,
+  /clarity\.ms/i,
+  /segment\.(io|com)/i,
+  /tiktok\.com/i,
+  /linkedin\.com\/px/i,
+  /bat\.bing\.com/i,
+  /chrome-extension:\/\//i,
+  /moz-extension:\/\//i,
+  /safari-extension:\/\//i,
+  /ResizeObserver loop/i,
+  /Script error\.?$/i,
+  /AbortError/i,
+  /The user aborted a request/i,
+  /Load failed$/i,
+  /cancelled/i,
+  /^HTTP 0\b/i,
+];
+
+/** Vrai si le message est du bruit technique (analytics, requête annulée, ext…). */
+export function isNoiseError(message?: string | null): boolean {
+  const text = String(message || '').trim();
+  if (!text) return false;
+  return NOISE_PATTERNS.some((re) => re.test(text));
+}
+
 const recentSignatures = new Map<string, number>();
 const MAX_SIGNATURES = 400;
 
@@ -78,6 +119,8 @@ export async function reportPlatformError(input: ReportInput): Promise<void> {
   try {
     const message = String(input.message || '').trim();
     if (!message) return;
+    // 🧹 On ignore le bruit technique : analytics, requêtes annulées, ext…
+    if (isNoiseError(message)) return;
 
     const page = currentPath();
     const category = input.category || 'application';
@@ -380,7 +423,14 @@ export function installPlatformErrorCapture(): void {
         const shortUrl = url.split('?')[0];
         const isLogWrite = shortUrl.includes('/platform_error_logs');
         const isAuthProbe = /\/auth\/v1\/(user|token)/.test(shortUrl) && response.status === 401;
-        if (!isLogWrite && !isAuthProbe) {
+        // Balises de mesure (GA, pixels, gtag…) : fetch no-cors → réponse
+        // opaque, statut 0 et ok=false. Ce n'est jamais une panne Zifek.
+        const isOpaque = response.status === 0 || response.type === 'opaque';
+        const isNoiseUrl = isNoiseError(shortUrl);
+        // Sondes HEAD non authentifiées (compteurs, pré-vérifications) :
+        // elles échouent normalement avant connexion, ce n'est pas un incident.
+        const isHeadProbe = method === 'HEAD' && (response.status === 401 || response.status === 403);
+        if (!isLogWrite && !isAuthProbe && !isOpaque && !isNoiseUrl && !isHeadProbe) {
           reportingFromFetch = true;
           void reportPlatformError({
             level: response.status >= 500 ? 'error' : 'warn',

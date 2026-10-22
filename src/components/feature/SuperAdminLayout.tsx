@@ -12,6 +12,7 @@ import MobileBottomNav from '@/components/feature/MobileBottomNav';
 import PlatformPermissionGuard from '@/components/feature/PlatformPermissionGuard';
 import { usePlatformPermissions } from '@/hooks/usePlatformPermissions';
 import usePlatformErrorAlerts from '@/hooks/usePlatformErrorAlerts';
+import useFailedPaymentAlerts from '@/hooks/useFailedPaymentAlerts';
 import { logPlatformActivity } from '@/lib/platformActivity';
 import { avatarOr } from '@/lib/defaultImages';
 
@@ -47,6 +48,7 @@ const NAV_ITEMS: NavItem[] = [
   { icon: 'ri-price-tag-2-line', label: "Formules d'abonnement", tkey: 'sa.plans', path: '/superadmin/plans', permission: null },
   { icon: 'ri-bill-line', label: 'Mes abonnements', tkey: 'sa.subscriptions', path: '/superadmin/subscriptions', permission: null },
   { icon: 'ri-secure-payment-line', label: 'Paiements plateforme', tkey: 'sa.payments', path: '/superadmin/payments', permission: null },
+  { icon: 'ri-webhook-line', label: 'Webhooks FeexPay', tkey: 'sa.webhooks', path: '/superadmin/webhooks/feexpay', permission: null },
   { icon: 'ri-database-2-line', label: 'Base de données & API', tkey: 'sa.database', path: '/superadmin/database', permission: 'database.read' },
   { icon: 'ri-terminal-line', label: 'Logs Système', tkey: 'sa.logs', path: '/superadmin/logs', permission: 'logs.read' },
   { icon: 'ri-hard-drive-3-line', label: 'Stockage', tkey: 'sa.storage', path: '/superadmin/storage', permission: 'storage.read' },
@@ -65,6 +67,9 @@ export default function SuperAdminLayout() {
   const platform = usePlatformPermissions();
   // 🚨 Alertes de pic d'erreurs : compteur live visible partout dans le back-office.
   const { count: errorAlertCount } = usePlatformErrorAlerts(60000);
+  // 💳 Pastille « paiement échoué » : lien direct vers la ligne du journal.
+  const { count: failedPaymentCount, lastId: lastFailedPaymentId, last: lastFailedPayment } = useFailedPaymentAlerts(60000);
+  const failedPaymentLink = `/superadmin/logs?tab=payments${lastFailedPaymentId ? `&attempt=${lastFailedPaymentId}` : ''}`;
 
   const visibleNav = NAV_ITEMS.filter((item) => platform.has(item.permission));
 
@@ -183,6 +188,14 @@ export default function SuperAdminLayout() {
                       {errorAlertCount > 99 ? '99+' : errorAlertCount}
                     </span>
                   )}
+                  {item.path === '/superadmin/logs' && failedPaymentCount > 0 && (
+                    <span
+                      className="min-w-[18px] h-[18px] px-1 rounded-full bg-amber-500 text-background-50 text-[10px] font-bold flex items-center justify-center flex-shrink-0"
+                      title={`${failedPaymentCount} paiement(s) échoué(s) sur 24 h`}
+                    >
+                      <i className="ri-secure-payment-line text-[10px]"></i>
+                    </span>
+                  )}
                 </Link>
               ))}
             </div>
@@ -236,6 +249,16 @@ export default function SuperAdminLayout() {
             </div>
 
             <div className="flex items-center gap-3">
+              {failedPaymentCount > 0 && (
+                <Link
+                  to={failedPaymentLink}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-700 hover:bg-amber-100 transition-colors whitespace-nowrap"
+                  title={`${failedPaymentCount} paiement(s) échoué(s) sur 24 h${lastFailedPayment?.provider ? ` — dernier : ${lastFailedPayment.provider}` : ''}. Ouvrir la ligne du journal.`}
+                >
+                  <i className="ri-secure-payment-line"></i>
+                  {failedPaymentCount} paiement{failedPaymentCount > 1 ? 's' : ''} échoué{failedPaymentCount > 1 ? 's' : ''}
+                </Link>
+              )}
               {errorAlertCount > 0 && (
                 <Link
                   to="/superadmin/logs"

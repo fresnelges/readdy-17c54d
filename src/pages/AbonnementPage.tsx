@@ -1,14 +1,15 @@
 import { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 import { recordReferralCommission } from '@/lib/parrainage';
 import {
-  FEEXPAY_CURRENCY,
   FEEXPAY_MIN_AMOUNT,
   computeFeexPayAmount,
   getFeexPayActiveCountries,
+  getFeexPayGatewayCurrency,
   isFeexPayAmountValid,
+  isValidFeexPayShopId,
   resolveFeexPayNetworks,
   resolveXofRateFor,
   type FeexPayConfig,
@@ -17,6 +18,7 @@ import { fetchSubscriptionPlans } from '@/lib/subscriptionPlans';
 import { convertAmount, normalizeCurrency } from '@/lib/currency';
 import { logPaymentAttempt } from '@/lib/paymentAttempts';
 import { logger } from '@/lib/logger';
+import FeexPayModal, { type FeexPayWidgetState } from '@/components/feature/FeexPayModal';
 
 interface Plan {
   key: string;
@@ -93,6 +95,12 @@ const PROVIDER_ICONS: Record<string, string> = {
 
 export default function AbonnementPage({ embedded = false }: { embedded?: boolean }) {
   const { user } = useAuth();
+  // Reprise d'une tentative échouée depuis le journal des paiements :
+  // /dashboard/abonnement/choisir?retry=1&plan=Starter&method=feexpay
+  const [searchParams] = useSearchParams();
+  const retryPlan = searchParams.get('plan') || '';
+  const retryMethod = searchParams.get('method') || '';
+  const isRetry = searchParams.get('retry') === '1';
   const [plans, setPlans] = useState<Plan[]>(FALLBACK_PLANS);
   const [providers, setProviders] = useState<PaymentProvider[]>([]);
   const [loading, setLoading] = useState(true);
@@ -107,11 +115,16 @@ export default function AbonnementPage({ embedded = false }: { embedded?: boolea
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState(false);
+  const [paidConfirmed, setPaidConfirmed] = useState(false);
   const [feexConfig, setFeexConfig] = useState<FeexPayConfig | null>(null);
+  const [feexShopId, setFeexShopId] = useState('');
+  const [feexToken, setFeexToken] = useState('');
+  const [feexWidget, setFeexWidget] = useState<FeexPayWidgetState | null>(null);
+  const [widgetVerifying, setWidgetVerifying] = useState(false);
   const [fxCountry, setFxCountry] = useState('');
   const [fxNetwork, setFxNetwork] = useState('');
   const [fxMethod, setFxMethod] = useState<'mobile_money' | 'card'>('mobile_money');
-  const [pending, setPending] = useState<{ reference: string; phone: string; amount: number; subscriptionId: number } | null>(null);
+  const [pending, setPending] = useState<{ reference: string; phone: string; amount: number; currency: string; subscriptionId: number } | null>(null);
   const [checking, setChecking] = useState(false);
   const [checkMsg, setCheckMsg] = useState<{ type: 'ok' | 'err' | 'info'; text: string } | null>(null);
 
@@ -153,6 +166,9 @@ export default function AbonnementPage({ embedded = false }: { embedded?: boolea
         if (feex) {
           const cfg = (feex.config || {}) as FeexPayConfig;
           setFeexConfig(cfg);
+          // Identifiants de la modale FeexPay (boutique + jeton du SDK).
+          setFeexShopId(String(feex.public_key || '').trim());
+          setFeexToken(String(cfg.api_key || '').trim());
           const active = getFeexPayActiveCountries(cfg);
           const defaultCountry = String(cfg.country || '') || active[0]?.code || '';
           setFxCountry(defaultCountry);
@@ -171,6 +187,23 @@ export default function AbonnementPage({ embedded = false }: { embedded?: boolea
       setName(user.name || '');
     }
   }, [user]);
+
+  // Formule de la tentative échouée : présélection automatique.
+  useEffect(() => {
+    if (!retryPlan) return;
+    const wanted = retryPlan.trim().toLowerCase();
+    const match = plans.find((p) => p.key === retryPlan || p.name.trim().toLowerCase() === wanted);
+    if (match) setPlanKey(match.key);
+  }, [plans, retryPlan]);
+
+  // Moyen de paiement de la tentative échouée : présélection automatique.
+  useEffect(() => {
+    if (!retryMethod) return;
+    if (providers.some((p) => p.provider === retryMethod)) {
+      setMethod(retryMethod);
+      if (retryMethod === 'feexpay') setFxMethod('mobile_money');
+    }
+  }, [providers, retryMethod]);
 
   const selectedPlan = plans.find((p) => p.key === planKey) || plans[0];
   // Les formules sont stockées en DHS (MAD) : on les convertit dans la devise du commerce.
@@ -193,7 +226,10 @@ export default function AbonnementPage({ embedded = false }: { embedded?: boolea
   // devise (xof_rates), puis le taux par défaut. Sans cela, la page et le
   // serveur pouvaient convertir avec deux taux différents (montant refusé).
   const xofRate = resolveXofRateFor(merchantCurrency, feexConfig);
-  const xofAmount = computeFeexPayAmount(price, xofRate, merchantCurrency);
+  // Devise réellement encaissée par FeexPay pour le pays choisi :
+  // Afrique centrale (Congo, Gabon…) → XAF, Afrique de l'Ouest → XOF.
+  const gatewayCurrency = getFeexPayGatewayCurrency(fxCountry);
+  const xofAmount = computeFeexPayAmount(price, xofRate, merchantCurrency, undefined, gatewayCurrency);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -234,8 +270,8 @@ export default function AbonnementPage({ embedded = false }: { embedded?: boolea
         }
         if (!isFeexPayAmountValid(xofAmount)) {
           setError(xofAmount < FEEXPAY_MIN_AMOUNT
-            ? `Le montant à payer (${xofAmount.toLocaleString()} ${FEEXPAY_CURRENCY}) est inférieur au minimum FeexPay de ${FEEXPAY_MIN_AMOUNT} ${FEEXPAY_CURRENCY}. Choisissez une formule plus élevée ou réglez par carte bancaire.`
-            : `Le montant à payer (${xofAmount.toLocaleString()} ${FEEXPAY_CURRENCY}) dépasse le maximum autorisé par FeexPay. Contactez le support.`);
+            ? `Le montant à payer (${xofAmount.toLocaleString()} ${gatewayCurrency}) est inférieur au minimum FeexPay de ${FEEXPAY_MIN_AMOUNT} ${gatewayCurrency}. Choisissez une formule plus élevée ou réglez par carte bancaire.`
+            : `Le montant à payer (${xofAmount.toLocaleString()} ${gatewayCurrency}) dépasse le maximum autorisé par FeexPay. Contactez le support.`);
           setSubmitting(false);
           return;
         }
@@ -280,11 +316,36 @@ export default function AbonnementPage({ embedded = false }: { embedded?: boolea
             .update({ last_payment_id: reference })
             .eq('id', subscriptionId);
         }
+
+        // ── Modale FeexPay directement dans la page : le client choisit son
+        // pays, son opérateur et valide sur son téléphone sans quitter Zifek.
+        // On retombe sur la page hébergée uniquement si les identifiants
+        // FeexPay (Shop ID / jeton) sont absents.
+        if (feexShopId && feexToken && subscriptionId) {
+          setFeexWidget({
+            reference,
+            subscriptionId,
+            amount: xofAmount,
+            currency: gatewayCurrency,
+            shopId: feexShopId,
+            token: feexToken,
+            description: `Abonnement ${selectedPlan.name}`,
+            payCase: fxMethod === 'card' ? 'CARD' : 'MOBILE',
+            firstName: name || email.split('@')[0] || 'Client',
+            email,
+            phone: fxMethod === 'card' ? '' : phone,
+            country: fxCountry,
+            network: fxMethod === 'card' ? '' : feexOperators.find((o) => o.slug === fxNetwork)?.label?.split(' ')[0] || '',
+          });
+          setSubmitting(false);
+          return;
+        }
         try {
           const { data, error: fnError } = await supabase.functions.invoke('feexpay-checkout', {
             body: {
               amount: price,
               currency: merchantCurrency,
+              gatewayCurrency,
               country: fxCountry,
               network: fxNetwork,
               method: fxMethod,
@@ -302,7 +363,7 @@ export default function AbonnementPage({ embedded = false }: { embedded?: boolea
             const fallback = (data as { error?: string } | null)?.error;
             throw new Error(await readFunctionError(fnError, fallback || 'Impossible d’initier le paiement FeexPay.'));
           }
-          const res = data as { url?: string | null; reference?: string } | null;
+          const res = data as { url?: string | null; reference?: string; currency?: string; amount?: number } | null;
           if (res?.url) {
             feexpayUrl = res.url;
           } else {
@@ -316,7 +377,13 @@ export default function AbonnementPage({ embedded = false }: { embedded?: boolea
               formule: selectedPlan.name,
               reference: res?.reference || reference,
             });
-            setPending({ reference: res?.reference || reference, phone: fxMethod === 'card' ? 'Carte bancaire' : phone, amount: xofAmount, subscriptionId });
+            setPending({
+              reference: res?.reference || reference,
+              phone: fxMethod === 'card' ? 'Carte bancaire' : phone,
+              amount: Number(res?.amount) || xofAmount,
+              currency: res?.currency || gatewayCurrency,
+              subscriptionId,
+            });
             setSubmitting(false);
             return;
           }
@@ -337,7 +404,7 @@ export default function AbonnementPage({ embedded = false }: { embedded?: boolea
             amount: price,
             currency: merchantCurrency,
             gatewayAmount: xofAmount,
-            gatewayCurrency: FEEXPAY_CURRENCY,
+            gatewayCurrency,
             operator: fxMethod === 'card' ? 'card' : fxNetwork,
             country: fxCountry,
             phone,
@@ -403,6 +470,7 @@ export default function AbonnementPage({ embedded = false }: { embedded?: boolea
       const status = (data as { status?: string } | null)?.status;
       if (status === 'paid') {
         setCheckMsg({ type: 'ok', text: 'Paiement confirmé ! Votre abonnement est activé.' });
+        setPaidConfirmed(true);
         setTimeout(() => setDone(true), 1200);
       } else if (status === 'failed') {
         setCheckMsg({ type: 'err', text: 'Le paiement a été refusé. Vous pouvez réessayer.' });
@@ -418,6 +486,117 @@ export default function AbonnementPage({ embedded = false }: { embedded?: boolea
     }
   };
 
+  /**
+   * Retour de la modale FeexPay : on ne se contente pas du message du widget,
+   * on interroge notre backend qui vérifie la transaction auprès de FeexPay
+   * (le webhook peut arriver plus tard, ou jamais).
+   */
+  const handleWidgetResult = async (result: unknown) => {
+    const widget = feexWidget;
+    if (!widget) return;
+    setWidgetVerifying(true);
+    setError(null);
+    setCheckMsg(null);
+    let lastStatus = 'pending';
+
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      try {
+        const { data } = await supabase.functions.invoke('feexpay-status', {
+          body: { subscriptionId: widget.subscriptionId, reference: widget.reference },
+        });
+        const status = String((data as { status?: string } | null)?.status || '');
+        lastStatus = status || 'pending';
+        if (status === 'paid') {
+          setWidgetVerifying(false);
+          setFeexWidget(null);
+          setPaidConfirmed(true);
+          setDone(true);
+          return;
+        }
+        if (status === 'failed') break;
+      } catch {
+        /* on retente */
+      }
+      await new Promise((resolve) => { window.setTimeout(resolve, 2500); });
+    }
+
+    setWidgetVerifying(false);
+    setFeexWidget(null);
+    if (lastStatus === 'failed') {
+      setError('Le paiement a été refusé ou annulé. Vous pouvez réessayer.');
+      void logPaymentAttempt({
+        provider: 'feexpay',
+        flow: 'subscription',
+        amount: price,
+        currency: merchantCurrency,
+        gatewayAmount: widget.amount,
+        gatewayCurrency: widget.currency,
+        operator: widget.payCase === 'CARD' ? 'card' : fxNetwork,
+        country: widget.country,
+        phone,
+        subscriptionId: widget.subscriptionId,
+        reference: widget.reference,
+        errorMessage: 'Paiement refusé via la modale FeexPay.',
+        rawResponse: typeof result === 'object' ? JSON.stringify(result).slice(0, 1000) : String(result ?? ''),
+      });
+      return;
+    }
+
+    setPending({
+      reference: widget.reference,
+      phone: widget.payCase === 'CARD' ? 'Carte bancaire' : phone,
+      amount: widget.amount,
+      currency: widget.currency,
+      subscriptionId: widget.subscriptionId,
+    });
+  };
+
+  /** Repli : page de paiement FeexPay hébergée, si la modale ne s’affiche pas. */
+  const openHostedCheckout = async () => {
+    const widget = feexWidget;
+    if (!widget) return;
+    setSubmitting(true);
+    setError(null);
+    try {
+      const { data, error: fnError } = await supabase.functions.invoke('feexpay-checkout', {
+        body: {
+          amount: price,
+          currency: merchantCurrency,
+          gatewayCurrency: widget.currency,
+          country: fxCountry,
+          network: fxNetwork,
+          method: fxMethod,
+          rate: xofRate,
+          plan: selectedPlan.name,
+          period,
+          email,
+          name,
+          phone,
+          subscriptionId: widget.subscriptionId,
+          reference: widget.reference,
+        },
+      });
+      if (fnError) throw new Error(await readFunctionError(fnError, 'Impossible d’ouvrir la page FeexPay.'));
+      const res = data as { url?: string | null; reference?: string; currency?: string; amount?: number } | null;
+      if (res?.url) {
+        window.location.assign(res.url);
+        return;
+      }
+      setFeexWidget(null);
+      setPending({
+        reference: res?.reference || widget.reference,
+        phone: fxMethod === 'card' ? 'Carte bancaire' : phone,
+        amount: Number(res?.amount) || widget.amount,
+        currency: res?.currency || widget.currency,
+        subscriptionId: widget.subscriptionId,
+      });
+    } catch (err) {
+      setError(messageOf(err, 'Impossible d’ouvrir la page FeexPay.'));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   if (pending) {
     return (
       <div className="bg-background-50 flex items-center justify-center px-4 py-16 min-h-[60vh]">
@@ -427,7 +606,7 @@ export default function AbonnementPage({ embedded = false }: { embedded?: boolea
           </div>
           <h1 className="text-2xl font-bold font-heading text-foreground-950 mb-2">Paiement en cours</h1>
           <p className="text-sm text-foreground-500 mb-5">
-            Une demande de paiement de <strong>{pending.amount.toLocaleString()} {FEEXPAY_CURRENCY}</strong> a été envoyée au{' '}
+            Une demande de paiement de <strong>{pending.amount.toLocaleString()} {pending.currency}</strong> a été envoyée au{' '}
             <strong>{pending.phone}</strong>. Validez-la directement sur votre téléphone (message Mobile Money).
           </p>
           <div className="px-4 py-3 bg-background-100/70 rounded-lg text-xs text-foreground-600 mb-6 text-left space-y-1">
@@ -478,11 +657,22 @@ export default function AbonnementPage({ embedded = false }: { embedded?: boolea
           <div className="w-16 h-16 rounded-full bg-accent-100 flex items-center justify-center mx-auto mb-4">
             <i className="ri-check-line text-3xl text-accent-600"></i>
           </div>
-          <h1 className="text-2xl font-bold font-heading text-foreground-950 mb-2">Demande enregistrée !</h1>
+          <h1 className="text-2xl font-bold font-heading text-foreground-950 mb-2">
+            {paidConfirmed ? 'Abonnement activé !' : 'Demande enregistrée !'}
+          </h1>
           <p className="text-sm text-foreground-500 mb-6">
-            Votre demande d&apos;abonnement <strong>{selectedPlan.name}</strong> ({period === 'monthly' ? 'mensuel' : 'annuel'}) via{' '}
-            <strong>{providers.find((p) => p.provider === method)?.label || method}</strong> a bien été reçue.
-            Nous vous contacterons pour finaliser le paiement.
+            {paidConfirmed ? (
+              <>
+                Votre paiement FeexPay a été confirmé. La formule <strong>{selectedPlan.name}</strong>{' '}
+                ({period === 'monthly' ? 'mensuelle' : 'annuelle'}) est désormais active.
+              </>
+            ) : (
+              <>
+                Votre demande d&apos;abonnement <strong>{selectedPlan.name}</strong> ({period === 'monthly' ? 'mensuel' : 'annuel'}) via{' '}
+                <strong>{providers.find((p) => p.provider === method)?.label || method}</strong> a bien été reçue.
+                Nous vous contacterons pour finaliser le paiement.
+              </>
+            )}
           </p>
           <Link
             to={embedded ? '/dashboard/abonnement' : '/'}
@@ -511,6 +701,20 @@ export default function AbonnementPage({ embedded = false }: { embedded?: boolea
 
       <section className="pb-16">
         <div className="w-full px-4 md:px-6 max-w-5xl mx-auto">
+          {isRetry && (
+            <div className="mb-5 flex items-start gap-3 px-4 py-3 rounded-lg border border-amber-200 bg-amber-50">
+              <span className="w-8 h-8 rounded-lg bg-amber-100 text-amber-700 flex items-center justify-center flex-shrink-0">
+                <i className="ri-restart-line text-sm"></i>
+              </span>
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-foreground-900">Nouvelle tentative de paiement</p>
+                <p className="text-[11px] text-foreground-600 mt-0.5">
+                  Votre tentative précédente n’a pas abouti. La formule et le moyen de paiement sont déjà
+                  présélectionnés : vérifiez votre numéro Mobile Money puis validez à nouveau.
+                </p>
+              </div>
+            </div>
+          )}
           {/* Période */}
           <div className="flex justify-center mb-6">
             <div className="flex items-center gap-0.5 bg-background-100 rounded-full p-1">
@@ -695,6 +899,16 @@ export default function AbonnementPage({ embedded = false }: { embedded?: boolea
             {/* FeexPay : Mobile Money ou Carte bancaire */}
             {method === 'feexpay' && (
               <div className="rounded-xl border border-background-200/70 bg-background-100/40 p-4 space-y-4">
+                {feexShopId && !isValidFeexPayShopId(feexShopId) && (
+                  <div className="flex items-start gap-2.5 px-3 py-2.5 rounded-lg border border-amber-200 bg-amber-50">
+                    <i className="ri-error-warning-line text-amber-600 mt-0.5"></i>
+                    <p className="text-[11px] text-foreground-600">
+                      Le Shop ID FeexPay enregistré n’a pas le format attendu (24 caractères). Tant qu’il n’est pas
+                      corrigé dans les réglages, la fenêtre de paiement peut s’ouvrir mais la transaction
+                      n’apparaîtra pas dans votre tableau de bord FeexPay.
+                    </p>
+                  </div>
+                )}
                 {feexCardEnabled && (
                   <div className="flex items-center gap-0.5 bg-background-50 border border-background-200/70 rounded-full p-1 w-fit">
                     <button
@@ -775,7 +989,7 @@ export default function AbonnementPage({ embedded = false }: { embedded?: boolea
                         Vous recevrez une demande de paiement à valider sur votre téléphone.
                       </span>
                       <span className="font-semibold text-foreground-800 whitespace-nowrap">
-                        ≈ {xofAmount.toLocaleString()} {FEEXPAY_CURRENCY}
+                        ≈ {xofAmount.toLocaleString()} {gatewayCurrency}
                       </span>
                     </div>
                   </>
@@ -785,8 +999,8 @@ export default function AbonnementPage({ embedded = false }: { embedded?: boolea
                     <div>
                       <p className="font-medium text-foreground-800">Paiement sécurisé par carte bancaire</p>
                       <p className="text-xs text-foreground-500 mt-0.5">
-                        Vous serez redirigé vers la page de paiement sécurisée FeexPay.
-                        Montant : <span className="font-semibold text-foreground-800">≈ {xofAmount.toLocaleString()} {FEEXPAY_CURRENCY}</span>.
+                        La fenêtre de paiement FeexPay s’ouvre sur cette page.
+                        Montant : <span className="font-semibold text-foreground-800">≈ {xofAmount.toLocaleString()} {gatewayCurrency}</span>.
                       </p>
                     </div>
                   </div>
@@ -816,11 +1030,31 @@ export default function AbonnementPage({ embedded = false }: { embedded?: boolea
             >
               {submitting ? (
                 <><i className="ri-loader-4-line animate-spin"></i>Envoi...</>
+              ) : method === 'feexpay' && feexShopId && feexToken ? (
+                <><i className="ri-secure-payment-line"></i>Payer avec FeexPay</>
               ) : (
                 <><i className="ri-secure-payment-line"></i>Valider mon abonnement</>
               )}
             </button>
           </form>
+          )}
+
+          {/* Modale FeexPay (SDK officiel) : s’ouvre dans la page, sans redirection */}
+          {method === 'feexpay' && feexWidget && (
+            <div className="mt-4 rounded-xl border border-background-200/70 bg-background-50 p-4">
+              {widgetVerifying ? (
+                <div className="flex items-center gap-2 text-sm text-foreground-600">
+                  <i className="ri-loader-4-line animate-spin text-primary-500"></i>
+                  Vérification du paiement auprès de FeexPay…
+                </div>
+              ) : (
+                <FeexPayModal
+                  state={feexWidget}
+                  onResult={(result) => { void handleWidgetResult(result); }}
+                  onFallback={() => { void openHostedCheckout(); }}
+                />
+              )}
+            </div>
           )}
         </div>
       </section>

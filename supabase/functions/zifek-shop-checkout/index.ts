@@ -31,6 +31,15 @@ const CALLING_CODES: Record<string, string> = {
   BJ: '229', TG: '228', CI: '225', SN: '221', BF: '226', CG: '242',
 };
 
+/** Devise réellement encaissée par FeexPay selon le pays (XOF Ouest / XAF Centre). */
+const COUNTRY_CURRENCIES: Record<string, string> = {
+  BJ: 'XOF', TG: 'XOF', CI: 'XOF', SN: 'XOF', BF: 'XOF', CG: 'XAF',
+};
+
+function resolveGatewayCurrency(country: string): string {
+  return COUNTRY_CURRENCIES[country] || FEEXPAY_CURRENCY;
+}
+
 /**
  * Enregistre une tentative de paiement boutique échouée (montant, opérateur,
  * statut HTTP et réponse brute du fournisseur). Best-effort uniquement.
@@ -280,9 +289,11 @@ Deno.serve(async (req: Request) => {
       }
     }
 
-    // 5. Conversion vers la devise FeexPay (XOF)
+    // 5. Conversion vers la devise réellement encaissée par FeexPay
+    const gatewayCountry = (safeString(body.country) || safeString(config.country)).toUpperCase();
+    const gatewayCurrency = resolveGatewayCurrency(gatewayCountry);
     const rate = resolveXofRate(orderCurrency, config);
-    const gatewayAmount = orderCurrency.toUpperCase() === FEEXPAY_CURRENCY
+    const gatewayAmount = orderCurrency.toUpperCase() === gatewayCurrency
       ? Math.round(orderTotal)
       : Math.round(orderTotal * rate);
 
@@ -290,19 +301,19 @@ Deno.serve(async (req: Request) => {
       await logFailedAttempt(admin, {
         ...attemptLog,
         gateway_amount: gatewayAmount,
-        gateway_currency: FEEXPAY_CURRENCY,
-        error_message: `Montant trop faible : minimum ${FEEXPAY_MIN_AMOUNT} ${FEEXPAY_CURRENCY}.`,
+        gateway_currency: gatewayCurrency,
+        error_message: `Montant trop faible : minimum ${FEEXPAY_MIN_AMOUNT} ${gatewayCurrency}.`,
       });
-      return json({ error: `Montant trop faible : le minimum est de ${FEEXPAY_MIN_AMOUNT} ${FEEXPAY_CURRENCY}.` }, 400);
+      return json({ error: `Montant trop faible : le minimum est de ${FEEXPAY_MIN_AMOUNT} ${gatewayCurrency}.` }, 400);
     }
     if (gatewayAmount > FEEXPAY_MAX_AMOUNT) {
       await logFailedAttempt(admin, {
         ...attemptLog,
         gateway_amount: gatewayAmount,
-        gateway_currency: FEEXPAY_CURRENCY,
-        error_message: `Montant trop élevé : maximum ${FEEXPAY_MAX_AMOUNT} ${FEEXPAY_CURRENCY}.`,
+        gateway_currency: gatewayCurrency,
+        error_message: `Montant trop élevé : maximum ${FEEXPAY_MAX_AMOUNT} ${gatewayCurrency}.`,
       });
-      return json({ error: `Montant trop élevé : le maximum est de ${FEEXPAY_MAX_AMOUNT} ${FEEXPAY_CURRENCY}.` }, 400);
+      return json({ error: `Montant trop élevé : le maximum est de ${FEEXPAY_MAX_AMOUNT} ${gatewayCurrency}.` }, 400);
     }
 
     // 6. Demande de paiement FeexPay
@@ -313,7 +324,7 @@ Deno.serve(async (req: Request) => {
     const reference = `${referencePrefix}${Date.now()}`;
 
     attemptLog.gateway_amount = gatewayAmount;
-    attemptLog.gateway_currency = FEEXPAY_CURRENCY;
+    attemptLog.gateway_currency = gatewayCurrency;
     attemptLog.operator = network || attemptLog.operator;
     attemptLog.country = country || attemptLog.country;
     attemptLog.phone = phone || attemptLog.phone;
@@ -424,7 +435,7 @@ Deno.serve(async (req: Request) => {
           payment_method: method,
           network,
           gateway_amount: gatewayAmount,
-          gateway_currency: FEEXPAY_CURRENCY,
+          gateway_currency: gatewayCurrency,
           commission_percent: commissionPercent,
           commission_amount: commissionAmount,
           payment_url: paymentUrl,
@@ -451,6 +462,7 @@ Deno.serve(async (req: Request) => {
       status,
       amount: orderTotal,
       gatewayAmount,
+      gatewayCurrency,
       currency: orderCurrency,
       commissionPercent,
       commissionAmount,

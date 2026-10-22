@@ -109,7 +109,7 @@ export async function logPaymentAttempt(input: PaymentAttemptInput): Promise<voi
       /* session indisponible : on journalise quand même */
     }
 
-    await supabase.from('payment_attempt_logs').insert({
+    const { data: insertedRow } = await supabase.from('payment_attempt_logs').insert({
       provider: (input.provider || 'feexpay').toLowerCase(),
       flow: input.flow || 'other',
       status: input.status || 'failed',
@@ -132,7 +132,19 @@ export async function logPaymentAttempt(input: PaymentAttemptInput): Promise<voi
       user_id: userId,
       user_label: userLabel,
       created_at: new Date().toISOString(),
-    });
+    }).select('id').maybeSingle();
+
+    // 🔔 Pastille SuperAdmin : signale l'échec immédiatement dans le back-office
+    // (sans attendre le prochain rafraîchissement du journal).
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('zifek:payment-failed', {
+        detail: {
+          id: Number(insertedRow?.id) || null,
+          provider: (input.provider || 'feexpay').toLowerCase(),
+          message: input.errorMessage || 'Échec du paiement',
+        },
+      }));
+    }
 
     // Double entrée : le journal système expose aussi l'échec en clair.
     logger.warn('paiement', `${input.provider || 'feexpay'} — ${input.errorMessage || 'échec du paiement'}`, {

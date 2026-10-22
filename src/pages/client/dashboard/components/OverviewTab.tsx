@@ -31,6 +31,7 @@ interface FormationRow {
 export type DashboardTab =
   | 'overview'
   | 'orders'
+  | 'payments'
   | 'files'
   | 'downloads'
   | 'store'
@@ -156,6 +157,7 @@ export default function OverviewTab({ user, onOpenChat, onOpenTab }: Props) {
   // Accès rapides : les raccourcis que le client utilise le plus, en un clic.
   const quickAccess: { icon: string; label: string; desc: string; color: string; onClick: () => void }[] = [
     { icon: 'ri-receipt-line', label: 'Mes commandes', desc: 'Suivre mes achats', color: 'bg-accent-100 text-accent-700', onClick: () => onOpenTab('orders') },
+    { icon: 'ri-wallet-3-line', label: 'Historique des paiements', desc: 'Reçus & transactions', color: 'bg-primary-100 text-primary-700', onClick: () => onOpenTab('payments') },
     { icon: 'ri-store-2-line', label: 'Soldes magasin', desc: 'Mes crédits en boutique', color: 'bg-primary-100 text-primary-700', onClick: () => onOpenTab('store') },
     { icon: 'ri-heart-3-line', label: 'Mes favoris', desc: 'Vos coups de cœur', color: 'bg-secondary-100 text-secondary-700', onClick: () => onOpenTab('favorites') },
     { icon: 'ri-chat-smile-3-line', label: 'Messages', desc: 'Échanges avec les marchands', color: 'bg-secondary-100 text-secondary-700', onClick: () => onOpenTab('messages') },

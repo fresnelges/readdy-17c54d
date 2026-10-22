@@ -61,6 +61,22 @@ const CALLING_CODES: Record<string, string> = {
 };
 
 /**
+ * Devise réellement encaissée par FeexPay selon le pays du shop :
+ * Afrique de l'Ouest → XOF, Afrique centrale (Congo…) → XAF.
+ * Parité fixe 1 XAF = 1 XOF, donc seul l'affichage / le journal change.
+ */
+const COUNTRY_CURRENCIES: Record<string, string> = {
+  BJ: 'XOF', TG: 'XOF', CI: 'XOF', SN: 'XOF', BF: 'XOF', CG: 'XAF',
+};
+
+/** Devise de la passerelle déduite du pays (repli : XOF). */
+function resolveGatewayCurrency(country: string, requested: unknown): string {
+  const explicit = safeString(requested).toUpperCase();
+  if (explicit) return explicit;
+  return COUNTRY_CURRENCIES[country] || FEEXPAY_CURRENCY;
+}
+
+/**
  * Taux de conversion par défaut vers le XOF.
  * Sans ce repli, un abonnement à 50 DHS partait à FeexPay comme 50 XOF
  * et était refusé (montant sous le minimum de 100 XOF).
@@ -75,6 +91,7 @@ const DEFAULT_XOF_RATES: Record<string, number> = {
 interface CheckoutBody {
   amount?: number | string;
   currency?: string;
+  gatewayCurrency?: string;
   country?: string;
   network?: string;
   method?: string;
@@ -278,26 +295,28 @@ Deno.serve(async (req: Request) => {
     }
     const currency = safeString(body.currency, 'MAD').toUpperCase();
     const rate = resolveXofRate(currency, body.rate, config);
+    // Devise réellement encaissée (XOF à l'Ouest, XAF au centre).
+    const gatewayCurrency = resolveGatewayCurrency(country, body.gatewayCurrency);
     const amount = currency === 'XOF' || currency === 'XAF'
       ? Math.round(rawAmount)
       : Math.round(rawAmount * rate);
 
     attemptLog.gateway_amount = amount;
-    attemptLog.gateway_currency = FEEXPAY_CURRENCY;
+    attemptLog.gateway_currency = gatewayCurrency;
 
     if (amount < FEEXPAY_MIN_AMOUNT) {
       await logFailedAttempt(admin, {
         ...attemptLog,
-        error_message: `Montant trop faible : minimum ${FEEXPAY_MIN_AMOUNT} ${FEEXPAY_CURRENCY}.`,
+        error_message: `Montant trop faible : minimum ${FEEXPAY_MIN_AMOUNT} ${gatewayCurrency}.`,
       });
-      return json({ error: `Montant trop faible : le minimum FeexPay est de ${FEEXPAY_MIN_AMOUNT} ${FEEXPAY_CURRENCY}.` }, 400);
+      return json({ error: `Montant trop faible : le minimum FeexPay est de ${FEEXPAY_MIN_AMOUNT} ${gatewayCurrency}.` }, 400);
     }
     if (amount > FEEXPAY_MAX_AMOUNT) {
       await logFailedAttempt(admin, {
         ...attemptLog,
-        error_message: `Montant trop élevé : maximum ${FEEXPAY_MAX_AMOUNT} ${FEEXPAY_CURRENCY}.`,
+        error_message: `Montant trop élevé : maximum ${FEEXPAY_MAX_AMOUNT} ${gatewayCurrency}.`,
       });
-      return json({ error: `Montant trop élevé : le maximum FeexPay est de ${FEEXPAY_MAX_AMOUNT} ${FEEXPAY_CURRENCY}.` }, 400);
+      return json({ error: `Montant trop élevé : le maximum FeexPay est de ${FEEXPAY_MAX_AMOUNT} ${gatewayCurrency}.` }, 400);
     }
 
     const [firstName, ...rest] = safeString(body.name, 'Client Zifek').split(' ');
@@ -375,7 +394,7 @@ Deno.serve(async (req: Request) => {
         error_message: message,
         raw_response: text || null,
       });
-      return json({ error: message, status: response.status, endpoint, amount, currency: FEEXPAY_CURRENCY }, 400);
+      return json({ error: message, status: response.status, endpoint, amount, currency: gatewayCurrency }, 400);
     }
 
     const nested = (parsed?.data && typeof parsed.data === 'object' ? parsed.data : {}) as Record<string, unknown>;
@@ -390,14 +409,60 @@ Deno.serve(async (req: Request) => {
       safeString(parsed?.checkout_url) ||
       '';
 
+    // ── Traçabilité : on journalise AUSSI les initiations réussies, avec la
+    // référence renvoyée par FeexPay et sa réponse brute. C'est ce qui permet
+    // de retrouver une transaction qui n'apparaît pas dans le tableau de bord.
+    try {
+      await admin.from('payment_attempt_logs').insert({
+        provider: 'feexpay',
+        flow: 'subscription',
+        status: 'initiated',
+        user_id: attemptLog.user_id ?? null,
+        user_label: attemptLog.user_label ?? null,
+        subscription_id: subscriptionId || null,
+        amount: Number(body.amount) || null,
+        currency: attemptLog.currency ?? null,
+        gateway_amount: amount,
+        gateway_currency: gatewayCurrency,
+        operator: attemptLog.operator ?? null,
+        country: attemptLog.country ?? null,
+        phone: attemptLog.phone ?? null,
+        http_status: response.status,
+        endpoint,
+        reference: feexReference,
+        error_message: null,
+        raw_response: text ? text.slice(0, 4000) : null,
+        request_payload: attemptLog.request_payload ?? null,
+        created_at: new Date().toISOString(),
+      });
+    } catch (e) {
+      console.error('[feexpay-checkout] initiation log', e);
+    }
+
+    // La référence FeexPay est enregistrée sur l'abonnement : c'est elle que
+    // renvoie le webhook et que la page « Vérifier le statut » interroge.
+    if (subscriptionId && feexReference && feexReference !== reference) {
+      try {
+        await admin
+          .from('package_subscriptions')
+          .update({ last_payment_id: feexReference, updated_at: new Date().toISOString() })
+          .eq('id', subscriptionId);
+      } catch {
+        /* simple confort de suivi */
+      }
+    }
+
     return json({
       url: url || null,
       status,
       reference: feexReference,
       internalReference: reference,
       amount,
-      currency: FEEXPAY_CURRENCY,
+      currency: gatewayCurrency,
       subscriptionId,
+      // Une valeur de shop hors format 24 hex signifie presque toujours que
+      // le mauvais identifiant a été collé dans les réglages.
+      shopFormatWarning: /^[a-f0-9]{24}$/i.test(shopId) ? null : shopId,
       raw: parsed,
     });
   } catch (err) {

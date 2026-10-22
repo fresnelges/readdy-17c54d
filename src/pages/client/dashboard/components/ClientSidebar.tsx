@@ -11,6 +11,7 @@ export type ClientSidebarTab =
   | 'chat'
   | 'messages'
   | 'orders'
+  | 'payments'
   | 'outfits'
   | 'closet'
   | 'files'
@@ -56,6 +57,7 @@ export default function ClientSidebar({
     { id: 'chat', icon: 'ri-robot-2-line', label: 'Chat IA' },
     { id: 'messages', icon: 'ri-chat-smile-3-line', label: 'Messages' },
     { id: 'orders', icon: 'ri-shopping-bag-3-line', label: 'Mes achats' },
+    { id: 'payments', icon: 'ri-receipt-line', label: 'Historique des paiements' },
   ];
 
   const spaceItems: NavItem[] = [

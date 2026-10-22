@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { downloadCSV } from '@/lib/csv';
 import type { PaymentAttemptRow } from '@/lib/paymentAttempts';
@@ -39,13 +40,32 @@ const STATUS_STYLE: Record<string, string> = {
   failed: 'bg-red-50 text-red-600',
   declined: 'bg-amber-50 text-amber-700',
   error: 'bg-red-100 text-red-700',
+  initiated: 'bg-primary-100 text-primary-700',
+  confirmed: 'bg-accent-100 text-accent-700',
+  unmatched: 'bg-secondary-100 text-secondary-800',
 };
 
 const STATUS_LABELS: Record<string, string> = {
   failed: 'Échec',
   declined: 'Refusé',
   error: 'Erreur',
+  initiated: 'Envoyée à FeexPay',
+  confirmed: 'Confirmée',
+  unmatched: 'Webhook non apparié',
 };
+
+const STATUS_ICONS: Record<string, string> = {
+  failed: 'ri-error-warning-line',
+  declined: 'ri-close-circle-line',
+  error: 'ri-error-warning-line',
+  initiated: 'ri-send-plane-line',
+  confirmed: 'ri-checkbox-circle-line',
+  unmatched: 'ri-question-line',
+};
+
+/** Statuts considérés comme un échec (pour les compteurs et le graphique). */
+const FAILED_STATES = ['failed', 'declined', 'error'];
+const isFailure = (status: string) => FAILED_STATES.includes(status);
 
 function sinceISO(period: Period): string | null {
   if (period === 'all') return null;
@@ -84,14 +104,20 @@ function prettyEndpoint(endpoint: string | null): string {
 }
 
 export default function PaymentAttemptsTab() {
+  const [searchParams] = useSearchParams();
+  // Lien direct depuis la pastille SuperAdmin : ?attempt=<id>
+  const targetAttempt = Number(searchParams.get('attempt') || 0) || null;
+
   const [rows, setRows] = useState<PaymentAttemptRow[]>([]);
+  const [weekRows, setWeekRows] = useState<{ operator: string | null }[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [period, setPeriod] = useState<Period>('7d');
+  const [period, setPeriod] = useState<Period>(targetAttempt ? 'all' : '7d');
   const [provider, setProvider] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
   const [search, setSearch] = useState('');
-  const [expanded, setExpanded] = useState<number | null>(null);
+  const [expanded, setExpanded] = useState<number | null>(targetAttempt);
+  const targetRef = useRef<HTMLDivElement | null>(null);
 
   const fetchRows = useCallback(async () => {
     setLoading(true);
@@ -112,6 +138,19 @@ export default function PaymentAttemptsTab() {
     } finally {
       setLoading(false);
     }
+    // Mini-graphique : 7 derniers jours, indépendant du filtre de période.
+    try {
+      const weekSince = new Date(Date.now() - 7 * 86400000).toISOString();
+      const { data: week } = await supabase
+        .from('payment_attempt_logs')
+        .select('operator')
+        .gte('created_at', weekSince)
+        .in('status', FAILED_STATES)
+        .limit(1000);
+      setWeekRows((week as { operator: string | null }[]) || []);
+    } catch {
+      setWeekRows([]);
+    }
   }, [period]);
 
   useEffect(() => {
@@ -122,6 +161,16 @@ export default function PaymentAttemptsTab() {
     const timer = window.setInterval(() => void fetchRows(), 60000);
     return () => window.clearInterval(timer);
   }, [fetchRows]);
+
+  useEffect(() => {
+    if (!targetAttempt || rows.length === 0) return;
+    if (rows.some((r) => r.id === targetAttempt)) {
+      setExpanded(targetAttempt);
+      window.setTimeout(() => {
+        targetRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 120);
+    }
+  }, [rows, targetAttempt]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -138,27 +187,47 @@ export default function PaymentAttemptsTab() {
 
   const stats = useMemo(() => {
     const now = Date.now();
-    const last24h = rows.filter((r) => now - new Date(r.created_at).getTime() < 86400000);
+    const failures = rows.filter((r) => isFailure(r.status));
+    const last24h = failures.filter((r) => now - new Date(r.created_at).getTime() < 86400000);
     const operators = new Map<string, number>();
-    rows.forEach((r) => {
+    failures.forEach((r) => {
       const key = r.operator || 'inconnu';
       operators.set(key, (operators.get(key) || 0) + 1);
     });
     const topOperator = Array.from(operators.entries()).sort((a, b) => b[1] - a[1])[0];
-    const xofTotal = rows
-      .filter((r) => (r.gateway_currency || '').toUpperCase() === 'XOF')
+    // Montants envoyés en zone CFA (XOF Ouest, XAF Centre : parité fixe).
+    const gatewayTotal = failures
+      .filter((r) => ['XOF', 'XAF'].includes((r.gateway_currency || '').toUpperCase()))
       .reduce((sum, r) => sum + (Number(r.gateway_amount) || 0), 0);
-    const providers = new Set(rows.map((r) => r.provider));
+    const providers = new Set(failures.map((r) => r.provider));
+    const initiated = rows.filter((r) => r.status === 'initiated').length;
+    const confirmed = rows.filter((r) => r.status === 'confirmed').length;
     return {
-      total: rows.length,
+      total: failures.length,
       last24h: last24h.length,
       topOperator: topOperator ? `${topOperator[0]} (${topOperator[1]})` : '—',
-      xofTotal,
+      gatewayTotal,
       providers: providers.size,
+      initiated,
+      confirmed,
     };
   }, [rows]);
 
   const providers = useMemo(() => Array.from(new Set(rows.map((r) => r.provider))), [rows]);
+
+  // 📊 Échecs par opérateur sur les 7 derniers jours (mini-graphique).
+  const operatorChart = useMemo(() => {
+    const map = new Map<string, number>();
+    weekRows.forEach((r) => {
+      const key = r.operator ? String(r.operator) : 'Inconnu';
+      map.set(key, (map.get(key) || 0) + 1);
+    });
+    const list = Array.from(map.entries())
+      .map(([operator, total]) => ({ operator, total }))
+      .sort((a, b) => b.total - a.total);
+    const max = list[0]?.total || 1;
+    return { list: list.slice(0, 6), max, total: list.reduce((s, i) => s + i.total, 0) };
+  }, [weekRows]);
 
   const exportCsv = () => {
     if (filtered.length === 0) return;
@@ -201,10 +270,11 @@ export default function PaymentAttemptsTab() {
           <i className="ri-secure-payment-line text-sm"></i>
         </span>
         <div className="min-w-0">
-          <p className="text-xs font-semibold text-foreground-900">Chaque échec de paiement est désormais tracé</p>
+          <p className="text-xs font-semibold text-foreground-900">Chaque tentative FeexPay est tracée, réussie ou non</p>
           <p className="text-[11px] text-foreground-600 mt-0.5">
-            FeexPay, Mobile Money et carte incluse : montant, opérateur, statut HTTP et réponse brute du fournisseur.
-            Les erreurs sont également visibles dans l’onglet « Erreurs plateforme ».
+            Montant, opérateur, devise réellement envoyée, statut HTTP et réponse brute du fournisseur.
+            Les demandes envoyées ({stats.initiated}) et les paiements confirmés ({stats.confirmed}) apparaissent
+            aussi : impossible de perdre une transaction sans le voir ici.
           </p>
         </div>
       </div>
@@ -214,7 +284,7 @@ export default function PaymentAttemptsTab() {
           { icon: 'ri-error-warning-line', label: 'Échecs sur la période', value: stats.total.toLocaleString(), sub: `${stats.providers} fournisseur(s) concerné(s)`, color: 'bg-red-50 text-red-600' },
           { icon: 'ri-time-line', label: 'Dernières 24 h', value: stats.last24h.toLocaleString(), sub: 'Tentatives refusées', color: 'bg-amber-50 text-amber-700' },
           { icon: 'ri-smartphone-line', label: 'Opérateur le plus touché', value: stats.topOperator, sub: 'Nombre de refus', color: 'bg-primary-100 text-primary-700' },
-          { icon: 'ri-money-dollar-circle-line', label: 'Montant concerné (XOF)', value: stats.xofTotal.toLocaleString('fr-FR'), sub: 'Somme envoyée à la passerelle', color: 'bg-accent-100 text-accent-700' },
+          { icon: 'ri-money-dollar-circle-line', label: 'Montant concerné (XOF/XAF)', value: stats.gatewayTotal.toLocaleString('fr-FR'), sub: 'Somme envoyée à la passerelle', color: 'bg-accent-100 text-accent-700' },
         ].map((card) => (
           <div key={card.label} className="bg-background-50 border border-background-200/70 rounded-lg p-4">
             <div className={`w-8 h-8 rounded-lg ${card.color} flex items-center justify-center mb-2`}>
@@ -225,6 +295,39 @@ export default function PaymentAttemptsTab() {
             <div className="text-[11px] text-foreground-400 mt-0.5">{card.sub}</div>
           </div>
         ))}
+      </div>
+
+      {/* Mini-graphique : échecs par opérateur sur 7 jours */}
+      <div className="mb-6 rounded-lg border border-background-200/70 bg-background-50 p-4 md:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <h3 className="text-xs font-semibold text-foreground-700 flex items-center gap-2">
+            <i className="ri-bar-chart-horizontal-line text-primary-500"></i>
+            Échecs par opérateur — 7 derniers jours
+          </h3>
+          <span className="text-[10px] px-2 py-1 rounded-full bg-secondary-100 text-secondary-900 font-medium whitespace-nowrap">
+            {operatorChart.total} échec(s) sur 7 jours
+          </span>
+        </div>
+        {operatorChart.list.length === 0 ? (
+          <p className="text-[11px] text-foreground-400 py-3">Aucun échec de paiement enregistré sur les 7 derniers jours.</p>
+        ) : (
+          <div className="space-y-2.5">
+            {operatorChart.list.map((item) => (
+              <div key={item.operator} className="flex items-center gap-3">
+                <span className="w-24 md:w-28 text-[11px] font-medium text-foreground-700 truncate whitespace-nowrap" title={item.operator}>
+                  {item.operator}
+                </span>
+                <div className="flex-1 h-2.5 rounded-full bg-background-200/70 overflow-hidden min-w-0">
+                  <div
+                    className="h-full rounded-full bg-primary-500"
+                    style={{ width: `${Math.max(6, Math.round((item.total / operatorChart.max) * 100))}%` }}
+                  ></div>
+                </div>
+                <span className="text-[11px] font-semibold text-foreground-800 w-7 text-right">{item.total}</span>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       <div className="flex flex-col lg:flex-row lg:items-center gap-3 mb-5">
@@ -261,6 +364,9 @@ export default function PaymentAttemptsTab() {
             { key: 'all', label: 'Tout statut' },
             { key: 'failed', label: 'Échecs' },
             { key: 'declined', label: 'Refus' },
+            { key: 'initiated', label: 'Envoyées' },
+            { key: 'confirmed', label: 'Confirmées' },
+            { key: 'unmatched', label: 'Non appariées' },
           ].map((f) => (
             <button
               key={f.key}
@@ -325,14 +431,22 @@ export default function PaymentAttemptsTab() {
         <div className="space-y-2">
           {filtered.map((row) => {
             const isOpen = expanded === row.id;
+            const isTarget = targetAttempt === row.id;
+            const retryPlan = typeof row.request_payload?.plan === 'string' ? row.request_payload.plan : '';
+            const retryMethod = row.provider || 'feexpay';
+            const retryHref = `/dashboard/abonnement/choisir?retry=1${retryPlan ? `&plan=${encodeURIComponent(retryPlan)}` : ''}&method=${encodeURIComponent(retryMethod)}`;
             return (
-              <div key={row.id} className="rounded-lg border border-background-200/70 bg-background-50 overflow-hidden">
+              <div
+                key={row.id}
+                ref={isTarget ? targetRef : undefined}
+                className={`rounded-lg border bg-background-50 overflow-hidden transition-colors ${isTarget ? 'border-amber-300 ring-1 ring-amber-200' : 'border-background-200/70'}`}
+              >
                 <button
                   onClick={() => setExpanded(isOpen ? null : row.id)}
                   className="w-full text-left px-4 py-3 flex items-start gap-3 cursor-pointer"
                 >
                   <span className={`w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0 ${STATUS_STYLE[row.status] || 'bg-background-100 text-foreground-600'}`}>
-                    <i className="ri-error-warning-line text-sm"></i>
+                    <i className={`${STATUS_ICONS[row.status] || 'ri-information-line'} text-sm`}></i>
                   </span>
                   <div className="flex-1 min-w-0">
                     <div className="flex flex-wrap items-center gap-2 mb-1">
@@ -354,7 +468,7 @@ export default function PaymentAttemptsTab() {
                       )}
                       <span className="text-[10px] text-foreground-400 whitespace-nowrap">{relative(row.created_at)}</span>
                     </div>
-                    <p className="text-xs text-foreground-800 break-words line-clamp-2">{row.error_message || 'Échec du paiement'}</p>
+                    <p className="text-xs text-foreground-800 break-words line-clamp-2">{row.error_message || STATUS_LABELS[row.status] || 'Tentative de paiement'}</p>
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1 text-[10px] text-foreground-400">
                       <span className="font-semibold text-foreground-700">
                         {amountLabel(row.amount, row.currency)}
@@ -422,6 +536,38 @@ export default function PaymentAttemptsTab() {
                         </pre>
                       </div>
                     )}
+
+                    <div className="mt-3 flex flex-wrap items-center gap-2">
+                      {row.flow === 'subscription' ? (
+                        <Link
+                          to={retryHref}
+                          className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-semibold bg-primary-500 text-background-50 hover:bg-primary-600 transition-colors cursor-pointer whitespace-nowrap no-underline"
+                          title="Rouvrir le tunnel d'abonnement avec la même formule pour réessayer le paiement"
+                        >
+                          <i className="ri-restart-line"></i>
+                          Relancer le paiement
+                        </Link>
+                      ) : (
+                        <Link
+                          to="/dashboard/orders/new"
+                          className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-semibold bg-primary-500 text-background-50 hover:bg-primary-600 transition-colors cursor-pointer whitespace-nowrap no-underline"
+                          title="Recréer la commande boutique et retenter le paiement"
+                        >
+                          <i className="ri-restart-line"></i>
+                          Relancer la commande
+                        </Link>
+                      )}
+                      <Link
+                        to="/superadmin/payments"
+                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-medium bg-background-50 border border-background-200/70 text-foreground-700 hover:bg-background-100 transition-colors cursor-pointer whitespace-nowrap no-underline"
+                      >
+                        <i className="ri-secure-payment-line"></i>
+                        Paiements plateforme
+                      </Link>
+                      <span className="text-[10px] text-foreground-400">
+                        Une nouvelle tentative crée une ligne distincte dans ce journal.
+                      </span>
+                    </div>
                   </div>
                 )}
               </div>

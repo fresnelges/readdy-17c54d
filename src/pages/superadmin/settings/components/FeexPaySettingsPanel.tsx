@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
+import { Link } from 'react-router-dom';
 import {
   FEEXPAY_COUNTRIES,
-  FEEXPAY_CURRENCY,
   XOF_RATE_CURRENCIES,
   buildFeexPayUrl,
   buildFeexPayCardUrl,
@@ -128,7 +128,7 @@ export default function FeexPaySettingsPanel({ config, onPatch }: FeexPaySetting
         </div>
         <div>
           <label className="block text-[11px] font-semibold text-foreground-600 mb-1">
-            Taux par défaut → {FEEXPAY_CURRENCY}
+            Taux par défaut → XOF / XAF
           </label>
           <input
             type="number"
@@ -148,10 +148,11 @@ export default function FeexPaySettingsPanel({ config, onPatch }: FeexPaySetting
           <div className="min-w-0">
             <p className="text-xs font-semibold text-foreground-800 flex items-center gap-1.5">
               <i className="ri-exchange-dollar-line text-accent-600"></i>
-              Taux de conversion par devise → {FEEXPAY_CURRENCY}
+              Taux de conversion par devise → XOF / XAF
             </p>
             <p className="text-[10px] text-foreground-400 mt-0.5">
-              Montant envoyé à FeexPay = montant de la commande × taux de sa devise.
+              Le pays encaissé définit la devise réelle : XOF en Afrique de l’Ouest, XAF en Afrique centrale
+              (parité fixe 1:1). Montant envoyé = montant de la commande × taux de sa devise.
             </p>
           </div>
           <select
@@ -184,7 +185,7 @@ export default function FeexPaySettingsPanel({ config, onPatch }: FeexPaySetting
                   placeholder={String(defaultXofRate(code))}
                   className="flex-1 min-w-0 h-7 px-2 rounded-md border border-background-200/70 bg-background-50 text-[11px] text-foreground-900 focus:outline-none focus:border-primary-300"
                 />
-                <span className="text-[10px] text-foreground-400 flex-shrink-0">{FEEXPAY_CURRENCY}</span>
+                <span className="text-[10px] text-foreground-400 flex-shrink-0">XOF/XAF</span>
                 <button
                   type="button"
                   onClick={() => removeRate(code)}
@@ -295,9 +296,21 @@ export default function FeexPaySettingsPanel({ config, onPatch }: FeexPaySetting
         )}
       </div>
 
-      <p className="text-[10px] text-foreground-400 mt-3 flex items-start gap-1.5">
-        <i className="ri-information-line text-accent-500 mt-0.5"></i>
-        Renseigne ici l’URL de callback <span className="font-mono">…/functions/v1/feexpay-callback</span> dans votre tableau de bord FeexPay : c’est lui qui valide automatiquement l’abonnement après paiement.
-      </p>    </div>
+      <div className="mt-3 rounded-lg border border-background-200/70 bg-background-50 px-3 py-2.5 flex items-center justify-between gap-3 flex-wrap">
+        <p className="text-[10px] text-foreground-500 flex items-start gap-1.5 min-w-0 flex-1">
+          <i className="ri-webhook-line text-accent-500 mt-0.5"></i>
+          <span>
+            Le webhook <span className="font-mono">…/functions/v1/feexpay-webhook</span> reçoit les confirmations
+            FeexPay et journalise chaque appel. La page dédiée donne l’URL exacte, l’en-tête et un bouton de test.
+          </span>
+        </p>
+        <Link
+          to="/superadmin/webhooks/feexpay"
+          className="h-8 px-3 rounded-full bg-foreground-950 text-background-50 text-[11px] font-semibold whitespace-nowrap flex items-center gap-1.5 hover:bg-foreground-800 transition-colors flex-shrink-0"
+        >
+          <i className="ri-settings-3-line"></i>
+          Configurer le webhook
+        </Link>
+      </div>    </div>
   );
 }

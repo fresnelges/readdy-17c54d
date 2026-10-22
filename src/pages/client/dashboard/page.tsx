@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth, isSuperAdmin } from '@/hooks/useAuth';
 import { useOutfitReminders } from '@/hooks/useOutfitReminders';
 import { useBrand } from '@/hooks/useBrand';
@@ -14,6 +14,7 @@ import LookDuJour from './components/LookDuJour';
 import OverviewTab from './components/OverviewTab';
 import DownloadsTab from './components/DownloadsTab';
 import StoreBalancesTab from './components/StoreBalancesTab';
+import PaymentsTab from './components/PaymentsTab';
 import FavoritesTab from './components/FavoritesTab';
 import ProfileLocationCard from './components/ProfileLocationCard';
 import CreditRemindersBanner from '@/components/feature/CreditRemindersBanner';
@@ -42,7 +43,23 @@ export default function ClientDashboardPage() {
   const navigate = useNavigate();
   const { upcomingCount, todayOutfit, todayLoading } = useOutfitReminders();
 
-  const [activeTab, setActiveTab] = useState<'overview' | 'files' | 'downloads' | 'closet' | 'outfits' | 'planning' | 'chat' | 'messages' | 'profile' | 'orders' | 'store' | 'favorites'>('overview');
+  // Onglet d'arrivée pilotable par l'URL (ex. retour de paiement → ?tab=orders).
+  const [searchParams] = useSearchParams();
+  const requestedTab = (searchParams.get('tab') || '').trim();
+  const allowedTabs = ['overview', 'files', 'downloads', 'closet', 'outfits', 'planning', 'chat', 'messages', 'profile', 'orders', 'payments', 'store', 'favorites'] as const;
+  type ClientTab = (typeof allowedTabs)[number];
+  const initialTab: ClientTab = (allowedTabs as readonly string[]).includes(requestedTab)
+    ? (requestedTab as ClientTab)
+    : 'overview';
+
+  const [activeTab, setActiveTab] = useState<ClientTab>(initialTab);
+
+  // Le lien peut changer d'onglet après le montage (ex. navigation interne).
+  useEffect(() => {
+    if ((allowedTabs as readonly string[]).includes(requestedTab)) {
+      setActiveTab(requestedTab as ClientTab);
+    }
+  }, [requestedTab]);
   const [files, setFiles] = useState<SeaweedFile[]>([]);
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
@@ -178,6 +195,7 @@ export default function ClientDashboardPage() {
                   { id: 'chat' as const, icon: 'ri-robot-2-line', label: 'Chat IA' },
                   { id: 'messages' as const, icon: 'ri-chat-smile-3-line', label: 'Messages' },
                   { id: 'orders' as const, icon: 'ri-shopping-bag-3-line', label: 'Mes achats' },
+                  { id: 'payments' as const, icon: 'ri-receipt-line', label: 'Historique des paiements' },
                 ].map((item) => (
                   <button
                     key={item.id}
@@ -287,6 +305,8 @@ export default function ClientDashboardPage() {
             {activeTab === 'orders' && (
               <OverviewTab user={user} onOpenChat={() => setActiveTab('chat')} onOpenTab={(t) => setActiveTab(t)} />
             )}
+
+            {activeTab === 'payments' && <PaymentsTab user={user} />}
 
             {['files', 'closet', 'outfits'].includes(activeTab) && (
               <LookDuJour outfit={todayOutfit} loading={todayLoading} />

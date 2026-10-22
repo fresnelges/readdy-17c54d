@@ -55,6 +55,34 @@ async function logDeclinedPayment(admin: any, row: Record<string, unknown>): Pro
   }
 }
 
+/**
+ * Journalise un webhook FeexPay qui n'a pu être apparié à aucune ligne.
+ * C'est souvent le signe d'une référence perdue ou d'un shop mal configuré.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function logUnmatchedCallback(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  admin: any,
+  reason: string,
+  payload: Record<string, unknown>,
+  candidates: string[],
+): Promise<void> {
+  try {
+    await admin.from('payment_attempt_logs').insert({
+      provider: 'feexpay',
+      flow: 'subscription',
+      status: 'unmatched',
+      http_status: 200,
+      reference: candidates[0] || null,
+      error_message: `Webhook FeexPay non apparié — ${reason}.`,
+      raw_response: JSON.stringify({ reason, candidates, payload }).slice(0, 4000),
+      created_at: new Date().toISOString(),
+    });
+  } catch (e) {
+    console.error('[feexpay-callback] unmatched log', e);
+  }
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
@@ -102,6 +130,7 @@ Deno.serve(async (req: Request) => {
     const status = pickString(merged, ['status', 'payment_status', 'transaction_status', 'state', 'statut']).toLowerCase();
 
     if (candidates.length === 0) {
+      await logUnmatchedCallback(admin, 'reference_manquante', payload, []);
       return json({ ok: false, reason: 'reference_manquante' });
     }
 
@@ -138,6 +167,9 @@ Deno.serve(async (req: Request) => {
     }
 
     if (!subRow) {
+      // Aucun abonnement ne correspond : on conserve quand même la trace brute
+      // du webhook pour pouvoir diagnostiquer une confirmation perdue.
+      await logUnmatchedCallback(admin, 'abonnement_introuvable', payload, candidates);
       return json({ ok: false, reason: 'abonnement_introuvable', candidates });
     }
 
