@@ -92,6 +92,74 @@ const PROVIDER_ICONS: Record<string, string> = {
   feexpay: 'ri-smartphone-line',
 };
 
+/** Motifs de refus FeexPay connus → explication compréhensible par le marchand. */
+const GATEWAY_REASON_LABELS: Record<string, string> = {
+  LOW_BALANCE_OR_PAYEE_LIMIT_REACHED_OR_NOT_ALLOWED:
+    'Fonds insuffisants ou plafond atteint sur le compte Mobile Money.',
+  INSUFFICIENT_FUNDS: 'Fonds insuffisants sur le compte Mobile Money.',
+  INVALID_PHONE_NUMBER: 'Numéro Mobile Money invalide.',
+  PAYER_NOT_FOUND: 'Compte Mobile Money introuvable.',
+  PAYER_NOT_ALLOWED: 'Ce compte Mobile Money n’est pas autorisé à payer.',
+  TRANSACTION_NOT_ALLOWED: 'Transaction non autorisée par l’opérateur.',
+  USER_CANCELLED: 'Paiement annulé sur le téléphone.',
+  TIMEOUT: 'Délai dépassé : la demande n’a pas été validée sur le téléphone.',
+};
+
+interface GatewayFailure {
+  message: string;
+  reason: string;
+  code: string;
+}
+
+/**
+ * Extrait le motif réel d'un refus, quelle que soit la forme de la réponse :
+ * résultat du SDK FeexPay, réponse de notre backend, ou simple message.
+ */
+function readGatewayFailure(...sources: unknown[]): GatewayFailure {
+  const merged: Record<string, unknown> = {};
+  sources.forEach((source) => {
+    if (!source) return;
+    if (typeof source === 'string') {
+      if (!merged.message) merged.message = source;
+      return;
+    }
+    if (typeof source === 'object') {
+      const obj = source as Record<string, unknown>;
+      const nested = (obj.data && typeof obj.data === 'object' ? obj.data : {}) as Record<string, unknown>;
+      Object.assign(merged, nested, obj);
+    }
+  });
+
+  const text = (keys: string[]): string => {
+    for (const key of keys) {
+      const value = merged[key];
+      if (value != null && String(value).trim() !== '') return String(value).trim();
+    }
+    return '';
+  };
+
+  const reason = text(['reason', 'error_code', 'code']);
+  const message = text(['message', 'error_message', 'detail', 'gatewayMessage']);
+  const gatewayReason = text(['gatewayReason']);
+  return {
+    message,
+    reason: gatewayReason || reason,
+    code: (gatewayReason || reason).toUpperCase(),
+  };
+}
+
+/** Phrase affichée au marchand (vide si aucun détail exploitable). */
+function gatewayFailureText(failure: GatewayFailure): string {
+  const message = failure.message && !/^(failed|failure|declined|error|refusé)$/i.test(failure.message)
+    ? failure.message
+    : '';
+  if (message) return message;
+  const known = GATEWAY_REASON_LABELS[failure.code];
+  if (known) return known;
+  if (failure.reason) return `Motif opérateur : ${failure.reason}.`;
+  return '';
+}
+
 export default function AbonnementPage({ embedded = false }: { embedded?: boolean }) {
   const { user } = useAuth();
   // Reprise d'une tentative échouée depuis le journal des paiements :
@@ -466,13 +534,26 @@ export default function AbonnementPage({ embedded = false }: { embedded?: boolea
         body: { subscriptionId: pending.subscriptionId, reference: pending.reference },
       });
       if (error) throw error;
-      const status = (data as { status?: string } | null)?.status;
+      const payload = data as { status?: string; gatewayMessage?: string; gatewayReason?: string } | null;
+      const status = payload?.status;
       if (status === 'paid') {
         setCheckMsg({ type: 'ok', text: 'Paiement confirmé ! Votre abonnement est activé.' });
         setPaidConfirmed(true);
         setTimeout(() => setDone(true), 1200);
       } else if (status === 'failed') {
-        setCheckMsg({ type: 'err', text: 'Le paiement a été refusé. Vous pouvez réessayer.' });
+        // On affiche le motif réel renvoyé par l'opérateur (fonds insuffisants,
+        // plafond atteint, numéro invalide…) au lieu d'un message générique.
+        const detail = gatewayFailureText({
+          message: String(payload?.gatewayMessage || ''),
+          reason: String(payload?.gatewayReason || ''),
+          code: String(payload?.gatewayReason || '').toUpperCase(),
+        });
+        setCheckMsg({
+          type: 'err',
+          text: detail
+            ? `Paiement refusé — ${detail} Vérifiez votre solde puis réessayez.`
+            : 'Le paiement a été refusé. Vous pouvez réessayer.',
+        });
       } else if (status === 'not_found') {
         setCheckMsg({ type: 'info', text: 'Aucune transaction trouvée pour cette référence. Le paiement est peut-être encore en cours.' });
       } else {
@@ -497,13 +578,19 @@ export default function AbonnementPage({ embedded = false }: { embedded?: boolea
     setError(null);
     setCheckMsg(null);
     let lastStatus = 'pending';
+    let failure: GatewayFailure = { message: '', reason: '', code: '' };
 
     for (let attempt = 0; attempt < 4; attempt += 1) {
       try {
         const { data } = await supabase.functions.invoke('feexpay-status', {
           body: { subscriptionId: widget.subscriptionId, reference: widget.reference },
         });
-        const status = String((data as { status?: string } | null)?.status || '');
+        const payload = data as {
+          status?: string;
+          gatewayMessage?: string;
+          gatewayReason?: string;
+        } | null;
+        const status = String(payload?.status || '');
         lastStatus = status || 'pending';
         if (status === 'paid') {
           setWidgetVerifying(false);
@@ -512,7 +599,13 @@ export default function AbonnementPage({ embedded = false }: { embedded?: boolea
           setDone(true);
           return;
         }
-        if (status === 'failed') break;
+        if (status === 'failed') {
+          failure = readGatewayFailure(
+            { message: payload?.gatewayMessage || '', reason: payload?.gatewayReason || '', gatewayReason: payload?.gatewayReason || '' },
+            result,
+          );
+          break;
+        }
       } catch {
         /* on retente */
       }
@@ -522,7 +615,10 @@ export default function AbonnementPage({ embedded = false }: { embedded?: boolea
     setWidgetVerifying(false);
     setFeexWidget(null);
     if (lastStatus === 'failed') {
-      setError('Le paiement a été refusé ou annulé. Vous pouvez réessayer.');
+      const detail = failure.message ? gatewayFailureText(failure) : gatewayFailureText(readGatewayFailure(result));
+      setError(detail
+        ? `Paiement refusé — ${detail} Vérifiez votre solde puis réessayez.`
+        : 'Le paiement a été refusé ou annulé. Vérifiez votre solde Mobile Money puis réessayez.');
       void logPaymentAttempt({
         provider: 'feexpay',
         flow: 'subscription',
@@ -535,7 +631,8 @@ export default function AbonnementPage({ embedded = false }: { embedded?: boolea
         phone,
         subscriptionId: widget.subscriptionId,
         reference: widget.reference,
-        errorMessage: 'Paiement refusé via la modale FeexPay.',
+        errorCode: failure.reason || null,
+        errorMessage: detail ? `Paiement refusé — ${detail}` : 'Paiement refusé via la modale FeexPay.',
         rawResponse: typeof result === 'object' ? JSON.stringify(result).slice(0, 1000) : String(result ?? ''),
       });
       return;

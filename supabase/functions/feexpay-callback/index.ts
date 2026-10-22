@@ -17,6 +17,24 @@ const corsHeaders = {
 };
 
 const SUCCESS_STATES = new Set(['success', 'successful', 'paid', 'completed', 'approved', 'complete', 'ok', 'succeeded']);
+/** Statuts qui signifient réellement « le client n'a pas payé ». */
+const FAILURE_STATES = new Set([
+  'failed', 'failure', 'declined', 'cancelled', 'canceled', 'expired',
+  'rejected', 'error', 'refused', 'refuse', 'reversed',
+]);
+
+/** Motifs opérateur connus → explication lisible pour le marchand. */
+const REASON_LABELS: Record<string, string> = {
+  LOW_BALANCE_OR_PAYEE_LIMIT_REACHED_OR_NOT_ALLOWED:
+    'Fonds insuffisants ou plafond atteint sur le compte Mobile Money.',
+  INVALID_PHONE_NUMBER: 'Numéro Mobile Money invalide.',
+  PAYER_NOT_FOUND: 'Compte Mobile Money introuvable.',
+  PAYER_NOT_ALLOWED: 'Ce compte Mobile Money n’est pas autorisé à payer.',
+  TRANSACTION_NOT_ALLOWED: 'Transaction non autorisée par l’opérateur.',
+  USER_CANCELLED: 'Paiement annulé sur le téléphone du client.',
+  TIMEOUT: 'Délai dépassé : la demande n’a pas été validée sur le téléphone.',
+  INSUFFICIENT_FUNDS: 'Fonds insuffisants sur le compte Mobile Money.',
+};
 
 function toStr(value: unknown): string {
   if (value == null) return '';
@@ -31,6 +49,68 @@ function pickString(obj: Record<string, unknown>, keys: string[]): string {
   return '';
 }
 
+/**
+ * FeexPay renvoie parfois notre `callback_info` comme une CHAÎNE JSON.
+ * On déplie ces références pour retrouver la vraie référence interne
+ * (`ZIFSUB-…` / `SHOP-…`) et la placer en tête de liste : c'est elle qui
+ * sert d'identifiant d'appariement et de `last_payment_id`.
+ */
+function normalizeCandidates(raw: string[]): string[] {
+  const out: string[] = [];
+  const add = (value: string) => {
+    const clean = value.trim();
+    if (clean && !out.includes(clean)) out.push(clean);
+  };
+
+  raw.forEach((candidate) => {
+    add(candidate);
+    const trimmed = candidate.trim();
+    if (trimmed.startsWith('{') || trimmed.startsWith('"')) {
+      try {
+        const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+        if (parsed.reference) add(toStr(parsed.reference));
+      } catch {
+        /* pas du JSON : on garde la valeur brute */
+      }
+    }
+  });
+
+  const internal = out.filter((c) => /^(ZIFSUB|SHOP)-\d+/i.test(c));
+  const rest = out.filter((c) => !internal.includes(c));
+  return [...internal, ...rest];
+}
+
+/** Explication lisible d'un refus (message opérateur prioritaire). */
+function declineLabel(payload: Record<string, unknown>): string {
+  const reason = pickString(payload, ['reason', 'error_code', 'code']);
+  const message = pickString(payload, ['message', 'error_message', 'errorMessage', 'detail']);
+  const cleanMessage = message && !/^(failed|failure|declined).?$/i.test(message) ? message : '';
+  if (cleanMessage) return cleanMessage;
+  const known = REASON_LABELS[reason.toUpperCase()];
+  if (known) return known;
+  if (reason) return `Motif opérateur : ${reason}.`;
+  return 'Paiement refusé par l’opérateur.';
+}
+
+function maskPhone(raw: unknown): string | null {
+  const digits = toStr(raw).replace(/\D/g, '');
+  if (!digits) return null;
+  if (digits.length <= 3) return digits;
+  return `${'•'.repeat(Math.min(digits.length - 3, 9))}${digits.slice(-3)}`;
+}
+
+/** Faits utiles au diagnostic, lus dans la charge utile FeexPay. */
+function gatewayFacts(payload: Record<string, unknown>): Record<string, unknown> {
+  const amount = Number(pickString(payload, ['amount', 'montant']));
+  return {
+    gateway_amount: Number.isFinite(amount) && amount > 0 ? amount : null,
+    gateway_currency: pickString(payload, ['currency', 'devise']).toUpperCase() || null,
+    operator: pickString(payload, ['reseau', 'operator', 'network', 'method']) || null,
+    country: pickString(payload, ['country', 'pays']) || null,
+    phone: maskPhone(pickString(payload, ['phoneNumber', 'phone', 'customer_phone', 'numero'])),
+  };
+}
+
 function addMonths(date: Date, months: number): Date {
   const d = new Date(date);
   d.setMonth(d.getMonth() + months);
@@ -42,12 +122,40 @@ function addMonths(date: Date, months: number): Date {
  * On conserve la réponse brute du fournisseur pour le diagnostic.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-async function logDeclinedPayment(admin: any, row: Record<string, unknown>): Promise<void> {
+async function logDeclinedPayment(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  admin: any,
+  row: Record<string, unknown>,
+  gateway?: Record<string, unknown>,
+): Promise<void> {
+  const reference = toStr(row.reference);
+
+  // FeexPay relivre souvent le même événement : on évite d'empiler
+  // plusieurs lignes identiques dans le journal des paiements.
+  try {
+    if (reference) {
+      const since = new Date(Date.now() - 5 * 60 * 1000).toISOString();
+      const { data: duplicate } = await admin
+        .from('payment_attempt_logs')
+        .select('id')
+        .eq('provider', 'feexpay')
+        .eq('status', 'declined')
+        .eq('reference', reference)
+        .gte('created_at', since)
+        .limit(1)
+        .maybeSingle();
+      if (duplicate) return;
+    }
+  } catch {
+    /* dédoublonnage best-effort */
+  }
+
   try {
     await admin.from('payment_attempt_logs').insert({
       provider: 'feexpay',
       status: 'declined',
       created_at: new Date().toISOString(),
+      ...(gateway || {}),
       ...row,
     });
   } catch (e) {
@@ -122,11 +230,12 @@ Deno.serve(async (req: Request) => {
       'callback_info', 'reference', 'merchant_reference', 'external_reference',
       'transaction_reference', 'payment_reference', 'ref', 'order_id', 'orderId',
     ];
-    const candidates: string[] = [];
+    const rawCandidates: string[] = [];
     for (const k of refKeys) {
       const v = pickString(merged, [k]);
-      if (v && !candidates.includes(v)) candidates.push(v);
+      if (v && !rawCandidates.includes(v)) rawCandidates.push(v);
     }
+    const candidates = normalizeCandidates(rawCandidates);
     const status = pickString(merged, ['status', 'payment_status', 'transaction_status', 'state', 'statut']).toLowerCase();
 
     if (candidates.length === 0) {
@@ -139,7 +248,7 @@ Deno.serve(async (req: Request) => {
     // le marchand : jusqu'ici, seuls les abonnements étaient traités.
     const shopRef = candidates.find((c) => /^SHOP-\d+-/i.test(c));
     if (shopRef) {
-      const shopResult = await confirmShopPayment(admin, shopRef, candidates, status);
+      const shopResult = await confirmShopPayment(admin, shopRef, candidates, status, merged);
       return json(shopResult);
     }
 
@@ -173,7 +282,19 @@ Deno.serve(async (req: Request) => {
       return json({ ok: false, reason: 'abonnement_introuvable', candidates });
     }
 
-    if (status && !SUCCESS_STATES.has(status)) {
+    // Un abonnement déjà réglé ne doit JAMAIS repasser en échec : FeexPay
+    // peut renvoyer un webhook tardif ou un doublon négatif.
+    if (toStr(subRow.status).toLowerCase() === 'paid') {
+      return json({ ok: true, already: true, subscriptionId: subRow.id });
+    }
+
+    // Statut intermédiaire (en attente, en cours…) : on ne touche à rien.
+    if (status && !SUCCESS_STATES.has(status) && !FAILURE_STATES.has(status)) {
+      return json({ ok: true, pending: true, subscriptionId: subRow.id, status });
+    }
+
+    if (FAILURE_STATES.has(status)) {
+      const detail = declineLabel(merged);
       await logDeclinedPayment(admin, {
         flow: 'subscription',
         subscription_id: Number(subRow.id) || null,
@@ -181,19 +302,16 @@ Deno.serve(async (req: Request) => {
         amount: Number(subRow.prix) || null,
         currency: toStr(subRow.monaie) || null,
         reference: candidates[0] || null,
-        error_message: `Paiement non réussi — statut « ${status} ».`,
+        error_code: pickString(merged, ['reason', 'error_code', 'code']) || null,
+        error_message: `Paiement refusé — ${detail}`,
         http_status: 200,
         raw_response: JSON.stringify(payload).slice(0, 4000),
-      });
+      }, gatewayFacts(merged));
       await admin
         .from('package_subscriptions')
         .update({ status: 'failed', updated_at: new Date().toISOString() })
         .eq('id', subRow.id);
-      return json({ ok: false, reason: 'paiement_non_reussi', status });
-    }
-
-    if (toStr(subRow.status) === 'paid') {
-      return json({ ok: true, already: true, subscriptionId: subRow.id });
+      return json({ ok: false, reason: 'paiement_non_reussi', status, detail });
     }
 
     const userId = Number(subRow.user_id) || 0;
@@ -254,6 +372,7 @@ async function confirmShopPayment(
   internalReference: string,
   candidates: string[],
   status: string,
+  payload: Record<string, unknown>,
 ): Promise<Record<string, unknown>> {
   const orderMatch = internalReference.match(/^SHOP-(\d+)-/i);
   let orderId = orderMatch ? Number(orderMatch[1]) : 0;
@@ -283,18 +402,28 @@ async function confirmShopPayment(
     return { ok: false, reason: 'paiement_boutique_introuvable', orderId, candidates };
   }
 
-  let payload: Record<string, unknown> = {};
+  let paymentPayload: Record<string, unknown> = {};
   try {
-    payload = payment.payload ? JSON.parse(String(payment.payload)) : {};
+    paymentPayload = payment.payload ? JSON.parse(String(payment.payload)) : {};
   } catch {
-    payload = {};
+    paymentPayload = {};
   }
-  orderId = Number(payload.order_id) || orderId;
+  orderId = Number(paymentPayload.order_id) || orderId;
 
   const paymentId = Number(payment.id) || 0;
   const merchantId = Number(payment.user_id) || 0;
 
-  if (status && !SUCCESS_STATES.has(status)) {
+  if (toStr(payment.status).toLowerCase() === 'paid') {
+    return { ok: true, already: true, kind: 'shop_order', orderId };
+  }
+
+  // Statut intermédiaire : aucune modification métier.
+  if (status && !SUCCESS_STATES.has(status) && !FAILURE_STATES.has(status)) {
+    return { ok: true, pending: true, kind: 'shop_order', orderId, status };
+  }
+
+  if (FAILURE_STATES.has(status)) {
+    const detail = declineLabel(payload);
     await logDeclinedPayment(admin, {
       flow: 'shop_order',
       order_id: orderId || null,
@@ -302,19 +431,16 @@ async function confirmShopPayment(
       amount: Number(payment.amount) || null,
       currency: toStr(payment.currency) || null,
       reference: internalReference || candidates[0] || null,
-      error_message: `Paiement boutique non réussi — statut « ${status} ».`,
+      error_code: pickString(payload, ['reason', 'error_code', 'code']) || null,
+      error_message: `Paiement boutique refusé — ${detail}`,
       http_status: 200,
-      raw_response: JSON.stringify({ internalReference, candidates, status }).slice(0, 4000),
-    });
+      raw_response: JSON.stringify({ internalReference, candidates, status, payload }).slice(0, 4000),
+    }, gatewayFacts(payload));
     await admin
       .from('zifek_payments')
       .update({ status: 'failed', updated_at: new Date().toISOString() })
       .eq('id', paymentId);
-    return { ok: false, reason: 'paiement_non_reussi', orderId, status };
-  }
-
-  if (toStr(payment.status).toLowerCase() === 'paid') {
-    return { ok: true, already: true, kind: 'shop_order', orderId };
+    return { ok: false, reason: 'paiement_non_reussi', orderId, status, detail };
   }
 
   const amount = Number(payment.amount) || 0;
@@ -326,7 +452,7 @@ async function confirmShopPayment(
     .update({
       status: 'paid',
       updated_at: now,
-      payload: JSON.stringify({ ...payload, paid_at: now, gateway_status: status || 'success' }),
+      payload: JSON.stringify({ ...paymentPayload, paid_at: now, gateway_status: status || 'success' }),
     })
     .eq('id', paymentId);
 

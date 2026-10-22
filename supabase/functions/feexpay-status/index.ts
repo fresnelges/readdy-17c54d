@@ -39,6 +39,40 @@ interface GatewayResult {
   status: string;
   raw: string;
   endpoint: string;
+  message: string;
+  reason: string;
+  amount: number | null;
+  currency: string;
+  operator: string;
+}
+
+/** Statuts FeexPay qui signifient réellement un refus. */
+const FAILURE_STATES = new Set([
+  'failed', 'failure', 'declined', 'cancelled', 'canceled', 'expired',
+  'rejected', 'error', 'refused', 'refuse', 'reversed',
+]);
+
+/** Motifs opérateur connus → explication lisible pour le marchand. */
+const REASON_LABELS: Record<string, string> = {
+  LOW_BALANCE_OR_PAYEE_LIMIT_REACHED_OR_NOT_ALLOWED:
+    'Fonds insuffisants ou plafond atteint sur le compte Mobile Money.',
+  INVALID_PHONE_NUMBER: 'Numéro Mobile Money invalide.',
+  PAYER_NOT_FOUND: 'Compte Mobile Money introuvable.',
+  PAYER_NOT_ALLOWED: 'Ce compte Mobile Money n’est pas autorisé à payer.',
+  TRANSACTION_NOT_ALLOWED: 'Transaction non autorisée par l’opérateur.',
+  USER_CANCELLED: 'Paiement annulé sur le téléphone du client.',
+  TIMEOUT: 'Délai dépassé : la demande n’a pas été validée sur le téléphone.',
+  INSUFFICIENT_FUNDS: 'Fonds insuffisants sur le compte Mobile Money.',
+};
+
+/** Explication lisible d'un refus (message opérateur prioritaire). */
+function failureLabel(result: GatewayResult): string {
+  const message = result.message && !/^(failed|failure|declined).?$/i.test(result.message) ? result.message : '';
+  if (message) return message;
+  const known = REASON_LABELS[result.reason.toUpperCase()];
+  if (known) return known;
+  if (result.reason) return `Motif opérateur : ${result.reason}.`;
+  return 'Paiement refusé par l’opérateur.';
 }
 
 /**
@@ -80,7 +114,17 @@ async function fetchGatewayStatus(
         | null;
       const status = toStr(nested?.status || nested?.transaction_status || nested?.state).toLowerCase();
       if (!status) continue;
-      return { status, raw: raw.slice(0, 2000), endpoint };
+      const amount = Number(toStr(nested?.amount));
+      return {
+        status,
+        raw: raw.slice(0, 2000),
+        endpoint,
+        message: toStr(nested?.message || nested?.error_message || nested?.detail),
+        reason: toStr(nested?.reason || nested?.error_code || nested?.code),
+        amount: Number.isFinite(amount) && amount > 0 ? amount : null,
+        currency: toStr(nested?.currency || nested?.devise).toUpperCase(),
+        operator: toStr(nested?.reseau || nested?.operator || nested?.network),
+      };
     } catch {
       /* réseau / timeout : on tente le candidat suivant */
     } finally {
@@ -201,11 +245,55 @@ Deno.serve(async (req: Request) => {
             /* journal best-effort */
           }
         }
-      } else if (
-        gateway &&
-        ['failed', 'cancelled', 'canceled', 'declined', 'expired', 'rejected'].includes(gateway.status)
-      ) {
+      } else if (gateway && FAILURE_STATES.has(gateway.status)) {
         status = 'failed';
+        const detail = failureLabel(gateway);
+
+        // Le webhook n'est pas encore arrivé : on enregistre nous-mêmes le
+        // refus (avec le motif opérateur) pour que le marchand sache POURQUOI.
+        try {
+          await admin
+            .from('package_subscriptions')
+            .update({ status: 'failed', updated_at: new Date().toISOString() })
+            .eq('id', row.id);
+        } catch {
+          /* best-effort */
+        }
+
+        try {
+          const since = new Date(Date.now() - 5 * 60 * 1000).toISOString();
+          const { data: duplicate } = await admin
+            .from('payment_attempt_logs')
+            .select('id')
+            .eq('provider', 'feexpay')
+            .eq('status', 'declined')
+            .eq('subscription_id', Number(row.id) || 0)
+            .gte('created_at', since)
+            .limit(1)
+            .maybeSingle();
+          if (!duplicate) {
+            await admin.from('payment_attempt_logs').insert({
+              provider: 'feexpay',
+              flow: 'subscription',
+              status: 'declined',
+              subscription_id: Number(row.id) || null,
+              amount: Number(row.prix) || null,
+              currency: toStr(row.monaie) || null,
+              gateway_amount: gateway.amount,
+              gateway_currency: gateway.currency || null,
+              operator: gateway.operator || null,
+              reference: storedReference || null,
+              error_code: gateway.reason || null,
+              error_message: `Paiement refusé — ${detail}`,
+              http_status: 200,
+              endpoint: gateway.endpoint,
+              raw_response: gateway.raw,
+              created_at: new Date().toISOString(),
+            });
+          }
+        } catch {
+          /* journal best-effort */
+        }
       }
     }
 
@@ -222,6 +310,8 @@ Deno.serve(async (req: Request) => {
       nextBillingDate: toStr(row.next_billing_date) || null,
       gatewayStatus: gateway?.status || null,
       gatewayEndpoint: gateway?.endpoint || null,
+      gatewayMessage: gateway && FAILURE_STATES.has(gateway.status) ? failureLabel(gateway) : null,
+      gatewayReason: gateway?.reason || null,
     });
   } catch (err) {
     return json({ error: err instanceof Error ? err.message : 'Erreur inattendue.' }, 500);
