@@ -167,6 +167,8 @@ export default function AbonnementPage({ embedded = false }: { embedded?: boolea
   const [searchParams] = useSearchParams();
   const retryPlan = searchParams.get('plan') || '';
   const retryMethod = searchParams.get('method') || '';
+  const retryCountry = searchParams.get('country') || '';
+  const retryNetwork = searchParams.get('network') || '';
   const isRetry = searchParams.get('retry') === '1';
   const [plans, setPlans] = useState<Plan[]>(FALLBACK_PLANS);
   const [providers, setProviders] = useState<PaymentProvider[]>([]);
@@ -181,6 +183,9 @@ export default function AbonnementPage({ embedded = false }: { embedded?: boolea
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Vrai quand le refus vient vraiment du paiement (permet d'afficher
+  // « Réessayer le paiement » avec la même formule et le même opérateur).
+  const [paymentFailed, setPaymentFailed] = useState(false);
   const [done, setDone] = useState(false);
   const [paidConfirmed, setPaidConfirmed] = useState(false);
   const [feexConfig, setFeexConfig] = useState<FeexPayConfig | null>(null);
@@ -272,15 +277,28 @@ export default function AbonnementPage({ embedded = false }: { embedded?: boolea
     }
   }, [providers, retryMethod]);
 
+  // Reprise du pays / opérateur choisis lors de la tentative échouée.
+  useEffect(() => {
+    if (!retryCountry) return;
+    const active = getFeexPayActiveCountries(feexConfig);
+    if (!active.some((c) => c.code === retryCountry)) return;
+    setFxCountry(retryCountry);
+    const nets = resolveFeexPayNetworks(feexConfig).filter((o) => o.enabled && o.country === retryCountry);
+    if (retryNetwork && nets.some((o) => o.slug === retryNetwork)) setFxNetwork(retryNetwork);
+  }, [retryCountry, retryNetwork, feexConfig]);
+
   const selectedPlan = plans.find((p) => p.key === planKey) || plans[0];
   // Les formules sont stockées en DHS (MAD) : on les convertit dans la devise du commerce.
   const merchantCurrency = normalizeCurrency(user?.monaie || 'MAD');
   const toMerchant = (madAmount: number): number => {
     const raw = Number(madAmount) || 0;
-    if (merchantCurrency === 'MAD') return Math.round(raw);
+    if (merchantCurrency === 'MAD') return Math.round(raw * 100) / 100;
     const converted = convertAmount(raw, 'MAD', merchantCurrency);
-    return Math.round(converted != null ? converted : raw);
+    return Math.round((converted != null ? converted : raw) * 100) / 100;
   };
+  /** Affichage monétaire qui préserve les centimes (0,5 MAD reste 0,5). */
+  const formatAmount = (value: number): string =>
+    (Number(value) || 0).toLocaleString('fr-FR', { maximumFractionDigits: 2 });
   const planAnnual = selectedPlan.annual != null && Number(selectedPlan.annual) > 0
     ? Number(selectedPlan.annual)
     : selectedPlan.monthly * 10;
@@ -298,9 +316,13 @@ export default function AbonnementPage({ embedded = false }: { embedded?: boolea
   const gatewayCurrency = getFeexPayGatewayCurrency(fxCountry);
   const xofAmount = computeFeexPayAmount(price, xofRate, merchantCurrency, undefined, gatewayCurrency);
 
+  /** Lien de reprise : même formule + même moyen de paiement + même opérateur. */
+  const retryHref = `${embedded ? '/dashboard/abonnement/choisir' : '/abonnement'}?retry=1&plan=${encodeURIComponent(selectedPlan.name)}&method=feexpay&country=${encodeURIComponent(fxCountry)}&network=${encodeURIComponent(fxNetwork)}`;
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    setPaymentFailed(false);
     if (!method) {
       setError('Merci de choisir un moyen de paiement.');
       return;
@@ -548,6 +570,7 @@ export default function AbonnementPage({ embedded = false }: { embedded?: boolea
           reason: String(payload?.gatewayReason || ''),
           code: String(payload?.gatewayReason || '').toUpperCase(),
         });
+        setPaymentFailed(true);
         setCheckMsg({
           type: 'err',
           text: detail
@@ -616,6 +639,7 @@ export default function AbonnementPage({ embedded = false }: { embedded?: boolea
     setFeexWidget(null);
     if (lastStatus === 'failed') {
       const detail = failure.message ? gatewayFailureText(failure) : gatewayFailureText(readGatewayFailure(result));
+      setPaymentFailed(true);
       setError(detail
         ? `Paiement refusé — ${detail} Vérifiez votre solde puis réessayez.`
         : 'Le paiement a été refusé ou annulé. Vérifiez votre solde Mobile Money puis réessayez.');
@@ -723,6 +747,15 @@ export default function AbonnementPage({ embedded = false }: { embedded?: boolea
               <i className={checkMsg.type === 'ok' ? 'ri-checkbox-circle-line' : checkMsg.type === 'err' ? 'ri-error-warning-line' : 'ri-information-line'}></i>
               {checkMsg.text}
             </div>
+          )}
+          {checkMsg?.type === 'err' && (
+            <Link
+              to={retryHref}
+              className="mb-4 inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-full bg-red-600 text-white text-sm font-semibold no-underline whitespace-nowrap hover:bg-red-700 transition-colors"
+            >
+              <i className="ri-restart-line"></i>
+              Réessayer le paiement
+            </Link>
           )}
           <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
             <button
@@ -854,12 +887,12 @@ export default function AbonnementPage({ embedded = false }: { embedded?: boolea
                   {plan.personnalise ? (
                     <span className="text-lg">Sur devis</span>
                   ) : (
-                    <>{toMerchant(plan.monthly).toLocaleString()} <span className="text-sm font-medium text-foreground-500">{merchantCurrency}/mois</span></>
+                    <>{formatAmount(toMerchant(plan.monthly))} <span className="text-sm font-medium text-foreground-500">{merchantCurrency}/mois</span></>
                   )}
                 </div>
                 {!plan.personnalise && (
                   <div className="text-[11px] text-foreground-500 mb-1">
-                    Annuel : <span className="font-semibold text-foreground-700">{toMerchant(plan.annual != null && Number(plan.annual) > 0 ? Number(plan.annual) : plan.monthly * 10).toLocaleString()} {merchantCurrency}</span>
+                    Annuel : <span className="font-semibold text-foreground-700">{formatAmount(toMerchant(plan.annual != null && Number(plan.annual) > 0 ? Number(plan.annual) : plan.monthly * 10))} {merchantCurrency}</span>
                   </div>
                 )}
                 {plan.moisGratuits > 0 && (
@@ -1099,13 +1132,25 @@ export default function AbonnementPage({ embedded = false }: { embedded?: boolea
               <span className="text-sm text-foreground-600">
                 {selectedPlan.name} · {period === 'monthly' ? 'mensuel' : 'annuel'}
               </span>
-              <span className="text-lg font-bold text-primary-600">{price.toLocaleString()} {merchantCurrency}</span>
+              <span className="text-lg font-bold text-primary-600">{formatAmount(price)} {merchantCurrency}</span>
             </div>
 
             {error && (
-              <div className="px-4 py-3 bg-red-50 text-red-600 rounded-lg text-sm flex items-center gap-2">
-                <i className="ri-error-warning-line"></i>
-                {error}
+              <div className="px-4 py-3 bg-red-50 text-red-600 rounded-lg text-sm space-y-2">
+                <div className="flex items-start gap-2">
+                  <i className="ri-error-warning-line mt-0.5"></i>
+                  <span className="flex-1">{error}</span>
+                </div>
+                {paymentFailed && (
+                  <Link
+                    to={retryHref}
+                    onClick={() => { setError(null); setPaymentFailed(false); }}
+                    className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-full bg-red-600 text-white text-xs font-semibold whitespace-nowrap no-underline hover:bg-red-700 transition-colors"
+                  >
+                    <i className="ri-restart-line"></i>
+                    Réessayer le paiement
+                  </Link>
+                )}
               </div>
             )}
 

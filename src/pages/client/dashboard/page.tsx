@@ -15,6 +15,7 @@ import OverviewTab from './components/OverviewTab';
 import DownloadsTab from './components/DownloadsTab';
 import StoreBalancesTab from './components/StoreBalancesTab';
 import PaymentsTab from './components/PaymentsTab';
+import BesoinsPanel from '@/components/feature/BesoinsPanel';
 import FavoritesTab from './components/FavoritesTab';
 import ProfileLocationCard from './components/ProfileLocationCard';
 import CreditRemindersBanner from '@/components/feature/CreditRemindersBanner';
@@ -46,7 +47,7 @@ export default function ClientDashboardPage() {
   // Onglet d'arrivée pilotable par l'URL (ex. retour de paiement → ?tab=orders).
   const [searchParams] = useSearchParams();
   const requestedTab = (searchParams.get('tab') || '').trim();
-  const allowedTabs = ['overview', 'files', 'downloads', 'closet', 'outfits', 'planning', 'chat', 'messages', 'profile', 'orders', 'payments', 'store', 'favorites'] as const;
+  const allowedTabs = ['overview', 'files', 'downloads', 'closet', 'outfits', 'planning', 'chat', 'messages', 'profile', 'orders', 'payments', 'store', 'favorites', 'besoins'] as const;
   type ClientTab = (typeof allowedTabs)[number];
   const initialTab: ClientTab = (allowedTabs as readonly string[]).includes(requestedTab)
     ? (requestedTab as ClientTab)
@@ -196,6 +197,7 @@ export default function ClientDashboardPage() {
                   { id: 'messages' as const, icon: 'ri-chat-smile-3-line', label: 'Messages' },
                   { id: 'orders' as const, icon: 'ri-shopping-bag-3-line', label: 'Mes achats' },
                   { id: 'payments' as const, icon: 'ri-receipt-line', label: 'Historique des paiements' },
+                  { id: 'besoins' as const, icon: 'ri-hand-heart-line', label: 'Besoins' },
                 ].map((item) => (
                   <button
                     key={item.id}
@@ -307,6 +309,10 @@ export default function ClientDashboardPage() {
             )}
 
             {activeTab === 'payments' && <PaymentsTab user={user} />}
+
+            {activeTab === 'besoins' && (
+              <BesoinsPanel user={user} contactHref="/mon-compte?tab=messages" />
+            )}
 
             {['files', 'closet', 'outfits'].includes(activeTab) && (
               <LookDuJour outfit={todayOutfit} loading={todayLoading} />

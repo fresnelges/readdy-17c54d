@@ -276,6 +276,10 @@ export function notificationTargetPath(
     case 'order':
     case 'payment':
       return id > 0 ? `/dashboard/orders?order=${id}` : '/dashboard/orders';
+    case 'payment_failed':
+      return '/dashboard/abonnement';
+    case 'besoin':
+      return '/dashboard/besoins';
     case 'message':
       return '/dashboard/messages';
     case 'contact':

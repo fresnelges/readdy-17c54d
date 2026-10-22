@@ -5,6 +5,8 @@ import {
   createSubscriptionPlan,
   updateSubscriptionPlan,
   deleteSubscriptionPlan,
+  formatPrice,
+  parseMoneyInput,
   type SubscriptionPlan,
   type SubscriptionPlanInput,
 } from '@/lib/subscriptionPlans';
@@ -36,6 +38,10 @@ export default function SuperAdminPlansPage() {
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<SubscriptionPlan | null>(null);
   const [form, setForm] = useState<SubscriptionPlanInput>(EMPTY_FORM);
+  // Saisie libre des prix : accepte « 0,5 » comme « 0.5 » (l'input number
+  // refusait la virgule, d'où l'échec d'enregistrement d'une formule à 0,5).
+  const [prixText, setPrixText] = useState('');
+  const [prixAnnuelText, setPrixAnnuelText] = useState('');
   const [featuresText, setFeaturesText] = useState('');
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState('');
@@ -58,6 +64,8 @@ export default function SuperAdminPlansPage() {
   const openCreate = () => {
     setEditing(null);
     setForm({ ...EMPTY_FORM, ordre: plans.length + 1 });
+    setPrixText(String(EMPTY_FORM.prix));
+    setPrixAnnuelText('');
     setFeaturesText('');
     setFormError('');
     setFormOpen(true);
@@ -77,6 +85,8 @@ export default function SuperAdminPlansPage() {
       personnalise: p.personnalise,
     });
     setFeaturesText(p.features.join('\n'));
+    setPrixText(formatPrice(p.prix));
+    setPrixAnnuelText(p.prixAnnuel != null && Number(p.prixAnnuel) > 0 ? formatPrice(p.prixAnnuel) : '');
     setFormError('');
     setFormOpen(true);
   };
@@ -93,7 +103,12 @@ export default function SuperAdminPlansPage() {
         .split('\n')
         .map((f) => f.trim())
         .filter(Boolean);
-      const payload: SubscriptionPlanInput = { ...form, features };
+      const payload: SubscriptionPlanInput = {
+        ...form,
+        prix: parseMoneyInput(prixText),
+        prixAnnuel: prixAnnuelText.trim() ? parseMoneyInput(prixAnnuelText) : null,
+        features,
+      };
       if (editing) await updateSubscriptionPlan(editing.id, payload);
       else await createSubscriptionPlan(payload);
       setFormOpen(false);
@@ -173,12 +188,12 @@ export default function SuperAdminPlansPage() {
                     <span className="text-[10px] px-2 py-0.5 rounded-full font-semibold bg-accent-100 text-accent-900 whitespace-nowrap">Sur devis</span>
                   ) : (
                     <span className="text-[10px] px-2 py-0.5 rounded-full font-semibold bg-primary-100 text-primary-700 whitespace-nowrap">
-                      {p.prix.toLocaleString('fr-FR')} DHS / mois
+                      {formatPrice(p.prix)} DHS / mois
                     </span>
                   )}
                   {!p.personnalise && (
                     <span className="text-[10px] px-2 py-0.5 rounded-full font-medium bg-secondary-100 text-secondary-900 whitespace-nowrap">
-                      {annualPrice(p).toLocaleString('fr-FR')} DHS / an
+                      {formatPrice(annualPrice(p))} DHS / an
                     </span>
                   )}
                   <span className={`text-[10px] px-2 py-0.5 rounded-full font-medium inline-flex items-center gap-1 whitespace-nowrap ${p.actif ? 'bg-accent-100 text-accent-900' : 'bg-foreground-100 text-foreground-600'}`}>
@@ -264,13 +279,18 @@ export default function SuperAdminPlansPage() {
                 <div>
                   <label className="block text-xs font-medium text-foreground-500 mb-1.5">Prix (DHS / mois)</label>
                   <input
-                    type="number"
-                    min={0}
-                    value={form.prix}
-                    onChange={(e) => setForm({ ...form, prix: Number(e.target.value) })}
+                    type="text"
+                    inputMode="decimal"
+                    value={prixText}
+                    onChange={(e) => {
+                      setPrixText(e.target.value);
+                      setForm({ ...form, prix: parseMoneyInput(e.target.value) });
+                    }}
                     disabled={form.personnalise}
+                    placeholder="ex. 0,5"
                     className="w-full px-3 py-2.5 bg-background-100 border border-background-200/70 rounded-lg text-sm text-foreground-900 focus:outline-none focus:border-primary-300 disabled:opacity-50"
                   />
+                  <p className="text-[11px] text-foreground-400 mt-1">Décimales acceptées (0,5 ou 0.5).</p>
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-foreground-500 mb-1.5">Mois gratuits</label>
@@ -287,12 +307,12 @@ export default function SuperAdminPlansPage() {
               <div>
                 <label className="block text-xs font-medium text-foreground-500 mb-1.5">Prix annuel (DHS / an)</label>
                 <input
-                  type="number"
-                  min={0}
-                  value={form.prixAnnuel ?? ''}
-                  onChange={(e) => setForm({ ...form, prixAnnuel: e.target.value === '' ? null : Number(e.target.value) })}
+                  type="text"
+                  inputMode="decimal"
+                  value={prixAnnuelText}
+                  onChange={(e) => setPrixAnnuelText(e.target.value)}
                   disabled={form.personnalise}
-                  placeholder={`Auto — ${(Number(form.prix) || 0) * 10} DHS`}
+                  placeholder={`Auto — ${formatPrice(parseMoneyInput(prixText) * 10)} DHS`}
                   className="w-full px-3 py-2.5 bg-background-100 border border-background-200/70 rounded-lg text-sm text-foreground-900 focus:outline-none focus:border-primary-300 disabled:opacity-50"
                 />
                 <p className="text-[11px] text-foreground-400 mt-1">Laisser vide pour appliquer 10 × le prix mensuel (2 mois offerts).</p>

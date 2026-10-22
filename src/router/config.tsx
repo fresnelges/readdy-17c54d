@@ -103,6 +103,7 @@ import ZStudioCampaignsPage from "../pages/dashboard/apps/zstudio/campaigns/page
 import MarketplaceAdminPage from "../pages/dashboard/marketplace/page";
 import RevendeurPage from "../pages/dashboard/revendeur/page";
 import DashboardAbonnementPage from "../pages/dashboard/abonnement/page";
+import DashboardBesoinsPage from "../pages/dashboard/besoins/page";
 import DashboardChoisirAbonnementPage from "../pages/dashboard/abonnement/choisir/page";
 import DashboardStoragePage from "../pages/dashboard/storage/page";
 import DynamicAppPage from "../pages/dashboard/app/dynamic/page";
@@ -450,6 +451,7 @@ const routes: RouteObject[] = [
       { path: "wallet", element: <WalletPage /> },
       { path: "revendeur", element: <RevendeurPage /> },
       { path: "abonnement", element: <DashboardAbonnementPage /> },
+      { path: "besoins", element: <DashboardBesoinsPage /> },
       { path: "abonnement/choisir", element: <DashboardChoisirAbonnementPage /> },
       { path: "store", element: <StorePage /> },
       { path: "mylinks-stats", element: <MyLinksStatsPage /> },

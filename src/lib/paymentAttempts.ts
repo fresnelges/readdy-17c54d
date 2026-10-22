@@ -1,5 +1,6 @@
 import { supabase } from '@/lib/supabase';
 import { logger } from '@/lib/logger';
+import { pushNotification } from '@/lib/notifications';
 
 // ─────────────────────────────────────────────────────────────
 // paymentAttempts — journal des tentatives de paiement échouées.
@@ -93,7 +94,96 @@ function toJson(value: unknown): Record<string, unknown> | null {
   return { value: toText(value) };
 }
 
-/** Enregistre une tentative de paiement échouée (jamais bloquant). */
+/** Motifs qui traduisent un manque de fonds / plafond atteint chez l'opérateur. */
+const INSUFFICIENT_FUNDS_RE =
+  /LOW_BALANCE|INSUFFICIENT|LIMIT_REACHED|NOT_ALLOWED|FONDS INSUFFISANTS|SOLDE INSUFFISANT|PLAFOND/i;
+
+/**
+ * 🔔 Alerte métier : quand un marchand essuie 2 refus « fonds insuffisants »
+ * (ou plus) en 24 h, on prévient le marchand ET les SuperAdmins pour qu'ils
+ * puissent réagir avant que l'abonnement ne soit bloqué.
+ *
+ * Best-effort, jamais bloquant, et limité en volume (une alerte à 2 refus,
+ * puis une tous les 5 refus) pour ne pas spammer la cloche.
+ */
+async function alertRepeatedInsufficientFunds(
+  input: PaymentAttemptInput,
+  authUserId: string | null,
+  authEmail: string | null,
+): Promise<void> {
+  const signal = `${input.errorCode || ''} ${input.errorMessage || ''}`;
+  if (!INSUFFICIENT_FUNDS_RE.test(signal)) return;
+  if (!authUserId) return;
+
+  const since = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
+  const { data, error } = await supabase
+    .from('payment_attempt_logs')
+    .select('id, error_code, error_message')
+    .eq('user_id', authUserId)
+    .gte('created_at', since)
+    .limit(100);
+  if (error || !data) return;
+
+  const similar = (data as { error_code: string | null; error_message: string | null }[]).filter((row) =>
+    INSUFFICIENT_FUNDS_RE.test(`${row.error_code || ''} ${row.error_message || ''}`),
+  );
+  const occurrences = similar.length;
+  if (occurrences < 2) return;
+  // Une alerte à 2 refus, puis tous les 5 refus : pas de spam.
+  if (occurrences !== 2 && occurrences % 5 !== 0) return;
+
+  const montant = Number(input.amount) || 0;
+  const devise = input.currency || '';
+  const operateur = input.operator || 'Mobile Money';
+  const parts = [
+    `${occurrences} paiement${occurrences > 1 ? 's' : ''} refusé${occurrences > 1 ? 's' : ''} en 24 h — fonds insuffisants`, 
+    operateur,
+    montant ? `${montant.toLocaleString('fr-FR')} ${devise}`.trim() : '',
+  ].filter(Boolean);
+  const message = `${parts.join(' · ')}. Rechargez votre compte Mobile Money puis relancez le paiement depuis Mon abonnement.`;
+
+  // 1) Le marchand concerné (correspondance email → id numérique).
+  if (authEmail) {
+    try {
+      const { data: merchant } = await supabase
+        .from('users')
+        .select('id')
+        .eq('email', authEmail)
+        .maybeSingle();
+      const merchantId = Number((merchant as { id?: number } | null)?.id);
+      if (merchantId > 0) {
+        await pushNotification({
+          userId: merchantId,
+          type: 'payment_failed',
+          message,
+          publicationId: Number(input.subscriptionId) || 0,
+        });
+      }
+    } catch {
+      /* best-effort */
+    }
+  }
+
+  // 2) Les SuperAdmins (typecompte 0 et 1).
+  try {
+    const { data: admins } = await supabase
+      .from('users')
+      .select('id')
+      .in('typecompte', [0, 1])
+      .limit(5);
+    for (const admin of (admins || []) as { id: number }[]) {
+      await pushNotification({
+        userId: Number(admin.id),
+        type: 'payment_failed',
+        message: `Marchand ${authEmail || ''} : ${message}`.slice(0, 240),
+        publicationId: Number(input.subscriptionId) || 0,
+      });
+    }
+  } catch {
+    /* best-effort */
+  }
+}
+
 export async function logPaymentAttempt(input: PaymentAttemptInput): Promise<void> {
   try {
     let userId: string | null = null;
@@ -157,6 +247,9 @@ export async function logPaymentAttempt(input: PaymentAttemptInput): Promise<voi
       endpoint: input.endpoint || null,
       reference: input.reference || null,
     });
+
+    // 🔔 Refus « fonds insuffisants » répétés : alerte marchand + SuperAdmin.
+    await alertRepeatedInsufficientFunds(input, userId, userLabel);
   } catch {
     /* le journal ne doit jamais faire tomber le tunnel de paiement */
   }

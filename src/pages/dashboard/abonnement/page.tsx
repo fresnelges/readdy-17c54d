@@ -52,9 +52,47 @@ function methodLabel(method: string | null): string {
   return map[method] || method;
 }
 
+/** Tentative de paiement FeexPay (journal payment_attempt_logs). */
+interface AttemptRow {
+  id: number;
+  status: string | null;
+  amount: number | string | null;
+  currency: string | null;
+  gateway_amount: number | string | null;
+  gateway_currency: string | null;
+  operator: string | null;
+  country: string | null;
+  phone: string | null;
+  reference: string | null;
+  error_code: string | null;
+  error_message: string | null;
+  created_at: string | null;
+}
+
+/** Motifs opérateurs connus → phrase compréhensible par le marchand. */
+const ATTEMPT_REASON_LABELS: Record<string, string> = {
+  LOW_BALANCE_OR_PAYEE_LIMIT_REACHED_OR_NOT_ALLOWED:
+    'Fonds insuffisants ou plafond atteint sur le compte Mobile Money.',
+  INSUFFICIENT_FUNDS: 'Fonds insuffisants sur le compte Mobile Money.',
+  INVALID_PHONE_NUMBER: 'Numéro Mobile Money invalide.',
+  PAYER_NOT_FOUND: 'Compte Mobile Money introuvable.',
+  USER_CANCELLED: 'Paiement annulé sur le téléphone.',
+  TIMEOUT: 'Délai dépassé : la demande n’a pas été validée sur le téléphone.',
+};
+
+function attemptReason(row: AttemptRow): string {
+  const code = (row.error_code || '').toUpperCase();
+  const mapped = ATTEMPT_REASON_LABELS[code];
+  const raw = (row.error_message || '').replace(/^Paiement refusé —\s*/i, '').trim();
+  if (mapped && (!raw || /^(paiement refusé|paiement non réussi|échec)/i.test(raw))) return mapped;
+  if (raw) return raw;
+  return mapped || 'Motif non communiqué par l’opérateur.';
+}
+
 export default function DashboardAbonnementPage() {
   const { user } = useAuth();
   const [rows, setRows] = useState<SubscriptionRow[]>([]);
+  const [attempts, setAttempts] = useState<AttemptRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [xofRate, setXofRate] = useState<number>(1);
@@ -95,6 +133,34 @@ export default function DashboardAbonnementPage() {
       const cfg = (feexRes.data?.config || {}) as FeexPayConfig;
       const rate = Number(cfg.xof_rate);
       setXofRate(Number.isFinite(rate) && rate > 0 ? rate : 1);
+
+      // Tentatives FeexPay : on cherche par identifiant de compte ET par email
+      // (le journal stocke l'identifiant d'authentification).
+      const attemptSelect =
+        'id, status, amount, currency, gateway_amount, gateway_currency, operator, country, phone, reference, error_code, error_message, created_at';
+      const [byId, byMail] = await Promise.all([
+        supabase
+          .from('payment_attempt_logs')
+          .select(attemptSelect)
+          .eq('user_id', String(user.id))
+          .order('created_at', { ascending: false })
+          .limit(40),
+        user.email
+          ? supabase
+            .from('payment_attempt_logs')
+            .select(attemptSelect)
+            .eq('user_label', user.email)
+            .order('created_at', { ascending: false })
+            .limit(40)
+          : Promise.resolve({ data: [] as AttemptRow[], error: null }),
+      ]);
+      const mergedAttempts = new Map<number, AttemptRow>();
+      [...((byId.data || []) as AttemptRow[]), ...((byMail.data || []) as AttemptRow[])].forEach((row) => {
+        mergedAttempts.set(Number(row.id), row);
+      });
+      setAttempts(
+        [...mergedAttempts.values()].sort((a, b) => (a.created_at || '').localeCompare(b.created_at || '')).reverse(),
+      );
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : 'Erreur de chargement');
     } finally {
@@ -109,6 +175,8 @@ export default function DashboardAbonnementPage() {
   const nextBilling = rows.find((r) => r.next_billing_date && (r.status || '').toLowerCase() === 'paid');
   const referralFreeMonths = user?.parrainage_mois_gratuits || 0;
   const totalFreeMonths = planFreeMonths + referralFreeMonths;
+  const retryPlanName = rows[0]?.plan || '';
+  const retryHref = `/dashboard/abonnement/choisir?retry=1&method=feexpay${retryPlanName ? `&plan=${encodeURIComponent(retryPlanName)}` : ''}`;
 
   return (
     <div className="p-4 md:p-6">
@@ -131,7 +199,7 @@ export default function DashboardAbonnementPage() {
           <div className="flex items-center gap-2 text-foreground-500 text-sm mb-2">
             <i className="ri-wallet-3-line text-accent-500"></i>Total payé
           </div>
-          <div className="text-2xl font-bold font-heading text-foreground-950">{totalPaid.toLocaleString('fr-FR')} <span className="text-base font-medium text-foreground-500">{monaie}</span></div>
+          <div className="text-2xl font-bold font-heading text-foreground-950">{totalPaid.toLocaleString('fr-FR', { maximumFractionDigits: 2 })} <span className="text-base font-medium text-foreground-500">{monaie}</span></div>
           <div className="text-xs text-foreground-400 mt-1">≈ {computeFeexPayAmount(totalPaid, xofRate, monaie).toLocaleString('fr-FR')} {FEEXPAY_CURRENCY}</div>
         </div>
         <div className="bg-background-50 border border-background-200/70 rounded-lg p-5">
@@ -225,7 +293,7 @@ export default function DashboardAbonnementPage() {
                       </td>
                       <td className="py-2.5 px-3 text-foreground-600 whitespace-nowrap">{methodLabel(r.payment_method)}</td>
                       <td className="py-2.5 px-3 whitespace-nowrap">
-                        <div className="font-semibold text-foreground-900">{(Number(r.prix) || 0).toLocaleString('fr-FR')} {r.monaie || monaie}</div>
+                        <div className="font-semibold text-foreground-900">{(Number(r.prix) || 0).toLocaleString('fr-FR', { maximumFractionDigits: 2 })} {r.monaie || monaie}</div>
                         <div className="text-[11px] text-foreground-400">
                           {normalizeCurrency(r.monaie || monaie) !== monaie && (
                             <>≈ {toMerchant(Number(r.prix) || 0, r.monaie).toLocaleString('fr-FR')} {monaie} · </>
@@ -247,6 +315,84 @@ export default function DashboardAbonnementPage() {
               </tbody>
             </table>
           </div>
+        )}
+      </div>
+
+      {/* Tentatives FeexPay : motif exact du refus */}
+      <div className="mt-6 bg-background-50 border border-background-200/70 rounded-lg overflow-hidden">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-4 border-b border-background-200/70">
+          <div className="flex items-center gap-2">
+            <i className="ri-secure-payment-line text-primary-500"></i>
+            <h3 className="text-sm font-semibold text-foreground-900">Tentatives FeexPay</h3>
+            <span className="px-2 py-0.5 rounded-full bg-background-100 text-foreground-600 text-[11px] font-medium">{attempts.length}</span>
+          </div>
+          <Link
+            to={retryHref}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-background-100 text-foreground-700 text-xs font-medium hover:bg-background-200/70 transition-colors no-underline whitespace-nowrap"
+          >
+            <i className="ri-restart-line"></i>
+            Relancer un paiement
+          </Link>
+        </div>
+
+        {loading ? (
+          <div className="flex items-center justify-center py-10">
+            <i className="ri-loader-4-line animate-spin text-xl text-foreground-400"></i>
+          </div>
+        ) : attempts.length === 0 ? (
+          <div className="px-5 py-8 text-center text-sm text-foreground-500">
+            Aucune tentative FeexPay enregistrée pour le moment.
+          </div>
+        ) : (
+          <ul className="divide-y divide-background-200/50">
+            {attempts.map((a) => {
+              const failed = /fail|declin|refus|error|cancel|expire/i.test(a.status || '');
+              const amount = Number(a.gateway_amount ?? a.amount) || 0;
+              const currency = a.gateway_currency || a.currency || FEEXPAY_CURRENCY;
+              return (
+                <li key={a.id} className="px-5 py-4">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap ${failed ? 'bg-red-50 text-red-600' : 'bg-accent-100 text-accent-700'}`}>
+                          <i className={failed ? 'ri-close-circle-line' : 'ri-checkbox-circle-line'}></i>
+                          {failed ? 'Refusé' : (a.status || 'Reçu')}
+                        </span>
+                        <span className="text-xs text-foreground-500">{formatDate(a.created_at)}</span>
+                        {a.operator && (
+                          <span className="px-2 py-0.5 rounded-full bg-background-100 text-foreground-600 text-[11px] font-medium whitespace-nowrap">{a.operator}</span>
+                        )}
+                        {a.phone && <span className="text-[11px] text-foreground-400">{a.phone}</span>}
+                      </div>
+                      <p className={`mt-1.5 text-sm ${failed ? 'text-red-600' : 'text-foreground-700'}`}>
+                        {failed ? attemptReason(a) : 'Paiement transmis à l’opérateur.'}
+                      </p>
+                      {a.reference && (
+                        <p className="mt-1 text-[11px] text-foreground-400 break-all">
+                          Réf. <code>{a.reference}</code>
+                          {a.country ? ` · ${a.country}` : ''}
+                        </p>
+                      )}
+                    </div>
+                    <div className="text-right flex-shrink-0">
+                      <div className="text-sm font-bold text-foreground-950 whitespace-nowrap">
+                        {amount.toLocaleString('fr-FR', { maximumFractionDigits: 2 })} {currency}
+                      </div>
+                      {failed && (
+                        <Link
+                          to={retryHref}
+                          className="inline-flex items-center gap-1 mt-1.5 px-3 py-1.5 rounded-full bg-primary-500 text-background-50 text-[11px] font-semibold no-underline whitespace-nowrap hover:bg-primary-600 transition-colors"
+                        >
+                          <i className="ri-restart-line"></i>
+                          Réessayer
+                        </Link>
+                      )}
+                    </div>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
         )}
       </div>
 

@@ -25,10 +25,33 @@ export interface SubscriptionPlan {
 const SELECT_COLUMNS =
   'id, nom, prix, prix_annuel, description, mois_gratuits, actif, ordre, features, personnalise';
 
+/** Arrondit un montant à 2 décimales (les prix acceptent les centimes : 0,5 MAD). */
+export function roundMoney(value: number | null | undefined): number {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return 0;
+  return Math.round(n * 100) / 100;
+}
+
+/**
+ * Lit un montant saisi à la main, en acceptant la virgule française.
+ * « 0,5 » et « 0.5 » donnent tous deux 0.5 ; une saisie vide donne 0.
+ */
+export function parseMoneyInput(text: string): number {
+  const normalized = String(text ?? '').replace(/\s/g, '').replace(',', '.');
+  if (!normalized) return 0;
+  const n = Number(normalized);
+  return Number.isFinite(n) && n > 0 ? roundMoney(n) : 0;
+}
+
+/** Affichage d'un prix : 35 → « 35 », 0,5 → « 0,5 ». */
+export function formatPrice(value: number | null | undefined): string {
+  return roundMoney(value).toLocaleString('fr-FR', { maximumFractionDigits: 2 });
+}
+
 /** Prix annuel effectif : valeur explicite, sinon 10 mois (2 offerts). */
 export function annualPrice(plan: Pick<SubscriptionPlan, 'prix' | 'prixAnnuel'>): number {
-  if (plan.prixAnnuel != null && Number(plan.prixAnnuel) > 0) return Number(plan.prixAnnuel);
-  return Number(plan.prix || 0) * 10;
+  if (plan.prixAnnuel != null && Number(plan.prixAnnuel) > 0) return roundMoney(Number(plan.prixAnnuel));
+  return roundMoney(Number(plan.prix || 0) * 10);
 }
 
 /** Prix à payer selon la période choisie. */
@@ -96,10 +119,10 @@ export interface SubscriptionPlanInput {
 function toRow(input: SubscriptionPlanInput): Record<string, unknown> {
   return {
     nom: input.nom.trim(),
-    prix: Math.max(0, Number(input.prix) || 0),
+    prix: roundMoney(Math.max(0, Number(input.prix) || 0)),
     prix_annuel:
       input.prixAnnuel != null && Number(input.prixAnnuel) > 0
-        ? Math.max(0, Number(input.prixAnnuel))
+        ? roundMoney(Math.max(0, Number(input.prixAnnuel)))
         : null,
     description: input.description.trim(),
     mois_gratuits: Math.max(0, Math.floor(Number(input.moisGratuits) || 0)),
