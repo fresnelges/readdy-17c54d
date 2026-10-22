@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '@/lib/supabase';
 import FeexPaySettingsPanel from './FeexPaySettingsPanel';
-import { normalizeFeexPayApiUrl, isValidFeexPayShopId } from '@/lib/feexpay';
+import { normalizeFeexPayApiUrl } from '@/lib/feexpay';
 
 interface PaymentProvider {
   id: number;
@@ -46,7 +46,7 @@ const PROVIDER_FIELDS: Record<string, ConfigField[]> = {
     { key: 'public_key', label: 'Clé publique (FLWPUBK)', placeholder: 'FLWPUBK-...', primary: true, help: 'La clé secrète (FLWSECK) va dans les secrets du backend.' },
   ],
   feexpay: [
-    { key: 'public_key', label: 'Shop ID FeexPay', placeholder: '63e581fe4c35f54de9749c', primary: true, help: 'Identifiant du SHOP (24 caractères hexadécimaux), visible dans « Boutique » de votre tableau de bord FeexPay. Ce n’est pas la clé API.' },
+    { key: 'public_key', label: 'Shop ID FeexPay', placeholder: 'Ayg9lkjkhurIvNp', primary: true, help: 'Identifiant de votre boutique, visible dans « Boutique » de votre tableau de bord FeexPay. Copiez-le tel quel : aucune longueur n’est imposée. Ce n’est pas la clé API (fp_…).' },
     { key: 'api_key', label: 'Clé API FeexPay', placeholder: 'fp_...', help: 'Envoyée en Authorization: Bearer par le serveur. Jamais exposée au navigateur.' },
     { key: 'api_url', label: 'URL de l’API (v2)', placeholder: 'https://api-v2.feexpay.me', help: 'Hôte unique de l’API FeexPay : https://api-v2.feexpay.me. L’ancien hôte « sandbox » ne fonctionne plus.' },
     { key: 'callback_url', label: 'URL de callback (webhook)', placeholder: 'https://.../functions/v1/feexpay-callback', help: 'À recopier dans votre tableau de bord FeexPay.' },
@@ -108,11 +108,14 @@ export default function PaymentProvidersSettings() {
       if (provider.provider === 'feexpay') {
         nextConfig.api_url = normalizeFeexPayApiUrl(String(nextConfig.api_url ?? ''));
       }
+      // FeexPay fonctionne uniquement en production (LIVE) : on force le mode
+      // pour que le SDK React (`mode="LIVE"`) et le serveur restent alignés.
+      const nextMode = provider.provider === 'feexpay' ? 'live' : provider.mode;
       const { error: saveError } = await supabase
         .from('payment_providers')
         .update({
           enabled: provider.enabled,
-          mode: provider.mode,
+          mode: nextMode,
           public_key: provider.public_key || '',
           config: nextConfig,
           updated_at: new Date().toISOString(),
@@ -217,7 +220,16 @@ export default function PaymentProvidersSettings() {
               {/* Champs de configuration */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-4">
                 {/* Mode : FeexPay n'expose plus qu'un hôte live (plus de sandbox) */}
-                {provider.provider !== 'feexpay' && (
+                {provider.provider === 'feexpay' ? (
+                  <div>
+                    <label className="block text-[11px] font-semibold text-foreground-600 mb-1">Mode</label>
+                    <div className="inline-flex items-center gap-1.5 h-10 px-3 rounded-lg border border-accent-200/70 bg-accent-50 text-[11px] font-semibold text-accent-700">
+                      <span className="w-1.5 h-1.5 rounded-full bg-accent-500"></span>
+                      LIVE — production
+                    </div>
+                    <p className="text-[10px] text-foreground-400 mt-1">La modale FeexPay est toujours ouverte en mode LIVE.</p>
+                  </div>
+                ) : (
                   <div>
                     <label className="block text-[11px] font-semibold text-foreground-600 mb-1">Mode</label>
                     <div className="flex items-center gap-0.5 bg-background-100 rounded-full p-0.5 w-fit">
@@ -236,7 +248,6 @@ export default function PaymentProvidersSettings() {
                     </div>
                   </div>
                 )}
-
                 {fields.map((field) => {
                   const value = field.primary
                     ? (provider.public_key || '')
@@ -260,16 +271,14 @@ export default function PaymentProvidersSettings() {
                 })}
               </div>
 
-              {provider.provider === 'feexpay' && !isValidFeexPayShopId(provider.public_key) && (
+              {provider.provider === 'feexpay' && String(provider.public_key || '').trim() === '' && (
                 <div className="mt-3 flex items-start gap-2.5 px-3 py-2.5 rounded-lg border border-amber-200 bg-amber-50">
                   <i className="ri-error-warning-line text-amber-600 mt-0.5"></i>
                   <div className="min-w-0">
-                    <p className="text-[11px] font-semibold text-foreground-900">Shop ID probablement incorrect</p>
+                    <p className="text-[11px] font-semibold text-foreground-900">Shop ID manquant</p>
                     <p className="text-[10px] text-foreground-600 mt-0.5">
-                      La valeur enregistrée ne ressemble pas à un Shop ID FeexPay (24 caractères hexadécimaux).
-                      Dans ce cas, la demande part bien mais aucune transaction n’apparaît dans votre
-                      tableau de bord FeexPay, et le client ne reçoit ni SMS ni confirmation.
-                      Recopiez le « Shop ID » depuis votre tableau de bord FeexPay (et non la clé API).
+                      Renseignez l’identifiant de votre boutique FeexPay (onglet « Boutique » du tableau de bord).
+                      Aucune longueur n’est imposée : copiez la valeur telle qu’elle apparaît.
                     </p>
                   </div>
                 </div>

@@ -9,7 +9,6 @@ import {
   getFeexPayActiveCountries,
   getFeexPayGatewayCurrency,
   isFeexPayAmountValid,
-  isValidFeexPayShopId,
   resolveFeexPayNetworks,
   resolveXofRateFor,
   type FeexPayConfig,
@@ -899,16 +898,6 @@ export default function AbonnementPage({ embedded = false }: { embedded?: boolea
             {/* FeexPay : Mobile Money ou Carte bancaire */}
             {method === 'feexpay' && (
               <div className="rounded-xl border border-background-200/70 bg-background-100/40 p-4 space-y-4">
-                {feexShopId && !isValidFeexPayShopId(feexShopId) && (
-                  <div className="flex items-start gap-2.5 px-3 py-2.5 rounded-lg border border-amber-200 bg-amber-50">
-                    <i className="ri-error-warning-line text-amber-600 mt-0.5"></i>
-                    <p className="text-[11px] text-foreground-600">
-                      Le Shop ID FeexPay enregistré n’a pas le format attendu (24 caractères). Tant qu’il n’est pas
-                      corrigé dans les réglages, la fenêtre de paiement peut s’ouvrir mais la transaction
-                      n’apparaîtra pas dans votre tableau de bord FeexPay.
-                    </p>
-                  </div>
-                )}
                 {feexCardEnabled && (
                   <div className="flex items-center gap-0.5 bg-background-50 border border-background-200/70 rounded-full p-1 w-fit">
                     <button

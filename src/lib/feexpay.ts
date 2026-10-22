@@ -251,13 +251,18 @@ export function getFeexPayGatewayCurrency(country?: string | null): string {
 }
 
 /**
- * Le « Shop ID » FeexPay est un identifiant de 24 caractères hexadécimaux
- * (ex. 63e581fe4c35f54de9749c). Une valeur d'une autre forme signifie
- * presque toujours qu'on a collé autre chose (clé API tronquée, slug…),
- * et les transactions n'apparaissent alors jamais dans le tableau de bord.
+ * Identifiant de boutique FeexPay (« Shop ID »).
+ *
+ * ⚠️ FeexPay n'impose AUCUNE longueur : la documentation officielle utilise
+ * elle-même un identifiant court du type « Ayg9lkjkhurIvNp ». On se contente
+ * donc d'un contrôle de forme très souple (identifiant alphanumérique) et on
+ * rejette uniquement la clé API (`fp_…`) qui n'a rien à faire ici.
  */
 export function isValidFeexPayShopId(shop?: string | null): boolean {
-  return /^[a-f0-9]{24}$/i.test((shop || '').trim());
+  const value = (shop || '').trim();
+  if (!value) return false;
+  if (/^fp_/i.test(value)) return false;
+  return /^[A-Za-z0-9_-]{4,80}$/.test(value);
 }
 
 /**

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import { FEEXPAY_CURRENCY, computeFeexPayAmount, type FeexPayConfig } from '@/lib/feexpay';
+import MarkPaidModal from './components/MarkPaidModal';
 
 // ─────────────────────────────────────────────────────────────
 // ZIFEK — SuperAdmin · Mes abonnements
@@ -92,6 +93,7 @@ export default function SuperAdminSubscriptionsPage() {
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [methodFilter, setMethodFilter] = useState('all');
+  const [showMarkPaid, setShowMarkPaid] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -189,14 +191,24 @@ export default function SuperAdminSubscriptionsPage() {
             <p className="text-sm text-foreground-500">Tous les paiements d&apos;abonnement, marchand par marchand.</p>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={load}
-          className="flex items-center gap-2 px-4 py-2.5 rounded-full bg-background-100 text-foreground-700 text-sm font-medium hover:bg-background-200/70 transition-colors cursor-pointer whitespace-nowrap w-fit"
-        >
-          <i className="ri-refresh-line"></i>
-          Actualiser
-        </button>
+        <div className="flex items-center gap-2 flex-wrap">
+          <button
+            type="button"
+            onClick={() => setShowMarkPaid(true)}
+            className="flex items-center gap-2 px-4 py-2.5 rounded-full bg-primary-500 text-background-50 text-sm font-semibold hover:bg-primary-600 transition-colors cursor-pointer whitespace-nowrap w-fit"
+          >
+            <i className="ri-add-line"></i>
+            Enregistrer un paiement
+          </button>
+          <button
+            type="button"
+            onClick={load}
+            className="flex items-center gap-2 px-4 py-2.5 rounded-full bg-background-100 text-foreground-700 text-sm font-medium hover:bg-background-200/70 transition-colors cursor-pointer whitespace-nowrap w-fit"
+          >
+            <i className="ri-refresh-line"></i>
+            Actualiser
+          </button>
+        </div>
       </div>
 
       {/* Statistiques */}
@@ -362,6 +374,12 @@ export default function SuperAdminSubscriptionsPage() {
         <i className="ri-information-line mt-0.5"></i>
         Les montants en {FEEXPAY_CURRENCY} sont une estimation pour les paiements FeexPay (Mobile Money / carte bancaire). Le montant exact est confirmé par l&apos;opérateur.
       </p>
+
+      <MarkPaidModal
+        open={showMarkPaid}
+        onClose={() => setShowMarkPaid(false)}
+        onSaved={() => { setShowMarkPaid(false); void load(); }}
+      />
     </div>
   );
 }
