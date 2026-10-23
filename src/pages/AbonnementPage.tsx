@@ -160,6 +160,60 @@ function gatewayFailureText(failure: GatewayFailure): string {
   return '';
 }
 
+/** Mots-clés de réussite / d'échec renvoyés par le SDK FeexPay. */
+const WIDGET_SUCCESS = new Set(['success', 'successful', 'paid', 'completed', 'complete', 'approved', 'ok', 'succeeded', '00', '0000']);
+const WIDGET_FAILURE = new Set(['failed', 'failure', 'declined', 'cancelled', 'canceled', 'expired', 'rejected', 'error', 'refused', 'refuse', 'reversed']);
+
+interface WidgetOutcome {
+  success: boolean;
+  failure: boolean;
+  transactionReference: string;
+  message: string;
+}
+
+/**
+ * Lit le résultat renvoyé par le SDK FeexPay (dont la forme n'est pas garantie).
+ * On y cherche un statut exploitable et l'identifiant de la transaction, pour
+ * pouvoir confirmer le paiement même quand la passerelle n'expose pas encore
+ * la référence interne de Zifek.
+ */
+function readWidgetOutcome(result: unknown): WidgetOutcome {
+  const statuses: string[] = [];
+  const refs: string[] = [];
+  let message = '';
+
+  const walk = (value: unknown, depth: number) => {
+    if (value == null || depth > 3) return;
+    if (typeof value === 'string') {
+      if (!message && value.trim()) message = value.trim();
+      return;
+    }
+    if (Array.isArray(value)) {
+      value.slice(0, 5).forEach((item) => walk(item, depth + 1));
+      return;
+    }
+    if (typeof value !== 'object') return;
+    Object.entries(value as Record<string, unknown>).forEach(([key, raw]) => {
+      const k = key.toLowerCase();
+      if (['status', 'state', 'statut', 'transaction_status', 'payment_status'].includes(k)
+        && (typeof raw === 'string' || typeof raw === 'number')) {
+        statuses.push(String(raw).trim().toLowerCase());
+      }
+      if (['reference', 'transaction_reference', 'transactionid', 'transaction_id', 'txn_id', 'payment_id', 'pay_id', 'referenceid'].includes(k)
+        && (typeof raw === 'string' || typeof raw === 'number')) {
+        const value2 = String(raw).trim();
+        if (value2 && !/^(ZIFSUB|SHOP)-/i.test(value2)) refs.push(value2);
+      }
+      walk(raw, depth + 1);
+    });
+  };
+
+  walk(result, 0);
+  const success = statuses.some((s) => WIDGET_SUCCESS.has(s));
+  const failure = !success && statuses.some((s) => WIDGET_FAILURE.has(s));
+  return { success, failure, transactionReference: refs[0] || '', message };
+}
+
 export default function AbonnementPage({ embedded = false }: { embedded?: boolean }) {
   const { user } = useAuth();
   // Reprise d'une tentative échouée depuis le journal des paiements :
@@ -600,13 +654,24 @@ export default function AbonnementPage({ embedded = false }: { embedded?: boolea
     setWidgetVerifying(true);
     setError(null);
     setCheckMsg(null);
+    const outcome = readWidgetOutcome(result);
     let lastStatus = 'pending';
     let failure: GatewayFailure = { message: '', reason: '', code: '' };
+    // Le SDK FeexPay ne remonte « success » qu'après un paiement réellement
+    // validé sur le téléphone : on transmet cet indice au backend pour qu'il
+    // confirme l'abonnement même si la passerelle n'expose pas encore la
+    // transaction (webhook non reçu, référence inconnue côté FeexPay…).
+    const widgetStatus = outcome.success ? 'success' : outcome.failure ? 'failed' : '';
 
     for (let attempt = 0; attempt < 4; attempt += 1) {
       try {
         const { data } = await supabase.functions.invoke('feexpay-status', {
-          body: { subscriptionId: widget.subscriptionId, reference: widget.reference },
+          body: {
+            subscriptionId: widget.subscriptionId,
+            reference: widget.reference,
+            widgetStatus,
+            transactionReference: outcome.transactionReference,
+          },
         });
         const payload = data as {
           status?: string;

@@ -322,6 +322,8 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
   ]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
+  // Suivi de la fin de réponse : sert au badge « nouvelle réponse » de la bulle.
+  const prevLoadingRef = useRef(false);
   const [selected, setSelected] = useState<SearchResult | null>(null);
   const [merchant, setMerchant] = useState<ChatBoutique | null>(null);
   const [booking, setBooking] = useState<{ id: number; name: string; date?: string; time?: string } | null>(null);
@@ -349,6 +351,15 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => { chatEndRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages]);
+
+  // 🔔 Prévient la bulle flottante qu'une réponse vient d'arriver : elle affiche
+  // alors le badge « Nouvelle réponse » si le panneau est fermé.
+  useEffect(() => {
+    if (prevLoadingRef.current && !loading) {
+      window.dispatchEvent(new CustomEvent('zifek:assistant-replied'));
+    }
+    prevLoadingRef.current = loading;
+  }, [loading]);
   useEffect(() => { setSelected(null); }, []);
 
   // Charge la note moyenne des boutiques présentes dans les résultats du chat

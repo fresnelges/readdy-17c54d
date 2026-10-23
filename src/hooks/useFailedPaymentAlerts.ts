@@ -20,12 +20,18 @@ export interface LastFailedPayment {
   created_at: string;
 }
 
-export default function useFailedPaymentAlerts(pollMs = 60000) {
+export default function useFailedPaymentAlerts(pollMs = 60000, enabled = true) {
   const [count, setCount] = useState(0);
   const [last, setLast] = useState<LastFailedPayment | null>(null);
   const [loading, setLoading] = useState(true);
 
   const refresh = useCallback(async () => {
+    // 🚫 Pas de requête avant authentification : évite les 401 inutiles
+    // sur les pages publiques et pendant le chargement de session.
+    if (!enabled) {
+      setLoading(false);
+      return;
+    }
     try {
       const since = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
       const { data, error } = await supabase
@@ -43,9 +49,13 @@ export default function useFailedPaymentAlerts(pollMs = 60000) {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [enabled]);
 
   useEffect(() => {
+    if (!enabled) {
+      setLoading(false);
+      return;
+    }
     void refresh();
     const onFail = () => void refresh();
     window.addEventListener('zifek:payment-failed', onFail);

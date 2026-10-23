@@ -12,9 +12,13 @@ const TTL_MS = 6 * 60 * 60 * 1000; // 6 h
 
 let detectionPromise: Promise<string | null> | null = null;
 
+/** Délai réduit après un échec (quota atteint) : on ne re-tente pas sans cesse. */
+const FAILURE_TTL_MS = 30 * 60 * 1000;
+
 interface GeoCache {
   ts: number;
   currency: string | null;
+  failed?: boolean;
 }
 
 /** Devise détectée précédemment (cache session, synchrone). */
@@ -25,6 +29,8 @@ export function getCachedGeoCurrency(): string | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw) as GeoCache;
     if (!parsed || Date.now() - parsed.ts > TTL_MS) return null;
+    // Cache d'échec (quota API) : on garde le résultat « inconnu » un moment.
+    if (parsed.failed && Date.now() - parsed.ts > FAILURE_TTL_MS) return null;
     return parsed.currency || null;
   } catch {
     return null;
@@ -41,20 +47,31 @@ export function detectVisitorCurrency(): Promise<string | null> {
   if (cached) return Promise.resolve(cached);
   if (detectionPromise) return detectionPromise;
 
+  const store = (currency: string | null, failed: boolean) => {
+    try {
+      sessionStorage.setItem(CACHE_KEY, JSON.stringify({ ts: Date.now(), currency, failed }));
+    } catch {
+      /* stockage indisponible */
+    }
+  };
+
   detectionPromise = fetch('https://ipwho.is/')
-    .then((res) => (res.ok ? res.json() : null))
+    .then((res) => {
+      // 429 / 5xx : quota ou service indisponible, on n'insiste pas.
+      if (!res.ok) return null;
+      return res.json();
+    })
     .then((json) => {
       const rawCode = json?.currency?.code as string | undefined;
       const code = rawCode ? normalizeCurrency(rawCode) : null;
       const result = code && isKnownCurrency(code) ? code : null;
-      try {
-        sessionStorage.setItem(CACHE_KEY, JSON.stringify({ ts: Date.now(), currency: result }));
-      } catch {
-        /* stockage indisponible */
-      }
+      store(result, !result);
       return result;
     })
-    .catch(() => null);
+    .catch(() => {
+      store(null, true);
+      return null;
+    });
 
   return detectionPromise;
 }

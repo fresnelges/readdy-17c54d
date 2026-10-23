@@ -75,7 +75,7 @@ function normalizeCandidates(raw: string[]): string[] {
     }
   });
 
-  const internal = out.filter((c) => /^(ZIFSUB|SHOP)-\d+/i.test(c));
+  const internal = out.filter((c) => /^(ZIFSUB|SHOP|BOOK|WALLET)-\d+/i.test(c));
   const rest = out.filter((c) => !internal.includes(c));
   return [...internal, ...rest];
 }
@@ -243,6 +243,14 @@ Deno.serve(async (req: Request) => {
       return json({ ok: false, reason: 'reference_manquante' });
     }
 
+    // ── Paiement d'une RÉSERVATION ZCalendar (référence « BOOK-<id>-… »).
+    // Le créneau n'est bloqué qu'ici, après encaissement réel.
+    const bookingRef = candidates.find((c) => /^BOOK-\d+-/i.test(c));
+    if (bookingRef) {
+      const bookingResult = await confirmBookingPayment(admin, bookingRef, candidates, status, merged);
+      return json(bookingResult);
+    }
+
     // ── Paiement d'une commande de BOUTIQUE (référence « SHOP-<id>-… »).
     // On confirme la commande, on marque la transaction payée et on prévient
     // le marchand : jusqu'ici, seuls les abonnements étaient traités.
@@ -250,6 +258,16 @@ Deno.serve(async (req: Request) => {
     if (shopRef) {
       const shopResult = await confirmShopPayment(admin, shopRef, candidates, status, merged);
       return json(shopResult);
+    }
+
+    // ── Recharge de portefeuille Zifek (référence « WALLET-<userId>-… »).
+    // Le crédit du solde se fait UNIQUEMENT ici, côté serveur, après
+    // confirmation réelle de l'opérateur : impossible à déclencher depuis
+    // le navigateur.
+    const walletRef = candidates.find((c) => /^WALLET-\d+-/i.test(c));
+    if (walletRef) {
+      const walletResult = await confirmWalletTopup(admin, walletRef, candidates, status, merged);
+      return json(walletResult);
     }
 
     let subRow: Record<string, unknown> | null = null;
@@ -462,7 +480,7 @@ async function confirmShopPayment(
 
   const { data: order } = await admin
     .from('commande')
-    .select('id, idvendeur, totalttc, monaie, nomclient')
+    .select('id, idvendeur, totalttc, monaie, nomclient, user_id, items_json')
     .eq('id', orderId)
     .maybeSingle();
 
@@ -475,6 +493,29 @@ async function confirmShopPayment(
     .eq('id', orderId);
 
   const ownerId = Number(order?.idvendeur) || merchantId;
+
+  // 💰 Crédit immédiat du portefeuille Zifek du marchand : le montant net
+  // (après commission plateforme) devient disponible pour un retrait.
+  // Le crédit n'a lieu qu'une seule fois (la fonction sort plus haut si la
+  // transaction était déjà payée).
+  const commissionAmount = Number(paymentPayload.commission_amount)
+    || Math.round(total * (Number(paymentPayload.commission_percent) || 0)) / 100;
+  const netAmount = Math.max(0, Math.round((total - commissionAmount) * 100) / 100);
+  if (ownerId > 0 && netAmount > 0) {
+    await creditMerchantWallet(admin, {
+      merchantId: ownerId,
+      amount: netAmount,
+      currency: orderCurrency,
+      orderId,
+      commission: commissionAmount,
+      reference: internalReference || candidates[0] || '',
+    });
+  }
+
+  // 🎓 Produits digitaux : l'accès est accordé AU MOMENT du paiement confirmé
+  // (jamais avant). Le client retrouve ses fichiers dans son espace.
+  await grantDigitalAccessForOrder(admin, orderId, order);
+
   const message = `Paiement reçu — commande #${orderId} — ${total.toLocaleString('fr-FR')} ${orderCurrency}`;
 
   if (ownerId > 0) {
@@ -506,6 +547,265 @@ async function confirmShopPayment(
   }
 
   return { ok: true, kind: 'shop_order', orderId, paymentId, amount: total, currency: orderCurrency };
+}
+
+/**
+ * Accorde l'accès aux produits digitaux d'une commande payée.
+ * Ligne insérée dans `digital_product_access` + journal d'audit.
+ * Best-effort : un échec ne remet pas en cause le paiement.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function grantDigitalAccessForOrder(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  admin: any,
+  orderId: number,
+  order: Record<string, unknown> | null,
+): Promise<void> {
+  if (!orderId) return;
+  const buyerId = Number(order?.user_id);
+  const merchantId = Number(order?.idvendeur) || 0;
+  if (!Number.isFinite(buyerId) || buyerId <= 0) return;
+
+  let items: { id?: number | string; name?: string }[] = [];
+  try {
+    const raw = order?.items_json;
+    if (Array.isArray(raw)) items = raw as { id?: number | string; name?: string }[];
+    else if (typeof raw === 'string') items = JSON.parse(raw);
+  } catch {
+    items = [];
+  }
+  if (!Array.isArray(items) || items.length === 0) return;
+
+  const productIds = items
+    .map((i) => Number(i?.id))
+    .filter((id) => Number.isFinite(id) && id > 0);
+  if (productIds.length === 0) return;
+
+  try {
+    const { data: products } = await admin
+      .from('product_items')
+      .select('id, name, product_type')
+      .in('id', productIds);
+
+    const digital = ((products || []) as { id: number; name: string | null; product_type: string | null }[])
+      .filter((p) => ['digital', 'formation', 'cours', 'ebook'].includes(String(p.product_type || '').toLowerCase()));
+
+    for (const product of digital) {
+      const { error } = await admin.from('digital_product_access').upsert(
+        {
+          product_id: Number(product.id),
+          product_name: product.name || null,
+          user_id: buyerId,
+          merchant_id: merchantId || null,
+          order_id: orderId,
+          source: 'payment',
+          status: 'active',
+          granted_at: new Date().toISOString(),
+        },
+        { onConflict: 'product_id,user_id' },
+      );
+      if (error) {
+        console.error('[feexpay-callback] grant digital access', error.message);
+        continue;
+      }
+      try {
+        await admin.from('digital_access_audit').insert({
+          merchant_id: merchantId || null,
+          product_id: Number(product.id),
+          product_name: product.name || null,
+          user_id: buyerId,
+          order_id: orderId,
+          action: 'grant',
+          source: 'payment',
+          created_at: new Date().toISOString(),
+        });
+      } catch { /* audit best-effort */ }
+    }
+  } catch (e) {
+    console.error('[feexpay-callback] grant digital access', e);
+  }
+}
+
+/**
+ * Confirme le paiement d'une RÉSERVATION ZCalendar (référence « BOOK-<id>-… »).
+ * Jusqu'ici le rendez-vous reste en « pending_payment » : le créneau n'est
+ * bloqué qu'à partir de cet instant, et le commerce est crédité du net.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function confirmBookingPayment(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  admin: any,
+  internalReference: string,
+  candidates: string[],
+  status: string,
+  payload: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  const match = internalReference.match(/^BOOK-(\d+)-/i);
+  let appointmentId = match ? Number(match[1]) : 0;
+
+  const { data: paymentRow } = await admin
+    .from('zifek_payments')
+    .select('id, user_id, amount, currency, status, reference, payload')
+    .in('reference', candidates)
+    .limit(1)
+    .maybeSingle();
+
+  const payment = paymentRow as Record<string, unknown> | null;
+  if (!payment) {
+    return { ok: false, reason: 'paiement_reservation_introuvable', appointmentId, candidates };
+  }
+
+  let paymentPayload: Record<string, unknown> = {};
+  try {
+    paymentPayload = payment.payload ? JSON.parse(String(payment.payload)) : {};
+  } catch {
+    paymentPayload = {};
+  }
+  appointmentId = Number(paymentPayload.appointment_id) || appointmentId;
+  const paymentId = Number(payment.id) || 0;
+  const merchantId = Number(payment.user_id) || 0;
+
+  if (toStr(payment.status).toLowerCase() === 'paid') {
+    return { ok: true, already: true, kind: 'booking', appointmentId };
+  }
+
+  if (status && !SUCCESS_STATES.has(status) && !FAILURE_STATES.has(status)) {
+    return { ok: true, pending: true, kind: 'booking', appointmentId, status };
+  }
+
+  if (FAILURE_STATES.has(status)) {
+    const detail = declineLabel(payload);
+    await logDeclinedPayment(admin, {
+      flow: 'booking',
+      user_id: merchantId > 0 ? String(merchantId) : null,
+      amount: Number(payment.amount) || null,
+      currency: toStr(payment.currency) || null,
+      reference: internalReference || candidates[0] || null,
+      error_code: pickString(payload, ['reason', 'error_code', 'code']) || null,
+      error_message: `Paiement réservation refusé — ${detail}`,
+      http_status: 200,
+      raw_response: JSON.stringify({ internalReference, candidates, status, payload }).slice(0, 4000),
+    }, gatewayFacts(payload));
+
+    await admin
+      .from('zifek_payments')
+      .update({ status: 'failed', updated_at: new Date().toISOString() })
+      .eq('id', paymentId);
+
+    // Le créneau est libéré : la réservation non payée est annulée.
+    if (appointmentId) {
+      await admin
+        .from('booking_appointments')
+        .update({ status: 'cancelled', payment_status: 'failed' })
+        .eq('id', appointmentId);
+    }
+    return { ok: false, reason: 'paiement_non_reussi', kind: 'booking', appointmentId, status, detail };
+  }
+
+  const amount = Number(payment.amount) || 0;
+  const currency = toStr(payment.currency) || 'MAD';
+  const now = new Date().toISOString();
+
+  const { error: payErr } = await admin
+    .from('zifek_payments')
+    .update({
+      status: 'paid',
+      updated_at: now,
+      payload: JSON.stringify({ ...paymentPayload, paid_at: now, gateway_status: status || 'success' }),
+    })
+    .eq('id', paymentId)
+    .eq('status', 'pending');
+  if (payErr && !String(payErr.message || '').includes('0 rows')) {
+    return { ok: false, reason: payErr.message };
+  }
+
+  if (!appointmentId) {
+    return { ok: true, kind: 'booking', appointmentId: 0, paymentId, amount, currency };
+  }
+
+  // 🔒 Le créneau devient bloqué MAINTENANT (paiement encaissé).
+  await admin
+    .from('booking_appointments')
+    .update({
+      status: 'confirmed',
+      payment_status: 'paid',
+      paid_at: now,
+      payment_reference: internalReference || candidates[0] || null,
+    })
+    .eq('id', appointmentId);
+
+  const commissionAmount = Number(paymentPayload.commission_amount)
+    || Math.round(amount * (Number(paymentPayload.commission_percent) || 0)) / 100;
+  const netAmount = Math.max(0, Math.round((amount - commissionAmount) * 100) / 100);
+
+  if (merchantId > 0 && netAmount > 0) {
+    await creditMerchantBooking(admin, {
+      merchantId,
+      amount: netAmount,
+      currency,
+      appointmentId,
+      commission: commissionAmount,
+      reference: internalReference || candidates[0] || '',
+    });
+  }
+
+  const message = `Réservation payée — #${appointmentId} — ${amount.toLocaleString('fr-FR')} ${currency}`;
+  if (merchantId > 0) {
+    try {
+      await admin.from('notifications').insert({
+        user_id: merchantId,
+        sender_id: 0,
+        type: 'booking',
+        message,
+        is_read: 0,
+        created_at: now,
+      });
+    } catch { /* best-effort */ }
+  }
+
+  return { ok: true, kind: 'booking', appointmentId, paymentId, amount, currency };
+}
+
+/**
+ * Crédite le portefeuille du commerce après une réservation payée.
+ * Montant NET de la commission plateforme, avec anti-doublon.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function creditMerchantBooking(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  admin: any,
+  params: { merchantId: number; amount: number; currency: string; appointmentId: number; commission: number; reference: string },
+): Promise<void> {
+  const { merchantId, amount, currency, appointmentId, commission, reference } = params;
+  if (!merchantId || !(amount > 0)) return;
+  try {
+    const { data: existing } = await admin
+      .from('wallet_transactions')
+      .select('id')
+      .eq('user_id', merchantId)
+      .eq('methode', 'vente_reservation')
+      .like('note', `%réservation #${appointmentId}%`)
+      .limit(1)
+      .maybeSingle();
+    if (existing) return;
+
+    const { data: owner } = await admin.from('users').select('solde').eq('id', merchantId).maybeSingle();
+    const next = Math.round((Number(owner?.solde) || 0) + amount);
+    await admin.from('users').update({ solde: next }).eq('id', merchantId);
+
+    await admin.from('wallet_transactions').insert({
+      user_id: merchantId,
+      type: 'recharge',
+      montant: amount,
+      methode: 'vente_reservation',
+      statut: 'complete',
+      reference: reference || null,
+      note: `Réservation payée en ligne — réservation #${appointmentId} (net de ${commission.toLocaleString('fr-FR')} ${currency} de frais)`,
+      created_at: new Date().toISOString(),
+    });
+  } catch (e) {
+    console.error('[feexpay-callback] credit booking wallet', e);
+  }
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -575,4 +875,172 @@ async function creditReferralCommission(
       note: `Commission parrainage — code ${code}`,
     });
   }
+}
+
+/**
+ * Crédite le portefeuille Zifek d'un marchand après une vente payée en ligne.
+ * Le montant crédité est NET de la commission plateforme.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function creditMerchantWallet(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  admin: any,
+  params: {
+    merchantId: number;
+    amount: number;
+    currency: string;
+    orderId: number;
+    commission: number;
+    reference: string;
+  },
+): Promise<void> {
+  const { merchantId, amount, currency, orderId, commission, reference } = params;
+  if (!merchantId || !(amount > 0)) return;
+
+  try {
+    // Anti-doublon : si une écriture existe déjà pour cette commande, on
+    // ne crédite pas une seconde fois.
+    const { data: existing } = await admin
+      .from('wallet_transactions')
+      .select('id')
+      .eq('user_id', merchantId)
+      .eq('methode', 'vente_boutique')
+      .like('note', `%commande #${orderId}%`)
+      .limit(1)
+      .maybeSingle();
+    if (existing) return;
+
+    const { data: owner } = await admin
+      .from('users')
+      .select('solde')
+      .eq('id', merchantId)
+      .maybeSingle();
+    const current = Number(owner?.solde) || 0;
+    const next = Math.round(current + amount);
+
+    const { error: balanceError } = await admin
+      .from('users')
+      .update({ solde: next })
+      .eq('id', merchantId);
+    if (balanceError) throw balanceError;
+
+    await admin.from('wallet_transactions').insert({
+      user_id: merchantId,
+      type: 'recharge',
+      montant: amount,
+      methode: 'vente_boutique',
+      statut: 'complete',
+      reference: reference || null,
+      note: `Vente payée en ligne — commande #${orderId} (net de ${commission.toLocaleString('fr-FR')} ${currency} de frais)`,
+      created_at: new Date().toISOString(),
+    });
+  } catch (e) {
+    console.error('[feexpay-callback] credit merchant wallet', e);
+  }
+}
+
+/**
+ * Confirme une recharge de portefeuille (référence « WALLET-<userId>-… »).
+ * Le solde n'est crédité qu'après confirmation réelle du paiement.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function confirmWalletTopup(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  admin: any,
+  internalReference: string,
+  candidates: string[],
+  status: string,
+  payload: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  const match = internalReference.match(/^WALLET-(\d+)-/i);
+  let userId = match ? Number(match[1]) : 0;
+
+  const { data: paymentRow } = await admin
+    .from('zifek_payments')
+    .select('id, user_id, amount, currency, status, reference, payload')
+    .in('reference', candidates)
+    .limit(1)
+    .maybeSingle();
+
+  const payment = paymentRow as Record<string, unknown> | null;
+  if (!payment) {
+    return { ok: false, reason: 'recharge_introuvable', userId, candidates };
+  }
+
+  let paymentPayload: Record<string, unknown> = {};
+  try {
+    paymentPayload = payment.payload ? JSON.parse(String(payment.payload)) : {};
+  } catch {
+    paymentPayload = {};
+  }
+  userId = Number(paymentPayload.user_id) || Number(payment.user_id) || userId;
+  const paymentId = Number(payment.id) || 0;
+
+  if (toStr(payment.status).toLowerCase() === 'paid') {
+    return { ok: true, already: true, kind: 'wallet_topup', userId };
+  }
+
+  if (status && !SUCCESS_STATES.has(status) && !FAILURE_STATES.has(status)) {
+    return { ok: true, pending: true, kind: 'wallet_topup', userId, status };
+  }
+
+  if (FAILURE_STATES.has(status)) {
+    const detail = declineLabel(payload);
+    await logDeclinedPayment(admin, {
+      flow: 'wallet_topup',
+      user_id: userId > 0 ? String(userId) : null,
+      amount: Number(payment.amount) || null,
+      currency: toStr(payment.currency) || null,
+      reference: internalReference || candidates[0] || null,
+      error_code: pickString(payload, ['reason', 'error_code', 'code']) || null,
+      error_message: `Recharge refusée — ${detail}`,
+      http_status: 200,
+      raw_response: JSON.stringify({ internalReference, candidates, status, payload }).slice(0, 4000),
+    }, gatewayFacts(payload));
+    await admin
+      .from('zifek_payments')
+      .update({ status: 'failed', updated_at: new Date().toISOString() })
+      .eq('id', paymentId);
+    return { ok: false, reason: 'paiement_non_reussi', kind: 'wallet_topup', userId, detail };
+  }
+
+  const amount = Number(paymentPayload.amount) || Number(payment.amount) || 0;
+  const currency = toStr(payment.currency) || 'MAD';
+  const now = new Date().toISOString();
+
+  // 1. Marque la transaction comme payée (idempotent : condition sur pending).
+  const { error: payError } = await admin
+    .from('zifek_payments')
+    .update({
+      status: 'paid',
+      updated_at: now,
+      payload: JSON.stringify({ ...paymentPayload, paid_at: now, gateway_status: status || 'success' }),
+    })
+    .eq('id', paymentId)
+    .eq('status', 'pending');
+  if (payError) return { ok: false, reason: payError.message };
+
+  if (userId > 0 && amount > 0) {
+    try {
+      const { data: owner } = await admin.from('users').select('solde').eq('id', userId).maybeSingle();
+      const current = Number(owner?.solde) || 0;
+      const next = Math.round(current + amount);
+      await admin.from('users').update({ solde: next }).eq('id', userId);
+      await admin.from('wallet_transactions').insert({
+        user_id: userId,
+        type: 'recharge',
+        montant: amount,
+        methode: 'feexpay',
+        statut: 'complete',
+        reference: internalReference || candidates[0] || null,
+        note: 'Recharge du portefeuille via FeexPay',
+        created_at: now,
+      });
+    } catch (e) {
+      console.error('[feexpay-callback] credit wallet', e);
+      return { ok: false, reason: 'credit_impossible', userId, amount };
+    }
+  }
+
+  return { ok: true, kind: 'wallet_topup', userId, amount, currency };
 }

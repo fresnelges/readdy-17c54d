@@ -6,6 +6,14 @@ import { listCoreStatuses } from '@/lib/coreSystem';
 import { pushNotification } from '@/lib/notifications';
 import { buildWhatsAppUrl, cleanWhatsAppNumber } from '@/hooks/useStoreWhatsApp';
 import { useThemePageTracking } from '@/hooks/useThemePageTracking';
+import {
+  getFeexPayActiveCountries,
+  resolveFeexPayNetworks,
+  type FeexPayConfig,
+} from '@/lib/feexpay';
+
+/** Durée pendant laquelle un créneau non payé reste tenu (minutes). */
+const HOLD_MINUTES = 15;
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 interface BookingService {
@@ -15,6 +23,8 @@ interface BookingService {
   duration: number;
   location: string;
   description: string;
+  price?: number | null;
+  currency?: string | null;
 }
 
 interface Availability {
@@ -42,6 +52,24 @@ interface Appointment {
   id: number;
   date: string;
   time: string;
+  status?: string | null;
+  payment_status?: string | null;
+  created_at?: string | null;
+}
+
+/**
+ * Un rendez-vous bloque-t-il le créneau ?
+ * Un paiement en cours ne le bloque que pendant quelques minutes :
+ * passé ce délai, le créneau redevient disponible pour les autres visiteurs.
+ */
+function isHoldingSlot(appt: Appointment): boolean {
+  const status = String(appt.status || '').toLowerCase();
+  if (status === 'cancelled') return false;
+  const paymentStatus = String(appt.payment_status || '').toLowerCase();
+  if (paymentStatus !== 'pending' && paymentStatus !== 'unpaid') return true;
+  const created = new Date(String(appt.created_at || '')).getTime();
+  if (!created) return false;
+  return Date.now() - created < HOLD_MINUTES * 60 * 1000;
 }
 
 interface OwnerInfo {
@@ -86,7 +114,7 @@ export default function BookingPage() {
   const [holidays, setHolidays] = useState<Holiday[]>([]);
   const [appointments, setAppointments] = useState<Appointment[]>([]);
   // Statuts métier du socle (portée « réservation ») pour les rendez-vous publics.
-  const [reservationStatuses, setReservationStatuses] = useState<{ code: string; label: string }[]>([]);
+  const [, setReservationStatuses] = useState<{ code: string; label: string }[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -103,6 +131,19 @@ export default function BookingPage() {
   const [submitting, setSubmitting] = useState(false);
   const [success, setSuccess] = useState(false);
   const [formError, setFormError] = useState('');
+
+  // ── Paiement Mobile Money (uniquement si le service est payant)
+  const [payConfig, setPayConfig] = useState<FeexPayConfig | null>(null);
+  const [payCountry, setPayCountry] = useState('');
+  const [payNetwork, setPayNetwork] = useState('');
+  const [payPhone, setPayPhone] = useState('');
+  const [pendingPayment, setPendingPayment] = useState<{
+    appointmentId: number;
+    reference: string;
+    amount: number;
+    currency: string;
+  } | null>(null);
+  const [paymentStatus, setPaymentStatus] = useState<'pending' | 'paid' | 'failed'>('pending');
 
   // Suivi de visite de la page de réservation publique (vues, IP, géo, provenance).
   // On attend que le service soit résolu pour rattacher la visite à son commerce.
@@ -177,7 +218,7 @@ export default function BookingPage() {
             supabase.from('booking_availabilities').select('*').eq('service_id', svc.id),
             supabase.from('booking_breaks').select('*').eq('service_id', svc.id),
             supabase.from('booking_holidays').select('*').eq('service_id', svc.id),
-            supabase.from('booking_appointments').select('id, date, time').eq('service_id', svc.id).neq('status', 'cancelled'),
+            supabase.from('booking_appointments').select('id, date, time, status, payment_status, created_at').eq('service_id', svc.id).neq('status', 'cancelled'),
             supabase.from('booking_availabilities').select('*').eq('service_id', 0),
             supabase.from('booking_breaks').select('*').eq('service_id', 0),
             supabase.from('booking_holidays').select('*').eq('service_id', 0),
@@ -200,7 +241,7 @@ export default function BookingPage() {
           setAvailabilities(Array.from(mergedAvail.values()) as Availability[]);
           setBreaks(Array.from(mergedBr.values()) as BreakSlot[]);
           setHolidays(Array.from(mergedHol.values()) as Holiday[]);
-          setAppointments((apRes.data || []) as Appointment[]);
+          setAppointments(((apRes.data || []) as Appointment[]).filter(isHoldingSlot));
         } else {
           setAvailabilities([]);
           setBreaks([]);
@@ -227,6 +268,62 @@ export default function BookingPage() {
     setSelectedTime(null);
     setCurrentStep('pick');
   }, [activeServiceId]);
+
+  const servicePrice = Number(service?.price || 0);
+  const serviceCurrency = service?.currency || 'MAD';
+
+  // Configuration Mobile Money (pays / opérateurs activés par le SuperAdmin).
+  useEffect(() => {
+    if (!service || servicePrice <= 0) return;
+    let active = true;
+    void (async () => {
+      const { data } = await supabase
+        .from('payment_providers')
+        .select('config, enabled')
+        .eq('provider', 'feexpay')
+        .maybeSingle();
+      if (!active) return;
+      const cfg = ((data?.config || {}) as FeexPayConfig) || null;
+      setPayConfig(cfg);
+      const countries = getFeexPayActiveCountries(cfg);
+      const firstCountry = String(cfg?.country || '') || countries[0]?.code || '';
+      setPayCountry((prev) => prev || firstCountry);
+      const nets = resolveFeexPayNetworks(cfg).filter((o) => o.enabled && o.country === firstCountry);
+      const defaultNet = String(cfg?.network || '');
+      setPayNetwork((prev) => prev || (nets.some((o) => o.slug === defaultNet) ? defaultNet : nets[0]?.slug || ''));
+    })();
+    return () => { active = false; };
+  }, [service, servicePrice]);
+
+  // Suivi du paiement : le créneau n'est confirmé qu'après encaissement.
+  useEffect(() => {
+    if (!pendingPayment) return;
+    let cancelled = false;
+    const check = async () => {
+      const { data } = await supabase
+        .from('booking_appointments')
+        .select('payment_status')
+        .eq('id', pendingPayment.appointmentId)
+        .maybeSingle();
+      if (cancelled) return;
+      const status = String((data as { payment_status?: string } | null)?.payment_status || 'pending').toLowerCase();
+      if (status === 'paid') {
+        setPaymentStatus('paid');
+        setSuccess(true);
+        setPendingPayment(null);
+        void pushNotification({
+          userId: service?.owner || 0,
+          type: 'booking',
+          message: `Réservation payée : ${service?.service_name}, ${selectedDate} à ${selectedTime}.`,
+        });
+      } else if (status === 'failed') {
+        setPaymentStatus('failed');
+      }
+    };
+    void check();
+    const timer = window.setInterval(() => { void check(); }, 6000);
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, [pendingPayment, service, selectedDate, selectedTime]);
 
   // ── Calendar helpers
   const firstOfMonth = new Date(calYear, calMonth, 1);
@@ -302,40 +399,80 @@ export default function BookingPage() {
       )
     : '';
 
+  // Filtre de disponibilité : on tient compte des RDV payés et des paiements
+  // encore en cours (hold de quelques minutes).
   // ── Submit booking
   const handleSubmit = async () => {
     if (!service || !selectedDate || !selectedTime) return;
     if (!formData.fullname.trim()) { setFormError('Le nom est requis'); return; }
     if (!formData.email.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(formData.email)) { setFormError('Email valide requis'); return; }
-
-    // Statut initial issu du socle : « confirmé » s'il existe, sinon premier statut, sinon 'confirmed'.
-    const initialStatus = reservationStatuses.find((s) => s.code === 'confirmed')?.code || reservationStatuses[0]?.code || 'confirmed';
+    if (servicePrice > 0) {
+      if (!payCountry || !payNetwork) { setFormError('Choisissez votre pays et votre opérateur Mobile Money.'); return; }
+      if (payPhone.trim().length < 8) { setFormError('Indiquez le numéro Mobile Money qui sera débité.'); return; }
+    }
 
     setSubmitting(true);
     setFormError('');
+    setPaymentStatus('pending');
 
     try {
-      const { data: appt, error: insertErr } = await supabase.from('booking_appointments').insert({
-        service_id: service.id,
-        fullname: formData.fullname.trim(),
-        email: formData.email.trim(),
-        phone: formData.phone.trim(),
-        message: formData.message.trim(),
-        date: selectedDate,
-        time: selectedTime,
-        status: initialStatus,
-      }).select('id').single();
+      const { data, error: fnError } = await supabase.functions.invoke('zcal-booking-checkout', {
+        body: {
+          serviceId: service.id,
+          date: selectedDate,
+          time: selectedTime,
+          fullname: formData.fullname.trim(),
+          email: formData.email.trim(),
+          phone: formData.phone.trim(),
+          message: formData.message.trim(),
+          country: payCountry,
+          network: payNetwork,
+          phoneNumber: payPhone,
+        },
+      });
 
-      if (insertErr) { setFormError('Erreur lors de la réservation. Veuillez réessayer.'); setSubmitting(false); return; }
+      if (fnError) {
+        let message = 'La réservation n’a pas pu être enregistrée.';
+        const ctx = (fnError as { context?: { json?: () => Promise<{ error?: string }> } }).context;
+        if (ctx && typeof ctx.json === 'function') {
+          try {
+            const parsed = await ctx.json();
+            if (parsed?.error) message = parsed.error;
+          } catch { /* message par défaut */ }
+        }
+        setFormError(message);
+        setSubmitting(false);
+        return;
+      }
 
-      // 🔔 Cloche + notification PWA du prestataire (avec son d'alerte).
+      const res = (data || {}) as {
+        free?: boolean;
+        pending?: boolean;
+        appointmentId?: number;
+        reference?: string;
+        amount?: number;
+        currency?: string;
+      };
+
+      if (res.pending && res.appointmentId) {
+        // Paiement Mobile Money : le créneau n'est PAS encore bloqué.
+        setPendingPayment({
+          appointmentId: Number(res.appointmentId),
+          reference: String(res.reference || ''),
+          amount: Number(res.amount) || servicePrice,
+          currency: String(res.currency || serviceCurrency),
+        });
+        setSubmitting(false);
+        return;
+      }
+
+      // Réservation gratuite : confirmée immédiatement.
       void pushNotification({
         userId: service.owner,
         type: 'booking',
         message: `Nouvelle réservation : ${service.service_name}, le ${selectedDate} à ${selectedTime} (${formData.fullname.trim()}).`,
       });
 
-      // Send notification email to owner via Edge Function
       if (owner?.email) {
         supabase.functions.invoke('send-booking-notification', {
           body: {
@@ -350,7 +487,7 @@ export default function BookingPage() {
             time: selectedTime,
             duration: service.duration,
           },
-        }).catch(() => { /* silent - email failure shouldn't block booking */ });
+        }).catch(() => { /* silencieux : l'email ne bloque pas la réservation */ });
       }
 
       setSuccess(true);
@@ -384,6 +521,58 @@ export default function BookingPage() {
     );
   }
 
+  // ── Paiement Mobile Money en cours (créneau non encore bloqué)
+  if (pendingPayment) {
+    return (
+      <div className="min-h-screen bg-background-50 flex flex-col items-center justify-center px-4">
+        <div className={`w-20 h-20 rounded-full flex items-center justify-center mb-5 ${
+          paymentStatus === 'failed' ? 'bg-red-50' : 'bg-secondary-100'
+        }`}>
+          <i className={`text-3xl ${
+            paymentStatus === 'failed' ? 'ri-close-line text-red-500' : 'ri-smartphone-line text-secondary-700'
+          }`}></i>
+        </div>
+        <h2 className="text-xl font-bold font-heading text-foreground-950 mb-2 text-center">
+          {paymentStatus === 'failed' ? 'Paiement refusé' : 'Paiement en cours'}
+        </h2>
+        <p className="text-sm text-foreground-500 text-center max-w-md mb-2 leading-relaxed">
+          {paymentStatus === 'failed'
+            ? 'Le paiement n’a pas abouti. Votre créneau n’a pas été bloqué, vous pouvez réessayer.'
+            : `Une demande de ${pendingPayment.amount.toLocaleString('fr-FR')} ${pendingPayment.currency} a été envoyée au ${payPhone}. Validez-la sur votre téléphone : votre créneau sera bloqué dès la confirmation.`}
+        </p>
+        <p className="text-xs text-foreground-400 text-center max-w-md mb-6">
+          {formatDateFr(selectedDate || '')} à {selectedTime} · {service?.service_name}
+        </p>
+
+        {pendingPayment.reference && (
+          <div className="px-3 py-2 bg-background-100/70 rounded-lg text-[11px] text-foreground-600 mb-5">
+            Référence : <span className="font-mono text-foreground-800 break-all">{pendingPayment.reference}</span>
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          {paymentStatus !== 'failed' && (
+            <span className="flex items-center gap-2 px-4 py-2 rounded-full bg-secondary-50 text-secondary-700 text-xs font-medium">
+              <i className="ri-loader-4-line animate-spin"></i>
+              En attente de la confirmation de l’opérateur…
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={() => { setPendingPayment(null); setPaymentStatus('pending'); }}
+            className="px-5 py-2.5 rounded-full bg-background-100 text-foreground-700 text-sm font-medium hover:bg-background-200/70 transition-colors cursor-pointer whitespace-nowrap"
+          >
+            {paymentStatus === 'failed' ? 'Réessayer' : 'Annuler et revenir'}
+          </button>
+        </div>
+
+        <p className="text-[11px] text-foreground-400 text-center max-w-md mt-6 leading-relaxed">
+          Le créneau reste réservé pendant {HOLD_MINUTES} minutes le temps du paiement. Passé ce délai sans confirmation, il redevient disponible.
+        </p>
+      </div>
+    );
+  }
+
   // ── Success
   if (success) {
     return (
@@ -397,8 +586,7 @@ export default function BookingPage() {
         </p>
         <p className="text-xs text-foreground-400 text-center max-w-md mb-8">
           {service?.service_name} ({service?.duration} min) — Un email de confirmation sera envoyé à {formData.email}
-        </p>
-        <button onClick={() => navigate('/')} className="px-6 py-2.5 bg-primary-500 text-background-50 rounded-full text-sm font-medium cursor-pointer whitespace-nowrap">
+        </p>        <button onClick={() => navigate('/')} className="px-6 py-2.5 bg-primary-500 text-background-50 rounded-full text-sm font-medium cursor-pointer whitespace-nowrap">
           Retour à l'accueil
         </button>
       </div>
@@ -480,6 +668,11 @@ export default function BookingPage() {
                       <i className="ri-calendar-check-line text-lg text-accent-600"></i>
                     </div>
                     <h3 className="text-sm font-semibold text-foreground-900">{s.service_name}</h3>
+                    {Number(s.price || 0) > 0 && (
+                      <p className="text-xs font-semibold text-accent-700 mt-0.5">
+                        {Number(s.price).toLocaleString('fr-FR')} {s.currency || 'MAD'}
+                      </p>
+                    )}
                   </div>
                   <div className="space-y-1.5 text-xs text-foreground-500">
                     <span className="flex items-center gap-1.5"><i className="ri-time-line"></i>{s.duration} minutes</span>
@@ -737,6 +930,69 @@ export default function BookingPage() {
                     <p className="text-[10px] text-foreground-400 text-right mt-0.5">{formData.message.length}/500</p>
                   </div>
 
+                  {servicePrice > 0 && (
+                    <div className="rounded-lg border border-accent-200/70 bg-accent-50/60 p-3">
+                      <div className="flex items-center justify-between gap-3 mb-1">
+                        <span className="text-xs font-medium text-accent-800 flex items-center gap-1.5">
+                          <i className="ri-secure-payment-line"></i>
+                          Paiement Mobile Money requis
+                        </span>
+                        <span className="text-base font-bold font-heading text-accent-900 whitespace-nowrap">
+                          {servicePrice.toLocaleString('fr-FR')} {serviceCurrency}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-accent-700 leading-relaxed">
+                        Votre créneau est bloqué uniquement après confirmation du paiement.
+                      </p>
+                    </div>
+                  )}
+
+                  {servicePrice > 0 && (
+                    <div className="space-y-3">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-xs font-medium text-foreground-600 mb-1">Pays</label>
+                          <select
+                            value={payCountry}
+                            onChange={(e) => {
+                              const c = e.target.value;
+                              setPayCountry(c);
+                              const first = resolveFeexPayNetworks(payConfig).find((o) => o.enabled && o.country === c);
+                              setPayNetwork(first?.slug || '');
+                            }}
+                            className="w-full px-3 py-2.5 text-sm border border-background-200/70 rounded-lg bg-background-50 text-foreground-800 focus:outline-none focus:border-primary-300 cursor-pointer"
+                          >
+                            {getFeexPayActiveCountries(payConfig).map((c) => (
+                              <option key={c.code} value={c.code}>{c.label}</option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-xs font-medium text-foreground-600 mb-1">Opérateur</label>
+                          <select
+                            value={payNetwork}
+                            onChange={(e) => setPayNetwork(e.target.value)}
+                            className="w-full px-3 py-2.5 text-sm border border-background-200/70 rounded-lg bg-background-50 text-foreground-800 focus:outline-none focus:border-primary-300 cursor-pointer"
+                          >
+                            {resolveFeexPayNetworks(payConfig).filter((o) => o.enabled && o.country === payCountry).map((o) => (
+                              <option key={`${o.country}-${o.slug}`} value={o.slug}>{o.label}</option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-foreground-600 mb-1">Numéro Mobile Money à débiter *</label>
+                        <input
+                          type="tel"
+                          value={payPhone}
+                          onChange={(e) => setPayPhone(e.target.value)}
+                          placeholder="Ex. 01 23 45 67 89"
+                          className="w-full px-3 py-2.5 text-sm border border-background-200/70 rounded-lg bg-background-50 text-foreground-800 focus:outline-none focus:border-primary-300"
+                        />
+                      </div>
+                    </div>
+                  )}
+
                   {formError && (
                     <div className="p-3 bg-red-50 text-red-700 rounded-lg text-sm flex items-center gap-2">
                       <i className="ri-error-warning-line"></i>
@@ -752,6 +1008,11 @@ export default function BookingPage() {
                     {submitting ? (
                       <span className="flex items-center justify-center gap-2">
                         <i className="ri-loader-4-line animate-spin"></i>Réservation en cours...
+                      </span>
+                    ) : servicePrice > 0 ? (
+                      <span className="flex items-center justify-center gap-2">
+                        <i className="ri-secure-payment-line"></i>
+                        Payer {servicePrice.toLocaleString('fr-FR')} {serviceCurrency} et réserver
                       </span>
                     ) : (
                       'Confirmer la réservation'

@@ -186,19 +186,7 @@ Deno.serve(async (req: Request) => {
       .maybeSingle();
 
     const scope = settings?.scope === 'all' ? 'all' : 'subscriptions';
-    if (scope !== 'all') {
-      await logFailedAttempt(admin, {
-        ...attemptLog,
-        error_message: "Le paiement en ligne n'est pas activé pour les boutiques.",
-        error_code: 'scope_subscriptions',
-      });
-      return json({
-        error: "Le paiement en ligne n'est pas activé pour les boutiques.",
-        reason: 'scope_subscriptions',
-      }, 403);
-    }
-
-    const commissionPercent = toNumber(settings?.commission_percent) || 6;
+    let commissionPercent = toNumber(settings?.commission_percent) || 6;
 
     // 2. Moyen de paiement activé
     const { data: provider } = await admin
@@ -258,7 +246,35 @@ Deno.serve(async (req: Request) => {
       return json({ error: 'Montant de commande invalide.' }, 400);
     }
 
-    // 4. Anti-doublon : réutilise une demande récente en attente
+    // 4. Autorisation du commerce : la portée « toute la plateforme » ouvre
+    //    le paiement à tout le monde ; sinon, le SuperAdmin doit avoir
+    //    explicitement autorisé CETTE boutique (merchant_payment_access).
+    let accessRow: { enabled?: boolean; commission_percent?: number | null } | null = null;
+    if (scope !== 'all' && merchantId > 0) {
+      const { data: acc } = await admin
+        .from('merchant_payment_access')
+        .select('enabled, commission_percent')
+        .eq('commerce_id', merchantId)
+        .maybeSingle();
+      accessRow = (acc as { enabled?: boolean; commission_percent?: number | null } | null) || null;
+    }
+    const merchantEnabled = scope === 'all' || accessRow?.enabled === true;
+    if (!merchantEnabled) {
+      await logFailedAttempt(admin, {
+        ...attemptLog,
+        error_message: "Le paiement en ligne n'est pas activé pour cette boutique.",
+        error_code: 'merchant_not_enabled',
+      });
+      return json({
+        error: "Le paiement en ligne n'est pas encore activé pour cette boutique.",
+        reason: 'merchant_not_enabled',
+      }, 403);
+    }
+    if (accessRow && toNumber(accessRow.commission_percent) > 0) {
+      commissionPercent = toNumber(accessRow.commission_percent);
+    }
+
+    // 4bis. Anti-doublon : réutilise une demande récente en attente
     const referencePrefix = `SHOP-${orderId}-`;
     const { data: pendingRows } = await admin
       .from('zifek_payments')

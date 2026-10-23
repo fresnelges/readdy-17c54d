@@ -339,8 +339,14 @@ export default function CommandePublic() {
       });
 
       setOrderId(createdId);
+      // 🔒 Produits digitaux : les fichiers ne sont JAMAIS exposés avant le
+      // paiement. En paiement en ligne, l'accès est débloqué par le serveur
+      // dès la confirmation de l'opérateur.
+      const requiresOnlinePayment = payMode === 'online' && Boolean(platform?.shopOnlineEnabled);
       setDigitalDownloads(
-        digitalItems.map((i) => ({ name: i.product.name, url: i.product.digital_file_url || null })),
+        requiresOnlinePayment
+          ? []
+          : digitalItems.map((i) => ({ name: i.product.name, url: i.product.digital_file_url || null })),
       );
 
       // Paiement en ligne : la demande n'est créée qu'après la commande.
@@ -420,6 +426,21 @@ export default function CommandePublic() {
                   <p className="text-xs text-foreground-600 mt-0.5 leading-relaxed">
                     Votre commande est bien enregistrée. Le paiement en ligne n&apos;a pas pu être initié : {payError}
                     {' '}Le marchand vous contactera pour finaliser le règlement.
+                  </p>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {digitalDownloads.length === 0 && allDigital && payResult && (
+            <div className="mb-6 text-left bg-secondary-50 border border-secondary-100 rounded-xl p-5">
+              <div className="flex items-start gap-2">
+                <i className="ri-lock-line text-secondary-600 mt-0.5"></i>
+                <div>
+                  <p className="text-sm font-semibold text-foreground-900">Vos fichiers seront débloqués après paiement</p>
+                  <p className="text-xs text-foreground-600 mt-0.5 leading-relaxed">
+                    Dès que l’opérateur confirme votre paiement, l’accès à vos produits digitaux est
+                    ouvert automatiquement dans votre espace client (onglet Téléchargements).
                   </p>
                 </div>
               </div>

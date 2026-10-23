@@ -6,6 +6,7 @@ import { useBrand } from '@/hooks/useBrand';
 import { listFiles, uploadToSeaweedFS, deleteFile, type SeaweedFile } from '@/lib/seaweedfs';
 import ClientDashboardNavbar from './components/ClientDashboardNavbar';
 import ClientSidebar from './components/ClientSidebar';
+import ClientMobileDrawer from './components/ClientMobileDrawer';
 import ClosetTab from './components/ClosetTab';
 import OutfitBuilderTab from './components/OutfitBuilderTab';
 import ClientChatTab from './components/ClientChatTab';
@@ -19,10 +20,10 @@ import BesoinsPanel from '@/components/feature/BesoinsPanel';
 import MissionsPanel from '@/components/feature/MissionsPanel';
 import CreatorEarningsTab from './components/CreatorEarningsTab';
 import MobileBottomNav from '@/components/feature/MobileBottomNav';
+import ClientAssistantDock from '@/components/feature/ClientAssistantDock';
 import FavoritesTab from './components/FavoritesTab';
 import ProfileLocationCard from './components/ProfileLocationCard';
 import CreditRemindersBanner from '@/components/feature/CreditRemindersBanner';
-import PlatformVersionBadge from '@/components/feature/PlatformVersionBadge';
 import TenantColorBridge from '@/components/feature/TenantColorBridge';
 
 function formatDate(dateStr: string): string {
@@ -160,7 +161,7 @@ export default function ClientDashboardPage() {
     <div className="min-h-screen bg-background-50 flex flex-col">
       <TenantColorBridge />
       <ClientDashboardNavbar
-        onMenuToggle={() => setMobileMenuOpen(!mobileMenuOpen)}
+        onMenuToggle={() => setMobileMenuOpen((v) => !v)}
         menuOpen={mobileMenuOpen}
         onOpenCart={handleOpenCart}
       />
@@ -168,141 +169,19 @@ export default function ClientDashboardPage() {
       <main className="flex-1 pb-16 lg:pb-0">
         <CreditRemindersBanner />
         <div className="flex items-stretch min-h-[calc(100vh-4rem)]">
-          {/* Mobile menu — fashion edition */}
-          {mobileMenuOpen && (
-            <div className="md:hidden fixed top-14 left-0 right-0 z-40 max-h-[calc(100vh-3.5rem)] overflow-y-auto bg-background-50 border-b border-background-200/30 animate-fade-in shadow-lg">
-              {/* User card */}
-              <div className="px-4 pt-4 pb-3">
-                <div className="flex items-center gap-3 p-3 bg-background-50 border border-background-200/40 rounded-xl">
-                  <div className="w-10 h-10 rounded-full bg-foreground-100 flex items-center justify-center overflow-hidden flex-shrink-0 ring-2 ring-background-50">
-                    {user.image ? (
-                      <img src={user.image} alt="" className="w-full h-full object-cover" />
-                    ) : (
-                      <span className="text-foreground-600 font-bold text-sm">{user.name?.charAt(0)?.toUpperCase() || '?'}</span>
-                    )}
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-sm font-semibold text-foreground-900 truncate">{user.name}</p>
-                    <p className="text-[11px] text-foreground-500 truncate">@{user.user_name}</p>
-                  </div>
-                </div>
-              </div>
+          {/* Tiroir de navigation (mobile / tablette étroite) */}
+          <ClientMobileDrawer
+            open={mobileMenuOpen}
+            user={user}
+            brandName={brand.name}
+            activeTab={activeTab}
+            fileCount={files.length}
+            upcomingCount={upcomingCount}
+            onClose={() => setMobileMenuOpen(false)}
+            onLogout={handleLogout}
+          />
 
-              {/* Section: Compte (remonté en premier) */}
-              <div className="px-4 mt-2 mb-1">
-                <span className="text-[10px] font-semibold text-foreground-400 tracking-[0.12em] uppercase px-2">Compte</span>
-              </div>
-              <div className="px-2 flex flex-col gap-0.5">
-                {[
-                  { id: 'overview' as const, icon: 'ri-dashboard-line', label: 'Tableau de bord' },
-                  { id: 'profile' as const, icon: 'ri-user-settings-line', label: 'Mon profil' },
-                  { id: 'store' as const, icon: 'ri-store-2-line', label: 'Mes soldes magasin' },
-                  { id: 'favorites' as const, icon: 'ri-heart-3-line', label: 'Mes favoris' },
-                  { id: 'chat' as const, icon: 'ri-robot-2-line', label: 'Chat IA' },
-                  { id: 'messages' as const, icon: 'ri-chat-smile-3-line', label: 'Messages' },
-                  { id: 'orders' as const, icon: 'ri-shopping-bag-3-line', label: 'Mes achats' },
-                  { id: 'payments' as const, icon: 'ri-receipt-line', label: 'Historique des paiements' },
-                  { id: 'besoins' as const, icon: 'ri-hand-heart-line', label: 'Besoins' },
-                  { id: 'missions' as const, icon: 'ri-megaphone-line', label: 'Missions' },
-                  { id: 'revenues' as const, icon: 'ri-money-dollar-circle-line', label: 'Mes gains créateur' },
-                ].map((item) => (
-                  <Link
-                    key={item.id}
-                    to={`/mon-compte/${item.id}`}
-                    onClick={() => setMobileMenuOpen(false)}
-                    className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all cursor-pointer whitespace-nowrap no-underline ${
-                      activeTab === item.id
-                        ? 'bg-foreground-100/60 text-foreground-900'
-                        : 'text-foreground-500 hover:text-foreground-700 hover:bg-background-100'
-                    }`}
-                  >
-                    <i className={`${item.icon} text-base`}></i>
-                    {item.label}
-                  </Link>
-                ))}
-              </div>
-
-              {/* Section: Espace */}
-              <div className="px-4 mt-2 mb-1">
-                <span className="text-[10px] font-semibold text-foreground-400 tracking-[0.12em] uppercase px-2">Espace</span>
-              </div>
-              <div className="px-2 flex flex-col gap-0.5">
-                {[
-                  { id: 'outfits' as const, icon: 'ri-shirt-line', label: 'Mon Dressing' },
-                  { id: 'closet' as const, icon: 'ri-t-shirt-line', label: 'Mon Armoire' },
-                  { id: 'files' as const, icon: 'ri-folder-3-line', label: 'Mes fichiers', count: files.length },
-                  { id: 'downloads' as const, icon: 'ri-download-cloud-2-line', label: 'Mes téléchargements' },
-                ].map((item) => (
-                  <Link
-                    key={item.id}
-                    to={`/mon-compte/${item.id}`}
-                    onClick={() => setMobileMenuOpen(false)}
-                    className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all cursor-pointer whitespace-nowrap no-underline ${
-                      activeTab === item.id
-                        ? 'bg-foreground-100/60 text-foreground-900'
-                        : 'text-foreground-500 hover:text-foreground-700 hover:bg-background-100'
-                    }`}
-                  >
-                    <i className={`${item.icon} text-base`}></i>
-                    {item.label}
-                    {'count' in item && item.count > 0 && (
-                      <span className="ml-auto text-[11px] text-foreground-400 bg-background-200/70 px-1.5 py-0.5 rounded-full">{item.count}</span>
-                    )}
-                  </Link>
-                ))}
-              </div>
-
-              {/* Section: Agenda */}
-              <div className="px-4 mt-2 mb-1">
-                <span className="text-[10px] font-semibold text-foreground-400 tracking-[0.12em] uppercase px-2">Agenda</span>
-              </div>
-              <div className="px-2 flex flex-col gap-0.5">
-                <Link
-                  to="/mon-planning"
-                  onClick={() => setMobileMenuOpen(false)}
-                  className="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium text-foreground-500 hover:text-foreground-700 hover:bg-background-100 transition-all cursor-pointer whitespace-nowrap no-underline"
-                >
-                  <i className="ri-calendar-2-line text-base"></i>
-                  Planning semaine
-                  {upcomingCount > 0 && (
-                    <span className="ml-auto px-2 py-0.5 rounded-full bg-accent-100 text-accent-700 text-[10px] font-bold">{upcomingCount}</span>
-                  )}
-                </Link>
-                <Link
-                  to="/missions-campagnes"
-                  onClick={() => setMobileMenuOpen(false)}
-                  className="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium text-foreground-500 hover:text-foreground-700 hover:bg-background-100 transition-all cursor-pointer whitespace-nowrap no-underline"
-                >
-                  <i className="ri-fire-line text-base"></i>
-                  Campagnes créateurs
-                </Link>
-              </div>
-
-              {/* Bottom actions */}
-              <div className="px-4 py-3 mt-2 border-t border-background-200/40">
-                <Link
-                  to="/"
-                  onClick={() => setMobileMenuOpen(false)}
-                  className="flex items-center gap-3 px-3 py-2.5 rounded-lg text-xs font-medium text-foreground-500 hover:text-foreground-700 hover:bg-background-100 transition-colors cursor-pointer"
-                >
-                  <i className="ri-home-4-line text-sm"></i>
-                  Accueil {brand.name}
-                </Link>
-                <button
-                  onClick={handleLogout}
-                  className="flex items-center gap-3 px-3 py-2.5 rounded-lg text-xs font-medium text-foreground-400 hover:text-red-600 hover:bg-red-50/60 transition-colors cursor-pointer w-full mt-0.5"
-                >
-                  <i className="ri-logout-box-line text-sm"></i>
-                  Déconnexion
-                </button>
-                <div className="pt-3 mt-1 flex justify-center">
-                  <PlatformVersionBadge />
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* Sidebar — desktop fashion edition (repliable) */}
+          {/* Sidebar — desktop (repliable) */}
           <ClientSidebar
             user={user}
             brandName={brand.name}
@@ -513,6 +392,9 @@ export default function ClientDashboardPage() {
           </div>
         </div>
       </main>
+
+      {/* Chat IA flottant : accessible depuis n'importe quel onglet du compte */}
+      <ClientAssistantDock />
 
       {/* Navigation mobile (barre inférieure) — toujours accessible */}
       <MobileBottomNav

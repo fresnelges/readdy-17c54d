@@ -6,12 +6,18 @@ import { fetchErrorAlerts, type PlatformErrorAlert } from '@/lib/platformLogs';
 // SuperAdmin (badge sur « Logs Système ») + liste pour le panneau.
 // ─────────────────────────────────────────────────────────────
 
-export default function usePlatformErrorAlerts(pollMs = 60000) {
+export default function usePlatformErrorAlerts(pollMs = 60000, enabled = true) {
   const [alerts, setAlerts] = useState<PlatformErrorAlert[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
+    // 🚫 Aucune requête tant que l'utilisateur n'est pas authentifié :
+    // sinon le back-office générait des 401 sur les pages publiques.
+    if (!enabled) {
+      setLoading(false);
+      return;
+    }
     try {
       const rows = await fetchErrorAlerts(true, 20);
       setAlerts(rows);
@@ -21,9 +27,13 @@ export default function usePlatformErrorAlerts(pollMs = 60000) {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [enabled]);
 
   useEffect(() => {
+    if (!enabled) {
+      setLoading(false);
+      return;
+    }
     void refresh();
     const onAlert = () => void refresh();
     window.addEventListener('zifek:platform-alert', onAlert);

@@ -12,6 +12,8 @@ interface BookingService {
   location: string;
   description: string;
   statut: number;
+  price?: number | null;
+  currency?: string | null;
 }
 
 interface Availability {
@@ -48,6 +50,9 @@ interface Appointment {
   time: string;
   status: string;
   message: string;
+  amount?: number | null;
+  currency?: string | null;
+  payment_status?: string | null;
 }
 
 type TabKey = 'calendar' | 'availability' | 'unavailability' | 'services';
@@ -59,6 +64,7 @@ const SHORT_DAYS = ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim'];
 const STATUS_COLORS: Record<string, string> = {
   confirmed: 'bg-accent-100 text-accent-800',
   pending: 'bg-amber-100 text-amber-800',
+  pending_payment: 'bg-amber-100 text-amber-800',
   cancelled: 'bg-red-100 text-red-800',
   completed: 'bg-emerald-100 text-emerald-800',
 };
@@ -66,6 +72,7 @@ const STATUS_COLORS: Record<string, string> = {
 const STATUS_LABELS: Record<string, string> = {
   confirmed: 'Confirmé',
   pending: 'En attente',
+  pending_payment: 'Paiement en attente',
   cancelled: 'Annulé',
   completed: 'Terminé',
 };
@@ -149,7 +156,7 @@ export default function ZCalendarPage() {
   const [calYear, setCalYear] = useState(new Date().getFullYear());
 
   // Service form
-  const [svcForm, setSvcForm] = useState({ service_name: '', duration: 30, location: '', description: '' });
+  const [svcForm, setSvcForm] = useState({ service_name: '', duration: 30, location: '', description: '', price: 0 });
   const [editingService, setEditingService] = useState<number | null>(null);
   const [showSvcForm, setShowSvcForm] = useState(false);
 
@@ -292,6 +299,7 @@ export default function ZCalendarPage() {
       duration: svcForm.duration,
       location: svcForm.location,
       description: svcForm.description,
+      price: Number(svcForm.price) || 0,
       statut: 1,
     }).select('id').single();
     if (createErr) { console.error('Erreur création service:', createErr); alert('Erreur : ' + createErr.message); return; }
@@ -326,7 +334,7 @@ export default function ZCalendarPage() {
     }
 
     setShowSvcForm(false);
-    setSvcForm({ service_name: '', duration: 30, location: '', description: '' });
+    setSvcForm({ service_name: '', duration: 30, location: '', description: '', price: 0 });
     fetchAll();
   };
 
@@ -336,10 +344,11 @@ export default function ZCalendarPage() {
       duration: svcForm.duration,
       location: svcForm.location,
       description: svcForm.description,
+      price: Number(svcForm.price) || 0,
     }).eq('id', id);
     setEditingService(null);
     setShowSvcForm(false);
-    setSvcForm({ service_name: '', duration: 30, location: '', description: '' });
+    setSvcForm({ service_name: '', duration: 30, location: '', description: '', price: 0 });
     fetchAll();
   };
 
@@ -351,7 +360,7 @@ export default function ZCalendarPage() {
 
   const startEditService = (svc: BookingService) => {
     setEditingService(svc.id);
-    setSvcForm({ service_name: svc.service_name, duration: svc.duration || 30, location: svc.location || '', description: svc.description || '' });
+    setSvcForm({ service_name: svc.service_name, duration: svc.duration || 30, location: svc.location || '', description: svc.description || '', price: Number(svc.price) || 0 });
     setShowSvcForm(true);
   };
 
@@ -923,6 +932,24 @@ function CalendarTab({
                   <span>{selectedAppt.phone}</span>
                 </div>
               )}
+              <div className="flex items-center gap-2">
+                <i className="ri-secure-payment-line w-4 text-center text-foreground-400"></i>
+                {String(selectedAppt.payment_status || '').toLowerCase() === 'paid' ? (
+                  <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-accent-100 text-accent-800">
+                    Payé — {Number(selectedAppt.amount || 0).toLocaleString('fr-FR')} {selectedAppt.currency || 'MAD'}
+                  </span>
+                ) : String(selectedAppt.payment_status || '').toLowerCase() === 'pending' ? (
+                  <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-100 text-amber-800">
+                    Paiement en attente — {Number(selectedAppt.amount || 0).toLocaleString('fr-FR')} {selectedAppt.currency || 'MAD'}
+                  </span>
+                ) : Number(selectedAppt.amount || 0) > 0 ? (
+                  <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-red-50 text-red-600">
+                    Non payé — {Number(selectedAppt.amount).toLocaleString('fr-FR')} {selectedAppt.currency || 'MAD'}
+                  </span>
+                ) : (
+                  <span className="text-xs text-foreground-500">Réservation gratuite</span>
+                )}
+              </div>
               {selectedAppt.message && (
                 <div className="flex items-start gap-2 text-foreground-600">
                   <i className="ri-message-2-line w-4 text-center mt-0.5"></i>
@@ -1265,7 +1292,7 @@ function ServicesTab({
           Vos services de réservation
         </h3>
         <button
-          onClick={() => { setEditingService(null); setShowSvcForm(true); setSvcForm({ service_name: '', duration: 30, location: '', description: '' }); }}
+          onClick={() => { setEditingService(null); setShowSvcForm(true); setSvcForm({ service_name: '', duration: 30, location: '', description: '', price: 0 }); }}
           className="px-4 py-1.5 bg-primary-500 text-background-50 rounded-full text-xs font-medium cursor-pointer hover:bg-primary-600 transition-colors whitespace-nowrap"
         >
           <i className="ri-add-line mr-1"></i>Nouveau service
@@ -1278,7 +1305,7 @@ function ServicesTab({
             svcForm={svcForm}
             setSvcForm={setSvcForm}
             onSave={editingService ? () => handleUpdateService(editingService) : handleCreateService}
-            onCancel={() => { setShowSvcForm(false); setEditingService(null); setSvcForm({ service_name: '', duration: 30, location: '', description: '' }); }}
+            onCancel={() => { setShowSvcForm(false); setEditingService(null); setSvcForm({ service_name: '', duration: 30, location: '', description: '', price: 0 }); }}
             saveLabel={editingService ? 'Mettre à jour' : 'Créer le service'}
           />
         </div>
@@ -1303,6 +1330,13 @@ function ServicesTab({
                   <h4 className="text-sm font-semibold text-foreground-900 truncate">{svc.service_name}</h4>
                   <div className="flex items-center gap-3 mt-1.5 flex-wrap">
                     <span className="text-xs text-accent-700 bg-accent-50 px-2 py-0.5 rounded-full font-medium">{svc.duration} min</span>
+                    {Number(svc.price || 0) > 0 ? (
+                      <span className="text-xs text-primary-700 bg-primary-50 px-2 py-0.5 rounded-full font-semibold">
+                        {Number(svc.price).toLocaleString('fr-FR')} {svc.currency || 'MAD'}
+                      </span>
+                    ) : (
+                      <span className="text-xs text-foreground-400 bg-background-100 px-2 py-0.5 rounded-full font-medium">Gratuit</span>
+                    )}
                     {svc.location && <span className="text-xs text-foreground-500 truncate"><i className="ri-map-pin-line mr-0.5"></i>{svc.location}</span>}
                   </div>
                 </div>
@@ -1404,6 +1438,21 @@ function ServiceForm({ svcForm, setSvcForm, onSave, onCancel, saveLabel }: any) 
           >
             {[10, 15, 20, 30, 45, 60, 90, 120].map((d) => <option key={d} value={d}>{d} minutes</option>)}
           </select>
+        </div>
+        <div>
+          <label className="block text-xs font-medium text-foreground-600 mb-1">Prix du créneau</label>
+          <input
+            type="number"
+            min={0}
+            step="1"
+            value={svcForm.price ?? 0}
+            onChange={(e) => setSvcForm({ ...svcForm, price: Number(e.target.value) || 0 })}
+            placeholder="0 = réservation gratuite"
+            className="w-full px-3 py-2 text-sm border border-background-200/70 rounded-lg bg-background-50 text-foreground-800 focus:outline-none focus:border-primary-300"
+          />
+          <p className="text-[10px] text-foreground-400 mt-1 leading-relaxed">
+            À 0, la réservation reste gratuite. Au-dessus, le client paie en Mobile Money et le créneau n’est bloqué qu’après encaissement.
+          </p>
         </div>
         <div className="sm:col-span-2">
           <label className="block text-xs font-medium text-foreground-600 mb-1">Lieu</label>

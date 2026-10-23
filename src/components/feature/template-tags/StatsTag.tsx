@@ -27,15 +27,17 @@ export default function StatsTag() {
 
     // mesclients uses 'idshop' instead of 'owner'
     const mesclientsQuery = (isTenant && tenant)
-      ? supabase.from('mesclients').select('id', { count: 'exact', head: true }).eq('idshop', tenant.id)
-      : supabase.from('mesclients').select('id', { count: 'exact', head: true });
+      ? supabase.from('mesclients').select('id', { count: 'exact' }).eq('idshop', tenant.id).limit(1)
+      : supabase.from('mesclients').select('id', { count: 'exact' }).limit(1);
 
+    // ⚠️ Comptage sans requête HEAD : certaines passerelles renvoient une
+    // erreur 502 sur HEAD, ce qui affichait une fausse panne sur l'accueil.
     Promise.all([
-      ownerFilter(supabase.from('product_items').select('id', { count: 'exact', head: true }).eq('status', 'active')),
-      ownerFilter(supabase.from('nospartenairesservices').select('id', { count: 'exact', head: true })),
-      ownerFilter(supabase.from('partenaires').select('id', { count: 'exact', head: true })),
-      ownerFilter(supabase.from('equipe').select('id', { count: 'exact', head: true })),
-      ownerFilter(supabase.from('temoignage').select('id', { count: 'exact', head: true })),
+      ownerFilter(supabase.from('product_items').select('id', { count: 'exact' }).eq('status', 'active').limit(1)),
+      ownerFilter(supabase.from('nospartenairesservices').select('id', { count: 'exact' }).limit(1)),
+      ownerFilter(supabase.from('partenaires').select('id', { count: 'exact' }).limit(1)),
+      ownerFilter(supabase.from('equipe').select('id', { count: 'exact' }).limit(1)),
+      ownerFilter(supabase.from('temoignage').select('id', { count: 'exact' }).limit(1)),
       mesclientsQuery,
     ])
       .then((results) => {

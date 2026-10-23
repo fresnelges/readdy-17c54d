@@ -6,7 +6,7 @@ import ChatVoiceNote from '@/pages/client/dashboard/components/ChatVoiceNote';
 import type { AssistantDocument } from '@/pages/dashboard/apps/mon-assistant/types';
 import VoiceInputButton from '@/components/feature/VoiceInputButton';
 import { useMerchantVoice } from '@/hooks/useMerchantVoice';
-import { invokeAssistant, loadAssistantHistory } from '@/lib/assistantChat';
+import { invokeAssistant, loadAssistantHistory, type StoredMessage } from '@/lib/assistantChat';
 import { uploadVoiceNote } from '@/lib/voiceStorage';
 import type { VoiceResult } from '@/hooks/useVoiceDictation';
 
@@ -20,6 +20,35 @@ interface DockMessage {
 
 const WELCOME =
   "Bonjour ! Je suis votre assistant Zifek. Je connais vos ventes, vos clients, vos produits et vos applications. Posez-moi une question, dictez-la au micro, ou demandez-moi de rédiger et publier un article de blog.";
+
+interface DockConversation {
+  key: string;
+  label: string;
+  count: number;
+  messages: StoredMessage[];
+}
+
+/** Regroupe l'historique en conversations (une par jour), la plus récente d'abord. */
+function groupConversations(history: StoredMessage[]): DockConversation[] {
+  const byDay = new Map<string, StoredMessage[]>();
+  history.forEach((m) => {
+    const day = (m.date || '').slice(0, 10) || 'inconnu';
+    const list = byDay.get(day) || [];
+    list.push(m);
+    byDay.set(day, list);
+  });
+  return [...byDay.entries()]
+    .sort((a, b) => (a[0] < b[0] ? 1 : -1))
+    .map(([day, list]) => {
+      const firstQuestion = list.find((m) => m.role === 'user')?.content || 'Conversation';
+      return {
+        key: day,
+        label: firstQuestion.length > 62 ? `${firstQuestion.slice(0, 62)}…` : firstQuestion,
+        count: list.length,
+        messages: list,
+      };
+    });
+}
 
 const QUICK_QUESTIONS = [
   'Comment se portent mes ventes ?',
@@ -55,10 +84,15 @@ export default function AssistantDock() {
   const merchantVoice = useMerchantVoice();
   const location = useLocation();
   const [open, setOpen] = useState(false);
+  // Badge « Nouvelle réponse » : apparaît quand l'assistant répond alors que
+  // le panneau est fermé.
+  const [unread, setUnread] = useState(false);
   const [messages, setMessages] = useState<DockMessage[]>([{ role: 'assistant', content: WELCOME }]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [view, setView] = useState<'chat' | 'history'>('chat');
+  const [conversations, setConversations] = useState<DockConversation[]>([]);
   const [blogOpen, setBlogOpen] = useState(false);
   const [topic, setTopic] = useState('');
   const [publishing, setPublishing] = useState(false);
@@ -70,16 +104,27 @@ export default function AssistantDock() {
     if (open) endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
   }, [messages, loading, open]);
 
+  // 🔔 Signale une réponse non lue sur la bulle flottante.
+  useEffect(() => {
+    if (open) {
+      setUnread(false);
+      return;
+    }
+    const last = messages[messages.length - 1];
+    if (last?.role === 'assistant' && messages.length > 1) setUnread(true);
+  }, [messages, open]);
+
   // ── Restauration de l'historique (une seule fois) ──
   useEffect(() => {
     if (!open || !user?.id || historyLoadedRef.current) return;
     historyLoadedRef.current = true;
     void (async () => {
-      const history = await loadAssistantHistory(user.id, 60);
+      const history = await loadAssistantHistory(user.id, 200);
       if (history.length === 0) return;
+      setConversations(groupConversations(history));
       setMessages((prev) => [
         ...prev,
-        ...history.map((m) => ({ role: m.role, content: m.content, audio: m.audio })),
+        ...history.slice(-60).map((m) => ({ role: m.role, content: m.content, audio: m.audio })),
       ]);
     })();
   }, [open, user?.id]);
@@ -120,6 +165,23 @@ export default function AssistantDock() {
   }, [user, loading]);
 
   const ask = useCallback(() => { void send(input); }, [send, input]);
+
+  /** Repart d'une conversation vierge. */
+  const startNewConversation = useCallback(() => {
+    setMessages([{ role: 'assistant', content: WELCOME }]);
+    setError(null);
+    setView('chat');
+  }, []);
+
+  /** Reprend une conversation enregistrée (chargée dans le fil). */
+  const openConversation = useCallback((conv: DockConversation) => {
+    setMessages([
+      { role: 'assistant', content: WELCOME },
+      ...conv.messages.map((m) => ({ role: m.role, content: m.content, audio: m.audio })),
+    ]);
+    setError(null);
+    setView('chat');
+  }, []);
 
   // ── Note vocale : le TEXTE part directement à l'IA, l'audio s'affiche ──
   const handleVoiceNote = useCallback((result: VoiceResult) => {
@@ -175,13 +237,20 @@ export default function AssistantDock() {
       {!open && (
         <button
           type="button"
-          onClick={() => setOpen(true)}
+          onClick={() => { setUnread(false); setOpen(true); }}
           className="fixed bottom-20 lg:bottom-6 right-4 lg:right-6 z-40 w-14 h-14 rounded-full bg-primary-500 text-background-50 flex items-center justify-center shadow-lg hover:bg-primary-600 transition-colors cursor-pointer"
-          title="Ouvrir mon assistant"
-          aria-label="Ouvrir mon assistant"
+          title={unread ? 'Nouvelle réponse de l’assistant' : 'Ouvrir mon assistant'}
+          aria-label={unread ? 'Nouvelle réponse de l’assistant' : 'Ouvrir mon assistant'}
         >
           <i className="ri-robot-2-line text-2xl"></i>
-          <span className="absolute -top-0.5 -right-0.5 w-3 h-3 rounded-full bg-accent-500 border-2 border-background-50"></span>
+          {unread ? (
+            <span className="absolute -top-1.5 -right-1.5 flex items-center gap-1 pl-1 pr-2 h-6 rounded-full bg-accent-500 text-background-50 text-[10px] font-bold border-2 border-background-50 whitespace-nowrap">
+              <i className="ri-notification-3-fill text-[11px]"></i>
+              Nouvelle réponse
+            </span>
+          ) : (
+            <span className="absolute -top-0.5 -right-0.5 w-3 h-3 rounded-full bg-accent-500 border-2 border-background-50"></span>
+          )}
         </button>
       )}
 
@@ -202,6 +271,17 @@ export default function AssistantDock() {
                 {loading ? 'en train d’écrire…' : 'Connecté à votre commerce'}
               </p>
             </div>
+            <button
+              type="button"
+              onClick={() => setView((v) => (v === 'chat' ? 'history' : 'chat'))}
+              className={`w-8 h-8 flex items-center justify-center rounded-full transition-colors cursor-pointer ${
+                view === 'history' ? 'bg-accent-100 text-accent-700' : 'text-foreground-500 hover:bg-background-100'
+              }`}
+              title="Mes conversations"
+              aria-label="Mes conversations"
+            >
+              <i className="ri-history-line text-sm"></i>
+            </button>
             <Link
               to="/dashboard/mon-assistant"
               className="w-8 h-8 flex items-center justify-center rounded-full text-foreground-500 hover:bg-background-100 transition-colors cursor-pointer"
@@ -221,7 +301,38 @@ export default function AssistantDock() {
 
           {/* Messages */}
           <div className="flex-1 min-h-0 overflow-y-auto px-3 py-3 space-y-3">
-            {messages.map((m, i) => (
+            {view === 'history' ? (
+              <div className="space-y-2">
+                <button
+                  type="button"
+                  onClick={startNewConversation}
+                  className="w-full flex items-center gap-2 px-3 py-2.5 rounded-lg bg-primary-500 text-background-50 text-xs font-semibold hover:bg-primary-600 transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <i className="ri-add-line"></i>
+                  Nouvelle conversation
+                </button>
+                {conversations.length === 0 && (
+                  <p className="text-[11px] text-foreground-500 text-center py-6">
+                    Aucune conversation enregistrée pour le moment.
+                  </p>
+                )}
+                {conversations.map((conv) => (
+                  <button
+                    key={conv.key}
+                    type="button"
+                    onClick={() => openConversation(conv)}
+                    className="w-full text-left px-3 py-2.5 rounded-lg border border-background-200/70 bg-background-50 hover:border-primary-300 hover:bg-background-100 transition-colors cursor-pointer"
+                  >
+                    <span className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide text-foreground-400">
+                      <i className="ri-calendar-2-line"></i>
+                      {conv.key === 'inconnu' ? 'Date inconnue' : new Date(conv.key).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' })}
+                      <span className="ml-auto text-foreground-400">{conv.count} message{conv.count > 1 ? 's' : ''}</span>
+                    </span>
+                    <span className="mt-1 block text-xs font-medium text-foreground-800 line-clamp-2">{conv.label}</span>
+                  </button>
+                ))}
+              </div>
+            ) : messages.map((m, i) => (
               m.audio ? (
                 <div key={i} className="flex justify-end">
                   <div className="max-w-[85%] px-3 py-2.5 rounded-2xl rounded-tr-md bg-accent-500 text-background-50">

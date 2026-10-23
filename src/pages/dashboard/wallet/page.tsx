@@ -9,6 +9,9 @@ import {
 import { convertAmount, normalizeCurrency } from '@/lib/currency';
 import { supabase } from '@/lib/supabase';
 import { listCommissionsForParrain, type CommissionParrainage } from '@/lib/parrainage';
+import WalletTopUpModal from '@/components/feature/WalletTopUpModal';
+import WithdrawalPanel from '@/components/feature/WithdrawalPanel';
+import EarningsTab from '@/pages/dashboard/wallet/components/EarningsTab';
 
 interface MissionDue {
   id: number;
@@ -23,6 +26,10 @@ const METHOD_META: Record<string, { label: string; icon: string; className: stri
   admin: { label: 'Administrateur', icon: 'ri-shield-star-line', className: 'bg-secondary-100 text-secondary-700' },
   paypal: { label: 'PayPal', icon: 'ri-paypal-line', className: 'bg-accent-100 text-accent-700' },
   stripe: { label: 'Stripe', icon: 'ri-bank-card-line', className: 'bg-accent-100 text-accent-700' },
+  feexpay: { label: 'Mobile Money', icon: 'ri-smartphone-line', className: 'bg-accent-100 text-accent-700' },
+  vente_boutique: { label: 'Vente boutique', icon: 'ri-store-3-line', className: 'bg-accent-100 text-accent-700' },
+  retrait: { label: 'Retrait', icon: 'ri-bank-card-2-line', className: 'bg-secondary-100 text-secondary-700' },
+  parrainage: { label: 'Parrainage', icon: 'ri-share-circle-line', className: 'bg-accent-100 text-accent-700' },
 };
 
 function methodMeta(m: string) {
@@ -53,6 +60,8 @@ export default function DashboardWalletPage() {
   const [missionsDue, setMissionsDue] = useState<MissionDue[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [topUpOpen, setTopUpOpen] = useState(false);
+  const [tab, setTab] = useState<'overview' | 'earnings'>('overview');
 
   const monaie = user?.monaie || 'MAD';
 
@@ -130,6 +139,34 @@ export default function DashboardWalletPage() {
         </p>
       </div>
 
+      {/* Onglets */}
+      <div className="flex items-center gap-0.5 bg-background-100 rounded-full p-1 w-fit mb-5">
+        {([
+          { key: 'overview' as const, label: 'Portefeuille', icon: 'ri-wallet-3-line' },
+          { key: 'earnings' as const, label: 'Mes gains', icon: 'ri-line-chart-line' },
+        ]).map((item) => (
+          <button
+            key={item.key}
+            type="button"
+            onClick={() => setTab(item.key)}
+            className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+              tab === item.key ? 'bg-background-50 text-foreground-900' : 'text-foreground-500 hover:text-foreground-700'
+            }`}
+          >
+            <i className={`${item.icon} text-sm`}></i>
+            {item.label}
+          </button>
+        ))}
+      </div>
+
+      {tab === 'earnings' ? (
+        <EarningsTab
+          userId={user?.id || 0}
+          currency={monaie}
+          onRequestWithdrawal={() => { setTab('overview'); }}
+        />
+      ) : (
+        <>
       {/* Solde + recharge */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 mb-6">
         <div className="bg-background-50 border border-background-200/70 rounded-lg p-5">
@@ -142,7 +179,8 @@ export default function DashboardWalletPage() {
             <span className="text-base font-medium text-foreground-500">{monaie}</span>
           </div>
           <p className="text-xs text-foreground-400 mt-3">
-            Utilisez ce solde pour payer vos abonnements de stockage et services.
+            Ce solde encaisse vos ventes en ligne et vous permet de payer vos abonnements et services.
+            Un retrait peut être demandé à tout moment.
           </p>
         </div>
 
@@ -151,30 +189,38 @@ export default function DashboardWalletPage() {
             <i className="ri-add-circle-line text-primary-500"></i>
             {t('wallet.recharge', { defaultValue: 'Recharger le portefeuille' })}
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <button
-              disabled
-              title="Connectez PayPal depuis les intégrations pour activer la recharge"
-              className="flex items-center justify-center gap-2 px-4 py-3 rounded-lg text-sm font-medium whitespace-nowrap cursor-not-allowed bg-background-100 text-foreground-400 border border-background-200/70 opacity-70"
-            >
-              <i className="ri-paypal-line text-lg"></i>
-              {t('wallet.via_paypal', { defaultValue: 'Recharger via PayPal' })}
-            </button>
-            <button
-              disabled
-              title="Connectez Stripe depuis les intégrations pour activer la recharge"
-              className="flex items-center justify-center gap-2 px-4 py-3 rounded-lg text-sm font-medium whitespace-nowrap cursor-not-allowed bg-background-100 text-foreground-400 border border-background-200/70 opacity-70"
-            >
-              <i className="ri-bank-card-line text-lg"></i>
-              {t('wallet.via_stripe', { defaultValue: 'Recharger via Stripe' })}
-            </button>
-          </div>
-          <p className="text-xs text-foreground-400 mt-3">
-            Le paiement en ligne (PayPal / Stripe) sera activé dès que vous aurez connecté ces
-            passerelles. En attendant, un administrateur peut créditer votre portefeuille manuellement.
+          <button
+            type="button"
+            onClick={() => setTopUpOpen(true)}
+            className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-lg text-sm font-semibold whitespace-nowrap cursor-pointer bg-primary-500 text-background-50 hover:bg-primary-600 transition-colors"
+          >
+            <i className="ri-smartphone-line text-lg"></i>
+            Recharger via Mobile Money
+          </button>
+          <p className="text-xs text-foreground-400 mt-3 leading-relaxed">
+            Paiement sécurisé Mobile Money (FeexPay) : le montant est prélevé sur votre compte
+            et votre solde Zifek est crédité automatiquement dès la confirmation de l’opérateur.
           </p>
         </div>
       </div>
+
+      {/* Retraits */}
+      <div className="mb-6">
+        <WithdrawalPanel
+          userId={user?.id || 0}
+          currency={monaie}
+          balance={balance}
+          onChanged={() => { void load(); }}
+        />
+      </div>
+
+      <WalletTopUpModal
+        open={topUpOpen}
+        userId={user?.id || 0}
+        currency={monaie}
+        onClose={() => setTopUpOpen(false)}
+        onCredited={() => { void load(); }}
+      />
 
       {error && (
         <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700">{error}</div>
@@ -344,6 +390,8 @@ export default function DashboardWalletPage() {
           </div>
         )}
       </div>
+        </>
+      )}
     </div>
   );
 }

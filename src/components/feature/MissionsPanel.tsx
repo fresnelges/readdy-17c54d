@@ -57,6 +57,14 @@ const TABS: { id: Tab; label: string; icon: string }[] = [
   { id: 'mes-candidatures', label: 'Mes candidatures', icon: 'ri-send-plane-line' },
 ];
 
+/** Catégories de mission (type de contenu à publier). */
+const CONTENT_CATEGORIES = [
+  { key: 'all', label: 'Toutes catégories', icon: 'ri-apps-2-line' },
+  { key: 'video', label: 'Vidéo', icon: 'ri-video-line' },
+  { key: 'images', label: 'Images', icon: 'ri-image-line' },
+  { key: 'post', label: 'Post / texte', icon: 'ri-file-text-line' },
+];
+
 export default function MissionsPanel({ user, typecompte }: Props) {
   const [missions, setMissions] = useState<Mission[]>([]);
   const [candidatures, setCandidatures] = useState<MissionCandidature[]>([]);
@@ -65,6 +73,7 @@ export default function MissionsPanel({ user, typecompte }: Props) {
   const [tab, setTab] = useState<Tab>('campagnes');
   const [query, setQuery] = useState('');
   const [platformFilter, setPlatformFilter] = useState('all');
+  const [categoryFilter, setCategoryFilter] = useState('all');
   const [createOpen, setCreateOpen] = useState(false);
   const [postuler, setPostuler] = useState<Mission | null>(null);
   const [detail, setDetail] = useState<Mission | null>(null);
@@ -114,6 +123,7 @@ export default function MissionsPanel({ user, typecompte }: Props) {
 
   const lists = useMemo(() => {
     const match = (m: Mission) => {
+      if (categoryFilter !== 'all' && (m.type_contenu || '') !== categoryFilter) return false;
       if (platformFilter !== 'all' && !(m.plateformes || []).includes(platformFilter)) return false;
       const q = query.trim().toLowerCase();
       if (!q) return true;
@@ -126,7 +136,7 @@ export default function MissionsPanel({ user, typecompte }: Props) {
       .sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
     const candidaturesList = missions.filter((m) => !!myCandidatureOf(m.id));
     return { campagnes, mine, candidaturesList };
-  }, [missions, myId, platformFilter, query, myCandidatureOf]);
+  }, [missions, myId, platformFilter, categoryFilter, query, myCandidatureOf]);
 
   const current = tab === 'campagnes'
     ? lists.campagnes
@@ -311,7 +321,27 @@ export default function MissionsPanel({ user, typecompte }: Props) {
       )}
 
       {tab === 'campagnes' && (
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 mb-5">
+        <div className="flex flex-col gap-3 mb-5">
+          {/* Filtre par catégorie (type de contenu demandé) */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[10px] font-semibold uppercase tracking-[0.1em] text-foreground-400 mr-1">Catégorie</span>
+            {CONTENT_CATEGORIES.map((c) => (
+              <button
+                key={c.key}
+                onClick={() => setCategoryFilter(c.key)}
+                className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                  categoryFilter === c.key
+                    ? 'bg-primary-500 text-background-50'
+                    : 'bg-background-100 text-foreground-600 hover:bg-background-200/70'
+                }`}
+              >
+                <i className={c.icon}></i>
+                {c.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-1.5">
             <button
               onClick={() => setPlatformFilter('all')}
@@ -343,6 +373,7 @@ export default function MissionsPanel({ user, typecompte }: Props) {
               placeholder="Rechercher une mission, une ville…"
               className="w-full h-11 pl-9 pr-3 rounded-lg border border-background-200/70 bg-background-50 text-sm text-foreground-950 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300"
             />
+          </div>
           </div>
         </div>
       )}

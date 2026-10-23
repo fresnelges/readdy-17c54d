@@ -48,6 +48,8 @@ const NAV_ITEMS: NavItem[] = [
   { icon: 'ri-price-tag-2-line', label: "Formules d'abonnement", tkey: 'sa.plans', path: '/superadmin/plans', permission: null },
   { icon: 'ri-bill-line', label: 'Mes abonnements', tkey: 'sa.subscriptions', path: '/superadmin/subscriptions', permission: null },
   { icon: 'ri-secure-payment-line', label: 'Paiements plateforme', tkey: 'sa.payments', path: '/superadmin/payments', permission: null },
+  { icon: 'ri-store-3-line', label: 'Paiement des commerces', tkey: 'sa.commercePayments', path: '/superadmin/commerce-payments', permission: null },
+  { icon: 'ri-bank-card-2-line', label: 'Retraits commerces', tkey: 'sa.withdrawals', path: '/superadmin/withdrawals', permission: null },
   { icon: 'ri-webhook-line', label: 'Webhooks FeexPay', tkey: 'sa.webhooks', path: '/superadmin/webhooks/feexpay', permission: null },
   { icon: 'ri-database-2-line', label: 'Base de données & API', tkey: 'sa.database', path: '/superadmin/database', permission: 'database.read' },
   { icon: 'ri-terminal-line', label: 'Logs Système', tkey: 'sa.logs', path: '/superadmin/logs', permission: 'logs.read' },
@@ -66,9 +68,11 @@ export default function SuperAdminLayout() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const platform = usePlatformPermissions();
   // 🚨 Alertes de pic d'erreurs : compteur live visible partout dans le back-office.
-  const { count: errorAlertCount } = usePlatformErrorAlerts(60000);
+  // On n'interroge le journal qu'une fois la session SuperAdmin établie.
+  const alertsEnabled = !!user && isSuperAdmin(user.typecompte);
+  const { count: errorAlertCount } = usePlatformErrorAlerts(60000, alertsEnabled);
   // 💳 Pastille « paiement échoué » : lien direct vers la ligne du journal.
-  const { count: failedPaymentCount, lastId: lastFailedPaymentId, last: lastFailedPayment } = useFailedPaymentAlerts(60000);
+  const { count: failedPaymentCount, lastId: lastFailedPaymentId, last: lastFailedPayment } = useFailedPaymentAlerts(60000, alertsEnabled);
   const failedPaymentLink = `/superadmin/logs?tab=payments${lastFailedPaymentId ? `&attempt=${lastFailedPaymentId}` : ''}`;
 
   const visibleNav = NAV_ITEMS.filter((item) => platform.has(item.permission));

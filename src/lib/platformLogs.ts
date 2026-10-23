@@ -46,6 +46,11 @@ const NOISE_PATTERNS: RegExp[] = [
   /tiktok\.com/i,
   /linkedin\.com\/px/i,
   /bat\.bing\.com/i,
+  // Géolocalisation IP gratuite (suggestion de devise) : un 429 signifie
+  // simplement « quota atteint », ce n'est pas une panne de la plateforme.
+  /ipwho\.is/i,
+  /ipapi\.co/i,
+  /ipinfo\.io/i,
   /chrome-extension:\/\//i,
   /moz-extension:\/\//i,
   /safari-extension:\/\//i,

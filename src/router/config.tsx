@@ -141,6 +141,8 @@ import SuperAdminReseaux from "../pages/superadmin/reseaux/page";
 import SuperAdminParrainage from "../pages/superadmin/parrainage/page";
 import SuperAdminSubscriptions from "../pages/superadmin/subscriptions/page";
 import SuperAdminPayments from "../pages/superadmin/payments/page";
+import SuperAdminWithdrawals from "../pages/superadmin/withdrawals/page";
+import SuperAdminCommercePayments from "../pages/superadmin/commerce-payments/page";
 import FeexPayWebhookPage from "../pages/superadmin/webhooks/feexpay/page";
 import SuperAdminPlans from "../pages/superadmin/plans/page";
 import SuperAdminCore from "../pages/superadmin/core/page";
@@ -568,6 +570,8 @@ const routes: RouteObject[] = [
       { path: "plans", element: <SuperAdminPlans /> },
       { path: "subscriptions", element: <SuperAdminSubscriptions /> },
       { path: "payments", element: <SuperAdminPayments /> },
+      { path: "withdrawals", element: <SuperAdminWithdrawals /> },
+      { path: "commerce-payments", element: <SuperAdminCommercePayments /> },
       { path: "webhooks/feexpay", element: <FeexPayWebhookPage /> },
       { path: "core", element: <SuperAdminCore /> },
       { path: "database", element: <SuperAdminDatabase /> },

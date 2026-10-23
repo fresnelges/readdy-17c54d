@@ -152,17 +152,43 @@ Deno.serve(async (req: Request) => {
     });
 
     const body = (await req.json().catch(() => null)) as
-      | { subscriptionId?: number | string; reference?: string }
+      | { subscriptionId?: number | string; reference?: string; widgetStatus?: string; transactionReference?: string }
       | null;
     const subscriptionId = Number(body?.subscriptionId) || 0;
     const reference = toStr(body?.reference);
+    // Indices fournis par le SDK FeexPay juste après le paiement.
+    const widgetStatus = toStr(body?.widgetStatus).toLowerCase();
+    const transactionReference = toStr(body?.transactionReference);
+
+    /**
+     * L'appelant (JWT) est-il le propriétaire de l'abonnement ?
+     * Contrôle indispensable avant toute confirmation privilégiée : la fonction
+     * est publique (verify_jwt = false) et ne doit jamais se fier au corps seul.
+     */
+    const isSubscriptionOwner = async (rowUserId: unknown): Promise<boolean> => {
+      const ownerId = Number(rowUserId) || 0;
+      if (!ownerId) return false;
+      const token = (req.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '').trim();
+      const anonKey = Deno.env.get('SUPABASE_ANON_KEY') || '';
+      if (!token || !anonKey) return false;
+      try {
+        const authClient = createClient(supabaseUrl, anonKey, {
+          auth: { persistSession: false, autoRefreshToken: false },
+        });
+        const { data, error } = await authClient.auth.getUser(token);
+        if (error || !data?.user) return false;
+        return String(data.user.id) === String(ownerId);
+      } catch {
+        return false;
+      }
+    };
 
     if (!subscriptionId && !reference) {
       return json({ error: 'subscriptionId ou reference requis.' }, 400);
     }
 
     const COLUMNS =
-      'id, plan, period, prix, monaie, status, payment_method, last_payment_id, next_billing_date, updated_at';
+      'id, user_id, plan, period, prix, monaie, status, payment_method, last_payment_id, next_billing_date, updated_at';
     let row: Record<string, unknown> | null = null;
 
     if (reference) {
@@ -205,11 +231,60 @@ Deno.serve(async (req: Request) => {
       const config = (provider?.config || {}) as Record<string, unknown>;
       const apiKey = toStr(config.api_key);
 
-      if (apiKey && storedReference) {
-        gateway = await fetchGatewayStatus(normalizeBaseUrl(config.api_url), apiKey, storedReference);
+      if (apiKey) {
+        // On interroge d'abord la référence de transaction remontée par le SDK,
+        // puis notre propre référence interne.
+        const refsToTry = [transactionReference, storedReference].filter((r): r is string => Boolean(r));
+        for (const ref of refsToTry) {
+          gateway = await fetchGatewayStatus(normalizeBaseUrl(config.api_url), apiKey, ref);
+          if (gateway) break;
+        }
       }
 
-      if (gateway && SUCCESS_STATES.has(gateway.status)) {
+      // La passerelle ne répond pas (référence inconnue, webhook non reçu…)
+      // MAIS le SDK FeexPay a confirmé le paiement sur le téléphone : on
+      // valide l'abonnement, uniquement pour son propriétaire authentifié.
+      const widgetConfirmed = !gateway
+        && SUCCESS_STATES.has(widgetStatus)
+        && (await isSubscriptionOwner(row.user_id));
+
+      if (widgetConfirmed) {
+        const period = toStr(row.period) || 'monthly';
+        const today = new Date();
+        const next = addMonths(today, period === 'yearly' ? 12 : 1);
+        const fmt = (d: Date) => d.toISOString().split('T')[0];
+        const { error: upErr } = await admin
+          .from('package_subscriptions')
+          .update({
+            status: 'paid',
+            start_date: fmt(today),
+            next_billing_date: fmt(next),
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', row.id);
+        if (!upErr) {
+          status = 'paid';
+          row.next_billing_date = fmt(next);
+          try {
+            await admin.from('payment_attempt_logs').insert({
+              provider: 'feexpay',
+              flow: 'subscription',
+              status: 'confirmed',
+              subscription_id: Number(row.id) || null,
+              amount: Number(row.prix) || null,
+              currency: toStr(row.monaie) || null,
+              reference: transactionReference || storedReference || null,
+              http_status: 200,
+              endpoint: 'widget-confirmed',
+              error_message: null,
+              raw_response: JSON.stringify({ widgetStatus, transactionReference }).slice(0, 2000),
+              created_at: new Date().toISOString(),
+            });
+          } catch {
+            /* journal best-effort */
+          }
+        }
+      } else if (gateway && SUCCESS_STATES.has(gateway.status)) {
         const period = toStr(row.period) || 'monthly';
         const today = new Date();
         const next = addMonths(today, period === 'yearly' ? 12 : 1);
