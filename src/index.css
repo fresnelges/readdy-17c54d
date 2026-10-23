@@ -423,3 +423,16 @@ h1, h2, h3, h4, h5, h6 {
   color: #0a0a0a !important;
   background-color: #ffffff !important;
 }
+
+/* ── Rangées de navigation / listes défilables horizontalement ──
+   Le défilement reste possible (molette, doigt) mais sans barre visible, pour
+   que les liens de navigation restent accessibles à toutes les largeurs. */
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}

@@ -3,7 +3,7 @@ import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import { useTenant } from '@/hooks/useTenant';
 import { getMainSiteUrl } from '@/lib/domain';
 import { resolveStoreName } from '@/lib/display';
-import { THEME_BASE_CSS } from '@/lib/themeBaseCss';
+import { THEME_BASE_CSS, THEME_SCOPE_CSS } from '@/lib/themeBaseCss';
 import { isStyledTheme } from '@/lib/themeUsability';
 import TenantThemeShell from './TenantThemeShell';
 import TenantHome from './TenantHome';
@@ -120,6 +120,10 @@ export default function TenantStore() {
 
   const storeName = resolveStoreName(tenant, theme);
 
+  // Les @import ne sont pas valides dans une couche CSS : on les retire
+  // (les polices du thème sont chargées séparément par <TenantFonts/>).
+  const themeSheet = (theme?.stylesheet || '').replace(/@import[^;]+;/gi, '');
+
   // Le type de compte détermine les sections autorisées sur le site public.
   const caps = getStoreCapabilities(tenant.type);
 
@@ -130,18 +134,28 @@ export default function TenantStore() {
   return (
     <BrowserRouter basename={__BASE_PATH__}>
       <div className={`min-h-screen flex flex-col ${hasThemeStylesheet ? '' : 'bg-background-50'}`}>
-        {/* Socle de classes du thème (hérité si le thème ne les redéfinit pas) */}
-        <style>{THEME_BASE_CSS}</style>
+        {/* Socle de classes du thème (hérité si le thème ne les redéfinit pas).
+            ⚠️ Injecté dans une couche CSS dédiée : ainsi les règles génériques
+            du thème (h1…h6, p, a, .card, .container…) ne peuvent JAMAIS écraser
+            les classes Tailwind des pages de l'application (titres énormes,
+            cartes géantes, barres de navigation déformées). */}
+        <style>{`@layer zifek-theme {${THEME_BASE_CSS}}`}</style>
 
         {/* Charte graphique du tenant (couleur principale → variables --chart-*) */}
         {theme?.chartPaletteCss && (
           <style>{theme.chartPaletteCss}</style>
         )}
 
-        {/* Feuille de style du thème (surcharge le socle) */}
-        {theme?.stylesheet && (
-          <style>{theme.stylesheet}</style>
+        {/* Feuille de style du thème (surcharge le socle), elle aussi isolée
+            dans la même couche : le thème garde la main sur ses propres
+            gabarits, mais pas sur l'interface de l'application. */}
+        {themeSheet && (
+          <style>{`@layer zifek-theme {${themeSheet}}`}</style>
         )}
+
+        {/* Typographie des gabarits du thème, strictement limitée à
+            .zifek-theme-scope (contenu injecté par le thème). */}
+        <style>{THEME_SCOPE_CSS}</style>
 
         <TenantFonts extraFont={theme?.fontFamily} />
 

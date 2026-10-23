@@ -63,7 +63,7 @@ function SectionHeading({
 }) {
   return (
     <div className="flex items-end justify-between mb-6 gap-3">
-      <h2 className="text-xl md:text-2xl font-bold font-heading text-foreground-950 flex items-center">
+      <h2 className="text-lg md:text-xl font-bold font-heading text-foreground-950 flex items-center">
         <i className={`${icon} mr-2 text-primary-500`}></i>
         {title}
       </h2>
@@ -271,7 +271,7 @@ export default function MarketplaceHome() {
       <section key="categories" className="py-10 md:py-14">
         <div className="w-full px-4 md:px-6 max-w-7xl mx-auto">
           <SectionHeading icon="ri-apps-2-line" title="Catégories populaires" linkTo="/categories" />
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 md:gap-4">
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2.5 md:gap-3">
             {categories.slice(0, 12).map((cat) => {
               const img = resolveMediaUrl(cat.image_couverture);
               return (
@@ -280,7 +280,7 @@ export default function MarketplaceHome() {
                   to={`/marketplace/categorie/${cat.id}`}
                   className="group rounded-lg overflow-hidden border border-background-200/70 bg-background-50 no-underline hover:border-background-300/60 transition-colors"
                 >
-                  <div className="h-24 md:h-28 bg-background-100 overflow-hidden">
+                  <div className="h-20 md:h-24 bg-background-100 overflow-hidden">
                     {img ? (
                       <img
                         src={img}
@@ -311,7 +311,7 @@ export default function MarketplaceHome() {
       <section key="annonces" className="py-10 md:py-14 bg-background-100/50">
         <div className="w-full px-4 md:px-6 max-w-7xl mx-auto">
           <SectionHeading icon="ri-megaphone-line" title="Annonces récentes" linkTo="/annonces" />
-          <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 md:gap-5">
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 md:gap-4">
             {annonces.map((a, i) => (
               <AnnonceCard
                 key={a.id}
@@ -343,7 +343,7 @@ export default function MarketplaceHome() {
       <section key="produits" className="py-10 md:py-14">
         <div className="w-full px-4 md:px-6 max-w-7xl mx-auto">
           <SectionHeading icon="ri-shopping-bag-3-line" title="Produits des vendeurs" linkTo="/marketplace/produits" />
-          <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 md:gap-5">
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 md:gap-4">
             {produits.map((a) => (
               <AnnonceCard key={a.id} annonce={a} monaie={monaie} sellerName={a.idvendeur ? sellerNames[a.idvendeur] : undefined} sellerRating={a.idvendeur ? sellerRatings[a.idvendeur] : undefined} />
             ))}
@@ -466,7 +466,7 @@ export default function MarketplaceHome() {
       <section key="services" className="py-10 md:py-14">
         <div className="w-full px-4 md:px-6 max-w-7xl mx-auto">
           <SectionHeading icon="ri-service-line" title="Services des vendeurs" linkTo="/marketplace/services" />
-          <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 md:gap-5">
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 md:gap-4">
             {services.map((a) => (
               <AnnonceCard key={a.id} annonce={a} monaie={monaie} sellerName={a.idvendeur ? sellerNames[a.idvendeur] : undefined} sellerRating={a.idvendeur ? sellerRatings[a.idvendeur] : undefined} />
             ))}

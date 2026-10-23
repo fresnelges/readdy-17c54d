@@ -8,6 +8,29 @@
 // tout surcharger. Il consomme les variables de charte du marchand
 // (--chart-*) générées depuis sa couleur principale.
 
+export const THEME_SCOPE_CSS = `
+  /* Typographie de base, limitée au contenu réellement issu du thème
+     (.zifek-theme-scope). Ces règles restent hors couche CSS pour garder la
+     priorité voulue à l'intérieur des gabarits du thème, sans jamais toucher
+     aux pages de l'application (boutique, panier, compte…). */
+  .zifek-theme-scope h1, .zifek-theme-scope h2, .zifek-theme-scope h3,
+  .zifek-theme-scope h4, .zifek-theme-scope h5, .zifek-theme-scope h6 {
+    font-family: 'Playfair Display', Georgia, serif;
+    font-weight: 600;
+    line-height: 1.15;
+    letter-spacing: -0.02em;
+    color: var(--chart-fg, #1a1817);
+  }
+  .zifek-theme-scope h1 { font-size: clamp(2.2rem, 5vw, 3.6rem); }
+  .zifek-theme-scope h2 { font-size: clamp(1.6rem, 3.5vw, 2.3rem); }
+  .zifek-theme-scope h3 { font-size: clamp(1.15rem, 2vw, 1.45rem); }
+  .zifek-theme-scope h4 { font-size: 1.08rem; }
+  .zifek-theme-scope h5 { font-family: 'Inter', sans-serif; font-size: 0.8rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; }
+  .zifek-theme-scope p { line-height: 1.7; }
+  .zifek-theme-scope a { text-decoration: none; color: inherit; }
+  .zifek-theme-scope ul { list-style: none; }
+`;
+
 export const THEME_BASE_CSS = `
 h1, h2, h3, h4, h5, h6 { font-family: 'Playfair Display', Georgia, serif; font-weight: 600; line-height: 1.15; letter-spacing: -0.02em; color: var(--chart-fg, #1a1817); }
 h1 { font-size: clamp(2.2rem, 5vw, 3.6rem); }

@@ -362,12 +362,16 @@ export default function TemplateRenderer({ content }: TemplateRendererProps) {
   }, [built.html]);
 
   if (blockSchema) {
-    return <ThemeBlockRenderer schema={blockSchema} />;
+    return (
+      <div className="zifek-theme-scope">
+        <ThemeBlockRenderer schema={blockSchema} />
+      </div>
+    );
   }
 
   return (
     <>
-      <div ref={containerRef} dangerouslySetInnerHTML={{ __html: built.html }} />
+      <div ref={containerRef} className="zifek-theme-scope" dangerouslySetInnerHTML={{ __html: built.html }} />
       {mounts.map(({ idx, node }) => {
         const block = built.blocks[idx];
         if (!block) return null;

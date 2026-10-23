@@ -77,7 +77,7 @@ export default function AnnonceCard({ annonce, monaie, className = '', sellerNam
         aria-label={annonce.titre}
       ></Link>
 
-      <div className="relative h-40 md:h-44 bg-background-100 overflow-hidden pointer-events-none">
+      <div className="relative h-32 md:h-36 bg-background-100 overflow-hidden pointer-events-none">
         {img ? (
           <img
             src={img}

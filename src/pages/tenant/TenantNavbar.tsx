@@ -82,8 +82,6 @@ export default function TenantNavbar() {
   const [bookingInfo, setBookingInfo] = useState<{ hasBooking: boolean; defaultServiceId: number | null }>({ hasBooking: false, defaultServiceId: null });
   // Vrai si le compte connecté est vendeur de CETTE marketplace (rattachement userwebsite).
   const [isVendorHere, setIsVendorHere] = useState(false);
-  // Menu déroulant mobile (la barre du haut ne peut pas tout afficher).
-  const [mobileOpen, setMobileOpen] = useState(false);
 
   // ── Dynamic Google Font loading ──────────────────────────────
   useEffect(() => {
@@ -285,10 +283,10 @@ export default function TenantNavbar() {
       )}
 
       <nav className="sticky top-0 z-50 bg-background-50 border-b border-background-200/70">
-        <div className="w-full px-4 md:px-6">
-          <div className="flex items-center justify-between h-14">
+        <div className="w-full px-3 md:px-6">
+          <div className="flex items-center gap-2 md:gap-3 h-14">
             {/* Logo / Store name */}
-            <Link to="/" className="flex items-center gap-2.5 cursor-pointer no-underline">
+            <Link to="/" className="flex items-center gap-2.5 cursor-pointer no-underline shrink-0">
               {storeLogo && !logoBroken ? (
                 <div className="w-8 h-8 rounded-lg overflow-hidden flex-shrink-0 border border-background-200/70 bg-background-100">
                   <img
@@ -310,10 +308,14 @@ export default function TenantNavbar() {
               </span>
             </Link>
 
-            {/* Liens de navigation : à partir de 1024px. En dessous, le menu
-                déroulant prend le relais (avant, entre 768 et 1024px la nav
-                s'affichait mais les libellés pouvaient disparaître). */}
-            <nav className="hidden lg:flex items-center gap-0.5">
+            {/* Liens de navigation : TOUJOURS visibles, quelle que soit la
+                largeur de l'écran. Sur petit écran la rangée défile
+                horizontalement (Services, Produits, Réserver… restent
+                accessibles) : plus besoin d'icône hamburger. */}
+            <nav
+              className="flex-1 min-w-0 flex items-center gap-0.5 overflow-x-auto no-scrollbar py-1"
+              aria-label="Navigation de la boutique"
+            >
               {allLinks.map((link) => (
                 link.isExternal ? (
                   <a
@@ -321,10 +323,10 @@ export default function TenantNavbar() {
                     href={link.path}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium cursor-pointer transition-colors whitespace-nowrap no-underline text-foreground-600 hover:text-foreground-900 hover:bg-background-100"
+                    className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs font-medium cursor-pointer transition-colors whitespace-nowrap no-underline text-foreground-600 hover:text-foreground-900 hover:bg-background-100"
                   >
                     <i className={`${link.icon} text-sm`}></i>
-                    <span className="hidden lg:inline">{link.label}</span>
+                    <span>{link.label}</span>
                     <i className="ri-external-link-line text-[10px] ml-0.5"></i>
                   </a>
                 ) : (
@@ -332,20 +334,20 @@ export default function TenantNavbar() {
                     key={link.path}
                     to={link.path}
                     onClick={link.key === 'reserver' ? () => { void trackReserveClick(tenant.id); } : undefined}
-                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium cursor-pointer transition-colors whitespace-nowrap no-underline ${
+                    className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs font-medium cursor-pointer transition-colors whitespace-nowrap no-underline ${
                       isActive(link.path, false)
                         ? 'bg-primary-500 text-background-50'
                         : 'text-foreground-600 hover:text-foreground-900 hover:bg-background-100'
                     }`}
                   >
                     <i className={`${link.icon} text-sm`}></i>
-                    <span className="hidden lg:inline">{link.label}</span>
+                    <span>{link.label}</span>
                   </Link>
                 )
               ))}
             </nav>
 
-            <div className="flex items-center gap-1 md:gap-0.5">
+            <div className="flex items-center gap-1 shrink-0">
               {/* ── Cart button (uniquement si le site vend des produits) ── */}
               {caps.products && (
                 <Link
@@ -363,10 +365,10 @@ export default function TenantNavbar() {
               )}
 
               {/* ── Language switcher ── */}
-              <LanguageSwitcher compact className="mr-1 hidden md:flex" />
+              <LanguageSwitcher compact className="mr-1 hidden sm:flex" />
 
               {/* ── Currency switcher (équivalence dans la monnaie du visiteur) ── */}
-              <CurrencySwitcher compact nativeCurrency={tenant?.monaie || 'MAD'} className="mr-1 hidden md:flex" />
+              <CurrencySwitcher compact nativeCurrency={tenant?.monaie || 'MAD'} className="mr-1 hidden sm:flex" />
 
               {/* ── Bouton compte : redirige selon le rôle de la session ── */}
               <div className="flex items-center gap-1 md:ml-2">
@@ -421,65 +423,8 @@ export default function TenantNavbar() {
                   </Link>
                 )}
               </div>
-
-              {/* ── Menu : ouvre le panneau déroulant sur mobile et tablette ── */}
-              <button
-                type="button"
-                onClick={() => setMobileOpen((v) => !v)}
-                aria-label="Ouvrir le menu"
-                aria-expanded={mobileOpen}
-                className="lg:hidden w-9 h-9 flex items-center justify-center rounded-full text-foreground-600 hover:bg-background-100 transition-colors cursor-pointer"
-              >
-                <i className={`${mobileOpen ? 'ri-close-line' : 'ri-menu-line'} text-lg`}></i>
-              </button>
             </div>
           </div>
-
-          {mobileOpen && (
-            <div className="lg:hidden border-t border-background-200/70 bg-background-50 pb-3 pt-1 -mx-1 max-h-[calc(100vh-3.5rem)] overflow-y-auto overscroll-contain">
-              <div className="flex flex-col gap-0.5">
-                {allLinks.map((link) => (
-                  link.isExternal ? (
-                    <a
-                      key={`m-${link.key}`}
-                      href={link.path}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-medium text-foreground-700 hover:bg-background-100 no-underline"
-                    >
-                      <i className={`${link.icon} text-base`}></i>
-                      {link.label}
-                    </a>
-                  ) : (
-                    <Link
-                      key={`m-${link.key}`}
-                      to={link.path}
-                      onClick={() => setMobileOpen(false)}
-                      className={`flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-medium no-underline ${
-                        isActive(link.path, false) ? 'bg-primary-50 text-primary-700' : 'text-foreground-700 hover:bg-background-100'
-                      }`}
-                    >
-                      <i className={`${link.icon} text-base`}></i>
-                      {link.label}
-                    </Link>
-                  )
-                ))}
-                <Link
-                  to="/missions-campagnes"
-                  onClick={() => setMobileOpen(false)}
-                  className="flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-medium text-primary-700 bg-primary-50/70 no-underline"
-                >
-                  <i className="ri-fire-line text-base"></i>
-                  Campagnes créateurs
-                </Link>
-                <div className="border-t border-background-200/60 my-1"></div>
-                <div className="flex items-center gap-2 px-3 py-1.5">
-                  <LanguageSwitcher compact />
-                  <CurrencySwitcher compact nativeCurrency={tenant?.monaie || 'MAD'} />
-                </div>
-              </div>
-            </div>
-          )}
 
         </div>
       </nav>
