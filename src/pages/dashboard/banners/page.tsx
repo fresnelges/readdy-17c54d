@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
 import { useHeroBanners } from '@/hooks/useHeroBanners';
 import {
@@ -21,6 +22,8 @@ const EMPTY_FORM: HeroBannerInput = {
   ctaLabel: '',
   ctaUrl: '',
   image: '',
+  showText: true,
+  textAlign: 'center',
   active: true,
   startDate: '',
   endDate: '',
@@ -64,6 +67,8 @@ export default function BannersPage() {
       ctaLabel: banner.ctaLabel,
       ctaUrl: banner.ctaUrl,
       image: banner.image,
+      showText: banner.showText,
+      textAlign: banner.textAlign,
       active: banner.active,
       startDate: toLocalInput(banner.startDate),
       endDate: toLocalInput(banner.endDate),
@@ -137,6 +142,8 @@ export default function BannersPage() {
       description: form.description,
       ctaLabel: form.ctaLabel,
       ctaUrl: form.ctaUrl,
+      showText: form.showText,
+      textAlign: form.textAlign,
     }),
     [editing, form],
   );
@@ -148,6 +155,13 @@ export default function BannersPage() {
 
   return (
     <div className="p-4 md:p-6">
+      <Link
+        to="/dashboard"
+        className="inline-flex items-center gap-1.5 mb-4 text-sm font-medium text-foreground-500 hover:text-foreground-900 transition-colors no-underline cursor-pointer"
+      >
+        <i className="ri-arrow-left-line"></i>
+        Retour au tableau de bord
+      </Link>
       <div className="mb-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
           <h2 className="text-xl md:text-2xl font-bold font-heading text-foreground-950">Bannières d&apos;accueil</h2>
@@ -155,13 +169,23 @@ export default function BannersPage() {
             Ajoutez une ou plusieurs bannières (image, titre, paragraphe). Plusieurs bannières = diaporama automatique.
           </p>
         </div>
-        <button
-          onClick={openCreate}
-          className="flex items-center gap-2 px-5 py-2 rounded-full bg-primary-500 text-background-50 text-sm font-medium whitespace-nowrap hover:bg-primary-600 transition-colors cursor-pointer"
-        >
-          <i className="ri-add-line"></i>
-          Nouvelle bannière
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={() => window.dispatchEvent(new Event('zifek-toggle-sidebar'))}
+            className="flex items-center gap-2 px-4 py-2 rounded-full border border-background-200/70 bg-background-50 text-foreground-700 text-sm font-medium whitespace-nowrap hover:bg-background-100 transition-colors cursor-pointer print:hidden"
+            title="Replier ou déplier le menu pour élargir l’espace"
+          >
+            <i className="ri-menu-fold-line"></i>
+            <span className="hidden sm:inline">Menu</span>
+          </button>
+          <button
+            onClick={openCreate}
+            className="flex items-center gap-2 px-5 py-2 rounded-full bg-primary-500 text-background-50 text-sm font-medium whitespace-nowrap hover:bg-primary-600 transition-colors cursor-pointer"
+          >
+            <i className="ri-add-line"></i>
+            Nouvelle bannière
+          </button>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_420px] gap-6 items-start">
@@ -336,6 +360,60 @@ export default function BannersPage() {
                   placeholder="Texte secondaire affiché sous le paragraphe."
                   className="w-full px-3 py-2.5 bg-background-100 border border-background-200/70 rounded-lg text-sm text-foreground-900 focus:outline-none focus:border-primary-300 transition-colors resize-none"
                 />
+              </div>
+
+              {/* Affichage du texte sur l'image */}
+              <div className="rounded-lg border border-background-200/70 bg-background-100/50 p-3">
+                <button
+                  type="button"
+                  onClick={() => setForm((p) => ({ ...p, showText: !p.showText }))}
+                  className="w-full flex items-center justify-between gap-3 cursor-pointer"
+                >
+                  <span className="text-left">
+                    <span className="block text-xs font-semibold text-foreground-700 flex items-center gap-1.5">
+                      <i className={form.showText ? 'ri-text text-secondary-600' : 'ri-image-line text-foreground-400'}></i>
+                      Afficher le titre et la description
+                    </span>
+                    <span className="block text-[11px] text-foreground-500 mt-0.5">
+                      {form.showText
+                        ? 'Le texte s’affiche par-dessus l’image, avec un voile pour rester lisible.'
+                        : 'Seule l’image est affichée, en clair et sans voile sombre.'}
+                    </span>
+                  </span>
+                  <span className={`flex-shrink-0 w-9 h-5 rounded-full transition-colors relative ${form.showText ? 'bg-primary-500' : 'bg-background-300/60'}`}>
+                    <span className={`absolute top-0.5 w-4 h-4 rounded-full bg-background-50 transition-all ${form.showText ? 'left-[18px]' : 'left-0.5'}`}></span>
+                  </span>
+                </button>
+
+                {form.showText && (
+                  <div className="mt-3 pt-3 border-t border-background-200/70">
+                    <label className="block text-xs font-medium text-foreground-600 mb-1.5">Position du texte</label>
+                    <div className="grid grid-cols-3 gap-2">
+                      {([
+                        { key: 'left', label: 'Gauche', icon: 'ri-align-left' },
+                        { key: 'center', label: 'Centre', icon: 'ri-align-center' },
+                        { key: 'right', label: 'Droite', icon: 'ri-align-right' },
+                      ] as const).map((opt) => (
+                        <button
+                          key={opt.key}
+                          type="button"
+                          onClick={() => setForm((p) => ({ ...p, textAlign: opt.key }))}
+                          className={`flex flex-col items-center justify-center gap-1 px-2 py-2 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                            form.textAlign === opt.key
+                              ? 'border-primary-300 bg-primary-50 text-primary-700'
+                              : 'border-background-200/70 bg-background-50 text-foreground-600 hover:bg-background-100'
+                          }`}
+                        >
+                          <i className={`${opt.icon} text-base`}></i>
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                    <p className="text-[11px] text-foreground-400 mt-2">
+                      L’alignement est respecté sur ordinateur comme sur mobile, avec une marge automatique pour que le texte reste lisible.
+                    </p>
+                  </div>
+                )}
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

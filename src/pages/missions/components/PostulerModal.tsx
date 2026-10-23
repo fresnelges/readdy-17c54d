@@ -24,6 +24,29 @@ const PROFILE_KEYS: Record<string, keyof SocialProfile> = {
   youtube: 'lienyoutube',
 };
 
+/** Domaines attendus par réseau, pour vérifier le lien collé par le candidat. */
+const PLATFORM_DOMAINS: Record<string, string[]> = {
+  tiktok: ['tiktok.com'],
+  instagram: ['instagram.com'],
+  facebook: ['facebook.com', 'fb.com'],
+  youtube: ['youtube.com', 'youtu.be'],
+  x: ['x.com', 'twitter.com'],
+};
+
+/** Le lien est-il un vrai lien de profil du réseau concerné ? */
+export function isValidSocialLink(platform: string, value: string): boolean {
+  const raw = value.trim().toLowerCase();
+  if (!raw) return false;
+  const withProtocol = /^https?:\/\//.test(raw) ? raw : `https://${raw}`;
+  try {
+    const url = new URL(withProtocol);
+    const domains = PLATFORM_DOMAINS[platform] || [];
+    return domains.some((d) => url.hostname === d || url.hostname.endsWith(`.${d}`));
+  } catch {
+    return false;
+  }
+}
+
 /** Candidature : liens réseaux sociaux + nombre d'abonnés par réseau. */
 export default function PostulerModal({ mission, profile, onClose, onSubmit }: Props) {
   const plateformes = (mission.plateformes || []).filter(Boolean);
@@ -52,6 +75,18 @@ export default function PostulerModal({ mission, profile, onClose, onSubmit }: P
     const hasLien = liste.some((p) => (liens[p.key] || '').trim());
     if (!hasLien) {
       setError('Renseignez au moins un lien de profil sur un réseau social.');
+      return;
+    }
+    const invalide = liste.find((p) => {
+      const value = (liens[p.key] || '').trim();
+      return value.length > 0 && !isValidSocialLink(p.key, value);
+    });
+    if (invalide) {
+      setError(`Le lien ${invalide.label} n’est pas valide : collez l’adresse complète de votre profil (ex. https://www.${(PLATFORM_DOMAINS[invalide.key] || ['exemple.com'])[0]}/votrecompte).`);
+      return;
+    }
+    if (!liste.some((p) => isValidSocialLink(p.key, liens[p.key] || ''))) {
+      setError('Aucun lien valide détecté. Vérifiez l’adresse de votre profil.');
       return;
     }
     if (total <= 0) {
@@ -106,7 +141,7 @@ export default function PostulerModal({ mission, profile, onClose, onSubmit }: P
 
           {liste.map((p) => (
             <div key={p.key} className="grid grid-cols-1 sm:grid-cols-3 gap-2 sm:gap-3">
-              <div className="sm:col-span-2">
+              <div className="sm:col-span-2 relative">
                 <label className="block text-xs font-medium text-foreground-600 mb-1.5">
                   <i className={`${p.icon} mr-1`}></i>{p.label} — lien du profil
                 </label>
@@ -115,8 +150,20 @@ export default function PostulerModal({ mission, profile, onClose, onSubmit }: P
                   value={liens[p.key] || ''}
                   onChange={(e) => setLiens((prev) => ({ ...prev, [p.key]: e.target.value }))}
                   placeholder="https://…"
-                  className="w-full px-3 py-2.5 bg-background-100 border border-background-200/70 rounded-lg text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300"
+                  className={`w-full pl-3 pr-9 py-2.5 bg-background-100 border rounded-lg text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none transition-colors ${
+                    (liens[p.key] || '').trim()
+                      ? isValidSocialLink(p.key, liens[p.key])
+                        ? 'border-accent-300 focus:border-accent-400'
+                        : 'border-red-300 focus:border-red-400'
+                      : 'border-background-200/70 focus:border-primary-300'
+                  }`}
                 />
+                {(liens[p.key] || '').trim() && (
+                  <i
+                    className={`absolute right-3 top-1/2 -translate-y-1/2 text-sm ${isValidSocialLink(p.key, liens[p.key]) ? 'ri-check-line text-accent-600' : 'ri-error-warning-line text-red-500'}`}
+                    title={isValidSocialLink(p.key, liens[p.key]) ? 'Lien valide' : 'Lien invalide pour ce réseau'}
+                  ></i>
+                )}
               </div>
               <div>
                 <label className="block text-xs font-medium text-foreground-600 mb-1.5">Abonnés</label>

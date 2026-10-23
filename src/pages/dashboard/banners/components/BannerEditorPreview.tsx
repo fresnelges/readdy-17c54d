@@ -18,6 +18,14 @@ export default function BannerEditorPreview({ item }: { item: HeroBannerItem }) 
   const conf = DEVICE_LIST.find((d) => d.key === device) || DEVICE_LIST[0];
 
   const isEmpty = !item.image && !item.title && !item.subtitle && !item.description && !item.ctaLabel;
+  const align = item.textAlign || 'center';
+  const hasText = Boolean(item.title || item.subtitle || item.description || item.ctaLabel);
+  const showText = item.showText !== false && hasText;
+  const alignClass = align === 'left'
+    ? 'items-start text-left mr-auto pl-5 md:pl-8'
+    : align === 'right'
+      ? 'items-end text-right ml-auto pr-5 md:pr-8'
+      : 'items-center text-center mx-auto px-4';
 
   return (
     <div>
@@ -67,8 +75,11 @@ export default function BannerEditorPreview({ item }: { item: HeroBannerItem }) 
                 ) : (
                   <div className="absolute inset-0 bg-gradient-to-br from-foreground-800 to-foreground-950"></div>
                 )}
-                <div className="absolute inset-0 bg-gradient-to-b from-black/25 via-black/25 to-black/45"></div>
-                <div className="relative h-full w-full flex flex-col items-center justify-center text-center px-4">
+                {showText && (
+                  <div className="absolute inset-0 bg-gradient-to-b from-black/25 via-black/25 to-black/45"></div>
+                )}
+                {showText && (
+                <div className={`relative h-full w-full flex flex-col justify-center max-w-xl mx-auto ${alignClass}`}>
                   {item.title && (
                     <h1 className="text-lg md:text-2xl font-bold font-heading text-white leading-tight drop-shadow">
                       {item.title}
@@ -91,6 +102,7 @@ export default function BannerEditorPreview({ item }: { item: HeroBannerItem }) 
                     </span>
                   )}
                 </div>
+                )}
               </>
             )}
           </div>

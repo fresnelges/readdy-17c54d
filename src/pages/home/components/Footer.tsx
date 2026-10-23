@@ -164,6 +164,29 @@ export default function Footer() {
           </div>
         </div>
 
+        {/* Bloc SEO « Campagnes créateurs » */}
+        <section className="mt-12 rounded-xl border border-background-50/10 bg-background-50/5 p-6 md:p-8 flex flex-col md:flex-row md:items-center justify-between gap-5">
+          <div className="max-w-2xl">
+            <h4 className="text-lg md:text-xl font-bold font-heading text-background-50 mb-2">
+              <Link to="/missions-campagnes" className="text-background-50 hover:text-primary-300 transition-colors no-underline">
+                Campagnes créateurs
+              </Link>
+            </h4>
+            <p className="text-sm text-background-50/55 leading-relaxed">
+              Les commerces Zifek publient des missions de visibilité : partagez leur contenu sur TikTok,
+              Instagram, Facebook, YouTube ou X, et soyez rémunéré au nombre de vues. Découvrez les campagnes
+              ouvertes, postulez avec vos réseaux sociaux et suivez vos gains depuis votre espace.
+            </p>
+          </div>
+          <Link
+            to="/missions-campagnes"
+            className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-full bg-background-50 text-foreground-950 text-sm font-semibold whitespace-nowrap hover:bg-background-100 transition-colors no-underline shrink-0"
+          >
+            Voir les campagnes ouvertes
+            <i className="ri-arrow-right-line"></i>
+          </Link>
+        </section>
+
         {/* Newsletter + copyright */}
         <div className="mt-12 pt-8 border-t border-background-50/10">
           <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-6">

@@ -61,10 +61,29 @@ export default function Navbar({ forceScrolled = false }: NavbarProps) {
 
   useEffect(() => {
     if (forceScrolled) return;
-    const handleScroll = () => setScrolled(window.scrollY > 30);
+    const handleScroll = (event?: Event) => {
+      const target = event?.target;
+      const containerTop = target instanceof HTMLElement && target !== document.body && target !== document.documentElement
+        ? target.scrollTop
+        : 0;
+      const top = Math.max(
+        window.scrollY || 0,
+        document.documentElement.scrollTop || 0,
+        document.body.scrollTop || 0,
+        containerTop,
+      );
+      setScrolled(top > 24);
+    };
     handleScroll();
     window.addEventListener('scroll', handleScroll, { passive: true });
-    return () => window.removeEventListener('scroll', handleScroll);
+    // Capture les conteneurs qui scrollent en interne (layout mobile).
+    document.addEventListener('scroll', handleScroll, { capture: true, passive: true });
+    window.addEventListener('resize', handleScroll, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', handleScroll);
+      document.removeEventListener('scroll', handleScroll, { capture: true });
+      window.removeEventListener('resize', handleScroll);
+    };
   }, [forceScrolled]);
 
   const scrollToSection = (id: string) => {
@@ -80,21 +99,21 @@ export default function Navbar({ forceScrolled = false }: NavbarProps) {
     navigate('/');
   };
 
-  const textColor = isScrolled ? 'text-foreground-700 hover:text-foreground-950' : 'text-white/60 hover:text-white/90';
-  const iconColor = isScrolled ? 'text-foreground-600' : 'text-white/50';
-  const bgClass = isScrolled
-    ? 'bg-background-50/95 backdrop-blur-md border-b border-background-200/70'
-    : 'bg-transparent';
+  const textColor = isScrolled ? 'text-foreground-700 hover:text-foreground-950' : 'text-white/85 hover:text-white';
+  const iconColor = isScrolled ? 'text-foreground-600' : 'text-white/80';
 
   return (
     <>
-      <header
-        className={`fixed top-0 left-0 w-full z-50 transition-all duration-500 ${bgClass}`}
-      >
-        {/* Voile sombre en haut de page : garantit la lisibilité de la barre
-            même si l'image du hero met du temps à charger ou échoue. */}
-        {!isScrolled && (
-          <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-foreground-950/60 via-foreground-950/25 to-transparent"></div>
+      <header className="fixed top-0 left-0 w-full z-50">
+        {/* Fond : sur mobile la barre garde toujours un voile sombre pour rester
+            lisible, même si l'image de fond du hero n'est pas encore chargée. */}
+        {isScrolled ? (
+          <div className="absolute inset-0 bg-background-50/95 backdrop-blur-md border-b border-background-200/70"></div>
+        ) : (
+          <>
+            <div className="absolute inset-0 bg-foreground-950/55 backdrop-blur-sm md:hidden"></div>
+            <div className="pointer-events-none absolute inset-0 hidden md:block bg-gradient-to-b from-foreground-950/60 via-foreground-950/25 to-transparent"></div>
+          </>
         )}
         <div className="relative w-full px-4 md:px-6 lg:px-10">
           <div className="flex items-center justify-between h-14 md:h-[72px]">
@@ -109,7 +128,7 @@ export default function Navbar({ forceScrolled = false }: NavbarProps) {
                   </span>
                 )}
               </div>
-              <span className={`text-xl font-bold font-heading transition-colors ${isScrolled ? 'text-foreground-950' : 'text-white/85'}`}>
+              <span className={`text-xl font-bold font-heading transition-colors ${isScrolled ? 'text-foreground-950' : 'text-white'}`}>
                 {brandName || 'ZIFEK'}
               </span>
             </Link>
@@ -261,7 +280,7 @@ export default function Navbar({ forceScrolled = false }: NavbarProps) {
                 aria-label="Menu"
               >
                 <i
-                  className={`${mobileOpen ? 'ri-close-line' : 'ri-menu-line'} text-xl transition-colors ${isScrolled ? 'text-foreground-900' : 'text-white/60'}`}
+                  className={`${mobileOpen ? 'ri-close-line' : 'ri-menu-line'} text-2xl transition-colors ${isScrolled ? 'text-foreground-900' : 'text-white'}`}
                 ></i>
               </button>
             </div>
@@ -281,14 +300,15 @@ export default function Navbar({ forceScrolled = false }: NavbarProps) {
           mobileOpen ? 'translate-x-0' : 'translate-x-full'
         }`}
       >
-        <div className="flex items-center justify-between h-14 px-4 border-b border-background-200/70">
+        <div className="flex items-center justify-between px-4 border-b border-background-200/70 shrink-0" style={{ height: 56 }}>
           <span className="text-lg font-bold font-heading text-foreground-950">Menu</span>
           <button onClick={() => setMobileOpen(false)} className="w-10 h-10 flex items-center justify-center cursor-pointer">
             <i className="ri-close-line text-xl text-foreground-600"></i>
           </button>
         </div>
 
-        <div className="p-4 flex flex-col gap-1">
+        {/* Contenu scrollable : sur petit écran, tous les liens restent accessibles. */}
+        <div className="h-[calc(100dvh-56px)] overflow-y-auto overscroll-contain p-4 pb-24 flex flex-col gap-1">
           {navItems.map((item) => (
             <button
               key={item.id}

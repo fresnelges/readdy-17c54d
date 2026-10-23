@@ -250,6 +250,14 @@ export default function DashboardLayout() {
   const navigate = useNavigate();
   const location = useLocation();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  /** Menu latéral replié sur ordinateur : libère toute la largeur pour l'édition. */
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem('zifek-sidebar-collapsed') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [searchQuery, setSearchQuery] = useState('');
   const [siteUrl, setSiteUrl] = useState<string>('');
   const [isCustomDomain, setIsCustomDomain] = useState(false);
@@ -682,6 +690,36 @@ export default function DashboardLayout() {
     navigate('/');
   };
 
+  const toggleSidebar = () => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('zifek-sidebar-collapsed', next ? '1' : '0');
+      } catch {
+        /* stockage indisponible */
+      }
+      return next;
+    });
+    setMobileMenuOpen(false);
+  };
+
+  // Permet à une page (ex. éditeur de bannières) de replier/déplier le menu.
+  useEffect(() => {
+    const handler = () => {
+      setSidebarCollapsed((prev) => {
+        const next = !prev;
+        try {
+          localStorage.setItem('zifek-sidebar-collapsed', next ? '1' : '0');
+        } catch {
+          /* stockage indisponible */
+        }
+        return next;
+      });
+    };
+    window.addEventListener('zifek-toggle-sidebar', handler);
+    return () => window.removeEventListener('zifek-toggle-sidebar', handler);
+  }, []);
+
   // Scan d'un QR de compte depuis le dashboard du marchand.
   // - commerce  → page d'accès / profil commerçant
   // - client    → profil client (fiche unique)
@@ -860,7 +898,7 @@ export default function DashboardLayout() {
         />
       )}
 
-      <aside className={`fixed top-0 left-0 z-50 h-[100dvh] w-72 max-w-[85vw] bg-background-50 border-r border-background-200/70 transition-transform duration-200 lg:w-64 lg:max-w-none lg:translate-x-0 ${mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'}`}>
+      <aside className={`fixed top-0 left-0 z-50 h-[100dvh] w-72 max-w-[85vw] bg-background-50 border-r border-background-200/70 transition-transform duration-200 lg:w-64 lg:max-w-none ${mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'} ${sidebarCollapsed ? 'lg:-translate-x-full' : 'lg:translate-x-0'}`}>
         <div className="flex flex-col h-full">
           {/* Logo - fixed at top */}
           <div className="flex-shrink-0 px-5 pt-4 pb-2">
@@ -1011,10 +1049,18 @@ export default function DashboardLayout() {
         </div>
       </aside>
 
-      <div className="flex-1 min-w-0 lg:ml-64 pb-16 lg:pb-0">
+      <div className={`flex-1 min-w-0 pb-16 lg:pb-0 transition-[margin] duration-200 ${sidebarCollapsed ? 'lg:ml-0' : 'lg:ml-64'}`}>
         <header className="sticky top-0 z-30 bg-background-50/95 backdrop-blur-md border-b border-background-200/70">
           <div className="flex items-center justify-between gap-2 h-14 md:h-16 px-3 sm:px-4 md:px-6 max-w-full min-w-0">
             <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1 lg:flex-none">
+              <button
+                onClick={toggleSidebar}
+                className="hidden lg:flex w-9 h-9 items-center justify-center rounded-md border border-background-200/70 text-foreground-600 hover:bg-background-100 transition-colors cursor-pointer shrink-0"
+                title={sidebarCollapsed ? 'Afficher le menu' : 'Masquer le menu'}
+                aria-label={sidebarCollapsed ? 'Afficher le menu' : 'Masquer le menu'}
+              >
+                <i className={sidebarCollapsed ? 'ri-menu-unfold-line text-lg' : 'ri-menu-fold-line text-lg'}></i>
+              </button>
               <button
                 onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
                 className="lg:hidden w-9 h-9 flex items-center justify-center rounded-md border border-background-200/70 cursor-pointer shrink-0"

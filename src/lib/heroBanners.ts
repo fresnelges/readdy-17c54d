@@ -13,6 +13,10 @@ export interface HeroBanner {
   ctaLabel: string;
   ctaUrl: string;
   image: string;
+  /** Afficher le titre / paragraphe / description par-dessus l'image. */
+  showText: boolean;
+  /** Alignement du texte (responsive : reste lisible sur mobile). */
+  textAlign: BannerTextAlign;
   order: number;
   active: boolean;
   /** Début de la période d'activation (ISO, vide = pas de début). */
@@ -20,6 +24,8 @@ export interface HeroBanner {
   /** Fin de la période d'activation (ISO, vide = pas de fin). */
   endDate: string;
 }
+
+export type BannerTextAlign = 'left' | 'center' | 'right';
 
 /** Bannière prête à l'affichage dans le slider public. */
 export interface HeroBannerItem {
@@ -30,6 +36,8 @@ export interface HeroBannerItem {
   description: string;
   ctaLabel: string;
   ctaUrl: string;
+  showText?: boolean;
+  textAlign?: BannerTextAlign;
 }
 
 export const HERO_ZONE = 'hero';
@@ -41,6 +49,8 @@ export interface HeroBannerInput {
   ctaLabel: string;
   ctaUrl: string;
   image: string;
+  showText: boolean;
+  textAlign: BannerTextAlign;
   active: boolean;
   startDate: string;
   endDate: string;
@@ -84,6 +94,8 @@ export function mapHeroBannerRow(row: Record<string, unknown>): HeroBanner {
     ctaLabel: (row.bouton_texte as string) || '',
     ctaUrl: (row.bouton_lien as string) || '',
     image: (row.image as string) || '',
+    showText: row.afficher_texte == null ? true : Boolean(row.afficher_texte),
+    textAlign: normalizeBannerAlign(row.alignement_texte as string),
     order: row.ordre != null ? Number(row.ordre) : 0,
     active: Number(row.statut) === 1,
     startDate: (row.date_debut as string) || '',
@@ -100,7 +112,21 @@ export function heroBannerToItem(banner: HeroBanner): HeroBannerItem {
     description: banner.description,
     ctaLabel: banner.ctaLabel,
     ctaUrl: banner.ctaUrl,
+    showText: banner.showText,
+    textAlign: banner.textAlign,
   };
+}
+
+/** Normalise une valeur d'alignement issue de la base. */
+export function normalizeBannerAlign(value: string | null | undefined): BannerTextAlign {
+  if (value === 'left' || value === 'right') return value;
+  return 'center';
+}
+
+/** L'image doit-elle être affichée « en clair », sans voile sombre ? */
+export function bannerHasVisibleText(item: HeroBannerItem): boolean {
+  if (item.showText === false) return false;
+  return Boolean(item.title || item.subtitle || item.description || item.ctaLabel);
 }
 
 /**

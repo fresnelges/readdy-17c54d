@@ -81,6 +81,8 @@ export function useHeroBanners(merchantId: number | null): UseHeroBannersResult 
       bouton_texte: input.ctaLabel.trim(),
       bouton_lien: input.ctaUrl.trim(),
       image: input.image,
+      afficher_texte: input.showText !== false,
+      alignement_texte: input.textAlign || 'center',
       ordre: order,
       statut: input.active ? 1 : 0,
       date_debut: toIsoOrNull(input.startDate),

@@ -120,7 +120,7 @@ export default function MissionsPanel({ user, typecompte }: Props) {
       return `${m.titre} ${m.description || ''} ${m.ville || ''} ${m.auteur_nom || ''}`.toLowerCase().includes(q);
     };
     const campagnes = missions
-      .filter((m) => m.user_id !== myId && m.statut === 'ouverte' && match(m));
+      .filter((m) => m.statut === 'ouverte' && match(m));
     const mine = missions
       .filter((m) => m.user_id === myId)
       .sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
@@ -133,6 +133,29 @@ export default function MissionsPanel({ user, typecompte }: Props) {
     : tab === 'mes-campagnes'
       ? lists.mine
       : lists.candidaturesList;
+
+  /** Tableau de bord des campagnes : candidats, vues validées et montants dus. */
+  const campaignStats = useMemo(() => {
+    const mineIds = new Set(lists.mine.map((m) => m.id));
+    const rows = candidatures.filter((c) => mineIds.has(c.mission_id));
+    const vues = rows.reduce((sum, c) => sum + (Number(c.vues_validees) || 0), 0);
+    const duParDevise = new Map<string, number>();
+    rows.forEach((c) => {
+      const montant = Number(c.montant_du) || 0;
+      if (montant <= 0) return;
+      const mission = lists.mine.find((m) => m.id === c.mission_id);
+      const devise = mission?.monaie || 'MAD';
+      duParDevise.set(devise, (duParDevise.get(devise) || 0) + montant);
+    });
+    return {
+      candidatures: rows.length,
+      enAttente: rows.filter((c) => c.statut === 'en_attente').length,
+      retenus: rows.filter((c) => c.statut === 'acceptee' || c.statut === 'livree' || c.statut === 'validee').length,
+      publications: rows.filter((c) => c.statut === 'livree').length,
+      vues,
+      du: Array.from(duParDevise.entries()),
+    };
+  }, [candidatures, lists.mine]);
 
   const handleCreate = async (input: MissionInput) => {
     // 🚦 Un commerce doit disposer d'au moins 100 MAD sur son portefeuille
@@ -248,6 +271,44 @@ export default function MissionsPanel({ user, typecompte }: Props) {
           );
         })}
       </div>
+
+      {tab === 'mes-campagnes' && lists.mine.length > 0 && (
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-5">
+          <div className="rounded-lg border border-background-200/70 bg-background-50 p-3.5">
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-foreground-400">
+              <i className="ri-eye-line"></i>Vues validées
+            </div>
+            <p className="mt-1 text-xl font-bold font-heading text-foreground-950">{campaignStats.vues.toLocaleString('fr-FR')}</p>
+          </div>
+          <div className="rounded-lg border border-accent-200/70 bg-accent-50 p-3.5">
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-accent-800">
+              <i className="ri-hand-coin-line"></i>Montants à payer
+            </div>
+            <p className="mt-1 text-base font-bold font-heading text-foreground-950 leading-tight">
+              {campaignStats.du.length === 0
+                ? '0'
+                : campaignStats.du.map(([devise, montant]) => `${montant.toLocaleString('fr-FR', { maximumFractionDigits: 2 })} ${devise}`).join(' · ')}
+            </p>
+          </div>
+          <div className="rounded-lg border border-background-200/70 bg-background-50 p-3.5">
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-foreground-400">
+              <i className="ri-user-follow-line"></i>Candidats retenus
+            </div>
+            <p className="mt-1 text-xl font-bold font-heading text-foreground-950">
+              {campaignStats.retenus}<span className="text-xs font-medium text-foreground-500"> / {campaignStats.candidatures}</span>
+            </p>
+          </div>
+          <div className="rounded-lg border border-secondary-200/70 bg-secondary-50 p-3.5">
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-secondary-900">
+              <i className="ri-upload-cloud-2-line"></i>À vérifier
+            </div>
+            <p className="mt-1 text-xl font-bold font-heading text-foreground-950">{campaignStats.publications}</p>
+            {campaignStats.enAttente > 0 && (
+              <p className="text-[11px] text-foreground-500 mt-0.5">{campaignStats.enAttente} candidature(s) en attente</p>
+            )}
+          </div>
+        </div>
+      )}
 
       {tab === 'campagnes' && (
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 mb-5">

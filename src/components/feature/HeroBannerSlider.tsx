@@ -1,6 +1,18 @@
 import { useEffect, useState } from 'react';
 import type { HeroBannerItem } from '@/lib/heroBanners';
 
+const ALIGN_CLASS: Record<string, string> = {
+  left: 'items-start text-left mr-auto',
+  center: 'items-center text-center mx-auto',
+  right: 'items-end text-right ml-auto',
+};
+
+const ALIGN_PADDING: Record<string, string> = {
+  left: 'pl-6 pr-6 md:pl-12 md:pr-6',
+  center: 'px-4 md:px-6',
+  right: 'pr-6 pl-6 md:pr-12 md:pl-6',
+};
+
 interface HeroBannerSliderProps {
   banners: HeroBannerItem[];
   /** Hauteur personnalisée (utile pour l'aperçu de l'éditeur). */
@@ -42,6 +54,9 @@ export default function HeroBannerSlider({
     <section className={`relative w-full overflow-hidden bg-foreground-900 ${className || 'h-[240px] md:h-[360px]'}`}>
       {banners.map((banner, idx) => {
         const active = idx === current;
+        const align = banner.textAlign || 'center';
+        const hasText = Boolean(banner.title || banner.subtitle || banner.description || banner.ctaLabel);
+        const showText = banner.showText !== false && hasText;
         return (
           <div
             key={banner.id}
@@ -58,12 +73,19 @@ export default function HeroBannerSlider({
             ) : (
               <div className="absolute inset-0 bg-gradient-to-br from-foreground-800 to-foreground-950"></div>
             )}
-            <div className="absolute inset-0 bg-gradient-to-b from-black/25 via-black/25 to-black/45"></div>
 
-            {(banner.title || banner.subtitle || banner.description || banner.ctaLabel) && (
-              <div className="relative h-full w-full flex flex-col items-center justify-center text-center px-4 md:px-6 max-w-3xl mx-auto">
+            {/* Voile sombre uniquement quand du texte est affiché :
+                sans texte, l'image reste nette et lumineuse. */}
+            {showText && (
+              <div className="absolute inset-0 bg-gradient-to-b from-black/25 via-black/25 to-black/45"></div>
+            )}
+
+            {showText && (
+              <div
+                className={`relative h-full w-full flex flex-col justify-center max-w-3xl ${ALIGN_PADDING[align] || ALIGN_PADDING.center} ${ALIGN_CLASS[align] || ALIGN_CLASS.center}`}
+              >
                 {banner.title && (
-                  <h1 className="text-2xl md:text-5xl font-bold font-heading text-white leading-tight drop-shadow">
+                  <h1 className="text-2xl md:text-5xl font-bold font-heading text-white leading-tight">
                     {banner.title}
                   </h1>
                 )}
