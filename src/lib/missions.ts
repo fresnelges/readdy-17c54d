@@ -284,6 +284,63 @@ export async function postulerMission(
   return data as MissionCandidature;
 }
 
+/** Gain d'un créateur pour une mission (candidature + campagne). */
+export interface CreatorEarning {
+  id: number;
+  missionId: number;
+  missionTitre: string;
+  monaie: string;
+  statut: string;
+  vuesDeclarees: number | null;
+  vuesValidees: number | null;
+  montantDu: number;
+  lienPublication: string | null;
+  date: string;
+}
+
+/**
+ * Gains d'un créateur : toutes ses candidatures, enrichies du titre de la
+ * campagne et du montant dû. Les montants validés par le propriétaire de la
+ * mission constituent les revenus réellement acquis.
+ */
+export async function fetchCreatorEarnings(userId: number): Promise<CreatorEarning[]> {
+  const { data, error } = await supabase
+    .from('mission_candidatures')
+    .select(SELECT_CANDIDATURE)
+    .eq('user_id', userId)
+    .order('updated_at', { ascending: false });
+  if (error) throw error;
+
+  const rows = (data || []) as MissionCandidature[];
+  if (rows.length === 0) return [];
+
+  const ids = [...new Set(rows.map((r) => Number(r.mission_id)))].filter((id) => !Number.isNaN(id));
+  const missionsById = new Map<number, Mission>();
+  if (ids.length > 0) {
+    const { data: missionsData } = await supabase
+      .from('missions')
+      .select(SELECT_MISSION)
+      .in('id', ids);
+    ((missionsData || []) as Mission[]).forEach((m) => missionsById.set(Number(m.id), m));
+  }
+
+  return rows.map((row) => {
+    const mission = missionsById.get(Number(row.mission_id));
+    return {
+      id: Number(row.id),
+      missionId: Number(row.mission_id),
+      missionTitre: mission?.titre || `Mission #${row.mission_id}`,
+      monaie: mission?.monaie || 'MAD',
+      statut: row.statut,
+      vuesDeclarees: row.vues_declarees,
+      vuesValidees: row.vues_validees,
+      montantDu: Number(row.montant_du) || 0,
+      lienPublication: row.lien_publication,
+      date: row.updated_at || row.created_at,
+    };
+  });
+}
+
 async function updateCandidature(id: number, patch: Record<string, unknown>): Promise<void> {
   const { error } = await supabase
     .from('mission_candidatures')

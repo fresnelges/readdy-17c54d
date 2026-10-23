@@ -4,6 +4,7 @@ import { useDisplayCurrency } from '@/hooks/useDisplayCurrency';
 import useDigitalDownloads from '@/hooks/useDigitalDownloads';
 import { formatMoney } from '@/lib/credit';
 import { listClientStoreAccounts, type ClientStoreAccount } from '@/lib/storeBalance';
+import { fetchCreatorEarnings, type CreatorEarning } from '@/lib/missions';
 import { DEFAULT_STORE_LOGO, storeLogoOr } from '@/lib/defaultImages';
 import InstallAppCard from '@/components/feature/InstallAppCard';
 import type { ZifekUser } from '@/hooks/useAuth';
@@ -40,7 +41,8 @@ export type DashboardTab =
   | 'closet'
   | 'profile'
   | 'favorites'
-  | 'chat';
+  | 'chat'
+  | 'revenues';
 
 interface Props {
   user: ZifekUser;
@@ -74,6 +76,7 @@ export default function OverviewTab({ user, onOpenChat, onOpenTab }: Props) {
   const [orders, setOrders] = useState<CommandeRow[]>([]);
   const [formations, setFormations] = useState<FormationRow[]>([]);
   const [storeAccounts, setStoreAccounts] = useState<ClientStoreAccount[]>([]);
+  const [earnings, setEarnings] = useState<CreatorEarning[]>([]);
   const [loading, setLoading] = useState(true);
   const { downloads } = useDigitalDownloads(user?.id);
 
@@ -123,6 +126,14 @@ export default function OverviewTab({ user, onOpenChat, onOpenTab }: Props) {
         // Soldes magasin : les fonds détenus chez chaque commerçant.
         const storeRows = await listClientStoreAccounts(user.id);
         if (!cancelled) setStoreAccounts(storeRows);
+
+        // Gains créateur : missions de visibilité validées par les commerces.
+        try {
+          const earningRows = await fetchCreatorEarnings(user.id);
+          if (!cancelled) setEarnings(earningRows);
+        } catch {
+          if (!cancelled) setEarnings([]);
+        }
       } catch {
         /* en cas d'erreur, on affiche les sections vides */
       } finally {
@@ -164,6 +175,7 @@ export default function OverviewTab({ user, onOpenChat, onOpenTab }: Props) {
     { icon: 'ri-folder-3-line', label: 'Mes fichiers', desc: 'Documents & médias', color: 'bg-background-200/80 text-foreground-700', onClick: () => onOpenTab('files') },
     { icon: 'ri-shirt-line', label: 'Mon Dressing', desc: 'Tenues & armoire', color: 'bg-accent-100 text-accent-700', onClick: () => onOpenTab('outfits') },
     { icon: 'ri-robot-2-line', label: 'Assistant IA', desc: 'Trouver & commander', color: 'bg-primary-100 text-primary-700', onClick: onOpenChat },
+    { icon: 'ri-money-dollar-circle-line', label: 'Mes gains créateur', desc: 'Revenus des missions', color: 'bg-accent-100 text-accent-700', onClick: () => onOpenTab('revenues') },
   ];
 
   return (
@@ -229,6 +241,59 @@ export default function OverviewTab({ user, onOpenChat, onOpenTab }: Props) {
             </button>
           ))}
         </div>
+      </div>
+
+      {/* Mes gains créateur (missions validées) */}
+      <div className="bg-background-50 border border-background-200/40 rounded-xl overflow-hidden">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-background-200/40">
+          <h3 className="text-sm font-bold font-heading text-foreground-950 flex items-center gap-2">
+            <i className="ri-money-dollar-circle-line text-accent-500"></i>
+            Mes gains créateur
+          </h3>
+          <button onClick={() => onOpenTab('revenues')} className="text-xs text-foreground-500 hover:text-foreground-800 cursor-pointer whitespace-nowrap">
+            Voir tout
+          </button>
+        </div>
+        {(() => {
+          const validated = earnings.filter((e) => e.statut === 'validee');
+          const totals = validated.reduce<Record<string, number>>((acc, e) => {
+            const key = e.monaie || 'MAD';
+            acc[key] = (acc[key] || 0) + (Number(e.montantDu) || 0);
+            return acc;
+          }, {});
+          const currencies = Object.keys(totals);
+          const pending = earnings.filter((e) => e.statut === 'acceptee' || e.statut === 'livree').length;
+          if (earnings.length === 0) {
+            return (
+              <div className="flex flex-col items-center justify-center py-10 px-4 text-center">
+                <div className="w-12 h-12 rounded-full bg-accent-100 flex items-center justify-center mb-3">
+                  <i className="ri-megaphone-line text-xl text-accent-600"></i>
+                </div>
+                <p className="text-sm text-foreground-500">Aucun gain pour le moment.</p>
+                <p className="text-xs text-foreground-400 mt-1">Postulez à une campagne de visibilité pour commencer à gagner.</p>
+              </div>
+            );
+          }
+          return (
+            <div className="p-5">
+              <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+                {currencies.length === 0 ? (
+                  <span className="text-2xl font-bold font-heading text-foreground-950">{formatMoney(0, 'MAD')}</span>
+                ) : (
+                  currencies.map((cur) => (
+                    <span key={cur} className="text-2xl font-bold font-heading text-accent-700">
+                      {formatMoney(totals[cur], cur)}
+                    </span>
+                  ))
+                )}
+              </div>
+              <p className="text-xs text-foreground-500 mt-1">
+                {validated.length} mission{validated.length > 1 ? 's' : ''} validée{validated.length > 1 ? 's' : ''}
+                {pending > 0 ? ` · ${pending} en attente de validation` : ''}
+              </p>
+            </div>
+          );
+        })()}
       </div>
 
       {/* Mes soldes magasin */}

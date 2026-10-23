@@ -24,7 +24,7 @@ export default function Hero() {
   return (
     <section
       ref={heroRef as React.LegacyRef<HTMLElement>}
-      className="relative w-full min-h-[85vh] flex items-center overflow-hidden"
+      className="relative w-full min-h-[78vh] md:min-h-[85vh] flex items-center overflow-hidden"
     >
       {/* Background */}
       <div className="absolute inset-0">
@@ -36,7 +36,7 @@ export default function Hero() {
         <div className="absolute inset-0 bg-foreground-950/65"></div>
       </div>
 
-      <div className="relative z-10 w-full px-4 md:px-6 lg:px-10 pt-24 md:pt-32 pb-16 md:pb-20">
+      <div className="relative z-10 w-full px-4 md:px-6 lg:px-10 pt-20 md:pt-28 pb-14 md:pb-20">
         <div
           className={`max-w-4xl mx-auto text-center transition-all duration-1000 ${
             isVisible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-8'
@@ -56,7 +56,7 @@ export default function Hero() {
           )}
 
           {/* Headline */}
-          <h1 className="text-3xl sm:text-4xl md:text-5xl lg:text-6xl font-bold font-heading text-white leading-[1.1] mb-5 md:mb-6">
+          <h1 className="text-[28px] sm:text-4xl md:text-5xl lg:text-[54px] font-bold font-heading text-white leading-[1.12] mb-5 md:mb-6">
             {t('home.hero.title1', { defaultValue: hero.titleLine1 })}
             <br className="hidden sm:block" />
             {hero.titleLine2Prefix && `${t('home.hero.title2prefix', { defaultValue: hero.titleLine2Prefix })} `}

@@ -133,13 +133,16 @@ export default function Navbar({ forceScrolled = false }: NavbarProps) {
               </span>
             </Link>
 
-            {/* Desktop Nav */}
-            <nav className="hidden lg:flex items-center gap-1" aria-label="Navigation principale">
+            {/* Navigation principale — visible dès la tablette.
+                Avant, elle n'apparaissait qu'à partir de 1024px alors que le
+                bouton hamburger disparaissait dès 768px : entre les deux, il
+                n'y avait PLUS AUCUN lien visible. */}
+            <nav className="hidden md:flex items-center gap-0.5 lg:gap-1" aria-label="Navigation principale">
               {navItems.map((item) => (
                 <button
                   key={item.id}
                   onClick={() => scrollToSection(item.id)}
-                  className={`px-4 py-2 rounded-full text-sm font-medium whitespace-nowrap transition-colors cursor-pointer ${textColor}`}
+                  className={`px-2.5 lg:px-4 py-2 rounded-full text-xs lg:text-sm font-medium whitespace-nowrap transition-colors cursor-pointer ${textColor}`}
                 >
                   {t(item.tkey, { defaultValue: item.label })}
                 </button>
@@ -148,7 +151,7 @@ export default function Navbar({ forceScrolled = false }: NavbarProps) {
               <div className="relative" ref={resourcesRef}>
                 <button
                   onClick={() => setResourcesOpen((v) => !v)}
-                  className={`flex items-center gap-1 px-4 py-2 rounded-full text-sm font-medium whitespace-nowrap transition-colors cursor-pointer ${textColor}`}
+                  className={`flex items-center gap-1 px-2.5 lg:px-4 py-2 rounded-full text-xs lg:text-sm font-medium whitespace-nowrap transition-colors cursor-pointer ${textColor}`}
                 >
                   Ressources
                   <i className={`ri-arrow-down-s-line text-sm transition-transform ${resourcesOpen ? 'rotate-180' : ''}`}></i>
@@ -195,7 +198,7 @@ export default function Navbar({ forceScrolled = false }: NavbarProps) {
               ) : (
                 <>
                   {/* Login dropdown for desktop */}
-                  <div className="hidden md:block relative" ref={loginDropdownRef}>
+                  <div className="hidden lg:block relative" ref={loginDropdownRef}>
                     <button
                       onClick={() => setLoginDropdownOpen(!loginDropdownOpen)}
                       className={`flex items-center gap-1.5 px-4 py-2 rounded-full text-sm font-medium whitespace-nowrap transition-all cursor-pointer ${
@@ -259,7 +262,7 @@ export default function Navbar({ forceScrolled = false }: NavbarProps) {
 
                   <button
                     onClick={() => navigate('/register')}
-                    className={`px-5 py-2.5 rounded-full text-sm font-semibold whitespace-nowrap transition-all cursor-pointer flex items-center gap-2 ${
+                    className={`hidden lg:inline-flex px-5 py-2.5 rounded-full text-sm font-semibold whitespace-nowrap transition-all cursor-pointer items-center gap-2 ${
                       isScrolled
                         ? 'bg-foreground-950 text-background-50 hover:bg-foreground-800'
                         : 'bg-white/12 backdrop-blur-sm text-white border border-white/20 hover:bg-white/20 hover:border-white/30'
@@ -273,9 +276,9 @@ export default function Navbar({ forceScrolled = false }: NavbarProps) {
 
               <LanguageSwitcher compact dark={!isScrolled} />
               <CurrencySwitcher compact dark={!isScrolled} nativeCurrency="MAD" />
-              {/* Mobile hamburger - FIXED ICON */}
+              {/* Hamburger : visible jusqu'à 1024px (là où la nav prend le relais) */}
               <button
-                className="md:hidden w-10 h-10 flex items-center justify-center cursor-pointer"
+                className="lg:hidden w-10 h-10 flex items-center justify-center cursor-pointer"
                 onClick={() => setMobileOpen(!mobileOpen)}
                 aria-label="Menu"
               >
@@ -290,13 +293,13 @@ export default function Navbar({ forceScrolled = false }: NavbarProps) {
 
       {/* Mobile overlay + menu */}
       <div
-        className={`fixed inset-0 z-40 bg-foreground-950/40 transition-opacity duration-300 md:hidden ${
+        className={`fixed inset-0 z-40 bg-foreground-950/40 transition-opacity duration-300 lg:hidden ${
           mobileOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
         }`}
         onClick={() => setMobileOpen(false)}
       ></div>
       <div
-        className={`fixed top-0 right-0 bottom-0 z-50 w-[280px] bg-background-50 border-l border-background-200/70 transform transition-transform duration-300 ease-out md:hidden ${
+        className={`fixed top-0 right-0 bottom-0 z-50 w-[280px] bg-background-50 border-l border-background-200/70 transform transition-transform duration-300 ease-out lg:hidden ${
           mobileOpen ? 'translate-x-0' : 'translate-x-full'
         }`}
       >

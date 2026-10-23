@@ -17,6 +17,7 @@ import StoreBalancesTab from './components/StoreBalancesTab';
 import PaymentsTab from './components/PaymentsTab';
 import BesoinsPanel from '@/components/feature/BesoinsPanel';
 import MissionsPanel from '@/components/feature/MissionsPanel';
+import CreatorEarningsTab from './components/CreatorEarningsTab';
 import MobileBottomNav from '@/components/feature/MobileBottomNav';
 import FavoritesTab from './components/FavoritesTab';
 import ProfileLocationCard from './components/ProfileLocationCard';
@@ -50,7 +51,7 @@ export default function ClientDashboardPage() {
   const { tab: routeTab } = useParams<{ tab?: string }>();
   const [searchParams] = useSearchParams();
   const requestedTab = (routeTab || searchParams.get('tab') || '').trim();
-  const allowedTabs = ['overview', 'files', 'downloads', 'closet', 'outfits', 'planning', 'chat', 'messages', 'profile', 'orders', 'payments', 'store', 'favorites', 'besoins', 'missions'] as const;
+  const allowedTabs = ['overview', 'files', 'downloads', 'closet', 'outfits', 'planning', 'chat', 'messages', 'profile', 'orders', 'payments', 'store', 'favorites', 'besoins', 'missions', 'revenues'] as const;
   type ClientTab = (typeof allowedTabs)[number];
   const initialTab: ClientTab = (allowedTabs as readonly string[]).includes(requestedTab)
     ? (requestedTab as ClientTab)
@@ -203,6 +204,7 @@ export default function ClientDashboardPage() {
                   { id: 'payments' as const, icon: 'ri-receipt-line', label: 'Historique des paiements' },
                   { id: 'besoins' as const, icon: 'ri-hand-heart-line', label: 'Besoins' },
                   { id: 'missions' as const, icon: 'ri-megaphone-line', label: 'Missions' },
+                  { id: 'revenues' as const, icon: 'ri-money-dollar-circle-line', label: 'Mes gains créateur' },
                 ].map((item) => (
                   <Link
                     key={item.id}
@@ -331,6 +333,8 @@ export default function ClientDashboardPage() {
             {activeTab === 'missions' && (
               <MissionsPanel user={user} typecompte={user.typecompte} />
             )}
+
+            {activeTab === 'revenues' && <CreatorEarningsTab />}
 
             {['files', 'closet', 'outfits'].includes(activeTab) && (
               <LookDuJour outfit={todayOutfit} loading={todayLoading} />

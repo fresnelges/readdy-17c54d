@@ -310,8 +310,10 @@ export default function TenantNavbar() {
               </span>
             </Link>
 
-            {/* Navigation links + User menu */}
-            <nav className="hidden md:flex items-center gap-0.5">
+            {/* Liens de navigation : à partir de 1024px. En dessous, le menu
+                déroulant prend le relais (avant, entre 768 et 1024px la nav
+                s'affichait mais les libellés pouvaient disparaître). */}
+            <nav className="hidden lg:flex items-center gap-0.5">
               {allLinks.map((link) => (
                 link.isExternal ? (
                   <a
@@ -322,7 +324,7 @@ export default function TenantNavbar() {
                     className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium cursor-pointer transition-colors whitespace-nowrap no-underline text-foreground-600 hover:text-foreground-900 hover:bg-background-100"
                   >
                     <i className={`${link.icon} text-sm`}></i>
-                    <span className="hidden md:inline">{link.label}</span>
+                    <span className="hidden lg:inline">{link.label}</span>
                     <i className="ri-external-link-line text-[10px] ml-0.5"></i>
                   </a>
                 ) : (
@@ -337,7 +339,7 @@ export default function TenantNavbar() {
                     }`}
                   >
                     <i className={`${link.icon} text-sm`}></i>
-                    <span className="hidden md:inline">{link.label}</span>
+                    <span className="hidden lg:inline">{link.label}</span>
                   </Link>
                 )
               ))}
@@ -420,13 +422,13 @@ export default function TenantNavbar() {
                 )}
               </div>
 
-              {/* Menu mobile : toutes les sections dans un panneau déroulant */}
+              {/* ── Menu : ouvre le panneau déroulant sur mobile et tablette ── */}
               <button
                 type="button"
                 onClick={() => setMobileOpen((v) => !v)}
                 aria-label="Ouvrir le menu"
                 aria-expanded={mobileOpen}
-                className="md:hidden w-9 h-9 flex items-center justify-center rounded-full text-foreground-600 hover:bg-background-100 transition-colors cursor-pointer"
+                className="lg:hidden w-9 h-9 flex items-center justify-center rounded-full text-foreground-600 hover:bg-background-100 transition-colors cursor-pointer"
               >
                 <i className={`${mobileOpen ? 'ri-close-line' : 'ri-menu-line'} text-lg`}></i>
               </button>
@@ -434,7 +436,7 @@ export default function TenantNavbar() {
           </div>
 
           {mobileOpen && (
-            <div className="md:hidden border-t border-background-200/70 bg-background-50 pb-3 pt-1 -mx-1">
+            <div className="lg:hidden border-t border-background-200/70 bg-background-50 pb-3 pt-1 -mx-1 max-h-[calc(100vh-3.5rem)] overflow-y-auto overscroll-contain">
               <div className="flex flex-col gap-0.5">
                 {allLinks.map((link) => (
                   link.isExternal ? (

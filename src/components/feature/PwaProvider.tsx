@@ -459,7 +459,10 @@ export function PwaProvider({ children }: { children: ReactNode }) {
     forceUpdate,
   }), [online, pending, syncing, installEvent, installed, notifPerm, updateReady, badgeCount, deviceRegistered, install, registerDevice, enableNotifications, testNotification, syncNow, applyUpdate, forceUpdate]);
 
-  const showInstallBanner = !installed && !dismissed && (installEvent != null || isIosSafari());
+  // L'invitation à installer l'application est réservée aux utilisateurs
+  // CONNECTÉS (compte client / dashboard). Sur les sites publics (accueil,
+  // boutique d'un marchand, pages publiques) elle ne doit jamais s'afficher.
+  const showInstallBanner = !!user && !installed && !dismissed && (installEvent != null || isIosSafari());
 
   return (
     <PwaContext.Provider value={value}>
@@ -511,9 +514,9 @@ export function PwaProvider({ children }: { children: ReactNode }) {
         </div>
       )}
 
-      {/* Bandeau d'installation */}
+      {/* Bandeau d'installation — uniquement dans un espace connecté, discret, en bas à droite */}
       {showInstallBanner && (
-        <div className="fixed bottom-4 right-4 z-[90] w-[300px] max-w-[calc(100vw-2rem)] bg-background-50 border border-background-200/70 rounded-xl p-4">
+        <div className="fixed bottom-4 right-4 z-[90] w-[260px] max-w-[calc(100vw-2rem)] bg-background-50 border border-background-200/70 rounded-xl p-3.5">
           <div className="flex items-start gap-3">
             <div className="w-10 h-10 rounded-lg bg-primary-500 text-background-50 flex items-center justify-center flex-shrink-0">
               <i className="ri-smartphone-line text-lg"></i>
@@ -543,7 +546,7 @@ export function PwaProvider({ children }: { children: ReactNode }) {
       )}
 
       {/* Invitation à activer les notifications */}
-      {installed && notificationsSupported() && notifPerm === 'default' && (
+      {!!user && installed && notificationsSupported() && notifPerm === 'default' && (
         <div className="fixed bottom-4 left-4 z-[90] w-[280px] max-w-[calc(100vw-2rem)] bg-background-50 border border-background-200/70 rounded-xl p-4">
           <div className="flex items-start gap-3">
             <div className="w-9 h-9 rounded-full bg-accent-100 text-accent-700 flex items-center justify-center flex-shrink-0">
