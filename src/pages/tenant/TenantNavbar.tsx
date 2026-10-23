@@ -312,8 +312,12 @@ export default function TenantNavbar() {
                 largeur de l'écran. Sur petit écran la rangée défile
                 horizontalement (Services, Produits, Réserver… restent
                 accessibles) : plus besoin d'icône hamburger. */}
+            {/* L'enveloppe pousse la rangée de liens vers la droite ; si les
+                liens sont trop nombreux, la rangée se réduit et défile
+                horizontalement (le premier lien reste accessible). */}
+            <div className="flex-1 min-w-0 flex justify-end overflow-hidden">
             <nav
-              className="flex-1 min-w-0 flex items-center gap-0.5 overflow-x-auto no-scrollbar py-1"
+              className="min-w-0 flex items-center gap-0.5 overflow-x-auto no-scrollbar py-1 md:pr-2"
               aria-label="Navigation de la boutique"
             >
               {allLinks.map((link) => (
@@ -346,6 +350,7 @@ export default function TenantNavbar() {
                 )
               ))}
             </nav>
+            </div>
 
             <div className="flex items-center gap-1 shrink-0">
               {/* ── Cart button (uniquement si le site vend des produits) ── */}

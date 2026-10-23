@@ -77,7 +77,7 @@ export default function AnnonceCard({ annonce, monaie, className = '', sellerNam
         aria-label={annonce.titre}
       ></Link>
 
-      <div className="relative h-32 md:h-36 bg-background-100 overflow-hidden pointer-events-none">
+      <div className="relative h-24 md:h-32 bg-background-100 overflow-hidden pointer-events-none">
         {img ? (
           <img
             src={img}
@@ -90,7 +90,7 @@ export default function AnnonceCard({ annonce, monaie, className = '', sellerNam
           </div>
         )}
         <span
-          className={`absolute top-2 left-2 px-2 py-0.5 rounded-full text-[10px] font-semibold capitalize flex items-center gap-1 ${badge.className}`}
+          className={`absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded-full text-[9px] md:text-[10px] font-semibold capitalize flex items-center gap-1 ${badge.className}`}
         >
           <i className={badge.icon}></i>
           {badge.label}
@@ -109,10 +109,10 @@ export default function AnnonceCard({ annonce, monaie, className = '', sellerNam
         )}
       </div>
 
-      <div className="p-3.5 md:p-4 flex flex-col flex-1 pointer-events-none">
-        <h3 className="text-sm font-semibold text-foreground-900 mb-1 line-clamp-2">{annonce.titre}</h3>
+      <div className="p-2 md:p-3 flex flex-col flex-1 pointer-events-none">
+        <h3 className="text-[11px] md:text-sm font-semibold text-foreground-900 mb-1 line-clamp-2 leading-snug">{annonce.titre}</h3>
         {categoryChain.length > 0 && (
-          <div className="flex items-center gap-1 flex-wrap mb-1.5">
+          <div className="hidden md:flex items-center gap-1 flex-wrap mb-1.5">
             {categoryChain.map((c, idx) => (
               <span key={c.id} className="flex items-center gap-1">
                 {idx > 0 && <i className="ri-arrow-right-s-line text-foreground-300 text-[10px]"></i>}
@@ -122,7 +122,7 @@ export default function AnnonceCard({ annonce, monaie, className = '', sellerNam
           </div>
         )}
         {sellerName && (
-          <span className="text-[11px] text-foreground-500 flex items-center gap-1.5 mb-1.5 min-w-0">
+          <span className="text-[10px] md:text-[11px] text-foreground-500 flex items-center gap-1.5 mb-1 min-w-0">
             <i className="ri-store-2-line text-primary-500 flex-shrink-0"></i>
             <span className="truncate">{sellerName}</span>
             {sellerRating && (sellerRating.average > 0 || sellerRating.count > 0) && (
@@ -131,15 +131,15 @@ export default function AnnonceCard({ annonce, monaie, className = '', sellerNam
           </span>
         )}
         {annonce.description && (
-          <p className="text-xs text-foreground-500 line-clamp-2 mb-2">{annonce.description}</p>
+          <p className="hidden md:block text-xs text-foreground-500 line-clamp-2 mb-2">{annonce.description}</p>
         )}
-        <div className="mt-auto pt-2">
-          <div className="text-base font-bold text-primary-600">{priceLabel(annonce.prix, display, monaie)}</div>
+        <div className="mt-auto pt-1.5 md:pt-2">
+          <div className="text-xs md:text-base font-bold text-primary-600 leading-tight">{priceLabel(annonce.prix, display, monaie)}</div>
           {convertedSub && (
-            <div className="text-[10px] text-foreground-400">{convertedSub}</div>
+            <div className="text-[9px] md:text-[10px] text-foreground-400 truncate">{convertedSub}</div>
           )}
-          <div className="flex items-center justify-between gap-2 mt-1.5">
-            <span className="text-[11px] text-foreground-400 flex items-center gap-1 min-w-0 truncate">
+          <div className="flex items-center justify-between gap-1.5 mt-1.5">
+            <span className="hidden md:flex text-[11px] text-foreground-400 items-center gap-1 min-w-0 truncate">
               <i className="ri-map-pin-line"></i>
               {annonce.ville || 'Ville non précisée'}
             </span>
@@ -147,7 +147,7 @@ export default function AnnonceCard({ annonce, monaie, className = '', sellerNam
               {reserveHref && (
                 <Link
                   to={reserveHref}
-                  className="pointer-events-auto flex-shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-accent-500 text-background-50 hover:bg-accent-600 transition-colors no-underline whitespace-nowrap"
+                  className="pointer-events-auto flex-shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded-full text-[10px] md:text-[11px] font-semibold bg-accent-500 text-background-50 hover:bg-accent-600 transition-colors no-underline whitespace-nowrap"
                 >
                   <i className="ri-calendar-check-line"></i>
                   Réserver
@@ -156,10 +156,10 @@ export default function AnnonceCard({ annonce, monaie, className = '', sellerNam
               {annonce.telephone && (
                 <a
                   href={`tel:${annonce.telephone}`}
-                  className="pointer-events-auto flex-shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium bg-primary-500 text-background-50 hover:bg-primary-600 transition-colors no-underline whitespace-nowrap"
+                  className="pointer-events-auto flex-shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded-full text-[10px] md:text-[11px] font-medium bg-primary-500 text-background-50 hover:bg-primary-600 transition-colors no-underline whitespace-nowrap"
                 >
                   <i className="ri-phone-line"></i>
-                  Contacter
+                  <span className="hidden md:inline">Contacter</span>
                 </a>
               )}
             </div>

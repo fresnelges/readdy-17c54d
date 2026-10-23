@@ -43,7 +43,7 @@ export default function MissionCard({
   return (
     <article className="flex flex-col bg-background-50 border border-background-200/70 rounded-lg overflow-hidden h-full">
       {cover ? (
-        <div className="relative w-full h-36 bg-background-100 overflow-hidden">
+        <div className="relative w-full h-24 md:h-32 bg-background-100 overflow-hidden">
           {cover.type === 'video' ? (
             <video src={cover.url} className="w-full h-full object-cover object-top" muted playsInline />
           ) : (
@@ -59,9 +59,9 @@ export default function MissionCard({
         </div>
       )}
 
-      <div className="flex flex-col flex-1 p-4">
-        <div className="flex items-start justify-between gap-2 mb-2">
-          <h3 className="text-sm font-bold font-heading text-foreground-950 line-clamp-2 leading-snug">{mission.titre}</h3>
+      <div className="flex flex-col flex-1 p-3 md:p-4">
+        <div className="flex items-start justify-between gap-2 mb-1.5">
+          <h3 className="text-[13px] md:text-sm font-bold font-heading text-foreground-950 line-clamp-2 leading-snug">{mission.titre}</h3>
           <span className={`flex-shrink-0 px-2 py-0.5 rounded-full text-[10px] font-semibold whitespace-nowrap ${isMine ? 'bg-primary-100 text-primary-700' : statutMeta.className}`}>
             {isMine ? 'Ma campagne' : statutMeta.label}
           </span>
@@ -70,10 +70,10 @@ export default function MissionCard({
         <p className="text-[11px] text-foreground-500 mb-2 truncate">par {mission.auteur_nom || 'un membre Zifek'}</p>
 
         {mission.description && (
-          <p className="text-xs text-foreground-600 leading-relaxed line-clamp-2 mb-3">{mission.description}</p>
+          <p className="hidden md:block text-xs text-foreground-600 leading-relaxed line-clamp-2 mb-3">{mission.description}</p>
         )}
 
-        <div className="flex flex-wrap items-center gap-1.5 mb-3">
+        <div className="flex flex-wrap items-center gap-1 md:gap-1.5 mb-2 md:mb-3">
           {plateformes.map((key) => {
             const meta = MISSION_PLATFORMS.find((p) => p.key === key);
             return (
@@ -111,9 +111,9 @@ export default function MissionCard({
         <div className="mt-auto flex items-end justify-between gap-2 pt-3 border-t border-background-200/60">
           <div className="min-w-0">
             <p className="text-[10px] font-semibold text-foreground-400 uppercase tracking-wide">Tarif</p>
-            <p className="text-sm font-bold text-foreground-950 whitespace-nowrap">
+            <p className="text-xs md:text-sm font-bold text-foreground-950 whitespace-nowrap">
               {fmtAmount(mission.tarif_1000_vues, devise)}
-              <span className="text-[10px] font-medium text-foreground-500"> / 1000 vues</span>
+              <span className="hidden md:inline text-[10px] font-medium text-foreground-500"> / 1000 vues</span>
             </p>
           </div>
 
@@ -123,7 +123,10 @@ export default function MissionCard({
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-full bg-primary-500 text-background-50 text-xs font-semibold whitespace-nowrap cursor-pointer hover:bg-primary-600 transition-colors"
             >
               <i className="ri-group-line"></i>
-              {candidaturesCount} candidat{candidaturesCount > 1 ? 's' : ''}
+              <span className="hidden md:inline">
+                {candidaturesCount} candidat{candidaturesCount > 1 ? 's' : ''}
+              </span>
+              <span className="md:hidden">{candidaturesCount}</span>
             </button>
           ) : myCandidature?.statut === 'acceptee' || myCandidature?.statut === 'rejetee' ? (
             <button
@@ -131,7 +134,7 @@ export default function MissionCard({
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-full bg-accent-500 text-background-50 text-xs font-semibold whitespace-nowrap cursor-pointer hover:bg-accent-600 transition-colors"
             >
               <i className="ri-upload-cloud-2-line"></i>
-              Ma publication
+              <span className="hidden md:inline">Ma publication</span>
             </button>
           ) : myCandidature ? (
             <span className={`px-2.5 py-1.5 rounded-full text-[10px] font-semibold whitespace-nowrap ${candMeta?.className || ''}`}>
@@ -159,7 +162,7 @@ export default function MissionCard({
           </p>
         )}
         {isMine && (
-          <p className="mt-2 text-[11px] text-foreground-400 inline-flex items-center gap-1">
+          <p className="hidden md:inline-flex mt-2 text-[11px] text-foreground-400 items-center gap-1">
             <i className="ri-chat-3-line"></i>
             Ouvrez la campagne pour écrire aux candidats
           </p>

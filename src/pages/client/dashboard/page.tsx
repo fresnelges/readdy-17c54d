@@ -165,12 +165,12 @@ export default function ClientDashboardPage() {
         onOpenCart={handleOpenCart}
       />
 
-      <main className="flex-1 pt-16 pb-16 lg:pb-0">
+      <main className="flex-1 pb-16 lg:pb-0">
         <CreditRemindersBanner />
-        <div className="flex flex-col lg:flex-row min-h-[calc(100vh-4rem)]">
+        <div className="flex items-stretch min-h-[calc(100vh-4rem)]">
           {/* Mobile menu — fashion edition */}
           {mobileMenuOpen && (
-            <div className="lg:hidden fixed top-14 left-0 right-0 z-40 max-h-[calc(100vh-3.5rem)] overflow-y-auto bg-background-50 border-b border-background-200/30 animate-fade-in shadow-lg">
+            <div className="md:hidden fixed top-14 left-0 right-0 z-40 max-h-[calc(100vh-3.5rem)] overflow-y-auto bg-background-50 border-b border-background-200/30 animate-fade-in shadow-lg">
               {/* User card */}
               <div className="px-4 pt-4 pb-3">
                 <div className="flex items-center gap-3 p-3 bg-background-50 border border-background-200/40 rounded-xl">

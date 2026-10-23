@@ -107,9 +107,9 @@ export default function ClientSidebar({
 
   return (
     <aside
-      className={`hidden lg:flex flex-col lg:sticky lg:top-16 lg:self-start h-[calc(100vh-4rem)] ${
-        collapsed ? 'w-[76px]' : 'w-64'
-      } border-r border-background-200/40 bg-background-50/60 backdrop-blur-sm transition-[width] duration-300`}
+      className={`hidden md:flex flex-col shrink-0 self-start sticky top-14 md:top-16 z-10 h-[calc(100vh-3.5rem)] md:h-[calc(100vh-4rem)] ${
+        collapsed ? 'w-[76px]' : 'w-60 lg:w-64'
+      } border-r border-background-200/50 bg-background-50 transition-[width] duration-300 overflow-hidden`}
     >
       {/* Carte utilisateur */}
       <div className={`pt-6 pb-4 ${collapsed ? 'px-3' : 'px-4'}`}>
@@ -149,7 +149,7 @@ export default function ClientSidebar({
       </div>
 
       {/* Sections (défilement si manque de place) */}
-      <div className="flex-1 overflow-y-auto pb-2">
+      <div className="flex-1 min-h-0 overflow-y-auto pb-2 sidebar-scroll">
         {sectionLabel('Compte')}
         <div className={`flex flex-col gap-0.5 mb-3 ${collapsed ? 'px-2' : 'px-3'}`}>
           {accountItems.map((item) => renderItem(item))}
@@ -187,7 +187,7 @@ export default function ClientSidebar({
       </div>
 
       {/* Bas de la barre */}
-      <div className={`py-4 border-t border-background-200/40 ${collapsed ? 'px-3' : 'px-4'}`}>
+      <div className={`shrink-0 py-3 border-t border-background-200/40 ${collapsed ? 'px-3' : 'px-4'}`}>
         <Link
           to="/"
           title={collapsed ? `Accueil ${brandName}` : undefined}
