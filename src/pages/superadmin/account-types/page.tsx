@@ -23,6 +23,7 @@ const EMPTY_FORM: AccountTypeInput = {
   ordre: 0,
   actif: true,
   capacites: '',
+  parent_id: null,
 };
 
 const PAGE_OPTIONS = [
@@ -77,9 +78,17 @@ export default function SuperAdminAccountTypesPage() {
 
   useEffect(() => { load(); }, [load]);
 
-  const openCreate = () => {
+  const openCreate = (parentId: number | null = null) => {
     setEditing(null);
-    setForm({ ...EMPTY_FORM, ordre: types.length + 1 });
+    const parent = parentId ? types.find((t) => t.id === parentId) : null;
+    setForm({
+      ...EMPTY_FORM,
+      ordre: types.length + 1,
+      parent_id: parentId,
+      statustypecompte: parent ? parent.statustypecompte : 0,
+      capacites: parent?.capacites || '',
+      page: parent?.page || '',
+    });
     setFormError('');
     setFormOpen(true);
   };
@@ -94,6 +103,7 @@ export default function SuperAdminAccountTypesPage() {
       ordre: t.ordre || 0,
       actif: t.actif !== false,
       capacites: t.capacites || '',
+      parent_id: t.parent_id ?? null,
     });
     setFormError('');
     setFormOpen(true);
@@ -147,6 +157,7 @@ export default function SuperAdminAccountTypesPage() {
         ordre: Number(form.ordre) || 0,
         actif: form.actif !== false,
         capacites: form.capacites || '',
+        parent_id: form.parent_id ?? null,
       };
       if (editing) await updateAccountType(identity, editing.id, payload);
       else await createAccountType(identity, payload);
@@ -161,8 +172,16 @@ export default function SuperAdminAccountTypesPage() {
 
   const merchants = types.filter((t) => t.statustypecompte !== 1).length;
   const clients = types.filter((t) => t.statustypecompte === 1).length;
-  const visibleAtSignup = types.filter((t) => t.actif !== false).length;
+  const visibleAtSignup = types.filter((t) => t.actif !== false && !t.parent_id).length;
   const hiddenAtSignup = types.length - visibleAtSignup;
+  const parents = types.filter((t) => !t.parent_id);
+  const subTypesCount = types.filter((t) => !!t.parent_id).length;
+
+  const parentName = (id: number | null | undefined): string => {
+    if (!id) return '';
+    const parent = types.find((t) => t.id === Number(id));
+    return parent ? parent.nom : `#${id}`;
+  };
 
   return (
     <div className="p-4 md:p-6">
@@ -170,7 +189,7 @@ export default function SuperAdminAccountTypesPage() {
         <div>
           <h2 className="text-xl md:text-2xl font-bold font-heading text-foreground-950">Types de compte</h2>
           <p className="text-sm text-foreground-500 mt-1">
-            {types.length} types · {merchants} commerçant(s) · {clients} client(s) · {visibleAtSignup} visible(s) à l&apos;inscription
+            {types.length} types · {subTypesCount} sous-type(s) · {merchants} commerçant(s) · {clients} client(s) · {visibleAtSignup} visible(s) à l&apos;inscription
             {hiddenAtSignup > 0 ? ` · ${hiddenAtSignup} masqué(s)` : ''}
           </p>
         </div>
@@ -222,7 +241,9 @@ export default function SuperAdminAccountTypesPage() {
                     </div>
                     <div className="min-w-0">
                       <h3 className="text-sm font-semibold text-foreground-950 truncate">{t.nom}</h3>
-                      <span className="text-[11px] text-foreground-400">ID #{t.id}</span>
+                      <span className="text-[11px] text-foreground-400">
+                        {t.parent_id ? `Sous-type de ${parentName(t.parent_id)}` : `ID #${t.id}`}
+                      </span>
                     </div>
                   </div>
                   <div className="flex flex-col items-end gap-1 flex-shrink-0">
@@ -263,6 +284,16 @@ export default function SuperAdminAccountTypesPage() {
                     <i className="ri-pencil-line"></i>
                     Modifier
                   </button>
+                  {!t.parent_id && (
+                    <button
+                      onClick={() => openCreate(t.id)}
+                      title={`Créer un sous-type de ${t.nom}`}
+                      className="flex items-center justify-center gap-1 px-3 py-2 rounded-full text-xs font-medium whitespace-nowrap cursor-pointer bg-secondary-100 text-secondary-900 hover:bg-secondary-200 transition-colors"
+                    >
+                      <i className="ri-add-line"></i>
+                      Sous-type
+                    </button>
+                  )}
                   <button
                     onClick={() => handleToggle(t)}
                     disabled={togglingId === t.id}
@@ -312,6 +343,35 @@ export default function SuperAdminAccountTypesPage() {
                   placeholder="ex. Restauration"
                   className="w-full px-3 py-2.5 bg-background-100 border border-background-200/70 rounded-lg text-sm text-foreground-900 focus:outline-none focus:border-primary-300"
                 />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-foreground-500 mb-1.5">Sous-type de</label>
+                <select
+                  value={form.parent_id ? String(form.parent_id) : ''}
+                  onChange={(e) => {
+                    const parentId = e.target.value ? Number(e.target.value) : null;
+                    const parent = parentId ? types.find((t) => t.id === parentId) : null;
+                    setForm({
+                      ...form,
+                      parent_id: parentId,
+                      statustypecompte: parent ? parent.statustypecompte : form.statustypecompte,
+                      capacites: parent && !form.capacites ? (parent.capacites || '') : form.capacites,
+                    });
+                  }}
+                  className="w-full px-3 py-2.5 bg-background-100 border border-background-200/70 rounded-lg text-sm text-foreground-900 focus:outline-none focus:border-primary-300 cursor-pointer"
+                >
+                  <option value="">Type principal (aucun parent)</option>
+                  {parents
+                    .filter((p) => !editing || p.id !== editing.id)
+                    .map((p) => (
+                      <option key={p.id} value={p.id}>{p.nom}</option>
+                    ))}
+                </select>
+                <p className="mt-1 text-[11px] text-foreground-400">
+                  Ex. « Boutique » → sous-types « Électronique », « Mode », « Alimentaire ».
+                  Un sous-type n&apos;apparaît pas dans le formulaire d&apos;inscription.
+                </p>
               </div>
 
               <div>

@@ -104,6 +104,9 @@ import MarketplaceAdminPage from "../pages/dashboard/marketplace/page";
 import RevendeurPage from "../pages/dashboard/revendeur/page";
 import DashboardAbonnementPage from "../pages/dashboard/abonnement/page";
 import DashboardBesoinsPage from "../pages/dashboard/besoins/page";
+import DashboardMissionsPage from "../pages/dashboard/missions/page";
+import MissionsPage from "../pages/missions/page";
+import MissionsCampagnesPage from "../pages/public/MissionsCampagnesPage";
 import DashboardChoisirAbonnementPage from "../pages/dashboard/abonnement/choisir/page";
 import DashboardStoragePage from "../pages/dashboard/storage/page";
 import DynamicAppPage from "../pages/dashboard/app/dynamic/page";
@@ -282,6 +285,10 @@ const routes: RouteObject[] = [
     element: <ClientDashboardPage />,
   },
   {
+    path: "/mon-compte/:tab",
+    element: <ClientDashboardPage />,
+  },
+  {
     path: "/mon-compte/scan",
     element: <ClientScanPage />,
   },
@@ -396,6 +403,14 @@ const routes: RouteObject[] = [
     element: <LookbookPage />,
   },
   {
+    path: "/missions",
+    element: <MissionsPage />,
+  },
+  {
+    path: "/missions-campagnes",
+    element: <MissionsCampagnesPage />,
+  },
+  {
     path: "/dashboard",
     element: <DashboardLayout />,
     children: [
@@ -452,6 +467,7 @@ const routes: RouteObject[] = [
       { path: "revendeur", element: <RevendeurPage /> },
       { path: "abonnement", element: <DashboardAbonnementPage /> },
       { path: "besoins", element: <DashboardBesoinsPage /> },
+      { path: "missions", element: <DashboardMissionsPage /> },
       { path: "abonnement/choisir", element: <DashboardChoisirAbonnementPage /> },
       { path: "store", element: <StorePage /> },
       { path: "mylinks-stats", element: <MyLinksStatsPage /> },

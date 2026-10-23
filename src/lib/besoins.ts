@@ -145,11 +145,27 @@ interface AnnonceResult {
  */
 export async function annoncerBesoin(besoin: Besoin): Promise<AnnonceResult> {
   let notified = 0;
+  const zone = (besoin.ville || '').trim();
   try {
-    let query = supabase.from('users').select('id, typecompte').neq('id', besoin.user_id).limit(300);
+    let query = supabase
+      .from('users')
+      .select('id, typecompte, Ville')
+      .neq('id', besoin.user_id)
+      .limit(500);
     if (besoin.categorie_id) query = query.eq('typecompte', besoin.categorie_id);
     const { data } = await query;
-    const targets = (data || []) as { id: number; typecompte: number | null }[];
+    // 🎯 Filtre zone : on ne notifie que les pros de la même ville / région.
+    // Comparaison souple (insensible à la casse, sans accents parasites) afin
+    // que « Brazzaville » et « brazzaville » soient bien reconnus.
+    const normalize = (v: string) =>
+      v.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+    const zoneKey = normalize(zone);
+    const targets = ((data || []) as { id: number; typecompte: number | null; Ville?: string | null }[])
+      .filter((t) => {
+        if (!zoneKey) return true;
+        const ville = normalize(String(t.Ville || ''));
+        return ville.includes(zoneKey) || zoneKey.includes(ville);
+      });
     const montant = Number(besoin.budget) || 0;
     const details = [
       besoin.categorie ? `Catégorie : ${besoin.categorie}.` : '',
@@ -171,12 +187,63 @@ export async function annoncerBesoin(besoin: Besoin): Promise<AnnonceResult> {
     return { notified, message: 'L’annonce a été partiellement envoyée.' };
   }
   if (notified === 0) {
-    return { notified, message: 'Aucun professionnel de cette catégorie pour le moment.' };
+    const details = [besoin.categorie ? `de la catégorie « ${besoin.categorie} »` : '', zone ? `dans la zone « ${zone} »` : '']
+      .filter(Boolean)
+      .join(' ');
+    return {
+      notified,
+      message: `Aucun professionnel ${details || 'concerné'} pour le moment. Retirez la ville ou changez de catégorie pour élargir l’annonce.`,
+    };
   }
   return {
     notified,
-    message: `${notified} professionnel${notified > 1 ? 's' : ''} notifié${notified > 1 ? 's' : ''} (notification push incluse).`,
+    message: `${notified} professionnel${notified > 1 ? 's' : ''} notifié${notified > 1 ? 's' : ''}${zone ? ` dans la zone « ${zone} »` : ''} (notification push incluse).`,
   };
+}
+
+/**
+ * Le demandeur révise son prix après avoir vu les offres reçues.
+ * Les professionnels qui ont déjà postulé (et le pro retenu, le cas échéant)
+ * sont notifiés de la nouvelle proposition.
+ */
+export async function modifierPrixBesoin(
+  besoin: Besoin,
+  budget: number | null,
+  monaie: string,
+): Promise<void> {
+  const { error } = await supabase
+    .from('besoins')
+    .update({ budget, monaie, updated_at: new Date().toISOString() })
+    .eq('id', besoin.id);
+  if (error) throw error;
+
+  const montant = Number(budget) || 0;
+  const texte = montant > 0
+    ? `Nouveau prix proposé : ${montant.toLocaleString('fr-FR', { maximumFractionDigits: 2 })} ${monaie}.`
+    : 'Le demandeur souhaite désormais négocier le prix (plus de montant fixe).';
+
+  try {
+    const cibles = new Set<number>();
+    if (besoin.professionnel_id) cibles.add(Number(besoin.professionnel_id));
+    const { data } = await supabase
+      .from('besoin_propositions')
+      .select('user_id')
+      .eq('besoin_id', besoin.id);
+    ((data || []) as { user_id: number }[]).forEach((row) => {
+      const id = Number(row.user_id);
+      if (id > 0) cibles.add(id);
+    });
+    for (const userId of cibles) {
+      await pushNotification({
+        userId,
+        type: 'besoin',
+        publicationId: besoin.id,
+        message: `« ${besoin.titre} » — ${texte} Acceptez ou ajustez votre offre.`,
+      });
+    }
+  } catch {
+    /* best-effort */
+  }
 }
 
 /** Le professionnel accepte le prix proposé par le demandeur → il gagne le besoin. */

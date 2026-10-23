@@ -13,6 +13,7 @@ export type ClientSidebarTab =
   | 'orders'
   | 'payments'
   | 'besoins'
+  | 'missions'
   | 'outfits'
   | 'closet'
   | 'files'
@@ -22,7 +23,6 @@ interface Props {
   user: ZifekUser;
   brandName: string;
   activeTab: string;
-  onTab: (tab: ClientSidebarTab) => void;
   fileCount: number;
   upcomingCount: number;
   onLogout: () => void;
@@ -36,14 +36,14 @@ interface NavItem {
 
 /**
  * Barre latérale du compte client (desktop).
- * Repliable : un bouton permet de la réduire aux icônes pour libérer de
- * l'espace, et de la déplier à nouveau.
+ * Chaque entrée est un VRAI lien vers une page dédiée (/mon-compte/<onglet>),
+ * ce qui permet d'ouvrir la section dans un nouvel onglet et de la partager.
+ * Repliable : un bouton permet de la réduire aux icônes.
  */
 export default function ClientSidebar({
   user,
   brandName,
   activeTab,
-  onTab,
   fileCount,
   upcomingCount,
   onLogout,
@@ -60,6 +60,7 @@ export default function ClientSidebar({
     { id: 'orders', icon: 'ri-shopping-bag-3-line', label: 'Mes achats' },
     { id: 'payments', icon: 'ri-receipt-line', label: 'Historique des paiements' },
     { id: 'besoins', icon: 'ri-hand-heart-line', label: 'Besoins' },
+    { id: 'missions', icon: 'ri-megaphone-line', label: 'Missions' },
   ];
 
   const spaceItems: NavItem[] = [
@@ -83,11 +84,11 @@ export default function ClientSidebar({
   const renderItem = (item: NavItem, badge?: number) => {
     const active = activeTab === item.id;
     return (
-      <button
+      <Link
         key={item.id}
-        onClick={() => onTab(item.id)}
+        to={`/mon-compte/${item.id}`}
         title={collapsed ? item.label : undefined}
-        className={`group flex items-center ${collapsed ? 'justify-center' : 'gap-3'} px-3 py-2.5 rounded-lg text-sm font-medium transition-all cursor-pointer whitespace-nowrap border-l-[3px] ${
+        className={`group flex items-center ${collapsed ? 'justify-center' : 'gap-3'} px-3 py-2.5 rounded-lg text-sm font-medium transition-all cursor-pointer whitespace-nowrap border-l-[3px] no-underline ${
           active
             ? 'bg-foreground-100/60 text-foreground-900 border-l-foreground-900'
             : 'text-foreground-500 border-l-transparent hover:text-foreground-700 hover:bg-background-100 hover:border-l-foreground-200'
@@ -98,7 +99,7 @@ export default function ClientSidebar({
         {!collapsed && badge != null && badge > 0 && (
           <span className="text-[11px] text-foreground-400 bg-background-200/70 px-1.5 py-0.5 rounded-full">{badge}</span>
         )}
-      </button>
+      </Link>
     );
   };
 
@@ -162,7 +163,7 @@ export default function ClientSidebar({
           <Link
             to="/mon-planning"
             title={collapsed ? 'Planning semaine' : undefined}
-            className={`flex items-center ${collapsed ? 'justify-center' : 'gap-3'} px-3 py-2.5 rounded-lg text-sm font-medium text-foreground-500 hover:text-foreground-700 hover:bg-background-100 transition-all cursor-pointer whitespace-nowrap border-l-[3px] border-l-transparent hover:border-l-foreground-200`}
+            className={`flex items-center ${collapsed ? 'justify-center' : 'gap-3'} px-3 py-2.5 rounded-lg text-sm font-medium text-foreground-500 hover:text-foreground-700 hover:bg-background-100 transition-all cursor-pointer whitespace-nowrap border-l-[3px] border-l-transparent hover:border-l-foreground-200 no-underline`}
           >
             <i className="ri-calendar-2-line text-base flex-shrink-0"></i>
             {!collapsed && <span className="flex-1 text-left">Planning semaine</span>}
@@ -172,6 +173,14 @@ export default function ClientSidebar({
               </span>
             )}
           </Link>
+          <Link
+            to="/missions-campagnes"
+            title={collapsed ? 'Campagnes créateurs' : undefined}
+            className={`flex items-center ${collapsed ? 'justify-center' : 'gap-3'} px-3 py-2.5 rounded-lg text-sm font-medium text-foreground-500 hover:text-foreground-700 hover:bg-background-100 transition-all cursor-pointer whitespace-nowrap border-l-[3px] border-l-transparent hover:border-l-foreground-200 no-underline`}
+          >
+            <i className="ri-fire-line text-base flex-shrink-0"></i>
+            {!collapsed && <span className="flex-1 text-left">Campagnes créateurs</span>}
+          </Link>
         </div>
       </div>
 
@@ -180,7 +189,7 @@ export default function ClientSidebar({
         <Link
           to="/"
           title={collapsed ? `Accueil ${brandName}` : undefined}
-          className={`flex items-center ${collapsed ? 'justify-center' : 'gap-3'} px-3 py-2.5 rounded-lg text-xs font-medium text-foreground-500 hover:text-foreground-700 hover:bg-background-100 transition-colors cursor-pointer`}
+          className={`flex items-center ${collapsed ? 'justify-center' : 'gap-3'} px-3 py-2.5 rounded-lg text-xs font-medium text-foreground-500 hover:text-foreground-700 hover:bg-background-100 transition-colors cursor-pointer no-underline`}
         >
           <i className="ri-home-4-line text-sm flex-shrink-0"></i>
           {!collapsed && <span>Accueil {brandName}</span>}

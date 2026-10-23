@@ -82,6 +82,8 @@ export default function TenantNavbar() {
   const [bookingInfo, setBookingInfo] = useState<{ hasBooking: boolean; defaultServiceId: number | null }>({ hasBooking: false, defaultServiceId: null });
   // Vrai si le compte connecté est vendeur de CETTE marketplace (rattachement userwebsite).
   const [isVendorHere, setIsVendorHere] = useState(false);
+  // Menu déroulant mobile (la barre du haut ne peut pas tout afficher).
+  const [mobileOpen, setMobileOpen] = useState(false);
 
   // ── Dynamic Google Font loading ──────────────────────────────
   useEffect(() => {
@@ -309,7 +311,7 @@ export default function TenantNavbar() {
             </Link>
 
             {/* Navigation links + User menu */}
-            <div className="flex items-center gap-0.5 flex-wrap">
+            <nav className="hidden md:flex items-center gap-0.5">
               {allLinks.map((link) => (
                 link.isExternal ? (
                   <a
@@ -339,7 +341,9 @@ export default function TenantNavbar() {
                   </Link>
                 )
               ))}
+            </nav>
 
+            <div className="flex items-center gap-1 md:gap-0.5">
               {/* ── Cart button (uniquement si le site vend des produits) ── */}
               {caps.products && (
                 <Link
@@ -357,13 +361,13 @@ export default function TenantNavbar() {
               )}
 
               {/* ── Language switcher ── */}
-              <LanguageSwitcher compact className="mr-1" />
+              <LanguageSwitcher compact className="mr-1 hidden md:flex" />
 
               {/* ── Currency switcher (équivalence dans la monnaie du visiteur) ── */}
-              <CurrencySwitcher compact nativeCurrency={tenant?.monaie || 'MAD'} className="mr-1" />
+              <CurrencySwitcher compact nativeCurrency={tenant?.monaie || 'MAD'} className="mr-1 hidden md:flex" />
 
               {/* ── Bouton compte : redirige selon le rôle de la session ── */}
-              <div className="flex items-center gap-1 ml-2">
+              <div className="flex items-center gap-1 md:ml-2">
                 {user ? (
                   <>
                     {accountExternal ? (
@@ -415,8 +419,65 @@ export default function TenantNavbar() {
                   </Link>
                 )}
               </div>
+
+              {/* Menu mobile : toutes les sections dans un panneau déroulant */}
+              <button
+                type="button"
+                onClick={() => setMobileOpen((v) => !v)}
+                aria-label="Ouvrir le menu"
+                aria-expanded={mobileOpen}
+                className="md:hidden w-9 h-9 flex items-center justify-center rounded-full text-foreground-600 hover:bg-background-100 transition-colors cursor-pointer"
+              >
+                <i className={`${mobileOpen ? 'ri-close-line' : 'ri-menu-line'} text-lg`}></i>
+              </button>
             </div>
           </div>
+
+          {mobileOpen && (
+            <div className="md:hidden border-t border-background-200/70 bg-background-50 pb-3 pt-1 -mx-1">
+              <div className="flex flex-col gap-0.5">
+                {allLinks.map((link) => (
+                  link.isExternal ? (
+                    <a
+                      key={`m-${link.key}`}
+                      href={link.path}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-medium text-foreground-700 hover:bg-background-100 no-underline"
+                    >
+                      <i className={`${link.icon} text-base`}></i>
+                      {link.label}
+                    </a>
+                  ) : (
+                    <Link
+                      key={`m-${link.key}`}
+                      to={link.path}
+                      onClick={() => setMobileOpen(false)}
+                      className={`flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-medium no-underline ${
+                        isActive(link.path, false) ? 'bg-primary-50 text-primary-700' : 'text-foreground-700 hover:bg-background-100'
+                      }`}
+                    >
+                      <i className={`${link.icon} text-base`}></i>
+                      {link.label}
+                    </Link>
+                  )
+                ))}
+                <Link
+                  to="/missions-campagnes"
+                  onClick={() => setMobileOpen(false)}
+                  className="flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-medium text-primary-700 bg-primary-50/70 no-underline"
+                >
+                  <i className="ri-fire-line text-base"></i>
+                  Campagnes créateurs
+                </Link>
+                <div className="border-t border-background-200/60 my-1"></div>
+                <div className="flex items-center gap-2 px-3 py-1.5">
+                  <LanguageSwitcher compact />
+                  <CurrencySwitcher compact nativeCurrency={tenant?.monaie || 'MAD'} />
+                </div>
+              </div>
+            </div>
+          )}
 
         </div>
       </nav>

@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useAuth, isSuperAdmin } from '@/hooks/useAuth';
 import { useOutfitReminders } from '@/hooks/useOutfitReminders';
 import { useBrand } from '@/hooks/useBrand';
@@ -16,6 +16,8 @@ import DownloadsTab from './components/DownloadsTab';
 import StoreBalancesTab from './components/StoreBalancesTab';
 import PaymentsTab from './components/PaymentsTab';
 import BesoinsPanel from '@/components/feature/BesoinsPanel';
+import MissionsPanel from '@/components/feature/MissionsPanel';
+import MobileBottomNav from '@/components/feature/MobileBottomNav';
 import FavoritesTab from './components/FavoritesTab';
 import ProfileLocationCard from './components/ProfileLocationCard';
 import CreditRemindersBanner from '@/components/feature/CreditRemindersBanner';
@@ -44,10 +46,11 @@ export default function ClientDashboardPage() {
   const navigate = useNavigate();
   const { upcomingCount, todayOutfit, todayLoading } = useOutfitReminders();
 
-  // Onglet d'arrivée pilotable par l'URL (ex. retour de paiement → ?tab=orders).
+  // Onglet d'arrivée pilotable par l'URL (ex. /mon-compte/missions, ?tab=orders).
+  const { tab: routeTab } = useParams<{ tab?: string }>();
   const [searchParams] = useSearchParams();
-  const requestedTab = (searchParams.get('tab') || '').trim();
-  const allowedTabs = ['overview', 'files', 'downloads', 'closet', 'outfits', 'planning', 'chat', 'messages', 'profile', 'orders', 'payments', 'store', 'favorites', 'besoins'] as const;
+  const requestedTab = (routeTab || searchParams.get('tab') || '').trim();
+  const allowedTabs = ['overview', 'files', 'downloads', 'closet', 'outfits', 'planning', 'chat', 'messages', 'profile', 'orders', 'payments', 'store', 'favorites', 'besoins', 'missions'] as const;
   type ClientTab = (typeof allowedTabs)[number];
   const initialTab: ClientTab = (allowedTabs as readonly string[]).includes(requestedTab)
     ? (requestedTab as ClientTab)
@@ -55,7 +58,7 @@ export default function ClientDashboardPage() {
 
   const [activeTab, setActiveTab] = useState<ClientTab>(initialTab);
 
-  // Le lien peut changer d'onglet après le montage (ex. navigation interne).
+  // Le lien peut changer d'onglet après le montage (navigation interne).
   useEffect(() => {
     if ((allowedTabs as readonly string[]).includes(requestedTab)) {
       setActiveTab(requestedTab as ClientTab);
@@ -137,6 +140,7 @@ export default function ClientDashboardPage() {
   const handleOpenCart = () => {
     setActiveTab('chat');
     setMobileMenuOpen(false);
+    navigate('/mon-compte/chat');
     setCartSignal((s) => s + 1);
   };
 
@@ -160,7 +164,7 @@ export default function ClientDashboardPage() {
         onOpenCart={handleOpenCart}
       />
 
-      <main className="flex-1 pt-16">
+      <main className="flex-1 pt-16 pb-16 lg:pb-0">
         <CreditRemindersBanner />
         <div className="flex flex-col lg:flex-row min-h-[calc(100vh-4rem)]">
           {/* Mobile menu — fashion edition */}
@@ -198,11 +202,13 @@ export default function ClientDashboardPage() {
                   { id: 'orders' as const, icon: 'ri-shopping-bag-3-line', label: 'Mes achats' },
                   { id: 'payments' as const, icon: 'ri-receipt-line', label: 'Historique des paiements' },
                   { id: 'besoins' as const, icon: 'ri-hand-heart-line', label: 'Besoins' },
+                  { id: 'missions' as const, icon: 'ri-megaphone-line', label: 'Missions' },
                 ].map((item) => (
-                  <button
+                  <Link
                     key={item.id}
-                    onClick={() => { setActiveTab(item.id); setMobileMenuOpen(false); }}
-                    className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all cursor-pointer whitespace-nowrap ${
+                    to={`/mon-compte/${item.id}`}
+                    onClick={() => setMobileMenuOpen(false)}
+                    className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all cursor-pointer whitespace-nowrap no-underline ${
                       activeTab === item.id
                         ? 'bg-foreground-100/60 text-foreground-900'
                         : 'text-foreground-500 hover:text-foreground-700 hover:bg-background-100'
@@ -210,7 +216,7 @@ export default function ClientDashboardPage() {
                   >
                     <i className={`${item.icon} text-base`}></i>
                     {item.label}
-                  </button>
+                  </Link>
                 ))}
               </div>
 
@@ -225,10 +231,11 @@ export default function ClientDashboardPage() {
                   { id: 'files' as const, icon: 'ri-folder-3-line', label: 'Mes fichiers', count: files.length },
                   { id: 'downloads' as const, icon: 'ri-download-cloud-2-line', label: 'Mes téléchargements' },
                 ].map((item) => (
-                  <button
+                  <Link
                     key={item.id}
-                    onClick={() => { setActiveTab(item.id); setMobileMenuOpen(false); }}
-                    className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all cursor-pointer whitespace-nowrap ${
+                    to={`/mon-compte/${item.id}`}
+                    onClick={() => setMobileMenuOpen(false)}
+                    className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all cursor-pointer whitespace-nowrap no-underline ${
                       activeTab === item.id
                         ? 'bg-foreground-100/60 text-foreground-900'
                         : 'text-foreground-500 hover:text-foreground-700 hover:bg-background-100'
@@ -239,7 +246,7 @@ export default function ClientDashboardPage() {
                     {'count' in item && item.count > 0 && (
                       <span className="ml-auto text-[11px] text-foreground-400 bg-background-200/70 px-1.5 py-0.5 rounded-full">{item.count}</span>
                     )}
-                  </button>
+                  </Link>
                 ))}
               </div>
 
@@ -251,13 +258,21 @@ export default function ClientDashboardPage() {
                 <Link
                   to="/mon-planning"
                   onClick={() => setMobileMenuOpen(false)}
-                  className="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium text-foreground-500 hover:text-foreground-700 hover:bg-background-100 transition-all cursor-pointer whitespace-nowrap"
+                  className="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium text-foreground-500 hover:text-foreground-700 hover:bg-background-100 transition-all cursor-pointer whitespace-nowrap no-underline"
                 >
                   <i className="ri-calendar-2-line text-base"></i>
                   Planning semaine
                   {upcomingCount > 0 && (
                     <span className="ml-auto px-2 py-0.5 rounded-full bg-accent-100 text-accent-700 text-[10px] font-bold">{upcomingCount}</span>
                   )}
+                </Link>
+                <Link
+                  to="/missions-campagnes"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium text-foreground-500 hover:text-foreground-700 hover:bg-background-100 transition-all cursor-pointer whitespace-nowrap no-underline"
+                >
+                  <i className="ri-fire-line text-base"></i>
+                  Campagnes créateurs
                 </Link>
               </div>
 
@@ -290,7 +305,6 @@ export default function ClientDashboardPage() {
             user={user}
             brandName={brand.name}
             activeTab={activeTab}
-            onTab={(t) => setActiveTab(t)}
             fileCount={files.length}
             upcomingCount={upcomingCount}
             onLogout={handleLogout}
@@ -311,7 +325,11 @@ export default function ClientDashboardPage() {
             {activeTab === 'payments' && <PaymentsTab user={user} />}
 
             {activeTab === 'besoins' && (
-              <BesoinsPanel user={user} contactHref="/mon-compte?tab=messages" />
+              <BesoinsPanel user={user} contactHref="/mon-compte/messages" />
+            )}
+
+            {activeTab === 'missions' && (
+              <MissionsPanel user={user} typecompte={user.typecompte} />
             )}
 
             {['files', 'closet', 'outfits'].includes(activeTab) && (
@@ -491,6 +509,18 @@ export default function ClientDashboardPage() {
           </div>
         </div>
       </main>
+
+      {/* Navigation mobile (barre inférieure) — toujours accessible */}
+      <MobileBottomNav
+        items={[
+          { icon: 'ri-dashboard-line', label: 'Compte', to: '/mon-compte/overview', active: activeTab === 'overview' },
+          { icon: 'ri-shopping-bag-3-line', label: 'Achats', to: '/mon-compte/orders', active: activeTab === 'orders' },
+          { icon: 'ri-megaphone-line', label: 'Missions', to: '/mon-compte/missions', active: activeTab === 'missions' },
+          { icon: 'ri-chat-smile-3-line', label: 'Messages', to: '/mon-compte/messages', active: activeTab === 'messages' },
+        ]}
+        onMore={() => setMobileMenuOpen(true)}
+        moreLabel="Plus"
+      />
     </div>
   );
 }

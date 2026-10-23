@@ -14,6 +14,8 @@ export interface AccountType {
   actif: boolean;
   /** Capacité de boutique (produits / services / mixte / marketplace / …). */
   capacites: string | null;
+  /** Type de compte parent (null = type principal). Permet les sous-types. */
+  parent_id?: number | null;
 }
 
 export interface AccountTypeInput {
@@ -24,6 +26,7 @@ export interface AccountTypeInput {
   ordre: number;
   actif: boolean;
   capacites: string;
+  parent_id?: number | null;
 }
 
 interface CallerIdentity {

@@ -73,6 +73,7 @@ const BASE_NAV_ITEMS: BaseNavItem[] = [
   { icon: 'ri-book-2-line', label: 'Crédit', tkey: 'dash.credit', path: '/dashboard/credit' },
   { icon: 'ri-bank-card-line', label: 'Paiements', tkey: 'dash.payments', path: '/dashboard/payments' },
   { icon: 'ri-hand-heart-line', label: 'Besoins', path: '/dashboard/besoins' },
+  { icon: 'ri-megaphone-line', label: 'Missions', path: '/dashboard/missions' },
   { icon: 'ri-wallet-3-line', label: 'Portefeuille', tkey: 'dash.wallet', path: '/dashboard/wallet' },
   { icon: 'ri-share-circle-line', label: 'Revendeur', path: '/dashboard/revendeur' },
   { icon: 'ri-vip-crown-line', label: 'Abonnement', path: '/dashboard/abonnement' },
@@ -160,6 +161,7 @@ const NOTIF_TYPE_META: Record<string, { icon: string; className: string }> = {
   stock: { icon: 'ri-error-warning-line', className: 'text-red-600 bg-red-50' },
   form: { icon: 'ri-survey-line', className: 'text-secondary-600 bg-secondary-50' },
   besoin: { icon: 'ri-hand-heart-line', className: 'text-accent-700 bg-accent-100' },
+  mission: { icon: 'ri-megaphone-line', className: 'text-primary-600 bg-primary-50' },
   payment_failed: { icon: 'ri-error-warning-line', className: 'text-red-600 bg-red-50' },
   system: { icon: 'ri-information-line', className: 'text-foreground-600 bg-background-100' },
 };
@@ -177,6 +179,7 @@ const NOTIF_TYPE_LABEL: Record<string, string> = {
   stock: 'Stock',
   form: 'Formulaire',
   besoin: 'Besoin',
+  mission: 'Mission',
   payment_failed: 'Paiement refusé',
 };
 
@@ -216,6 +219,8 @@ function notificationTarget(n: Notification): string | null {
       return '/dashboard/abonnement';
     case 'besoin':
       return '/dashboard/besoins';
+    case 'mission':
+      return '/dashboard/missions';
     case 'message':
       return '/dashboard/messages';
     case 'contact':

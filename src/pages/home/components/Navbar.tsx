@@ -15,6 +15,7 @@ const NAV_LINKS = [
 ];
 
 const RESOURCE_LINKS = [
+  { label: 'Campagnes créateurs', to: '/missions-campagnes', icon: 'ri-megaphone-line' },
   { label: 'Blog', to: '/blog', icon: 'ri-article-line' },
   { label: 'Documentation', to: '/documentation', icon: 'ri-book-open-line' },
   { label: 'API', to: '/api', icon: 'ri-terminal-line' },
@@ -90,7 +91,12 @@ export default function Navbar({ forceScrolled = false }: NavbarProps) {
       <header
         className={`fixed top-0 left-0 w-full z-50 transition-all duration-500 ${bgClass}`}
       >
-        <div className="w-full px-4 md:px-6 lg:px-10">
+        {/* Voile sombre en haut de page : garantit la lisibilité de la barre
+            même si l'image du hero met du temps à charger ou échoue. */}
+        {!isScrolled && (
+          <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-foreground-950/60 via-foreground-950/25 to-transparent"></div>
+        )}
+        <div className="relative w-full px-4 md:px-6 lg:px-10">
           <div className="flex items-center justify-between h-14 md:h-[72px]">
             {/* Logo */}
             <Link to="/" className="flex items-center gap-2.5 no-underline shrink-0">

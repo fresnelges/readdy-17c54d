@@ -8,6 +8,7 @@ import {
   fetchBesoinCategories,
   fetchBesoinPropositions,
   fetchBesoins,
+  modifierPrixBesoin,
   notifierSuperAdminsBesoin,
   proposerUnPrix,
   type Besoin,
@@ -148,6 +149,13 @@ export default function BesoinsPanel({ user, contactHref = '/dashboard/messages'
     setDetail(null);
   };
 
+  const handleUpdateBudget = async (besoin: Besoin, budget: number | null, monaie: string) => {
+    await modifierPrixBesoin(besoin, budget, monaie);
+    setDetail({ ...besoin, budget, monaie });
+    showToast('Nouveau prix enregistré et professionnels prévenus.');
+    await load();
+  };
+
   return (
     <div>
       <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 mb-5">
@@ -273,6 +281,7 @@ export default function BesoinsPanel({ user, contactHref = '/dashboard/messages'
           contactHref={contactHref}
           onClose={() => setDetail(null)}
           onAccept={(proposition) => handleAcceptProposition(detail, proposition)}
+          onUpdateBudget={(budget, devise) => handleUpdateBudget(detail, budget, devise)}
           onAnnoncer={() => handleAnnoncer(detail)}
           onCloturer={async () => {
             await cloturerBesoin(detail.id);

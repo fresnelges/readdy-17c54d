@@ -16,6 +16,8 @@ interface TypeCompte {
   statustypecompte: number;
   page: string;
   actif?: boolean;
+  /** Sous-types : jamais proposés à l'inscription. */
+  parent_id?: number | null;
 }
 
 interface PaysOption {
@@ -96,7 +98,10 @@ export default function RegisterPage() {
           supabase.from('pays').select('id, nom_pays, codepays').order('nom_pays'),
         ]);
 
-        const tcData = (tcRes.data || []).filter((t: TypeCompte) => t.nom && t.statustypecompte === 0 && t.actif !== false);
+        const tcData = (tcRes.data || []).filter(
+          (t: TypeCompte) =>
+            t.nom && t.statustypecompte === 0 && t.actif !== false && !t.parent_id,
+        );
         setTypesCompte(tcData);
 
         const paysData = (paysRes.data || []) as PaysOption[];

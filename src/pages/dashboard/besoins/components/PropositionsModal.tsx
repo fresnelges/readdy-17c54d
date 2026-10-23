@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
+import { parseMoneyInput } from '@/lib/subscriptionPlans';
 import type { Besoin, BesoinProposition } from '@/lib/besoins';
 
 interface Props {
@@ -9,6 +10,8 @@ interface Props {
   onAccept: (proposition: BesoinProposition) => Promise<void>;
   onAnnoncer: () => Promise<void>;
   onCloturer: () => Promise<void>;
+  /** Le demandeur révise son prix après avoir vu les offres. */
+  onUpdateBudget: (budget: number | null, monaie: string) => Promise<void>;
   /** Page de messagerie ouverte depuis une mission attribuée. */
   contactHref?: string;
 }
@@ -26,14 +29,37 @@ export default function PropositionsModal({
   onAccept,
   onAnnoncer,
   onCloturer,
+  onUpdateBudget,
   contactHref = '/dashboard/messages',
 }: Props) {
   const devise = besoin.monaie || 'MAD';
   const [busyId, setBusyId] = useState<number | null>(null);
   const [error, setError] = useState('');
   const [annonce, setAnnonce] = useState('');
+  const [editBudget, setEditBudget] = useState(false);
+  const [budgetText, setBudgetText] = useState(
+    Number(besoin.budget) > 0 ? String(besoin.budget) : '',
+  );
+  const [budgetBusy, setBudgetBusy] = useState(false);
+  const [budgetMsg, setBudgetMsg] = useState('');
   const attribue = besoin.statut === 'attribue';
   const gagnante = propositions.find((p) => p.statut === 'acceptee');
+
+  const saveBudget = async () => {
+    setBudgetBusy(true);
+    setBudgetMsg('');
+    setError('');
+    try {
+      const value = budgetText.trim() ? parseMoneyInput(budgetText) : null;
+      await onUpdateBudget(value && value > 0 ? value : null, devise);
+      setBudgetMsg('Nouveau prix enregistré. Les professionnels qui ont postulé ont été prévenus.');
+      setEditBudget(false);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Impossible de modifier le prix.');
+    } finally {
+      setBudgetBusy(false);
+    }
+  };
 
   const accept = async (proposition: BesoinProposition) => {
     setBusyId(proposition.id);
@@ -79,6 +105,66 @@ export default function PropositionsModal({
             </div>
           )}
 
+          {/* Prix proposé : le demandeur peut le réviser après avoir vu les offres. */}
+          {!attribue && (
+            <div className="rounded-lg border border-background-200/70 bg-background-100/50 p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-[10px] font-semibold uppercase tracking-wide text-foreground-400">Votre prix proposé</p>
+                  <p className="text-sm font-bold text-foreground-950">
+                    {Number(besoin.budget) > 0 ? fmt(besoin.budget, devise) : 'À négocier'}
+                  </p>
+                </div>
+                {!editBudget && (
+                  <button
+                    onClick={() => { setEditBudget(true); setBudgetMsg(''); }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-background-50 border border-background-200/70 text-foreground-700 text-[11px] font-semibold whitespace-nowrap cursor-pointer hover:bg-background-100 transition-colors"
+                  >
+                    <i className="ri-edit-line"></i>
+                    Modifier mon prix
+                  </button>
+                )}
+              </div>
+              {editBudget && (
+                <div className="mt-3 flex flex-col sm:flex-row sm:items-end gap-2">
+                  <div className="flex-1 min-w-0">
+                    <label className="block text-[11px] font-medium text-foreground-600 mb-1">Nouveau montant ({devise})</label>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={budgetText}
+                      onChange={(e) => setBudgetText(e.target.value)}
+                      placeholder="ex. 1500 (vide = à négocier)"
+                      className="w-full px-3 py-2 bg-background-50 border border-background-200/70 rounded-md text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300"
+                    />
+                  </div>
+                  <div className="flex gap-2">
+                    <button
+                      onClick={() => { setEditBudget(false); setBudgetText(Number(besoin.budget) > 0 ? String(besoin.budget) : ''); }}
+                      className="px-3 py-2 rounded-full bg-background-50 border border-background-200/70 text-foreground-600 text-xs font-medium whitespace-nowrap cursor-pointer hover:bg-background-100 transition-colors"
+                    >
+                      Annuler
+                    </button>
+                    <button
+                      onClick={saveBudget}
+                      disabled={budgetBusy}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-full bg-primary-500 text-background-50 text-xs font-semibold whitespace-nowrap cursor-pointer hover:bg-primary-600 disabled:opacity-50 transition-colors"
+                    >
+                      {budgetBusy ? <i className="ri-loader-4-line animate-spin"></i> : <i className="ri-check-line"></i>}
+                      Enregistrer
+                    </button>
+                  </div>
+                </div>
+              )}
+              {budgetMsg && (
+                <p className="mt-2 text-[11px] text-accent-800 bg-accent-50 border border-accent-200 rounded-md px-2.5 py-1.5 flex items-start gap-1.5">
+                  <i className="ri-checkbox-circle-line mt-0.5"></i>
+                  {budgetMsg}
+                </p>
+              )}
+            </div>
+          )}
+
           {attribue && gagnante && (
             <div className="flex items-start gap-3 px-4 py-3 bg-primary-50 border border-primary-200 rounded-lg">
               <div className="w-9 h-9 rounded-full bg-primary-100 text-primary-700 flex items-center justify-center flex-shrink-0">
@@ -109,7 +195,11 @@ export default function PropositionsModal({
                   setError('');
                   try {
                     await onAnnoncer();
-                    setAnnonce('Annonce envoyée à tous les professionnels de la catégorie.');
+                    setAnnonce(
+                      besoin.ville
+                        ? `Annonce envoyée aux professionnels de la zone « ${besoin.ville} ».`
+                        : 'Annonce envoyée à tous les professionnels de la catégorie.',
+                    );
                   } catch {
                     setError('L’annonce n’a pas pu être envoyée.');
                   }
@@ -117,7 +207,7 @@ export default function PropositionsModal({
                 className="inline-flex items-center gap-1.5 px-3 py-2 rounded-full bg-accent-500 text-background-50 text-xs font-semibold whitespace-nowrap cursor-pointer hover:bg-accent-600 transition-colors"
               >
                 <i className="ri-megaphone-line"></i>
-                Annoncer (notification)
+                {besoin.ville ? `Annoncer à ${besoin.ville}` : 'Annoncer (notification)'}
               </button>
               <button
                 onClick={async () => {

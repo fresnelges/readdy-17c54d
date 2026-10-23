@@ -87,6 +87,11 @@ Deno.serve(async (req: Request) => {
       ordre: Number.isFinite(Number(body.ordre)) ? Number(body.ordre) : 0,
       actif: body.actif === undefined ? true : (body.actif === true || body.actif === 1 || body.actif === '1'),
       capacites: body.capacites === undefined || body.capacites === null ? null : String(body.capacites || ''),
+      // Sous-types : rattachement au type de compte parent (null = type principal).
+      parent_id:
+        Number.isFinite(Number(body.parent_id)) && Number(body.parent_id) > 0
+          ? Number(body.parent_id)
+          : null,
     };
 
     if (action === 'create') {

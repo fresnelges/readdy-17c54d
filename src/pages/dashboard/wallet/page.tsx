@@ -6,7 +6,17 @@ import {
   listWalletTransactions,
   type WalletTransaction,
 } from '@/lib/wallet';
+import { convertAmount, normalizeCurrency } from '@/lib/currency';
+import { supabase } from '@/lib/supabase';
 import { listCommissionsForParrain, type CommissionParrainage } from '@/lib/parrainage';
+
+interface MissionDue {
+  id: number;
+  titre: string;
+  monaie: string;
+  creators: number;
+  total: number;
+}
 
 const METHOD_META: Record<string, { label: string; icon: string; className: string }> = {
   wallet: { label: 'Portefeuille', icon: 'ri-wallet-3-line', className: 'bg-primary-100 text-primary-700' },
@@ -40,6 +50,7 @@ export default function DashboardWalletPage() {
   const [balance, setBalance] = useState<number>(user?.solde || 0);
   const [txs, setTxs] = useState<WalletTransaction[]>([]);
   const [commissions, setCommissions] = useState<CommissionParrainage[]>([]);
+  const [missionsDue, setMissionsDue] = useState<MissionDue[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -58,6 +69,49 @@ export default function DashboardWalletPage() {
       setBalance(b);
       setTxs(t);
       setCommissions(c);
+      // Récapitulatif des montants à régler aux créateurs (missions validées).
+      try {
+        const { data: missionsRows } = await supabase
+          .from('missions')
+          .select('id, titre, monaie')
+          .eq('user_id', user.id);
+        const rows = (missionsRows || []) as { id: number; titre: string; monaie: string | null }[];
+        const ids = rows.map((m) => Number(m.id)).filter(Boolean);
+        if (ids.length > 0) {
+          const { data: cands } = await supabase
+            .from('mission_candidatures')
+            .select('mission_id, montant_du, statut')
+            .in('mission_id', ids)
+            .eq('statut', 'validee');
+          const grouped = new Map<number, { total: number; creators: number }>();
+          ((cands || []) as { mission_id: number; montant_du: number | null }[]).forEach((c) => {
+            const key = Number(c.mission_id);
+            const current = grouped.get(key) || { total: 0, creators: 0 };
+            current.total += Number(c.montant_du) || 0;
+            current.creators += 1;
+            grouped.set(key, current);
+          });
+          setMissionsDue(
+            rows
+              .filter((m) => grouped.has(Number(m.id)))
+              .map((m) => {
+                const g = grouped.get(Number(m.id))!;
+                return {
+                  id: Number(m.id),
+                  titre: m.titre,
+                  monaie: normalizeCurrency(m.monaie || monaie),
+                  creators: g.creators,
+                  total: Math.round(g.total * 100) / 100,
+                };
+              })
+              .sort((a, b) => b.total - a.total),
+          );
+        } else {
+          setMissionsDue([]);
+        }
+      } catch {
+        setMissionsDue([]);
+      }
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : 'Erreur de chargement');
     } finally {
@@ -125,6 +179,54 @@ export default function DashboardWalletPage() {
       {error && (
         <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700">{error}</div>
       )}
+
+      {/* Montants dus aux créateurs pour les missions validées */}
+      <div className="mb-6 bg-background-50 border border-background-200/70 rounded-lg overflow-hidden">
+        <div className="flex flex-wrap items-center gap-2 px-5 py-4 border-b border-background-200/70">
+          <i className="ri-megaphone-line text-primary-500"></i>
+          <h3 className="text-sm font-semibold text-foreground-900">Missions — montants dus</h3>
+          {missionsDue.length > 0 && (
+            <span className="ml-auto text-xs font-semibold text-primary-700 whitespace-nowrap">
+              Total à régler :{' '}
+              {missionsDue
+                .reduce((sum, m) => {
+                  const inMad = convertAmount(m.total, m.monaie, 'MAD');
+                  return sum + (inMad ?? m.total);
+                }, 0)
+                .toLocaleString('fr-FR', { maximumFractionDigits: 2 })}{' '}
+              MAD
+            </span>
+          )}
+        </div>
+
+        {missionsDue.length === 0 ? (
+          <div className="flex flex-col items-center justify-center py-10 px-4 text-center">
+            <div className="w-12 h-12 rounded-full bg-background-100 flex items-center justify-center mb-3">
+              <i className="ri-megaphone-line text-xl text-foreground-400"></i>
+            </div>
+            <p className="text-sm text-foreground-500">Aucun montant dû pour le moment.</p>
+            <p className="text-xs text-foreground-400 mt-1 max-w-sm">
+              Les montants apparaissent ici dès que vous validez les publications d&apos;une mission.
+            </p>
+          </div>
+        ) : (
+          <ul className="divide-y divide-background-200/60">
+            {missionsDue.map((m) => (
+              <li key={m.id} className="flex flex-wrap items-center gap-2 px-5 py-3">
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-medium text-foreground-900 truncate">{m.titre}</p>
+                  <p className="text-[11px] text-foreground-500">
+                    {m.creators} créateur{m.creators > 1 ? 's' : ''} validé{m.creators > 1 ? 's' : ''}
+                  </p>
+                </div>
+                <span className="text-sm font-bold text-primary-700 whitespace-nowrap">
+                  {m.total.toLocaleString('fr-FR', { maximumFractionDigits: 2 })} {m.monaie}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
 
       {/* Historique */}
       <div className="bg-background-50 border border-background-200/70 rounded-lg overflow-hidden">

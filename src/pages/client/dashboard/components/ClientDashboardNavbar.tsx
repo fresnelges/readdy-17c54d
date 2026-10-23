@@ -69,8 +69,8 @@ export default function ClientDashboardNavbar({ onMenuToggle, menuOpen, onOpenCa
     <header
       className={`sticky top-0 z-50 transition-all duration-300 ${
         scrolled
-          ? 'bg-background-50/90 backdrop-blur-xl border-b border-background-200/40 shadow-[0_1px_3px_rgba(0,0,0,0.03)]'
-          : 'bg-background-50/70 backdrop-blur-lg border-b border-transparent'
+          ? 'bg-background-50/95 backdrop-blur-xl border-b border-background-200/60 shadow-[0_1px_3px_rgba(0,0,0,0.03)]'
+          : 'bg-background-50 border-b border-background-200/40'
       }`}
     >
       <div className="flex items-center justify-between h-14 md:h-16 px-4 md:px-6 lg:px-8">

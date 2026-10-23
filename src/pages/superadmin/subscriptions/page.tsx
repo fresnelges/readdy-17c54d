@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { supabase } from '@/lib/supabase';
-import { FEEXPAY_CURRENCY, computeFeexPayAmount, type FeexPayConfig } from '@/lib/feexpay';
+import { FEEXPAY_CURRENCY, computeFeexPayAmount, resolveXofRateFor, type FeexPayConfig } from '@/lib/feexpay';
 import MarkPaidModal from './components/MarkPaidModal';
 
 // ─────────────────────────────────────────────────────────────
@@ -88,6 +88,8 @@ export default function SuperAdminSubscriptionsPage() {
   const [rows, setRows] = useState<SubscriptionRow[]>([]);
   const [merchants, setMerchants] = useState<Record<number, MerchantInfo>>({});
   const [xofRate, setXofRate] = useState<number>(1);
+  /** Taux de la devise de référence du SuperAdmin (1 MAD → XOF). */
+  const [madRate, setMadRate] = useState<number>(61);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
@@ -113,6 +115,7 @@ export default function SuperAdminSubscriptionsPage() {
       const cfg = (feexRes.data?.config || {}) as FeexPayConfig;
       const rate = Number(cfg.xof_rate);
       setXofRate(Number.isFinite(rate) && rate > 0 ? rate : 1);
+      setMadRate(resolveXofRateFor('MAD', cfg));
 
       const userIds = [...new Set(list.map((r) => Number(r.user_id)).filter((n) => Number.isFinite(n) && n > 0))];
       if (userIds.length > 0) {
@@ -155,13 +158,14 @@ export default function SuperAdminSubscriptionsPage() {
     const paid = rows.filter((r) => (r.status || '').toLowerCase() === 'paid');
     const pending = rows.filter((r) => (r.status || '').toLowerCase() === 'pending');
     const feex = rows.filter((r) => (r.payment_method || '').toLowerCase() === 'feexpay');
-    const totalPaidXof = paid.reduce(
-      (s, r) => s + computeFeexPayAmount(Number(r.prix) || 0, xofRate, r.monaie || 'MAD'),
-      0,
-    );
+    // Total encaissé exprimé dans la devise de référence du SuperAdmin (MAD).
+    const totalPaidMad = paid.reduce((s, r) => {
+      const xof = computeFeexPayAmount(Number(r.prix) || 0, xofRate, r.monaie || 'MAD');
+      return s + (madRate > 0 ? xof / madRate : xof);
+    }, 0);
     const merchantCount = new Set(rows.map((r) => Number(r.user_id)).filter((n) => n > 0)).size;
-    return { paidCount: paid.length, pendingCount: pending.length, feexCount: feex.length, totalPaidXof, merchantCount };
-  }, [rows, xofRate]);
+    return { paidCount: paid.length, pendingCount: pending.length, feexCount: feex.length, totalPaidMad, merchantCount };
+  }, [rows, xofRate, madRate]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -218,8 +222,8 @@ export default function SuperAdminSubscriptionsPage() {
             <i className="ri-wallet-3-line text-accent-500"></i>Encaissé (payé)
           </div>
           <div className="text-lg md:text-xl font-bold font-heading text-foreground-950 tabular-nums">
-            {stats.totalPaidXof.toLocaleString('fr-FR')}
-            <span className="text-xs font-medium text-foreground-500 ml-1">{FEEXPAY_CURRENCY}</span>
+            {stats.totalPaidMad.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            <span className="text-xs font-medium text-foreground-500 ml-1">MAD</span>
           </div>
         </div>
         <div className="bg-background-50 border border-background-200/70 rounded-lg p-4">
@@ -372,7 +376,7 @@ export default function SuperAdminSubscriptionsPage() {
 
       <p className="mt-4 text-[11px] text-foreground-400 flex items-start gap-1.5 leading-relaxed">
         <i className="ri-information-line mt-0.5"></i>
-        Les montants en {FEEXPAY_CURRENCY} sont une estimation pour les paiements FeexPay (Mobile Money / carte bancaire). Le montant exact est confirmé par l&apos;opérateur.
+        Le total « Encaissé » est converti dans la devise de référence du compte SuperAdmin (MAD). Chaque ligne conserve le montant réel de la formule et son équivalent {FEEXPAY_CURRENCY} utilisé pour le paiement FeexPay (Mobile Money / carte bancaire).
       </p>
 
       <MarkPaidModal
