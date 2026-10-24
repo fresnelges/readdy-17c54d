@@ -1,6 +1,7 @@
 import { supabase } from '@/lib/supabase';
 import { logPaymentAttempt } from '@/lib/paymentAttempts';
 import { logger } from '@/lib/logger';
+import { getMerchantPaymentAccess } from '@/lib/merchantPaymentAccess';
 
 // ─────────────────────────────────────────────────────────────
 // platformPayments — configuration de paiement pilotée par le SuperAdmin.
@@ -175,4 +176,58 @@ export async function createShopOnlinePayment(
     reference: result.reference,
   });
   return result;
+}
+
+// ─────────────────────────────────────────────────────────────
+// Moyens de paiement réellement proposés sur le checkout d'UNE boutique.
+//
+// Trois conditions cumulatives :
+//   1. le SuperAdmin a activé le moyen au niveau plateforme ;
+//   2. le commerce a l'autorisation d'encaisser (portée globale ou accès
+//      nominatif dans `merchant_payment_access`) ;
+//   3. le commerce a choisi ce moyen pour sa boutique.
+// Le serveur revérifie les points 2 et 3 avant tout débit : ce module ne
+// sert qu'à afficher la bonne interface.
+// ─────────────────────────────────────────────────────────────
+
+export interface MerchantCheckoutMethod {
+  provider: string;
+  label: string;
+  /** Moyen réellement branché côté serveur (FeexPay aujourd'hui). */
+  ready: boolean;
+}
+
+export interface MerchantCheckoutConfig {
+  /** Le commerce peut-il encaisser en ligne ? */
+  authorized: boolean;
+  /** Un moyen utilisable est-il disponible ? */
+  onlineEnabled: boolean;
+  methods: MerchantCheckoutMethod[];
+  commission: number;
+}
+
+export async function loadMerchantCheckoutConfig(commerceId: number): Promise<MerchantCheckoutConfig> {
+  const config = await loadPlatformPaymentConfig();
+  if (!commerceId) {
+    return { authorized: false, onlineEnabled: false, methods: [], commission: config.commission };
+  }
+
+  const access = await getMerchantPaymentAccess(commerceId);
+  const authorized = config.scope === 'all' || access?.enabled === true;
+  const chosen = access?.methods && access.methods.length > 0 ? access.methods : null;
+
+  const methods: MerchantCheckoutMethod[] = config.providers
+    .filter((p) => (chosen ? chosen.includes(p.provider) : true))
+    .map((p) => ({
+      provider: p.provider,
+      label: p.label || p.provider,
+      ready: config.onlineProviders.includes(p.provider),
+    }));
+
+  return {
+    authorized,
+    onlineEnabled: authorized && methods.some((m) => m.ready),
+    methods,
+    commission: access?.commissionPercent ?? config.commission,
+  };
 }

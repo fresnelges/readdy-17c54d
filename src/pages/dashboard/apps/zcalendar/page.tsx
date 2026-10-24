@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 import { buildSubdomain } from '@/lib/domain';
+import PaidBookingsTab from './components/PaidBookingsTab';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 interface BookingService {
@@ -55,7 +56,7 @@ interface Appointment {
   payment_status?: string | null;
 }
 
-type TabKey = 'calendar' | 'availability' | 'unavailability' | 'services';
+type TabKey = 'calendar' | 'availability' | 'unavailability' | 'services' | 'paid';
 
 const DAYS_OF_WEEK = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi', 'Dimanche'];
 const DAY_KEYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
@@ -601,6 +602,7 @@ export default function ZCalendarPage() {
           { key: 'availability' as TabKey, icon: 'ri-time-line', label: 'Disponibilités' },
           { key: 'unavailability' as TabKey, icon: 'ri-close-circle-line', label: 'Indisponibilités' },
           { key: 'services' as TabKey, icon: 'ri-list-settings-line', label: 'Services' },
+          { key: 'paid' as TabKey, icon: 'ri-secure-payment-line', label: 'Réservations payées' },
         ]).map((tab) => (
           <button
             key={tab.key}
@@ -717,6 +719,14 @@ export default function ZCalendarPage() {
           setCopiedId={setCopiedId}
           defaultCalendarServiceId={defaultCalendarServiceId}
           setDefaultCalendar={handleSetDefaultCalendar}
+        />
+      )}
+
+      {/* ─── Tab: Réservations payées ──────────────────────────────── */}
+      {activeTab === 'paid' && (
+        <PaidBookingsTab
+          ownerId={Number(userId) || 0}
+          defaultCurrency={user?.monaie || 'MAD'}
         />
       )}
     </div>

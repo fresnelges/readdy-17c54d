@@ -6,6 +6,8 @@ import { useBrand } from '@/hooks/useBrand';
 import { loadClientAiConversation } from '@/lib/coreClientChat';
 import { useCart } from '@/hooks/useCart';
 import { placeOrderFromCart, fetchClientOrders, type ClientOrderRow } from '@/lib/chatOrder';
+import { getBalance } from '@/lib/wallet';
+import { payOrdersWithWallet } from '@/lib/walletPay';
 import QuickBookingModal from './QuickBookingModal';
 import ServiceAvailabilityModal from './ServiceAvailabilityModal';
 import { useFavorites } from '@/hooks/useFavorites';
@@ -333,6 +335,9 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [checkoutAddress, setCheckoutAddress] = useState('');
   const [placing, setPlacing] = useState(false);
+  // Paiement du panier avec le solde du portefeuille Zifek.
+  const [useWalletPay, setUseWalletPay] = useState(false);
+  const [wallet, setWallet] = useState<{ balance: number; currency: string } | null>(null);
   // Action sur un rendez-vous en attente de confirmation (« confirmez-vous ? »).
   const [pendingAction, setPendingAction] = useState<PendingApptAction | null>(null);
   // Devise d'affichage choisie dans le chat : on part de la devise d'affichage
@@ -406,6 +411,22 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
   const pushAssistant = useCallback((content: string) => {
     setMessages((prev) => [...prev, { role: 'assistant', content }]);
   }, []);
+
+  // Solde du portefeuille : sert à proposer (ou non) le paiement par solde.
+  const refreshWallet = useCallback(async () => {
+    if (!user?.id) { setWallet(null); return; }
+    try {
+      const balance = await getBalance(user.id);
+      setWallet({ balance, currency: normalizeCurrency(user.monaie || 'MAD') });
+    } catch {
+      setWallet(null);
+    }
+  }, [user?.id, user?.monaie]);
+
+  useEffect(() => { void refreshWallet(); }, [refreshWallet]);
+  useEffect(() => {
+    if (checkoutOpen) void refreshWallet();
+  }, [checkoutOpen, refreshWallet]);
 
   // Ouverture du panier depuis la barre de navigation (sans quitter le compte).
   const lastCartSignalRef = useRef(0);
@@ -1045,15 +1066,32 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
       const addrLine = deliveryAddress
         ? `\n📍 Adresse de livraison transmise : ${deliveryAddress}.`
         : "\n💬 Indiquez-moi votre adresse de livraison (ex. « adresse : 12 rue… ») et je la transmets aux marchands.";
-      pushAssistant(`✅ Commande confirmée${ids ? ` (${ids})` : ''} — ${itemCount} article${itemCount > 1 ? 's' : ''} pour ${total.toLocaleString()} ${currency}.${addrLine} Les marchands concernés ont été notifiés et vous recontacteront pour la livraison.`);
+
+      // 💳 Paiement avec le solde du portefeuille : le débit est fait côté
+      // serveur, après vérification du montant réel des commandes.
+      let walletLine = '';
+      if (useWalletPay && result.orderIds.length > 0) {
+        const payment = await payOrdersWithWallet({ userId: user.id, orderIds: result.orderIds });
+        if (payment.ok) {
+          walletLine = payment.total
+            ? `\n💳 Payée avec votre solde Zifek — ${payment.total.toLocaleString('fr-FR')} ${payment.currency || ''}.`.replace(/\s+\./, '.')
+            : '\n💳 Commande déjà réglée avec votre solde Zifek.';
+        } else {
+          walletLine = `\n⚠️ Commande enregistrée, mais le paiement par solde a échoué : ${payment.error || 'réessayez depuis votre portefeuille.'}`;
+        }
+        await refreshWallet();
+      }
+
+      pushAssistant(`✅ Commande confirmée${ids ? ` (${ids})` : ''} — ${itemCount} article${itemCount > 1 ? 's' : ''} pour ${total.toLocaleString()} ${currency}.${walletLine}${addrLine} Les marchands concernés ont été notifiés et vous recontacteront pour la livraison.`);
       clearCart();
       setCheckoutOpen(false);
       setCheckoutAddress('');
+      setUseWalletPay(false);
     } else {
       pushAssistant("❌ Je n'ai pas pu finaliser la commande. Vérifiez que les articles ne sont pas en rupture de stock, puis réessayez dans un instant.");
     }
     setPlacing(false);
-  }, [user, items, currency, checkoutAddress, placing, clearCart, pushAssistant]);
+  }, [user, items, currency, checkoutAddress, placing, clearCart, pushAssistant, useWalletPay, refreshWallet]);
 
   // Exécution de l'action RDV UNIQUEMENT après confirmation explicite du client
   // (« confirmez-vous ? »). Évite un clic malheureux.
@@ -1173,6 +1211,12 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
       mime: result.mimeType,
     });
   }, [handleSend]);
+
+  // Devise du panier vs devise du portefeuille : le paiement par solde n'est
+  // possible que si elles correspondent (le serveur refuse sinon).
+  const cartCurrency = normalizeCurrency(currency);
+  const walletMismatch = Boolean(wallet && wallet.currency !== cartCurrency);
+  const walletTooLow = Boolean(wallet && wallet.balance < subtotal);
 
   return (
     <div className="flex flex-col h-full min-h-0">
@@ -1644,6 +1688,52 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
               <span className="text-foreground-600">{count} article{count > 1 ? 's' : ''}</span>
               <span className="font-bold text-foreground-950">Total : {convertParts(subtotal, currency, chatCurrency).main}</span>
             </div>
+
+            {wallet && (
+              <div className="mb-3 rounded-lg border border-background-200/70 bg-background-50 p-2.5">
+                <span className="block text-[11px] font-semibold text-foreground-600 mb-1.5">Moyen de paiement</span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setUseWalletPay(false)}
+                    className={`flex items-center gap-2 px-3 py-2 rounded-lg border text-xs font-medium text-left transition-colors cursor-pointer ${
+                      !useWalletPay
+                        ? 'border-primary-300 bg-primary-50/60 text-foreground-900'
+                        : 'border-background-200/70 text-foreground-600 hover:border-background-300/60'
+                    }`}
+                  >
+                    <i className="ri-hand-coin-line"></i>
+                    <span className="flex-1">À la livraison</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={walletMismatch || walletTooLow}
+                    onClick={() => setUseWalletPay(true)}
+                    className={`flex items-center gap-2 px-3 py-2 rounded-lg border text-xs font-medium text-left transition-colors ${
+                      useWalletPay
+                        ? 'border-primary-300 bg-primary-50/60 text-foreground-900'
+                        : 'border-background-200/70 text-foreground-600 hover:border-background-300/60'
+                    } ${walletMismatch || walletTooLow ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}
+                  >
+                    <i className="ri-wallet-3-line"></i>
+                    <span className="flex-1 truncate">Solde Zifek · {wallet.balance.toLocaleString('fr-FR')} {wallet.currency}</span>
+                  </button>
+                </div>
+                {walletMismatch ? (
+                  <p className="text-[10px] text-foreground-500 mt-1.5 leading-relaxed">
+                    Votre solde est en {wallet.currency} et ce panier en {cartCurrency} : réglez-le à la livraison ou en Mobile Money.
+                  </p>
+                ) : walletTooLow ? (
+                  <p className="text-[10px] text-foreground-500 mt-1.5 leading-relaxed">
+                    Solde insuffisant pour ce panier — rechargez votre portefeuille depuis « Mon portefeuille ».
+                  </p>
+                ) : useWalletPay ? (
+                  <p className="text-[10px] text-primary-700 mt-1.5 leading-relaxed">
+                    Le montant sera débité de votre solde dès la confirmation, sans passer par Mobile Money.
+                  </p>
+                ) : null}
+              </div>
+            )}
 
             <div className="relative mb-3">
               <i className="ri-map-pin-line absolute left-3 top-1/2 -translate-y-1/2 text-foreground-400 text-sm"></i>

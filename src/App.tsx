@@ -16,6 +16,7 @@ import PwaEntryRedirect from "./components/feature/PwaEntryRedirect";
 import PwaManifestSync from "./components/feature/PwaManifestSync";
 import ErrorBoundary from "./components/feature/ErrorBoundary";
 import PlatformErrorReporter from "./components/feature/PlatformErrorReporter";
+import TenantSeoHead from "./components/feature/TenantSeoHead";
 import GoogleAnalytics, { RouteChangeTracker } from "./components/feature/GoogleAnalytics";
 import TenantStore from "./pages/tenant/TenantStore";
 import TenantNotFound from "./pages/tenant/TenantNotFound";
@@ -89,6 +90,7 @@ function App() {
       <PwaManifestSync />
       <AuthProvider>
         <TenantProvider>
+          <TenantSeoHead />
           <CartProvider>
             <PwaProvider>
               <ErrorBoundary>

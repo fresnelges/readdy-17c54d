@@ -228,10 +228,35 @@ Deno.serve(async (req: Request) => {
       }
     }
     if (!merchantEnabled) {
+      // Le commerce n'encaisse pas encore en ligne : on n'empêche PAS la
+      // réservation. Le créneau est confirmé normalement et le règlement se
+      // fait sur place, exactement comme avant l'arrivée du paiement.
+      const { data: offline, error: offlineErr } = await admin
+        .from('booking_appointments')
+        .insert({
+          service_id: serviceId,
+          fullname,
+          email,
+          phone,
+          message,
+          date,
+          time,
+          status: 'confirmed',
+          amount: price,
+          currency: appointmentCurrency,
+          payment_status: 'unpaid',
+          created_at: new Date().toISOString(),
+        })
+        .select('id')
+        .maybeSingle();
+      if (offlineErr) return json({ error: offlineErr.message }, 500);
       return json({
-        error: "Le paiement en ligne n'est pas encore activé pour ce commerce. Contactez-le directement pour réserver.",
-        reason: 'merchant_not_enabled',
-      }, 403);
+        free: true,
+        offlinePayment: true,
+        appointmentId: Number(offline?.id) || 0,
+        amount: price,
+        currency: appointmentCurrency,
+      });
     }
 
     const { data: appt, error: apptErr } = await admin

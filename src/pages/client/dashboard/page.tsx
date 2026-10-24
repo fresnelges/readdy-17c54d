@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useAuth, isSuperAdmin } from '@/hooks/useAuth';
+import useIsDesktop from '@/hooks/useIsDesktop';
 import { useOutfitReminders } from '@/hooks/useOutfitReminders';
 import { useBrand } from '@/hooks/useBrand';
 import { listFiles, uploadToSeaweedFS, deleteFile, type SeaweedFile } from '@/lib/seaweedfs';
@@ -15,6 +16,7 @@ import LookDuJour from './components/LookDuJour';
 import OverviewTab from './components/OverviewTab';
 import DownloadsTab from './components/DownloadsTab';
 import StoreBalancesTab from './components/StoreBalancesTab';
+import ClientWalletTab from './components/ClientWalletTab';
 import PaymentsTab from './components/PaymentsTab';
 import BesoinsPanel from '@/components/feature/BesoinsPanel';
 import MissionsPanel from '@/components/feature/MissionsPanel';
@@ -46,13 +48,14 @@ export default function ClientDashboardPage() {
   const { user, logout } = useAuth();
   const { brand } = useBrand();
   const navigate = useNavigate();
+  const isDesktop = useIsDesktop(768);
   const { upcomingCount, todayOutfit, todayLoading } = useOutfitReminders();
 
   // Onglet d'arrivée pilotable par l'URL (ex. /mon-compte/missions, ?tab=orders).
   const { tab: routeTab } = useParams<{ tab?: string }>();
   const [searchParams] = useSearchParams();
   const requestedTab = (routeTab || searchParams.get('tab') || '').trim();
-  const allowedTabs = ['overview', 'files', 'downloads', 'closet', 'outfits', 'planning', 'chat', 'messages', 'profile', 'orders', 'payments', 'store', 'favorites', 'besoins', 'missions', 'revenues'] as const;
+  const allowedTabs = ['overview', 'files', 'downloads', 'closet', 'outfits', 'planning', 'chat', 'messages', 'profile', 'orders', 'payments', 'store', 'wallet', 'favorites', 'besoins', 'missions', 'revenues'] as const;
   type ClientTab = (typeof allowedTabs)[number];
   const initialTab: ClientTab = (allowedTabs as readonly string[]).includes(requestedTab)
     ? (requestedTab as ClientTab)
@@ -75,6 +78,10 @@ export default function ClientDashboardPage() {
   // Incrémenté pour demander au chat IA d'afficher le panier depuis la barre de navigation.
   const [cartSignal, setCartSignal] = useState(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (isDesktop) setMobileMenuOpen(false);
+  }, [isDesktop]);
 
   const fetchFiles = useCallback(async () => {
     if (!user) return;
@@ -163,25 +170,29 @@ export default function ClientDashboardPage() {
       <ClientDashboardNavbar
         onMenuToggle={() => setMobileMenuOpen((v) => !v)}
         menuOpen={mobileMenuOpen}
+        showMenuButton={!isDesktop}
         onOpenCart={handleOpenCart}
       />
 
       <main className="flex-1 pb-16 lg:pb-0">
         <CreditRemindersBanner />
         <div className="flex items-stretch min-h-[calc(100vh-4rem)]">
-          {/* Tiroir de navigation (mobile / tablette étroite) */}
-          <ClientMobileDrawer
-            open={mobileMenuOpen}
-            user={user}
-            brandName={brand.name}
-            activeTab={activeTab}
-            fileCount={files.length}
-            upcomingCount={upcomingCount}
-            onClose={() => setMobileMenuOpen(false)}
-            onLogout={handleLogout}
-          />
+          {/* Tiroir de navigation (petit écran uniquement) */}
+          <div className="zifek-account-mobile-only">
+            <ClientMobileDrawer
+              open={mobileMenuOpen}
+              user={user}
+              brandName={brand.name}
+              activeTab={activeTab}
+              fileCount={files.length}
+              upcomingCount={upcomingCount}
+              onClose={() => setMobileMenuOpen(false)}
+              onLogout={handleLogout}
+            />
+          </div>
 
-          {/* Sidebar — desktop (repliable) */}
+          {/* Sidebar — desktop. Toujours rendue : le CSS décide de l'affichage,
+              ce qui évite que le menu disparaisse sur ordinateur. */}
           <ClientSidebar
             user={user}
             brandName={brand.name}
@@ -323,6 +334,8 @@ export default function ClientDashboardPage() {
 
             {activeTab === 'store' && <StoreBalancesTab />}
 
+            {activeTab === 'wallet' && <ClientWalletTab onOpenChat={() => setActiveTab('chat')} />}
+
             {activeTab === 'favorites' && <FavoritesTab />}
 
             {activeTab === 'closet' && <ClosetTab />}
@@ -396,17 +409,19 @@ export default function ClientDashboardPage() {
       {/* Chat IA flottant : accessible depuis n'importe quel onglet du compte */}
       <ClientAssistantDock />
 
-      {/* Navigation mobile (barre inférieure) — toujours accessible */}
-      <MobileBottomNav
-        items={[
-          { icon: 'ri-dashboard-line', label: 'Compte', to: '/mon-compte/overview', active: activeTab === 'overview' },
-          { icon: 'ri-shopping-bag-3-line', label: 'Achats', to: '/mon-compte/orders', active: activeTab === 'orders' },
-          { icon: 'ri-megaphone-line', label: 'Missions', to: '/mon-compte/missions', active: activeTab === 'missions' },
-          { icon: 'ri-chat-smile-3-line', label: 'Messages', to: '/mon-compte/messages', active: activeTab === 'messages' },
-        ]}
-        onMore={() => setMobileMenuOpen(true)}
-        moreLabel="Plus"
-      />
+      {/* Navigation mobile (barre inférieure) — petit écran uniquement */}
+      <div className="zifek-account-mobile-only">
+        <MobileBottomNav
+          items={[
+            { icon: 'ri-dashboard-line', label: 'Compte', to: '/mon-compte/overview', active: activeTab === 'overview' },
+            { icon: 'ri-shopping-bag-3-line', label: 'Achats', to: '/mon-compte/orders', active: activeTab === 'orders' },
+            { icon: 'ri-megaphone-line', label: 'Missions', to: '/mon-compte/missions', active: activeTab === 'missions' },
+            { icon: 'ri-chat-smile-3-line', label: 'Messages', to: '/mon-compte/messages', active: activeTab === 'messages' },
+          ]}
+          onMore={() => setMobileMenuOpen(true)}
+          moreLabel="Plus"
+        />
+      </div>
     </div>
   );
 }

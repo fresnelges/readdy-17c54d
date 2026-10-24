@@ -13,11 +13,13 @@ import { avatarOr } from '@/lib/defaultImages';
 interface ClientDashboardNavbarProps {
   onMenuToggle?: () => void;
   menuOpen?: boolean;
+  /** Affiche le bouton burger (uniquement sur petit écran). */
+  showMenuButton?: boolean;
   /** Ouvre le panier depuis l'intérieur du compte (dans le chat IA). */
   onOpenCart?: () => void;
 }
 
-export default function ClientDashboardNavbar({ onMenuToggle, menuOpen, onOpenCart }: ClientDashboardNavbarProps) {
+export default function ClientDashboardNavbar({ onMenuToggle, menuOpen, showMenuButton = true, onOpenCart }: ClientDashboardNavbarProps) {
   const { user, logout } = useAuth();
   const { brand } = useBrand();
   const navigate = useNavigate();
@@ -142,20 +144,21 @@ export default function ClientDashboardNavbar({ onMenuToggle, menuOpen, onOpenCa
 
         {/* Right — Actions */}
         <div className="flex items-center gap-2">
-          {/* Mobile menu toggle */}
-          {onMenuToggle && (
+          {/* Burger — uniquement quand la barre latérale est masquée */}
+          {onMenuToggle && showMenuButton && (
             <button
               onClick={onMenuToggle}
-              className="md:hidden w-9 h-9 rounded-lg flex items-center justify-center text-foreground-500 hover:text-foreground-700 hover:bg-background-100 transition-colors cursor-pointer"
+              className="zifek-account-burger w-9 h-9 rounded-lg items-center justify-center text-foreground-500 hover:text-foreground-700 hover:bg-background-100 transition-colors cursor-pointer"
             >
               <i className={`text-lg ${menuOpen ? 'ri-close-line' : 'ri-menu-3-line'}`}></i>
             </button>
           )}
 
           {/* Planning quick link (mobile) */}
+          {showMenuButton && (
           <Link
             to="/mon-planning"
-            className="md:hidden relative w-9 h-9 rounded-lg flex items-center justify-center text-foreground-500 hover:text-foreground-700 hover:bg-background-100 transition-colors cursor-pointer"
+            className="relative w-9 h-9 rounded-lg flex items-center justify-center text-foreground-500 hover:text-foreground-700 hover:bg-background-100 transition-colors cursor-pointer"
           >
             <i className="ri-calendar-2-line text-lg"></i>
             {upcomingCount > 0 && (
@@ -164,6 +167,7 @@ export default function ClientDashboardNavbar({ onMenuToggle, menuOpen, onOpenCa
               </span>
             )}
           </Link>
+          )}
 
           {/* Panier — toujours accessible depuis le compte */}
           {onOpenCart && (
@@ -182,13 +186,15 @@ export default function ClientDashboardNavbar({ onMenuToggle, menuOpen, onOpenCa
           )}
 
           {/* QR code quick link (mobile) */}
+          {showMenuButton && (
           <button
             onClick={() => setQrOpen(true)}
-            className="md:hidden w-9 h-9 rounded-lg flex items-center justify-center text-foreground-500 hover:text-foreground-700 hover:bg-background-100 transition-colors cursor-pointer"
+            className="w-9 h-9 rounded-lg flex items-center justify-center text-foreground-500 hover:text-foreground-700 hover:bg-background-100 transition-colors cursor-pointer"
             title="Mon QR code"
           >
             <i className="ri-qr-code-line text-lg"></i>
           </button>
+          )}
 
           {/* Cloche de notifications */}
           <ClientNotificationsBell />

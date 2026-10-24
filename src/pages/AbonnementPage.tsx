@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
@@ -228,6 +228,16 @@ export default function AbonnementPage({ embedded = false }: { embedded?: boolea
   const [providers, setProviders] = useState<PaymentProvider[]>([]);
   const [loading, setLoading] = useState(true);
 
+  // Abonnement en cours du marchand (affiché en haut : formule, échéance, upgrade).
+  const [currentSub, setCurrentSub] = useState<{
+    plan: string;
+    period: string;
+    nextBilling: string | null;
+    price: number;
+    currency: string;
+  } | null>(null);
+  const plansRef = useRef<HTMLDivElement>(null);
+
   const [planKey, setPlanKey] = useState('pro');
   const [period, setPeriod] = useState<'monthly' | 'yearly'>('monthly');
   const [method, setMethod] = useState<string>('');
@@ -313,6 +323,37 @@ export default function AbonnementPage({ embedded = false }: { embedded?: boolea
       setName(user.name || '');
     }
   }, [user]);
+
+  // Charge l'abonnement réellement payé (statut « paid ») pour afficher la
+  // formule en cours, sa date d'échéance et proposer l'augmentation de forfait.
+  useEffect(() => {
+    if (!user?.id) { setCurrentSub(null); return; }
+    let active = true;
+    void (async () => {
+      try {
+        const { data } = await supabase
+          .from('package_subscriptions')
+          .select('plan, period, next_billing_date, prix, monaie, status')
+          .eq('user_id', user.id)
+          .eq('status', 'paid')
+          .order('next_billing_date', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        if (!active) return;
+        if (!data) { setCurrentSub(null); return; }
+        setCurrentSub({
+          plan: String(data.plan || ''),
+          period: String(data.period || 'monthly'),
+          nextBilling: (data.next_billing_date as string) || null,
+          price: Number(data.prix) || 0,
+          currency: normalizeCurrency((data.monaie as string) || user.monaie || 'MAD'),
+        });
+      } catch {
+        if (active) setCurrentSub(null);
+      }
+    })();
+    return () => { active = false; };
+  }, [user?.id, user?.monaie]);
 
   // Formule de la tentative échouée : présélection automatique.
   useEffect(() => {
@@ -909,8 +950,53 @@ export default function AbonnementPage({ embedded = false }: { embedded?: boolea
               </div>
             </div>
           )}
+          {/* Abonnement en cours (statut payé) */}
+          {currentSub && (
+            <div className="mb-6 rounded-xl border border-accent-200/70 bg-accent-50/50 p-4 md:p-5">
+              <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-accent-100 text-accent-700 flex items-center justify-center flex-shrink-0">
+                  <i className="ri-vip-crown-2-line text-lg"></i>
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-[10px] font-semibold uppercase tracking-[0.1em] text-accent-700">Votre formule actuelle</p>
+                  <p className="text-base font-bold font-heading text-foreground-950">
+                    {currentSub.plan}
+                    <span className="ml-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-accent-200/60 text-accent-900 text-[10px] font-bold align-middle">
+                      <i className="ri-checkbox-circle-fill text-[10px]"></i>
+                      Payé
+                    </span>
+                  </p>
+                  <p className="text-xs text-foreground-600 mt-0.5">
+                    {currentSub.period === 'yearly' ? 'Facturation annuelle' : 'Facturation mensuelle'}
+                    {currentSub.nextBilling && (
+                      <>
+                        {' · '}
+                        <span className="font-medium text-foreground-800">
+                          expire le {new Date(currentSub.nextBilling).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' })}
+                        </span>
+                      </>
+                    )}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const idx = plans.findIndex((p) => p.name.trim().toLowerCase() === currentSub.plan.trim().toLowerCase());
+                    const next = plans.slice(idx + 1).find((p) => !p.personnalise) || plans[idx];
+                    if (next) setPlanKey(next.key);
+                    plansRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                  }}
+                  className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-full bg-foreground-950 text-background-50 text-xs font-semibold whitespace-nowrap hover:bg-foreground-800 transition-colors cursor-pointer"
+                >
+                  <i className="ri-arrow-up-circle-line"></i>
+                  Augmenter mon forfait
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Période */}
-          <div className="flex justify-center mb-6">
+          <div ref={plansRef} className="flex justify-center mb-6">
             <div className="flex items-center gap-0.5 bg-background-100 rounded-full p-1">
               <button
                 type="button"

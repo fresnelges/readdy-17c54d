@@ -4,6 +4,7 @@ import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 import { getCommerceId } from '@/lib/ownership';
 import ReceivedPaymentsTab from '@/pages/dashboard/payments/components/ReceivedPaymentsTab';
+import MerchantPaymentMethodsTab from '@/pages/dashboard/payments/components/MerchantPaymentMethodsTab';
 
 interface Transaction {
   id: number;
@@ -33,7 +34,7 @@ export default function PaymentsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [typeFilter, setTypeFilter] = useState<string>('all');
-  const [tab, setTab] = useState<'transactions' | 'received'>('transactions');
+  const [tab, setTab] = useState<'transactions' | 'received' | 'shop'>('transactions');
   const merchantId = user ? getCommerceId(user) : null;
   const [platform, setPlatform] = useState<PlatformPaymentInfo | null>(null);
 
@@ -110,6 +111,7 @@ export default function PaymentsPage() {
         {[
           { key: 'transactions' as const, label: 'Transactions', icon: 'ri-exchange-dollar-line' },
           { key: 'received' as const, label: 'Paiements reçus', icon: 'ri-secure-payment-line' },
+          { key: 'shop' as const, label: 'Ma boutique', icon: 'ri-store-3-line' },
         ].map((item) => (
           <button
             key={item.key}
@@ -126,6 +128,8 @@ export default function PaymentsPage() {
 
       {tab === 'received' ? (
         <ReceivedPaymentsTab merchantId={merchantId} currency={user?.monaie} />
+      ) : tab === 'shop' ? (
+        <MerchantPaymentMethodsTab commerceId={merchantId || 0} />
       ) : (
         <>
       {/* Revenue Cards */}

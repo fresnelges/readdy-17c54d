@@ -763,7 +763,115 @@ async function confirmBookingPayment(
     } catch { /* best-effort */ }
   }
 
+  // 📧 Email de confirmation au client (best-effort) : uniquement après
+  // encaissement réel, donc jamais envoyé pour une réservation non payée.
+  void sendBookingPaidEmail(admin, appointmentId, amount, currency, internalReference || candidates[0] || '');
+
   return { ok: true, kind: 'booking', appointmentId, paymentId, amount, currency };
+}
+
+/**
+ * Envoie au client l'email de confirmation d'une réservation payée.
+ * Utilise Resend avec RESEND_API_KEY / RESEND_FROM_DOMAIN (secrets Backend).
+ * Best-effort : un échec d'email ne remet jamais en cause le paiement.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function sendBookingPaidEmail(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  admin: any,
+  appointmentId: number,
+  amount: number,
+  currency: string,
+  reference: string,
+): Promise<void> {
+  if (!appointmentId) return;
+  const apiKey = Deno.env.get('RESEND_API_KEY') || '';
+  const fromDomain = Deno.env.get('RESEND_FROM_DOMAIN') || '';
+  if (!apiKey || !fromDomain) return;
+
+  try {
+    const { data: appt } = await admin
+      .from('booking_appointments')
+      .select('id, service_id, fullname, email, emailwebsite, phone, date, time, message')
+      .eq('id', appointmentId)
+      .maybeSingle();
+    if (!appt) return;
+
+    const to = toStr(appt.email) || toStr(appt.emailwebsite);
+    if (!to || !to.includes('@')) return;
+
+    const { data: service } = await admin
+      .from('booking_services')
+      .select('service_name, duration, location, owner')
+      .eq('id', Number(appt.service_id) || 0)
+      .maybeSingle();
+
+    const ownerId = Number(service?.owner) || 0;
+    let merchantName = 'votre prestataire';
+    if (ownerId) {
+      const { data: merchant } = await admin
+        .from('users')
+        .select('nomcommerce, name')
+        .eq('id', ownerId)
+        .maybeSingle();
+      merchantName = toStr(merchant?.nomcommerce) || toStr(merchant?.name) || merchantName;
+    }
+
+    const dateFr = appt.date
+      ? new Date(`${toStr(appt.date)}T00:00:00`).toLocaleDateString('fr-FR', {
+        weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
+      })
+      : '';
+    const serviceName = toStr(service?.service_name) || 'Réservation';
+    const amountLabel = `${Number(amount).toLocaleString('fr-FR')} ${currency}`;
+
+    const html = `
+      <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; background: #ffffff; border-radius: 12px; overflow: hidden; border: 1px solid #e5e7eb;">
+        <div style="background: #1f3a2e; padding: 24px; text-align: center;">
+          <h2 style="color: #ffffff; margin: 0; font-size: 20px;">Réservation confirmée et payée</h2>
+        </div>
+        <div style="padding: 24px;">
+          <p style="color: #374151; font-size: 14px; margin: 0 0 16px;">Bonjour ${toStr(appt.fullname) || 'cher client'},</p>
+          <p style="color: #374151; font-size: 14px; margin: 0 0 20px;">
+            Votre paiement a bien été encaissé et votre créneau est définitivement réservé chez <strong>${merchantName}</strong>.
+          </p>
+          <table style="width: 100%; border-collapse: collapse; margin-bottom: 20px;">
+            <tr><td style="padding: 8px 12px; color: #6b7280; font-size: 13px; border-bottom: 1px solid #f3f4f6;">Service</td><td style="padding: 8px 12px; color: #111827; font-size: 13px; font-weight: 500; border-bottom: 1px solid #f3f4f6;">${serviceName}</td></tr>
+            <tr><td style="padding: 8px 12px; color: #6b7280; font-size: 13px; border-bottom: 1px solid #f3f4f6;">Date</td><td style="padding: 8px 12px; color: #111827; font-size: 13px; font-weight: 600; border-bottom: 1px solid #f3f4f6;">${dateFr}</td></tr>
+            <tr><td style="padding: 8px 12px; color: #6b7280; font-size: 13px; border-bottom: 1px solid #f3f4f6;">Heure</td><td style="padding: 8px 12px; color: #111827; font-size: 13px; font-weight: 600; border-bottom: 1px solid #f3f4f6;">${toStr(appt.time).slice(0, 5)}</td></tr>
+            ${service?.duration ? `<tr><td style="padding: 8px 12px; color: #6b7280; font-size: 13px; border-bottom: 1px solid #f3f4f6;">Durée</td><td style="padding: 8px 12px; color: #111827; font-size: 13px; border-bottom: 1px solid #f3f4f6;">${Number(service.duration)} minutes</td></tr>` : ''}
+            ${service?.location ? `<tr><td style="padding: 8px 12px; color: #6b7280; font-size: 13px; border-bottom: 1px solid #f3f4f6;">Lieu</td><td style="padding: 8px 12px; color: #111827; font-size: 13px; border-bottom: 1px solid #f3f4f6;">${toStr(service.location)}</td></tr>` : ''}
+            <tr><td style="padding: 8px 12px; color: #6b7280; font-size: 13px; border-bottom: 1px solid #f3f4f6;">Montant payé</td><td style="padding: 8px 12px; color: #111827; font-size: 13px; font-weight: 700; border-bottom: 1px solid #f3f4f6;">${amountLabel}</td></tr>
+            ${reference ? `<tr><td style="padding: 8px 12px; color: #6b7280; font-size: 13px;">Référence</td><td style="padding: 8px 12px; color: #111827; font-size: 12px; font-family: monospace;">${reference}</td></tr>` : ''}
+          </table>
+          <div style="background: #f9fafb; padding: 12px 16px; border-radius: 8px; margin-bottom: 20px;">
+            <p style="color: #374151; font-size: 13px; margin: 0;">Conservez cet email : il fait office de confirmation de paiement. En cas d'empêchement, contactez directement ${merchantName}.</p>
+          </div>
+          <p style="color: #9ca3af; font-size: 12px; margin: 0; text-align: center;">Email envoyé automatiquement par Zifek — ZCalendar</p>
+        </div>
+      </div>
+    `;
+
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from: `Zifek <noreply@${fromDomain}>`,
+        to: [to],
+        subject: `Réservation payée — ${serviceName} — ${dateFr}`,
+        html,
+      }),
+    });
+
+    if (!res.ok) {
+      console.error('[feexpay-callback] resend booking email', res.status, await res.text());
+    }
+  } catch (e) {
+    console.error('[feexpay-callback] booking email', e);
+  }
 }
 
 /**

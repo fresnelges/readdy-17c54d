@@ -24,6 +24,7 @@ const ACCOUNT_ITEMS: Item[] = [
   { id: 'overview', icon: 'ri-dashboard-line', label: 'Tableau de bord' },
   { id: 'profile', icon: 'ri-user-settings-line', label: 'Mon profil' },
   { id: 'store', icon: 'ri-store-2-line', label: 'Mes soldes magasin' },
+  { id: 'wallet', icon: 'ri-wallet-3-line', label: 'Mon portefeuille' },
   { id: 'favorites', icon: 'ri-heart-3-line', label: 'Mes favoris' },
   { id: 'chat', icon: 'ri-robot-2-line', label: 'Chat IA' },
   { id: 'messages', icon: 'ri-chat-smile-3-line', label: 'Messages' },
@@ -154,7 +155,7 @@ export default function ClientMobileDrawer({
                 <span className="px-2 py-0.5 rounded-full bg-accent-100 text-accent-700 text-[10px] font-bold">{upcomingCount}</span>
               )}
             </Link>
-            <Link to="/missions-campagnes" onClick={onClose} className={linkClass(false)}>
+            <Link to="/mon-compte/missions" onClick={onClose} className={linkClass(false)}>
               <i className="ri-fire-line text-base"></i>
               <span className="flex-1">Campagnes créateurs</span>
             </Link>

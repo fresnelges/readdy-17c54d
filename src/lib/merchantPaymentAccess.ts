@@ -13,6 +13,8 @@ export interface MerchantPaymentAccess {
   enabled: boolean;
   commissionPercent: number | null;
   note: string | null;
+  /** Moyens de paiement choisis par le commerce (feexpay, paypal…) */
+  methods: string[];
   updatedAt: string | null;
 }
 
@@ -25,11 +27,20 @@ export interface MerchantAccessRow extends MerchantPaymentAccess {
 }
 
 function mapRow(row: Record<string, unknown>): MerchantPaymentAccess {
+  let methods: string[] = [];
+  try {
+    const raw = row.payment_methods;
+    const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    if (Array.isArray(parsed)) methods = parsed.map((m) => String(m)).filter(Boolean);
+  } catch {
+    methods = [];
+  }
   return {
     commerceId: Number(row.commerce_id),
     enabled: row.enabled !== false,
     commissionPercent: row.commission_percent != null ? Number(row.commission_percent) : null,
     note: (row.note as string) || null,
+    methods,
     updatedAt: (row.updated_at as string) || null,
   };
 }
@@ -99,6 +110,7 @@ export async function listMerchantPaymentAccess(search = '', limit = 60): Promis
       enabled: access?.enabled ?? false,
       commissionPercent: access?.commissionPercent ?? null,
       note: access?.note ?? null,
+      methods: access?.methods ?? [],
       updatedAt: access?.updatedAt ?? null,
       name: u.name || u.user_name || `Commerce #${u.id}`,
       userName: u.user_name || '',
@@ -115,6 +127,7 @@ export async function setMerchantPaymentAccess(params: {
   enabled: boolean;
   commissionPercent?: number | null;
   note?: string | null;
+  methods?: string[];
   updatedBy?: number | null;
 }): Promise<void> {
   const { error } = await supabase.from('merchant_payment_access').upsert(
@@ -123,10 +136,37 @@ export async function setMerchantPaymentAccess(params: {
       enabled: params.enabled,
       commission_percent: params.commissionPercent ?? null,
       note: params.note ?? null,
+      ...(params.methods ? { payment_methods: params.methods } : {}),
       updated_by: params.updatedBy ?? null,
       updated_at: new Date().toISOString(),
     },
     { onConflict: 'commerce_id' },
   );
   if (error) throw error;
+}
+
+/**
+ * Enregistre les moyens de paiement choisis par le commerce.
+ * Seuls les moyens réellement activés par le SuperAdmin peuvent être retenus :
+ * on filtre ici pour empêcher qu'un moyen désactivé soit imposé au checkout.
+ */
+export async function setMerchantPaymentMethods(params: {
+  commerceId: number;
+  methods: string[];
+  allowed: string[];
+  enabled?: boolean;
+}): Promise<string[]> {
+  const allowed = new Set(params.allowed);
+  const methods = params.methods.filter((m) => allowed.has(m));
+  const { error } = await supabase.from('merchant_payment_access').upsert(
+    {
+      commerce_id: params.commerceId,
+      enabled: params.enabled ?? true,
+      payment_methods: methods,
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: 'commerce_id' },
+  );
+  if (error) throw error;
+  return methods;
 }

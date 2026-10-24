@@ -16,7 +16,9 @@ import { notificationTargetUrl } from '@/lib/pushDevices';
 import {
   createShopOnlinePayment,
   loadPlatformPaymentConfig,
+  loadMerchantCheckoutConfig,
   type PlatformPaymentConfig,
+  type MerchantCheckoutConfig,
 } from '@/lib/platformPayments';
 
 /** Opérateurs Mobile Money proposés quand le paiement Zifek est ouvert. */
@@ -51,8 +53,13 @@ export default function CommandePublic() {
   const [orderId, setOrderId] = useState<number | null>(null);
   const [digitalDownloads, setDigitalDownloads] = useState<{ name: string; url: string | null }[]>([]);
 
-  // Paiement en ligne de la boutique (activé par le SuperAdmin : portée « toute la plateforme »).
+  // Paiement en ligne de la boutique. Le paiement n'apparaît QUE si le
+  // commerce est autorisé par le SuperAdmin (portée globale ou accès nominatif)
+  // ET qu'il a choisi au moins un moyen activé. Sinon, le checkout reste
+  // exactement comme avant : commande sans paiement en ligne.
   const [platform, setPlatform] = useState<PlatformPaymentConfig | null>(null);
+  const [merchantPay, setMerchantPay] = useState<MerchantCheckoutConfig | null>(null);
+  const [payProvider, setPayProvider] = useState('feexpay');
   const [payMode, setPayMode] = useState<'offline' | 'online'>('offline');
   const [payNetwork, setPayNetwork] = useState('mtn');
   const [payResult, setPayResult] = useState<{ url: string | null; reference: string; instructions: string } | null>(null);
@@ -61,12 +68,27 @@ export default function CommandePublic() {
   useEffect(() => {
     let active = true;
     void loadPlatformPaymentConfig().then((cfg) => {
-      if (!active) return;
-      setPlatform(cfg);
-      if (cfg.shopOnlineEnabled) setPayMode('online');
+      if (active) setPlatform(cfg);
     });
     return () => { active = false; };
   }, []);
+
+  // Autorisation + moyens choisis par CE commerce.
+  useEffect(() => {
+    if (!tenant?.id) { setMerchantPay(null); return; }
+    let active = true;
+    void loadMerchantCheckoutConfig(tenant.id).then((cfg) => {
+      if (!active) return;
+      setMerchantPay(cfg);
+      if (cfg.onlineEnabled) setPayMode('online');
+      const firstReady = cfg.methods.find((m) => m.ready);
+      if (firstReady) setPayProvider(firstReady.provider);
+    });
+    return () => { active = false; };
+  }, [tenant?.id]);
+
+  /** Paiement en ligne réellement disponible sur cette boutique. */
+  const onlinePaymentAvailable = Boolean(merchantPay?.onlineEnabled);
 
   // ── Retour depuis la page de paiement FeexPay (?order=<id>) ──
   // On interroge le statut réel de la transaction : le webhook confirme le
@@ -157,12 +179,19 @@ export default function CommandePublic() {
   // Clé d'idempotence mémorisée le temps d'un envoi (retry-safe, spec 47).
   const idemKeyRef = useRef<string>('');
 
-  // Pré-remplissage depuis le compte connecté (si disponible sur ce domaine)
+  // Pré-remplissage depuis le compte connecté : nom, email, téléphone,
+  // ville et adresse sont repris du profil pour éviter la double saisie.
   useEffect(() => {
     if (!user) return;
+    const city = String(user.Ville || '').trim();
+    const quartier = String(user.Quartier || '').trim();
+    const adresse = String(user.adresse || '').trim();
+    const addressParts = [adresse, quartier].filter(Boolean);
     setName((prev) => prev || user.name || '');
     setEmail((prev) => prev || user.email || '');
     setPhone((prev) => prev || user.telephone || '');
+    setCity((prev) => prev || city);
+    setAddress((prev) => prev || addressParts.join(', '));
   }, [user]);
 
   const totalCount = items.reduce((s, i) => s + i.quantity, 0);
@@ -342,7 +371,7 @@ export default function CommandePublic() {
       // 🔒 Produits digitaux : les fichiers ne sont JAMAIS exposés avant le
       // paiement. En paiement en ligne, l'accès est débloqué par le serveur
       // dès la confirmation de l'opérateur.
-      const requiresOnlinePayment = payMode === 'online' && Boolean(platform?.shopOnlineEnabled);
+      const requiresOnlinePayment = payMode === 'online' && onlinePaymentAvailable;
       setDigitalDownloads(
         requiresOnlinePayment
           ? []
@@ -350,7 +379,7 @@ export default function CommandePublic() {
       );
 
       // Paiement en ligne : la demande n'est créée qu'après la commande.
-      if (payMode === 'online' && platform?.shopOnlineEnabled && createdId) {
+      if (payMode === 'online' && onlinePaymentAvailable && createdId) {
         try {
           const res = await createShopOnlinePayment(createdId, { network: payNetwork });
           setPayResult({
@@ -712,7 +741,7 @@ export default function CommandePublic() {
                 ></textarea>
               </div>
 
-              {platform?.shopOnlineEnabled && (
+              {onlinePaymentAvailable && (
                 <div>
                   <span className="block text-sm font-medium text-foreground-700 mb-1.5">Mode de paiement</span>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -745,6 +774,30 @@ export default function CommandePublic() {
                   </div>
                   {payMode === 'online' && (
                     <div className="mt-2.5 rounded-lg border border-background-200/70 bg-background-100/50 p-3">
+                      {merchantPay && merchantPay.methods.length > 1 && (
+                        <div className="mb-3">
+                          <span className="block text-xs font-medium text-foreground-600 mb-1.5">Moyen de paiement</span>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            {merchantPay.methods.map((m) => (
+                              <button
+                                key={m.provider}
+                                type="button"
+                                disabled={!m.ready}
+                                onClick={() => setPayProvider(m.provider)}
+                                className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-left text-xs font-medium transition-colors ${
+                                  payProvider === m.provider
+                                    ? 'border-primary-300 bg-primary-50/70 text-foreground-900'
+                                    : 'border-background-200/70 text-foreground-600 hover:border-background-300/60'
+                                } ${m.ready ? 'cursor-pointer' : 'opacity-50 cursor-not-allowed'}`}
+                              >
+                                <i className={m.provider === 'feexpay' ? 'ri-smartphone-line' : 'ri-bank-card-line'}></i>
+                                <span className="flex-1">{m.label}</span>
+                                {!m.ready && <span className="text-[10px] text-foreground-400">bientôt</span>}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
                       <label htmlFor="pay-network" className="block text-xs font-medium text-foreground-600 mb-1.5">
                         Opérateur Mobile Money
                       </label>
@@ -760,7 +813,7 @@ export default function CommandePublic() {
                       </select>
                       <p className="text-[11px] text-foreground-500 mt-1.5 leading-relaxed">
                         Une demande de paiement sera envoyée sur le numéro indiqué ci-dessus. Des frais de
-                        {' '}{platform.commission} % (FeexPay et Mobile Money inclus) s&apos;appliquent à la transaction.
+                        {' '}{merchantPay?.commission ?? platform?.commission ?? 6} % (FeexPay et Mobile Money inclus) s&apos;appliquent à la transaction.
                       </p>
                     </div>
                   )}
@@ -851,8 +904,8 @@ export default function CommandePublic() {
                 </div>
 
                 <p className="text-xs text-foreground-400 mt-3 leading-relaxed">
-                  {platform?.shopOnlineEnabled && payMode === 'online'
-                    ? `Paiement sécurisé via Zifek (frais de ${platform.commission} % inclus). La demande est envoyée sur votre téléphone juste après la commande.`
+                  {onlinePaymentAvailable && payMode === 'online'
+                    ? `Paiement sécurisé via Zifek (frais de ${merchantPay?.commission ?? platform?.commission ?? 6} % inclus). La demande est envoyée sur votre téléphone juste après la commande.`
                     : 'Aucun paiement en ligne n’est demandé. Le paiement se fera à la livraison ou selon vos convenances.'}
                 </p>
               </div>

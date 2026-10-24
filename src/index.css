@@ -424,9 +424,40 @@ h1, h2, h3, h4, h5, h6 {
   background-color: #ffffff !important;
 }
 
-/* ── Rangées de navigation / listes défilables horizontalement ──
-   Le défilement reste possible (molette, doigt) mais sans barre visible, pour
-   que les liens de navigation restent accessibles à toutes les largeurs. */
+/* ── Espace compte client : navigation latérale ──
+   Règle volontairement en !important : la feuille de style d'un thème
+   marchand est injectée globalement et peut masquer une <aside>. Ici, la
+   visibilité du menu ne dépend ni du JavaScript ni d'une classe utilitaire. */
+.zifek-account-sidebar {
+  display: none !important;
+}
+@media (min-width: 768px) {
+  .zifek-account-sidebar {
+    display: flex !important;
+  }
+}
+
+/* Éléments réservés au petit écran (tiroir, barre du bas, burger). */
+.zifek-account-mobile-only {
+  display: block;
+}
+@media (min-width: 768px) {
+  .zifek-account-mobile-only {
+    display: none !important;
+  }
+}
+
+/* Burger : visible uniquement sous 768px. */
+.zifek-account-burger {
+  display: flex;
+}
+@media (min-width: 768px) {
+  .zifek-account-burger {
+    display: none !important;
+  }
+}
+
+/* ── Rangées de navigation / listes défilables horizontalement ── */
 .no-scrollbar {
   scrollbar-width: none;
   -ms-overflow-style: none;

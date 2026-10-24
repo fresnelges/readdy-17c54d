@@ -7,6 +7,7 @@ export type ClientSidebarTab =
   | 'overview'
   | 'profile'
   | 'store'
+  | 'wallet'
   | 'favorites'
   | 'chat'
   | 'messages'
@@ -55,6 +56,7 @@ export default function ClientSidebar({
     { id: 'overview', icon: 'ri-dashboard-line', label: 'Tableau de bord' },
     { id: 'profile', icon: 'ri-user-settings-line', label: 'Mon profil' },
     { id: 'store', icon: 'ri-store-2-line', label: 'Mes soldes magasin' },
+    { id: 'wallet', icon: 'ri-wallet-3-line', label: 'Mon portefeuille' },
     { id: 'favorites', icon: 'ri-heart-3-line', label: 'Mes favoris' },
     { id: 'chat', icon: 'ri-robot-2-line', label: 'Chat IA' },
     { id: 'messages', icon: 'ri-chat-smile-3-line', label: 'Messages' },
@@ -107,7 +109,7 @@ export default function ClientSidebar({
 
   return (
     <aside
-      className={`hidden md:flex flex-col shrink-0 self-start sticky top-14 md:top-16 z-10 h-[calc(100vh-3.5rem)] md:h-[calc(100vh-4rem)] ${
+      className={`zifek-account-sidebar flex-col shrink-0 self-start sticky top-14 md:top-16 z-20 h-[calc(100vh-3.5rem)] md:h-[calc(100vh-4rem)] ${
         collapsed ? 'w-[76px]' : 'w-60 lg:w-64'
       } border-r border-background-200/50 bg-background-50 transition-[width] duration-300 overflow-hidden`}
     >
@@ -176,7 +178,7 @@ export default function ClientSidebar({
             )}
           </Link>
           <Link
-            to="/missions-campagnes"
+            to="/mon-compte/missions"
             title={collapsed ? 'Campagnes créateurs' : undefined}
             className={`flex items-center ${collapsed ? 'justify-center' : 'gap-3'} px-3 py-2.5 rounded-lg text-sm font-medium text-foreground-500 hover:text-foreground-700 hover:bg-background-100 transition-all cursor-pointer whitespace-nowrap border-l-[3px] border-l-transparent hover:border-l-foreground-200 no-underline`}
           >

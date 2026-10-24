@@ -11,6 +11,7 @@ import {
   resolveFeexPayNetworks,
   type FeexPayConfig,
 } from '@/lib/feexpay';
+import { loadMerchantCheckoutConfig } from '@/lib/platformPayments';
 
 /** Durée pendant laquelle un créneau non payé reste tenu (minutes). */
 const HOLD_MINUTES = 15;
@@ -272,9 +273,23 @@ export default function BookingPage() {
   const servicePrice = Number(service?.price || 0);
   const serviceCurrency = service?.currency || 'MAD';
 
+  // Le paiement en ligne n'est proposé que si le commerce y est autorisé.
+  // Sinon, la réservation fonctionne comme avant : règlement sur place.
+  const [merchantCanPayOnline, setMerchantCanPayOnline] = useState(false);
+  useEffect(() => {
+    if (!service?.owner) { setMerchantCanPayOnline(false); return; }
+    let active = true;
+    void loadMerchantCheckoutConfig(Number(service.owner)).then((cfg) => {
+      if (active) setMerchantCanPayOnline(cfg.onlineEnabled);
+    });
+    return () => { active = false; };
+  }, [service?.owner]);
+
+  const requiresOnlinePayment = servicePrice > 0 && merchantCanPayOnline;
+
   // Configuration Mobile Money (pays / opérateurs activés par le SuperAdmin).
   useEffect(() => {
-    if (!service || servicePrice <= 0) return;
+    if (!service || !requiresOnlinePayment) return;
     let active = true;
     void (async () => {
       const { data } = await supabase
@@ -293,7 +308,7 @@ export default function BookingPage() {
       setPayNetwork((prev) => prev || (nets.some((o) => o.slug === defaultNet) ? defaultNet : nets[0]?.slug || ''));
     })();
     return () => { active = false; };
-  }, [service, servicePrice]);
+  }, [service, requiresOnlinePayment]);
 
   // Suivi du paiement : le créneau n'est confirmé qu'après encaissement.
   useEffect(() => {
@@ -406,7 +421,7 @@ export default function BookingPage() {
     if (!service || !selectedDate || !selectedTime) return;
     if (!formData.fullname.trim()) { setFormError('Le nom est requis'); return; }
     if (!formData.email.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(formData.email)) { setFormError('Email valide requis'); return; }
-    if (servicePrice > 0) {
+    if (requiresOnlinePayment) {
       if (!payCountry || !payNetwork) { setFormError('Choisissez votre pays et votre opérateur Mobile Money.'); return; }
       if (payPhone.trim().length < 8) { setFormError('Indiquez le numéro Mobile Money qui sera débité.'); return; }
     }
@@ -934,20 +949,22 @@ export default function BookingPage() {
                     <div className="rounded-lg border border-accent-200/70 bg-accent-50/60 p-3">
                       <div className="flex items-center justify-between gap-3 mb-1">
                         <span className="text-xs font-medium text-accent-800 flex items-center gap-1.5">
-                          <i className="ri-secure-payment-line"></i>
-                          Paiement Mobile Money requis
+                          <i className={requiresOnlinePayment ? 'ri-secure-payment-line' : 'ri-hand-coin-line'}></i>
+                          {requiresOnlinePayment ? 'Paiement Mobile Money requis' : 'Paiement sur place'}
                         </span>
                         <span className="text-base font-bold font-heading text-accent-900 whitespace-nowrap">
                           {servicePrice.toLocaleString('fr-FR')} {serviceCurrency}
                         </span>
                       </div>
                       <p className="text-[11px] text-accent-700 leading-relaxed">
-                        Votre créneau est bloqué uniquement après confirmation du paiement.
+                        {requiresOnlinePayment
+                          ? 'Votre créneau est bloqué uniquement après confirmation du paiement.'
+                          : 'Le paiement en ligne n’est pas activé pour ce prestataire : votre créneau est réservé et le règlement se fait sur place.'}
                       </p>
                     </div>
                   )}
 
-                  {servicePrice > 0 && (
+                  {requiresOnlinePayment && (
                     <div className="space-y-3">
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
@@ -1009,7 +1026,7 @@ export default function BookingPage() {
                       <span className="flex items-center justify-center gap-2">
                         <i className="ri-loader-4-line animate-spin"></i>Réservation en cours...
                       </span>
-                    ) : servicePrice > 0 ? (
+                    ) : requiresOnlinePayment ? (
                       <span className="flex items-center justify-center gap-2">
                         <i className="ri-secure-payment-line"></i>
                         Payer {servicePrice.toLocaleString('fr-FR')} {serviceCurrency} et réserver

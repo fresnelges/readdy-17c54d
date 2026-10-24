@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
 import { useBrand } from '@/hooks/useBrand';
 import { fetchMissions, MISSION_PLATFORMS, type Mission } from '@/lib/missions';
@@ -52,9 +52,16 @@ function fmtDate(value: string | null): string {
 export default function MissionsCampagnesPage() {
   const { user } = useAuth();
   const { brand } = useBrand();
+  const navigate = useNavigate();
   const [missions, setMissions] = useState<Mission[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+
+  // Un membre connecté ne doit jamais sortir de son espace : les campagnes
+  // se consultent et se postulent depuis le tableau de bord (même navigation).
+  useEffect(() => {
+    if (user) navigate('/mon-compte/missions', { replace: true });
+  }, [user, navigate]);
 
   useEffect(() => {
     document.title = `Campagnes rémunérées pour créateurs TikTok & Instagram | ${brand.name}`;

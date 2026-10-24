@@ -5,6 +5,7 @@ import {
   resolveFeexPayNetworks,
   type FeexPayConfig,
 } from '@/lib/feexpay';
+import { CURRENCIES, normalizeCurrency } from '@/lib/currency';
 
 // ─────────────────────────────────────────────────────────────
 // Recharge du portefeuille Zifek via Mobile Money (FeexPay).
@@ -25,15 +26,23 @@ const PRESETS = [500, 1000, 2500, 5000];
 
 export default function WalletTopUpModal({ open, userId, currency, onClose, onCredited }: Props) {
   const [config, setConfig] = useState<FeexPayConfig | null>(null);
+  // Devise de la recharge : par défaut celle du compte (commerçant ou client),
+  // modifiable si l'utilisateur souhaite recharger dans une autre devise.
+  const [payCurrency, setPayCurrency] = useState(() => normalizeCurrency(currency || 'MAD'));
   const [amount, setAmount] = useState<number>(1000);
   const [country, setCountry] = useState('');
   const [network, setNetwork] = useState('');
   const [phone, setPhone] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
-  const [pending, setPending] = useState<{ reference: string; amount: number; spent: number } | null>(null);
+  const [pending, setPending] = useState<{ reference: string; amount: number; currency: string; spent: number } | null>(null);
   const [checking, setChecking] = useState(false);
   const [checkMsg, setCheckMsg] = useState('');
+
+  // La devise du compte est proposée par défaut à chaque ouverture.
+  useEffect(() => {
+    if (open) setPayCurrency(normalizeCurrency(currency || 'MAD'));
+  }, [open, currency]);
 
   // Configuration FeexPay (pays / opérateurs activés par le SuperAdmin).
   useEffect(() => {
@@ -82,7 +91,7 @@ export default function WalletTopUpModal({ open, userId, currency, onClose, onCr
         body: {
           userId,
           amount,
-          currency,
+          currency: payCurrency,
           country,
           network,
           method: 'mobile_money',
@@ -101,13 +110,13 @@ export default function WalletTopUpModal({ open, userId, currency, onClose, onCr
         throw new Error(message);
       }
       const res = data as { reference?: string } | null;
-      setPending({ reference: String(res?.reference || ''), amount, spent: Math.round(amount * 1.006 * 100) / 100 });
+      setPending({ reference: String(res?.reference || ''), amount, currency: payCurrency, spent: Math.round(amount * 1.006 * 100) / 100 });
     } catch (e) {
       setError(e instanceof Error ? e.message : 'La recharge n’a pas pu être initiée.');
     } finally {
       setSubmitting(false);
     }
-  }, [amount, country, network, phone, userId, currency]);
+  }, [amount, country, network, phone, userId, payCurrency]);
 
   /** Vérifie si l'opérateur a confirmé le paiement (le solde est alors crédité). */
   const checkStatus = useCallback(async (silent = false) => {
@@ -179,7 +188,7 @@ export default function WalletTopUpModal({ open, userId, currency, onClose, onCr
               </div>
               <h3 className="text-base font-bold font-heading text-foreground-950">Paiement en cours</h3>
               <p className="text-xs text-foreground-500 mt-1 leading-relaxed">
-                Une demande de <strong>{pending.amount.toLocaleString('fr-FR')} {currency}</strong> a été envoyée au{' '}
+                Une demande de <strong>{pending.amount.toLocaleString('fr-FR')} {pending.currency}</strong> a été envoyée au{' '}
                 <strong>{phone}</strong>. Validez-la sur votre téléphone : votre solde sera crédité aussitôt.
               </p>
             </div>
@@ -250,8 +259,24 @@ export default function WalletTopUpModal({ open, userId, currency, onClose, onCr
                   onChange={(e) => setAmount(Number(e.target.value) || 0)}
                   className="w-full px-3 py-2.5 pr-16 rounded-lg border border-background-200/70 bg-background-50 text-sm font-semibold text-foreground-900 focus:outline-none focus:border-primary-300"
                 />
-                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-foreground-400">{currency}</span>
+                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-foreground-400">{payCurrency}</span>
               </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-foreground-600 mb-1.5">Devise</label>
+              <select
+                value={payCurrency}
+                onChange={(e) => setPayCurrency(normalizeCurrency(e.target.value))}
+                className="w-full px-3 py-2.5 rounded-lg border border-background-200/70 bg-background-50 text-sm text-foreground-900 focus:outline-none focus:border-primary-300 cursor-pointer"
+              >
+                {CURRENCIES.map((c) => (
+                  <option key={c.code} value={c.code}>{c.flag} {c.code} — {c.label}</option>
+                ))}
+              </select>
+              <p className="text-[11px] text-foreground-400 mt-1.5 leading-relaxed">
+                Devise de votre compte par défaut. Modifiez-la seulement si vous rechargez dans une autre devise.
+              </p>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -311,7 +336,7 @@ export default function WalletTopUpModal({ open, userId, currency, onClose, onCr
               disabled={submitting}
               className="w-full py-3 rounded-full bg-primary-500 text-background-50 text-sm font-bold hover:bg-primary-600 disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap flex items-center justify-center gap-2"
             >
-              {submitting ? <><i className="ri-loader-4-line animate-spin"></i>Envoi…</> : <><i className="ri-secure-payment-line"></i>Payer {amount ? `${amount.toLocaleString('fr-FR')} ${currency}` : ''}</>}
+              {submitting ? <><i className="ri-loader-4-line animate-spin"></i>Envoi…</> : <><i className="ri-secure-payment-line"></i>Payer {amount ? `${amount.toLocaleString('fr-FR')} ${payCurrency}` : ''}</>}
             </button>
           </div>
         )}
