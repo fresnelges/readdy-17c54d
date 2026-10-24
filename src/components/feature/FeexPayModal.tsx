@@ -10,7 +10,12 @@ const Widget = FeexPay as unknown as ComponentType<Record<string, unknown>>;
 export interface FeexPayWidgetState {
   /** Référence interne envoyée à FeexPay (idempotence + appariement webhook). */
   reference: string;
-  subscriptionId: number;
+  /** Abonnement concerné (tunnel d'abonnement). */
+  subscriptionId?: number;
+  /** Commande / réservation concernée (tunnel boutique ou réservation). */
+  entityId?: number;
+  /** Origine de la transaction, transmise au webhook. */
+  source?: string;
   /** Montant dans la devise réellement encaissée (XOF / XAF). */
   amount: number;
   currency: string;
@@ -87,8 +92,9 @@ export default function FeexPayModal({ state, onResult, onFallback }: FeexPayMod
           defaultValueField={{ ...countryField, ...networkField, ...phoneField }}
           callback_info={{
             reference: state.reference,
-            subscription_id: state.subscriptionId,
-            source: 'zifek_subscription',
+            subscription_id: state.subscriptionId ?? null,
+            entity_id: state.entityId ?? null,
+            source: state.source || 'zifek_subscription',
           }}
           buttonText="Payer"
           callback={(result: unknown) => onResult(result)}

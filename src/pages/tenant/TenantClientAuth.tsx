@@ -1,5 +1,5 @@
 import { useState, useEffect, type FormEvent } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import { useNavigate, Link, useSearchParams } from 'react-router-dom';
 import { useAuth, isSuperAdmin, type ClientRegisterData } from '@/hooks/useAuth';
 import { useTenant } from '@/hooks/useTenant';
 import { resolveStoreName } from '@/lib/display';
@@ -22,14 +22,21 @@ const inputClass =
   'w-full h-11 px-4 rounded-md border border-background-200/70 bg-background-50 text-sm text-foreground-950 placeholder:text-foreground-400 focus:outline-none focus:border-accent-300 focus:ring-1 focus:ring-accent-300 transition-colors';
 
 /** Ouvre l'espace client universel en RESTANT sur le domaine courant. */
-function goToAccount() {
-  window.location.assign('/mon-compte');
+function goToAccount(redirect?: string | null) {
+  // Retour à la page d'origine (ex. /checkout après « Connectez-vous »).
+  // On n'accepte qu'un chemin interne : jamais une URL externe.
+  const target = typeof redirect === 'string' && redirect.startsWith('/') && !redirect.startsWith('//')
+    ? redirect
+    : '/mon-compte';
+  window.location.assign(target);
 }
 
 export function TenantLoginClientPage() {
   const { user, login, loading } = useAuth();
   const { tenant, theme } = useTenant();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const redirectTo = searchParams.get('redirect') || '';
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -45,8 +52,8 @@ export function TenantLoginClientPage() {
   useEffect(() => {
     if (!user) return;
     if (isSuperAdmin(user.typecompte)) navigate('/superadmin', { replace: true });
-    else goToAccount();
-  }, [user, navigate]);
+    else goToAccount(redirectTo);
+  }, [user, navigate, redirectTo]);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -58,7 +65,7 @@ export function TenantLoginClientPage() {
     const result = await login(identifier, password);
     if (result.success && result.user) {
       if (isSuperAdmin(result.user.typecompte)) navigate('/superadmin');
-      else goToAccount();
+      else goToAccount(redirectTo);
     } else {
       setError(result.error || 'Erreur de connexion.');
     }
