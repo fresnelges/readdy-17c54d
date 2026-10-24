@@ -6,26 +6,34 @@ import { loadPixel, trackEvent, setPixelStoreId } from '@/lib/facebookPixel';
 
 /**
  * Charge le Facebook Pixel de la boutique et déclenche un événement
- * `PageView` à chaque navigation. S'active uniquement si le marchand a
- * configuré et activé son pixel depuis le dashboard.
+ * `PageView` à chaque navigation.
+ *
+ * Ce composant est monté au niveau du site public de la boutique
+ * (TenantStore) : il couvre donc TOUTES les pages publiques du marchand
+ * — accueil, catalogue, fiche produit, panier, checkout, réservations,
+ * formulaires, pages du thème et pages personnalisées.
+ *
+ * Il ne s'active que si le marchand a configuré ET activé son pixel
+ * depuis /dashboard/facebook-pixel.
  */
 export default function FacebookPixel() {
   const { tenant } = useTenant();
   const location = useLocation();
   const [ready, setReady] = useState(false);
+  const tenantId = tenant?.id ?? null;
 
   useEffect(() => {
-    if (!tenant) return;
+    if (!tenantId) return;
     let cancelled = false;
     setReady(false);
 
     // Rattache les futurs événements captés à cette boutique.
-    setPixelStoreId(tenant.id);
+    setPixelStoreId(tenantId);
 
     supabase
       .from('facebook_pixel_config')
       .select('pixel_id, enabled')
-      .eq('idcommerce', tenant.id)
+      .eq('idcommerce', tenantId)
       .maybeSingle()
       .then(({ data }) => {
         if (cancelled || !data || !data.enabled || !data.pixel_id) return;
@@ -39,11 +47,18 @@ export default function FacebookPixel() {
     return () => {
       cancelled = true;
     };
-  }, [tenant]);
+  }, [tenantId]);
 
+  // PageView : à chaque changement de page (le chemin ET les paramètres
+  // comptent, une recherche / une fiche produit sont des pages distinctes).
   useEffect(() => {
-    if (ready) trackEvent('PageView');
-  }, [ready, location.pathname]);
+    if (!ready) return;
+    const path = `${location.pathname}${location.search}`;
+    trackEvent('PageView', {
+      page_path: path,
+      page_title: typeof document !== 'undefined' ? document.title : '',
+    });
+  }, [ready, location.pathname, location.search]);
 
   return null;
 }

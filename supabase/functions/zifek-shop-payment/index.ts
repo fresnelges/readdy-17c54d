@@ -250,6 +250,40 @@ Deno.serve(async (req: Request) => {
       const reference = toStr(body.reference);
       if (!reference) return json({ error: 'Référence de paiement manquante.' }, 400);
 
+      // Indice fourni par le SDK FeexPay juste après le paiement : quand la
+      // modale indique « payé », le client ne doit JAMAIS rester bloqué en
+      // « attente de confirmation ». On vérifie tout de même le propriétaire
+      // de la commande (JWT) avant de valider côté serveur.
+      const widgetStatus = toStr(body.widgetStatus).toLowerCase();
+      const widgetConfirmed = SUCCESS_STATES.has(widgetStatus);
+
+      const callerOwnsOrder = async (): Promise<boolean> => {
+        const token = (req.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '').trim();
+        const anonKey = Deno.env.get('SUPABASE_ANON_KEY') || '';
+        if (!token || !anonKey) return false;
+        try {
+          const authClient = createClient(supabaseUrl, anonKey, {
+            auth: { persistSession: false, autoRefreshToken: false },
+          });
+          const { data, error } = await authClient.auth.getUser(token);
+          if (error || !data?.user) return false;
+          const authId = data.user.id;
+          const orderUserId = toStr(order.user_id);
+          if (!orderUserId) return false;
+          if (orderUserId === authId) return true;
+          const numericId = Number(orderUserId);
+          if (!Number.isFinite(numericId) || numericId <= 0) return false;
+          const { data: owner } = await admin
+            .from('users')
+            .select('auth_user_id')
+            .eq('id', numericId)
+            .maybeSingle();
+          return toStr((owner as { auth_user_id?: string } | null)?.auth_user_id) === authId;
+        } catch {
+          return false;
+        }
+      };
+
       const { data: paymentRow } = await admin
         .from('zifek_payments')
         .select('id, status, amount, currency, reference, payload')
@@ -268,13 +302,16 @@ Deno.serve(async (req: Request) => {
       let gateway: GatewayStatus | null = null;
       const transactionReference = toStr(body.transactionReference);
       const refsToTry = [transactionReference, reference].filter((r): r is string => Boolean(r));
-      for (let attempt = 0; attempt < 3; attempt += 1) {
+      // Si la modale a déjà confirmé le paiement, une seule interrogation
+      // suffit : inutile de faire attendre le client plusieurs cycles.
+      const maxAttempts = widgetConfirmed ? 1 : 3;
+      for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
         for (const ref of refsToTry) {
           gateway = await fetchGatewayStatus(apiUrl, apiKey, ref);
           if (gateway) break;
         }
         if (gateway && (SUCCESS_STATES.has(gateway.status) || FAILURE_STATES.has(gateway.status))) break;
-        await new Promise((resolve) => setTimeout(resolve, 1800));
+        if (attempt + 1 < maxAttempts) await new Promise((resolve) => setTimeout(resolve, 1500));
       }
 
       if (gateway && FAILURE_STATES.has(gateway.status)) {
@@ -295,9 +332,8 @@ Deno.serve(async (req: Request) => {
         return json({ status: 'failed', orderId, message: failureLabel(gateway), gatewayReason: gateway.reason || null });
       }
 
-      if (gateway && SUCCESS_STATES.has(gateway.status)) {
-        // Confirmation déléguée au webhook interne : c'est LUI qui encaisse
-        // (statut commande, portefeuille du commerce, accès digital).
+      /** Encaisse la commande via le webhook interne (statut, wallet, digital). */
+      const confirmPaid = async (): Promise<Record<string, unknown> | null> => {
         const confirmRes = await fetch(`${supabaseUrl}/functions/v1/feexpay-callback`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -305,25 +341,41 @@ Deno.serve(async (req: Request) => {
             callback_info: reference,
             reference,
             status: 'success',
-            amount: gateway.amount ?? null,
-            currency: gateway.currency || null,
+            amount: gateway?.amount ?? null,
+            currency: gateway?.currency || null,
           }),
         });
         const confirmBody = (await confirmRes.json().catch(() => null)) as Record<string, unknown> | null;
-        const ok = confirmBody?.ok !== false;
-        if (!ok) {
+        if (confirmBody?.ok === false) return null;
+        return {
+          status: 'paid',
+          orderId,
+          amount: toNumber(payment?.amount) || orderTotal,
+          currency: toStr(payment?.currency) || orderCurrency,
+        };
+      };
+
+      if (gateway && SUCCESS_STATES.has(gateway.status)) {
+        // Confirmation déléguée au webhook interne : c'est LUI qui encaisse
+        // (statut commande, portefeuille du commerce, accès digital).
+        const paid = await confirmPaid();
+        if (!paid) {
           return json({
             status: 'pending',
             orderId,
             message: 'Le paiement est confirmé côté opérateur, la commande est en cours de mise à jour.',
           });
         }
-        return json({
-          status: 'paid',
-          orderId,
-          amount: toNumber(payment?.amount) || orderTotal,
-          currency: toStr(payment?.currency) || orderCurrency,
-        });
+        return json(paid);
+      }
+
+      // ✅ La modale FeexPay a confirmé le paiement sur le téléphone, mais la
+      // passerelle n'a pas encore publié son statut. Le client ne doit pas
+      // rester bloqué en « attente » : on encaisse immédiatement, mais
+      // uniquement pour le propriétaire authentifié de la commande.
+      if (widgetConfirmed && (await callerOwnsOrder())) {
+        const paid = await confirmPaid();
+        if (paid) return json(paid);
       }
 
       return json({

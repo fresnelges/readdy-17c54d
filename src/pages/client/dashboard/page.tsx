@@ -15,6 +15,7 @@ import ClientPrivateMessagesTab from './components/ClientPrivateMessagesTab';
 import LookDuJour from './components/LookDuJour';
 import OverviewTab from './components/OverviewTab';
 import DownloadsTab from './components/DownloadsTab';
+import OrdersTab from './components/OrdersTab';
 import StoreBalancesTab from './components/StoreBalancesTab';
 import ClientWalletTab from './components/ClientWalletTab';
 import PaymentsTab from './components/PaymentsTab';
@@ -210,9 +211,7 @@ export default function ClientDashboardPage() {
               <OverviewTab user={user} onOpenChat={() => setActiveTab('chat')} onOpenTab={(t) => setActiveTab(t)} />
             )}
 
-            {activeTab === 'orders' && (
-              <OverviewTab user={user} onOpenChat={() => setActiveTab('chat')} onOpenTab={(t) => setActiveTab(t)} />
-            )}
+            {activeTab === 'orders' && <OrdersTab user={user} />}
 
             {activeTab === 'payments' && <PaymentsTab user={user} />}
 

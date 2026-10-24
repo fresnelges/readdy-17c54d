@@ -58,6 +58,7 @@ export default function CommandePublic() {
     currency: string;
     digital: boolean;
     files: { name: string; url: string | null }[];
+    productIds: number[];
   } | null>(null);
 
   useEffect(() => {
@@ -82,6 +83,8 @@ export default function CommandePublic() {
 
   /** Paiement en ligne réellement disponible sur cette boutique. */
   const onlinePaymentAvailable = Boolean(merchantPay?.onlineEnabled);
+  /** Prestataire de paiement qui encaisse réellement (mention légale). */
+  const partnerLabel = merchantPay?.methods.find((m) => m.ready)?.label || 'FeexPay';
 
   // ── Retour depuis la page de paiement FeexPay (?order=<id>) ──
   // On interroge le statut réel de la transaction : le webhook confirme le
@@ -218,8 +221,10 @@ export default function CommandePublic() {
         setError('Veuillez indiquer votre email : vos fichiers y seront rattachés.');
         return;
       }
-    } else if (!cleanPhone) {
-      setError('Veuillez indiquer votre numéro de téléphone pour que nous puissions vous contacter.');
+    } else if (!cleanPhone && !cleanEmail) {
+      // Le téléphone n'est plus obligatoire : un email suffit pour être
+      // recontacté au sujet de la livraison.
+      setError('Indiquez au moins un téléphone ou un email : le marchand doit pouvoir vous joindre pour la livraison.');
       return;
     }
 
@@ -379,6 +384,7 @@ export default function CommandePublic() {
         currency,
         digital: allDigital,
         files,
+        productIds: items.map((i) => Number(i.product.id)).filter((id) => Number.isFinite(id) && id > 0),
       });
       setDigitalDownloads(requiresOnlinePayment ? [] : files);
 
@@ -444,6 +450,10 @@ export default function CommandePublic() {
               <p className="text-xs text-foreground-600 leading-relaxed">
                 La fenêtre de paiement s’ouvre ici même : le montant est déjà rempli (modifiable), vous
                 choisissez votre pays, votre opérateur et vous validez sur votre téléphone.
+              </p>
+              <p className="mt-2 flex items-center gap-1.5 text-[11px] text-foreground-400">
+                <i className="ri-shield-check-line"></i>
+                Paiement géré par notre partenaire {partnerLabel}
               </p>
               <button
                 type="button"
@@ -527,6 +537,23 @@ export default function CommandePublic() {
               setPaidInfo(info);
               setPayModalOpen(false);
               setDigitalDownloads(placedOrder.files);
+              // Accès digital accordé par le serveur au moment du paiement :
+              // on relit les vrais fichiers du produit pour un téléchargement
+              // immédiat, même si le panier ne les avait pas chargés.
+              if (placedOrder.digital && placedOrder.productIds.length > 0) {
+                void supabase
+                  .from('product_items')
+                  .select('id, name, digital_file_url')
+                  .in('id', placedOrder.productIds)
+                  .then(({ data }) => {
+                    const rows = (data || []) as { name?: string | null; digital_file_url?: string | null }[];
+                    if (rows.length === 0) return;
+                    setDigitalDownloads(rows.map((p) => ({
+                      name: String(p.name || 'Fichier'),
+                      url: p.digital_file_url || null,
+                    })));
+                  });
+              }
             }}
           />
         )}
@@ -690,7 +717,7 @@ export default function CommandePublic() {
 
               <div>
                 <label htmlFor="cmd-phone" className="block text-sm font-medium text-foreground-700 mb-1.5">
-                  Téléphone <span className="text-red-500">*</span>
+                  Téléphone <span className="text-foreground-400 font-normal">(facultatif)</span>
                 </label>
                 <input
                   id="cmd-phone"
@@ -700,8 +727,10 @@ export default function CommandePublic() {
                   onChange={(e) => setPhone(e.target.value)}
                   placeholder="Ex : 06 12 34 56 78"
                   className="w-full px-4 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300"
-                  required
                 />
+                <p className="text-[11px] text-foreground-400 mt-1">
+                  Un email suffit si vous préférez ne pas laisser de numéro.
+                </p>
               </div>
 
               <div>
@@ -720,7 +749,7 @@ export default function CommandePublic() {
               </div>
 
               {!allDigital && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="space-y-4">
                 <div>
                   <label htmlFor="cmd-city" className="block text-sm font-medium text-foreground-700 mb-1.5">
                     Ville
@@ -737,7 +766,7 @@ export default function CommandePublic() {
                 </div>
                 <div>
                   <label htmlFor="cmd-address" className="block text-sm font-medium text-foreground-700 mb-1.5">
-                    Adresse
+                    Adresse de livraison
                   </label>
                   <input
                     id="cmd-address"
@@ -745,9 +774,12 @@ export default function CommandePublic() {
                     type="text"
                     value={address}
                     onChange={(e) => setAddress(e.target.value)}
-                    placeholder="Votre adresse"
-                    className="w-full px-4 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300"
+                    placeholder="Rue, numéro, quartier, point de repère…"
+                    className="w-full px-4 py-3.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300"
                   />
+                  <p className="text-[11px] text-foreground-400 mt-1">
+                    Plus vous êtes précis, plus la livraison sera rapide.
+                  </p>
                 </div>
               </div>
               )}
@@ -843,6 +875,14 @@ export default function CommandePublic() {
                         Des frais de {merchantPay?.commission ?? platform?.commission ?? 6} % (FeexPay et
                         Mobile Money inclus) s’appliquent à la transaction.
                       </p>
+
+                      <div className="flex items-start gap-2 rounded-md bg-background-100 px-3 py-2">
+                        <i className="ri-shield-check-line text-accent-600 mt-0.5"></i>
+                        <p className="text-[11px] text-foreground-600 leading-relaxed">
+                          Paiement géré par notre partenaire <strong>{partnerLabel}</strong>. Vos informations de
+                          paiement sont saisies chez le prestataire sécurisé, jamais sur la boutique.
+                        </p>
+                      </div>
                     </div>
                   )}
                 </div>
@@ -872,6 +912,13 @@ export default function CommandePublic() {
                   </>
                 )}
               </button>
+
+              {onlinePaymentAvailable && payMode === 'online' && (
+                <p className="flex items-center justify-center gap-1.5 text-[11px] text-foreground-400">
+                  <i className="ri-lock-2-line"></i>
+                  Paiement sécurisé géré par notre partenaire {partnerLabel}
+                </p>
+              )}
             </form>
 
             {/* Résumé */}
@@ -933,7 +980,7 @@ export default function CommandePublic() {
 
                 <p className="text-xs text-foreground-400 mt-3 leading-relaxed">
                   {onlinePaymentAvailable && payMode === 'online'
-                    ? `Paiement sécurisé via Zifek (frais de ${merchantPay?.commission ?? platform?.commission ?? 6} % inclus). La fenêtre de paiement s’ouvre après validation, la commande n’est payée qu’après confirmation de l’opérateur.`
+                    ? `Paiement géré par notre partenaire ${partnerLabel} (frais de ${merchantPay?.commission ?? platform?.commission ?? 6} % inclus). La fenêtre de paiement s’ouvre après validation, la commande n’est payée qu’après confirmation de l’opérateur.`
                     : onlinePaymentAvailable
                       ? 'Vous choisissez « À la livraison » : aucun débit maintenant. Vous pourrez régler en ligne à tout moment depuis la confirmation de commande.'
                       : 'Aucun paiement en ligne n’est demandé. Le paiement se fera à la livraison ou selon vos convenances.'}

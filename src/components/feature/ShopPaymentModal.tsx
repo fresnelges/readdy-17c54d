@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import FeexPayModal, { type FeexPayWidgetState } from '@/components/feature/FeexPayModal';
 import {
   FEEXPAY_MIN_AMOUNT,
@@ -39,7 +39,7 @@ interface ShopPaymentModalProps {
   onPaid: (info: { amount: number; currency: string; reference: string }) => void;
 }
 
-type Phase = 'form' | 'preparing' | 'widget' | 'verifying' | 'pending';
+type Phase = 'form' | 'preparing' | 'widget' | 'verifying' | 'pending' | 'paid';
 
 const formatMoney = (value: number): string =>
   (Number(value) || 0).toLocaleString('fr-FR', { maximumFractionDigits: 2 });
@@ -64,6 +64,9 @@ export default function ShopPaymentModal({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [widget, setWidget] = useState<FeexPayWidgetState | null>(null);
+  const [paid, setPaid] = useState<{ amount: number; currency: string; reference: string } | null>(null);
+  const lastTxnRef = useRef('');
+  const [widgetOk, setWidgetOk] = useState(false);
   const reference = widget?.reference || '';
 
   // Configuration FeexPay (pays / opérateurs / taux) — comme sur la page
@@ -169,22 +172,29 @@ export default function ShopPaymentModal({
     }
   };
 
-  const verify = async (transactionReference = '') => {
+  const verify = async (transactionReference = '', widgetSuccess = false, silent = false) => {
     if (!reference) {
       setPhase('form');
       setError('Référence de paiement perdue. Recommencez le paiement.');
       return;
     }
-    setPhase('verifying');
+    if (!silent) setPhase('verifying');
     setError(null);
     try {
-      const res = await verifyShopPayment({ orderId, reference, transactionReference });
+      const res = await verifyShopPayment({
+        orderId,
+        reference,
+        widgetStatus: widgetSuccess ? 'success' : '',
+        transactionReference,
+      });
       if (res.status === 'paid') {
-        onPaid({
+        const info = {
           amount: Number(res.amount) || amount,
           currency: String(res.currency || currency),
           reference,
-        });
+        };
+        setPaid(info);
+        setPhase('paid');
         return;
       }
       if (res.status === 'failed') {
@@ -203,17 +213,43 @@ export default function ShopPaymentModal({
 
   const handleWidgetResult = (result: unknown) => {
     const outcome = readWidgetOutcome(result);
-    void verify(outcome.transactionReference);
+    lastTxnRef.current = outcome.transactionReference;
+    setWidgetOk(outcome.success);
+    void verify(outcome.transactionReference, outcome.success);
   };
 
+  // Tant que le paiement n'est pas confirmé, on réinterroge l'opérateur tout
+  // seul : dès qu'il confirme, la modale passe en vert « Paiement effectué ».
+  useEffect(() => {
+    if (phase !== 'pending') return;
+    let tries = 0;
+    const timer = window.setInterval(() => {
+      tries += 1;
+      if (tries > 12) {
+        window.clearInterval(timer);
+        return;
+      }
+      void verify(lastTxnRef.current, widgetOk, true);
+    }, 6000);
+    return () => window.clearInterval(timer);
+  }, [phase, widgetOk, reference]);
+
   const busy = phase === 'preparing' || phase === 'verifying';
+
+  const handleClose = () => {
+    if (paid) {
+      onPaid(paid);
+      return;
+    }
+    if (!busy) onClose();
+  };
 
   return (
     <div className="fixed inset-0 z-[100] flex items-center justify-center px-4 py-6">
       <button
         type="button"
         aria-label="Fermer"
-        onClick={() => { if (!busy) onClose(); }}
+        onClick={() => { if (!busy) handleClose(); }}
         className="absolute inset-0 bg-foreground-950/50 cursor-pointer"
       />
       <div
@@ -236,7 +272,7 @@ export default function ShopPaymentModal({
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleClose}
             disabled={busy}
             className="w-8 h-8 rounded-full flex items-center justify-center text-foreground-500 hover:bg-background-100 disabled:opacity-40 transition-colors cursor-pointer flex-shrink-0"
             aria-label="Fermer"
@@ -245,6 +281,36 @@ export default function ShopPaymentModal({
           </button>
         </div>
 
+        {phase === 'paid' && paid ? (
+          <div className="px-5 py-8 text-center">
+            <div className="w-16 h-16 rounded-full bg-accent-100 flex items-center justify-center mx-auto mb-4">
+              <i className="ri-checkbox-circle-fill text-3xl text-accent-600"></i>
+            </div>
+            <h3 className="text-lg font-bold font-heading text-accent-700">Paiement effectué</h3>
+            <p className="text-sm text-foreground-700 mt-1.5 leading-relaxed">
+              Votre paiement de{' '}
+              <strong>{formatMoney(paid.amount)} {paid.currency}</strong>{' '}
+              a bien été encaissé. La commande <strong>#{orderId}</strong> est confirmée et payée.
+            </p>
+            <div className="mt-4 inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-accent-100 text-accent-800 text-xs font-bold">
+              <i className="ri-shield-check-line"></i>
+              Statut : Payé
+            </div>
+            <p className="mt-3 text-[11px] text-foreground-500 break-all">Référence : {paid.reference}</p>
+            <p className="mt-3 text-[11px] text-foreground-500 leading-relaxed">
+              Le marchand a été prévenu et son portefeuille est crédité. Vos produits digitaux sont débloqués
+              immédiatement dans votre espace client.
+            </p>
+            <button
+              type="button"
+              onClick={() => onPaid(paid)}
+              className="mt-5 w-full py-2.5 rounded-full bg-accent-600 text-background-50 text-sm font-bold hover:bg-accent-700 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <i className="ri-check-line mr-1.5"></i>
+              Terminer
+            </button>
+          </div>
+        ) : (
         <div className="px-5 py-4 space-y-4">
           {/* Montant : déjà rempli avec le total, modifiable */}
           <div>
@@ -381,11 +447,19 @@ export default function ShopPaymentModal({
               <>
                 <button
                   type="button"
-                  onClick={() => { void handlePay(); }}
+                  onClick={() => {
+                    if (phase === 'pending') {
+                      void verify(lastTxnRef.current, widgetOk);
+                      return;
+                    }
+                    void handlePay();
+                  }}
                   className="w-full sm:flex-1 py-2.5 bg-primary-500 text-background-50 rounded-full text-sm font-bold hover:bg-primary-600 transition-colors cursor-pointer flex items-center justify-center gap-2 whitespace-nowrap"
                 >
-                  <i className="ri-lock-line"></i>
-                  Payer {formatMoney(amount || total)} {currency}
+                  <i className={phase === 'pending' ? 'ri-refresh-line' : 'ri-lock-line'}></i>
+                  {phase === 'pending'
+                    ? 'Vérifier le paiement'
+                    : `Payer ${formatMoney(amount || total)} ${currency}`}
                 </button>
                 <button
                   type="button"
@@ -409,9 +483,10 @@ export default function ShopPaymentModal({
           </div>
 
           <p className="text-[11px] text-foreground-400 leading-relaxed text-center">
-            Paiement traité par Zifek. La commande n’est marquée payée qu’après confirmation de l’opérateur.
+            Paiement sécurisé par Zifek. Votre commande est confirmée dès que le paiement est validé.
           </p>
         </div>
+        )}
       </div>
     </div>
   );

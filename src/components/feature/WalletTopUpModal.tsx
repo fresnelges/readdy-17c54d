@@ -38,10 +38,16 @@ export default function WalletTopUpModal({ open, userId, currency, onClose, onCr
   const [pending, setPending] = useState<{ reference: string; amount: number; currency: string; spent: number } | null>(null);
   const [checking, setChecking] = useState(false);
   const [checkMsg, setCheckMsg] = useState('');
+  const [success, setSuccess] = useState<{ amount: number; currency: string; balance: number | null } | null>(null);
 
   // La devise du compte est proposée par défaut à chaque ouverture.
   useEffect(() => {
     if (open) setPayCurrency(normalizeCurrency(currency || 'MAD'));
+    else {
+      setSuccess(null);
+      setCheckMsg('');
+      setError('');
+    }
   }, [open, currency]);
 
   // Configuration FeexPay (pays / opérateurs activés par le SuperAdmin).
@@ -118,43 +124,57 @@ export default function WalletTopUpModal({ open, userId, currency, onClose, onCr
     }
   }, [amount, country, network, phone, userId, payCurrency]);
 
-  /** Vérifie si l'opérateur a confirmé le paiement (le solde est alors crédité). */
+  /** Vérifie auprès de FeexPay si le paiement a abouti (le solde est alors crédité). */
   const checkStatus = useCallback(async (silent = false) => {
     if (!pending?.reference) return;
     if (!silent) setChecking(true);
     try {
-      const { data } = await supabase
-        .from('zifek_payments')
-        .select('status')
-        .eq('reference', pending.reference)
-        .eq('method', 'wallet_feexpay')
-        .maybeSingle();
-      const status = String((data as { status?: string } | null)?.status || 'pending').toLowerCase();
+      const { data, error: fnError } = await supabase.functions.invoke('zifek-wallet-topup', {
+        body: { action: 'verify', userId, reference: pending.reference },
+      });
+      if (fnError) {
+        if (!silent) setCheckMsg('Vérification impossible pour le moment. Réessayez dans un instant.');
+        return;
+      }
+      const res = data as {
+        status?: string;
+        creditedAmount?: number;
+        creditedCurrency?: string;
+        balance?: number;
+        message?: string;
+      } | null;
+      const status = String(res?.status || 'pending').toLowerCase();
       if (status === 'paid') {
-        setCheckMsg('Paiement confirmé ! Votre solde a été crédité.');
+        const credited = Number(res?.creditedAmount) || pending.amount;
+        setSuccess({
+          amount: credited,
+          currency: String(res?.creditedCurrency || pending.currency || currency),
+          balance: Number.isFinite(Number(res?.balance)) ? Number(res?.balance) : null,
+        });
+        setPending(null);
+        setCheckMsg('');
         onCredited();
-        window.setTimeout(() => {
-          setPending(null);
-          setCheckMsg('');
-          onClose();
-        }, 1600);
       } else if (status === 'failed') {
-        setCheckMsg('Le paiement a été refusé ou annulé. Vérifiez votre solde Mobile Money puis réessayez.');
+        setCheckMsg(res?.message || 'Le paiement a été refusé ou annulé. Vérifiez votre solde Mobile Money puis réessayez.');
       } else if (!silent) {
-        setCheckMsg('Paiement pas encore confirmé. Validez la demande reçue sur votre téléphone.');
+        setCheckMsg(res?.message || 'Paiement pas encore confirmé. Validez la demande reçue sur votre téléphone.');
       }
     } catch {
       if (!silent) setCheckMsg('Vérification impossible pour le moment.');
     } finally {
       if (!silent) setChecking(false);
     }
-  }, [pending, onCredited, onClose]);
+  }, [pending, userId, currency, onCredited]);
 
   // Vérification automatique tant que le paiement est en attente.
   useEffect(() => {
     if (!pending?.reference) return;
+    const first = window.setTimeout(() => { void checkStatus(true); }, 4000);
     const timer = window.setInterval(() => { void checkStatus(true); }, 6000);
-    return () => window.clearInterval(timer);
+    return () => {
+      window.clearTimeout(first);
+      window.clearInterval(timer);
+    };
   }, [pending?.reference, checkStatus]);
 
   if (!open) return null;
@@ -180,7 +200,37 @@ export default function WalletTopUpModal({ open, userId, currency, onClose, onCr
           </button>
         </div>
 
-        {pending ? (
+        {success ? (
+          <div className="p-6 text-center">
+            <div className="w-16 h-16 rounded-full bg-accent-100 flex items-center justify-center mx-auto mb-4">
+              <i className="ri-checkbox-circle-fill text-3xl text-accent-600"></i>
+            </div>
+            <h3 className="text-lg font-bold font-heading text-accent-700">Recharge effectuée</h3>
+            <p className="text-sm text-foreground-700 mt-2 leading-relaxed">
+              <strong>{success.amount.toLocaleString('fr-FR', { maximumFractionDigits: 2 })} {success.currency}</strong>{' '}
+              ont bien été crédités sur votre portefeuille.
+            </p>
+            {success.balance !== null && (
+              <div className="mt-4 px-3 py-2.5 rounded-lg bg-background-100 text-xs text-foreground-600">
+                Nouveau solde :{' '}
+                <strong className="text-foreground-950">
+                  {success.balance.toLocaleString('fr-FR')} {success.currency}
+                </strong>
+              </div>
+            )}
+            <p className="mt-3 text-[11px] text-foreground-500 leading-relaxed">
+              Paiement FeexPay confirmé. Le crédit est visible immédiatement dans la devise de votre compte.
+            </p>
+            <button
+              type="button"
+              onClick={() => { onCredited(); onClose(); }}
+              className="mt-5 w-full py-2.5 rounded-full bg-accent-600 text-background-50 text-sm font-bold hover:bg-accent-700 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <i className="ri-check-line mr-1.5"></i>
+              Terminer
+            </button>
+          </div>
+        ) : pending ? (
           <div className="p-4">
             <div className="text-center mb-4">
               <div className="w-14 h-14 rounded-full bg-secondary-100 text-secondary-700 flex items-center justify-center mx-auto mb-3">

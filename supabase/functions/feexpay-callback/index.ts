@@ -41,6 +41,60 @@ function toStr(value: unknown): string {
   return String(value).trim();
 }
 
+/** Taux de conversion vers le franc CFA (base commune des conversion Zifek). */
+const DEFAULT_XOF_RATES: Record<string, number> = {
+  XOF: 1, XAF: 1, MAD: 61, DHS: 61, EUR: 655.957, USD: 600, GBP: 780, CHF: 740,
+  CAD: 440, AUD: 400, DZD: 4.5, TND: 195, EGP: 12, GNF: 0.07, CDF: 0.21, MRU: 15.3,
+  AED: 163, SAR: 160, QAR: 165, TRY: 17, NGN: 0.4, GHS: 40, KES: 4.6, ZAR: 33,
+  JPY: 4, CNY: 83, INR: 7.2, BRL: 110, MXN: 31,
+};
+
+function resolveXofRate(currency: string, config: Record<string, unknown>): number {
+  const code = currency.toUpperCase();
+  const rates = (config?.xof_rates || {}) as Record<string, unknown>;
+  const mapRate = Number(String(rates[code] ?? '').replace(/[^\d.-]/g, ''));
+  if (Number.isFinite(mapRate) && mapRate > 0) return mapRate;
+  const globalRate = Number(String(config?.xof_rate ?? '').replace(/[^\d.-]/g, ''));
+  if (Number.isFinite(globalRate) && globalRate > 0) return globalRate;
+  const fallback = DEFAULT_XOF_RATES[code];
+  return Number(fallback) > 0 ? Number(fallback) : 1;
+}
+
+/**
+ * Convertit un montant encaissé dans la devise du compte du bénéficiaire
+ * (commerçant ou client). Le portefeuille Zifek est toujours tenu dans la
+ * devise du compte : on ne crédite jamais un montant en devise étrangère.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function toAccountAmount(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  admin: any,
+  userId: number,
+  amount: number,
+  fromCurrency: string,
+): Promise<{ amount: number; currency: string }> {
+  if (!userId || !(amount > 0)) return { amount: 0, currency: fromCurrency };
+  try {
+    const { data: user } = await admin.from('users').select('monaie').eq('id', userId).maybeSingle();
+    const target = toStr((user as { monaie?: string } | null)?.monaie).toUpperCase() || fromCurrency.toUpperCase();
+    const source = fromCurrency.toUpperCase();
+    if (!target || target === source) return { amount, currency: target || source };
+
+    const { data: provider } = await admin
+      .from('payment_providers')
+      .select('config')
+      .eq('provider', 'feexpay')
+      .maybeSingle();
+    const config = ((provider?.config || {}) as Record<string, unknown>);
+    const fromRate = resolveXofRate(source, config);
+    const toRate = resolveXofRate(target, config);
+    const converted = Math.round((amount * fromRate / toRate) * 100) / 100;
+    return { amount: converted > 0 ? converted : amount, currency: target };
+  } catch {
+    return { amount, currency: fromCurrency };
+  }
+}
+
 function pickString(obj: Record<string, unknown>, keys: string[]): string {
   for (const k of keys) {
     const v = obj[k];
@@ -1024,7 +1078,12 @@ async function creditMerchantWallet(
       .eq('id', merchantId)
       .maybeSingle();
     const current = Number(owner?.solde) || 0;
-    const next = Math.round(current + amount);
+
+    // 💱 Le portefeuille est tenu dans la devise du compte marchand : le net
+    // encaissé est converti avant crédit.
+    const credited = await toAccountAmount(admin, merchantId, amount, currency);
+    if (!(credited.amount > 0)) return;
+    const next = Math.round(current + credited.amount);
 
     const { error: balanceError } = await admin
       .from('users')
@@ -1035,7 +1094,7 @@ async function creditMerchantWallet(
     await admin.from('wallet_transactions').insert({
       user_id: merchantId,
       type: 'recharge',
-      montant: amount,
+      montant: credited.amount,
       methode: 'vente_boutique',
       statut: 'complete',
       reference: reference || null,
@@ -1132,18 +1191,21 @@ async function confirmWalletTopup(
     try {
       const { data: owner } = await admin.from('users').select('solde').eq('id', userId).maybeSingle();
       const current = Number(owner?.solde) || 0;
-      const next = Math.round(current + amount);
+      const credited = await toAccountAmount(admin, userId, amount, currency);
+      if (!(credited.amount > 0)) return { ok: true, kind: 'wallet_topup', userId, amount, currency };
+      const next = Math.round(current + credited.amount);
       await admin.from('users').update({ solde: next }).eq('id', userId);
       await admin.from('wallet_transactions').insert({
         user_id: userId,
         type: 'recharge',
-        montant: amount,
+        montant: credited.amount,
         methode: 'feexpay',
         statut: 'complete',
         reference: internalReference || candidates[0] || null,
-        note: 'Recharge du portefeuille via FeexPay',
+        note: `Recharge du portefeuille via FeexPay (${amount.toLocaleString('fr-FR')} ${currency})`,
         created_at: now,
       });
+      return { ok: true, kind: 'wallet_topup', userId, amount: credited.amount, currency: credited.currency };
     } catch (e) {
       console.error('[feexpay-callback] credit wallet', e);
       return { ok: false, reason: 'credit_impossible', userId, amount };

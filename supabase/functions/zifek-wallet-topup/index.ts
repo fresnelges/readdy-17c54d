@@ -68,6 +68,70 @@ function resolveXofRate(currency: string, config: Record<string, unknown>): numb
   return Number(fallback) > 0 ? Number(fallback) : 1;
 }
 
+const SUCCESS_STATES = new Set(['success', 'successful', 'paid', 'completed', 'approved', 'complete', 'ok', 'succeeded']);
+const FAILURE_STATES = new Set([
+  'failed', 'failure', 'declined', 'cancelled', 'canceled', 'expired',
+  'rejected', 'error', 'refused', 'refuse', 'reversed',
+]);
+
+interface GatewayStatus {
+  status: string;
+  reason: string;
+  amount: number | null;
+  currency: string;
+}
+
+/** Interroge FeexPay : renvoie l'état réel de la transaction (ou null). */
+async function fetchGatewayStatus(
+  base: string,
+  apiKey: string,
+  reference: string,
+): Promise<GatewayStatus | null> {
+  const safeRef = encodeURIComponent(reference);
+  const candidates = [
+    `${base}/api/transactions/public/requesttopay/${safeRef}`,
+    `${base}/api/transactions/public/transactions/${safeRef}`,
+    `${base}/api/transactions/getrequesttopay/integration/${safeRef}`,
+  ];
+
+  for (const endpoint of candidates) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 6000);
+    try {
+      const res = await fetch(endpoint, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${apiKey}`, Accept: 'application/json' },
+        signal: controller.signal,
+      });
+      const raw = await res.text();
+      if (!res.ok) continue;
+      let parsed: Record<string, unknown> | null = null;
+      try {
+        parsed = raw ? (JSON.parse(raw) as Record<string, unknown>) : null;
+      } catch {
+        parsed = null;
+      }
+      const nested = (parsed?.data && typeof parsed.data === 'object' ? parsed.data : parsed) as
+        | Record<string, unknown>
+        | null;
+      const status = safeString(nested?.status || nested?.transaction_status || nested?.state).toLowerCase();
+      if (!status) continue;
+      const amount = Number(safeString(nested?.amount));
+      return {
+        status,
+        reason: safeString(nested?.reason || nested?.error_code || nested?.code),
+        amount: Number.isFinite(amount) && amount > 0 ? amount : null,
+        currency: safeString(nested?.currency || nested?.devise).toUpperCase(),
+      };
+    } catch {
+      /* réseau / timeout : on tente l'URL suivante */
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  return null;
+}
+
 async function postFeexPay(
   endpoint: string,
   apiKey: string,
@@ -153,6 +217,121 @@ Deno.serve(async (req: Request) => {
     const apiUrl = normalizeFeexPayBaseUrl(config.api_url);
     if (!shopId || !apiKey) {
       return json({ error: 'Identifiants FeexPay incomplets côté plateforme.' }, 400);
+    }
+
+    // ── action = verify : le paiement FeexPay a-t-il réellement abouti ?
+    // Si l'opérateur confirme, le crédit est déclenché immédiatement (même
+    // sans webhook) et le solde est renvoyé dans la devise du compte.
+    if (safeString(body.action).toLowerCase() === 'verify') {
+      const reference = safeString(body.reference);
+      if (!reference.startsWith(`WALLET-${userId}-`)) {
+        return json({ error: 'Référence de recharge invalide.' }, 403);
+      }
+
+      const { data: payRow } = await admin
+        .from('zifek_payments')
+        .select('id, status, amount, currency, reference, payload')
+        .eq('reference', reference)
+        .maybeSingle();
+      const pay = payRow as Record<string, unknown> | null;
+      if (!pay) return json({ error: 'Recharge introuvable.' }, 404);
+
+      const { data: userRow } = await admin
+        .from('users')
+        .select('monaie, solde')
+        .eq('id', userId)
+        .maybeSingle();
+      const accountCur = (safeString((userRow as { monaie?: string } | null)?.monaie)
+        || safeString(pay.currency) || 'MAD').toUpperCase();
+      const payAmount = toNumber(pay.amount);
+      const payCurrency = (safeString(pay.currency) || accountCur).toUpperCase();
+      const rateFrom = resolveXofRate(payCurrency, config);
+      const rateTo = resolveXofRate(accountCur, config);
+      const credited = payCurrency === accountCur
+        ? payAmount
+        : Math.round((payAmount * rateFrom / rateTo) * 100) / 100;
+
+      const paidResponse = async () => {
+        const { data: fresh } = await admin
+          .from('users')
+          .select('solde, monaie')
+          .eq('id', userId)
+          .maybeSingle();
+        return json({
+          status: 'paid',
+          reference,
+          amount: payAmount,
+          currency: payCurrency,
+          creditedAmount: credited,
+          creditedCurrency: accountCur,
+          balance: toNumber((fresh as { solde?: number } | null)?.solde),
+        });
+      };
+
+      if (safeString(pay.status).toLowerCase() === 'paid') {
+        return await paidResponse();
+      }
+
+      let gateway: GatewayStatus | null = null;
+      const refsToTry = [safeString(body.transactionReference), reference]
+        .filter((r): r is string => Boolean(r));
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        for (const ref of refsToTry) {
+          gateway = await fetchGatewayStatus(apiUrl, apiKey, ref);
+          if (gateway) break;
+        }
+        if (gateway && (SUCCESS_STATES.has(gateway.status) || FAILURE_STATES.has(gateway.status))) break;
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+      }
+
+      if (gateway && FAILURE_STATES.has(gateway.status)) {
+        await fetch(`${supabaseUrl}/functions/v1/feexpay-callback`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            callback_info: reference,
+            reference,
+            status: 'failed',
+            reason: gateway.reason || null,
+            amount: gateway.amount ?? null,
+            currency: gateway.currency || null,
+          }),
+        }).catch(() => null);
+        return json({
+          status: 'failed',
+          reference,
+          message: 'Le paiement a été refusé ou annulé. Vérifiez votre solde Mobile Money puis réessayez.',
+        });
+      }
+
+      if (gateway && SUCCESS_STATES.has(gateway.status)) {
+        const confirmRes = await fetch(`${supabaseUrl}/functions/v1/feexpay-callback`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            callback_info: reference,
+            reference,
+            status: 'success',
+            amount: gateway.amount ?? payAmount,
+            currency: gateway.currency || payCurrency,
+          }),
+        });
+        const confirmBody = (await confirmRes.json().catch(() => null)) as Record<string, unknown> | null;
+        if (confirmBody?.ok === false) {
+          return json({
+            status: 'pending',
+            reference,
+            message: 'Le paiement est confirmé côté opérateur, la recharge est en cours de validation.',
+          });
+        }
+        return await paidResponse();
+      }
+
+      return json({
+        status: 'pending',
+        reference,
+        message: 'Le paiement n’est pas encore confirmé. Validez la demande reçue sur votre téléphone.',
+      });
     }
 
     const amount = Math.round(toNumber(body.amount) * 100) / 100;

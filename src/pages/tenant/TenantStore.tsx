@@ -2,7 +2,6 @@ import { useEffect } from 'react';
 import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import { useTenant } from '@/hooks/useTenant';
 import { getMainSiteUrl } from '@/lib/domain';
-import { resolveStoreName } from '@/lib/display';
 import { THEME_BASE_CSS, THEME_SCOPE_CSS } from '@/lib/themeBaseCss';
 import { isStyledTheme } from '@/lib/themeUsability';
 import TenantThemeShell from './TenantThemeShell';
@@ -118,8 +117,6 @@ export default function TenantStore() {
     );
   }
 
-  const storeName = resolveStoreName(tenant, theme);
-
   // Les @import ne sont pas valides dans une couche CSS : on les retire
   // (les polices du thème sont chargées séparément par <TenantFonts/>).
   const themeSheet = (theme?.stylesheet || '').replace(/@import[^;]+;/gi, '');
@@ -159,10 +156,7 @@ export default function TenantStore() {
 
         <TenantFonts extraFont={theme?.fontFamily} />
 
-        {/* SEO meta for tenant store */}
-        <TenantMeta storeName={storeName} description={tenant.description || storeName} />
-
-        {/* Facebook Pixel — suivi des visiteurs (si configuré par le marchand) */}
+        {/* Facebook Pixel — suivi des visiteurs sur TOUTES les pages publiques (si configuré) */}
         <FacebookPixel />
 
         {/* Comptage des visites du site public (alimente les statistiques du marchand) */}
@@ -221,16 +215,4 @@ export default function TenantStore() {
       </div>
     </BrowserRouter>
   );
-}
-
-function TenantMeta({ storeName, description }: { storeName: string; description: string }) {
-  // Update document title for the tenant store
-  if (typeof document !== 'undefined') {
-    document.title = storeName;
-    const metaDesc = document.querySelector('meta[name="description"]');
-    if (metaDesc) {
-      metaDesc.setAttribute('content', description.slice(0, 160));
-    }
-  }
-  return null;
 }
