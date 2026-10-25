@@ -27,9 +27,11 @@ interface ProductItem {
 
 interface ProductsTagProps {
   limit?: number;
+  /** Restreint la grille à certaines catégories (utilisé par {{restauration}}). */
+  categoryIds?: number[];
 }
 
-export default function ProductsTag({ limit }: ProductsTagProps) {
+export default function ProductsTag({ limit, categoryIds }: ProductsTagProps) {
   const [products, setProducts] = useState<ProductItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -47,6 +49,10 @@ export default function ProductsTag({ limit }: ProductsTagProps) {
       query = query.eq('idcommerce', tenant.id);
     }
 
+    if (categoryIds && categoryIds.length > 0) {
+      query = query.in('category_id', categoryIds);
+    }
+
     if (limit) query = query.limit(limit);
 
     query
@@ -57,7 +63,7 @@ export default function ProductsTag({ limit }: ProductsTagProps) {
       })
       .catch(() => setError('Erreur de chargement'))
       .finally(() => setLoading(false));
-  }, [isTenant, tenant, limit]);
+  }, [isTenant, tenant, limit, categoryIds]);
 
   const monaie = normalizeCurrency(tenant?.monaie || 'MAD');
   const { display, original } = useDisplayCurrency(monaie);

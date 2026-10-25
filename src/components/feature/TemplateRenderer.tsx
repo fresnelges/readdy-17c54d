@@ -23,6 +23,11 @@ import FeaturedProductsTag from '@/components/feature/template-tags/FeaturedProd
 import FaqTag from '@/components/feature/template-tags/FaqTag';
 import GalleryTag from '@/components/feature/template-tags/GalleryTag';
 import HebergementsTag from '@/components/feature/template-tags/HebergementsTag';
+import HebergementSearchTag from '@/components/feature/template-tags/HebergementSearchTag';
+import EventsTag from '@/components/feature/template-tags/EventsTag';
+import CategoriesTag from '@/components/feature/template-tags/CategoriesTag';
+import RestaurationTag from '@/components/feature/template-tags/RestaurationTag';
+import DefaultFormTag from '@/components/feature/template-tags/DefaultFormTag';
 import HeroBannersTag from '@/components/feature/template-tags/HeroBannersTag';
 
 // ── Moteur de rendu des pages de thème ──────────────────────────────
@@ -71,6 +76,11 @@ const KNOWN_BLOCK_TAGS = new Set([
   'faq',
   'gallery',
   'hebergements',
+  'hebergement_search',
+  'events',
+  'categories',
+  'restauration',
+  'default_form',
   'hero_banners',
 ]);
 
@@ -301,6 +311,16 @@ function renderBlock(block: BlockRef, key: string): ReactNode {
       return <GalleryTag key={key} limit={parseLimit(attrs.limit)} />;
     case 'hebergements':
       return <HebergementsTag key={key} limit={parseLimit(attrs.limit)} />;
+    case 'hebergement_search':
+      return <HebergementSearchTag key={key} limit={parseLimit(attrs.limit)} />;
+    case 'events':
+      return <EventsTag key={key} limit={parseLimit(attrs.limit)} />;
+    case 'categories':
+      return <CategoriesTag key={key} />;
+    case 'restauration':
+      return <RestaurationTag key={key} limit={parseLimit(attrs.limit)} />;
+    case 'default_form':
+      return <DefaultFormTag key={key} />;
     case 'hero_banners':
       return (
         <HeroBannersTag

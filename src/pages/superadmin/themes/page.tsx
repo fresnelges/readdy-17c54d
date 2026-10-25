@@ -145,6 +145,8 @@ const PAGE_DEFS: PageDef[] = [
   { key: 'politique', label: 'Politique', icon: 'ri-shield-check-line', description: 'Politique de confidentialité et protection des données' },
   { key: 'service', label: 'Page Services', icon: 'ri-briefcase-line', description: 'Liste des services proposés avec descriptions' },
   { key: 'produits', label: 'Boutique / Produits', icon: 'ri-store-line', description: 'Catalogue produits avec grille, filtres et recherche' },
+  { key: 'hebergement', label: 'Page Hébergements', icon: 'ri-hotel-line', description: "Recherche d'hébergements (hôtels, riads, villas…) avec filtres par type et réservation" },
+  { key: 'evenement', label: 'Page Événements', icon: 'ri-calendar-event-line', description: 'Agenda des événements du commerce avec dates et descriptions' },
   { key: 'project', label: 'Page Projet', icon: 'ri-folder-line', description: 'Portfolio / projets réalisés avec galerie' },
   { key: 'recuperation', label: 'Récupération', icon: 'ri-key-line', description: 'Page de récupération de mot de passe / compte' },
   { key: 'resetpassword', label: 'Reset Password', icon: 'ri-lock-password-line', description: 'Formulaire de réinitialisation du mot de passe' },

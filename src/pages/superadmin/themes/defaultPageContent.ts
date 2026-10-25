@@ -48,6 +48,43 @@ import {
   defaultTemplate,
 } from './defaultPageContentExtras';
 
+/** Page Hébergements : recherche filtrée (hôtel, riad, villa…) + liste. */
+function hebergementTemplate(): string {
+  return `<section class="page-header">
+  <div class="container">
+    <span class="page-tag">Hébergements</span>
+    <h1>Nos hébergements</h1>
+    <p>Hôtels, riads, villas, appartements et maisons d'hôtes — réservez en direct, disponibilités en temps réel.</p>
+  </div>
+</section>
+<section class="section">
+  <div class="container">{{hebergement_search}}</div>
+</section>
+<section class="section section-alt">
+  <div class="container">{{hebergements limit="9"}}</div>
+</section>
+<section class="section">
+  <div class="container">{{contact_form}}</div>
+</section>`;
+}
+
+/** Page Événements : agenda du commerce + formulaire par défaut. */
+function evenementTemplate(): string {
+  return `<section class="page-header">
+  <div class="container">
+    <span class="page-tag">Événements</span>
+    <h1>Nos événements</h1>
+    <p>Retrouvez les prochains rendez-vous, ateliers et temps forts de {{site_name}}.</p>
+  </div>
+</section>
+<section class="section">
+  <div class="container">{{events limit="12"}}</div>
+</section>
+<section class="section section-alt">
+  <div class="container">{{default_form}}</div>
+</section>`;
+}
+
 export function getDefaultPageContent(pageKey: string): string {
   switch (pageKey) {
     // Layout
@@ -59,6 +96,8 @@ export function getDefaultPageContent(pageKey: string): string {
     // Core pages
     case 'home': return homeTemplate();
     case 'produits': return produitsTemplate();
+    case 'hebergement': return hebergementTemplate();
+    case 'evenement': return evenementTemplate();
     case 'service': return serviceTemplate();
     case 'apropos': return aproposTemplate();
     case 'blog': return blogTemplate();

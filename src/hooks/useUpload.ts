@@ -1,9 +1,31 @@
 import { uploadToSeaweedFS, formatFileSize } from '@/lib/seaweedfs';
+import { compressImageFile } from '@/lib/imageCompress';
 
 const MAX_IMAGE_BYTES = 6 * 1024 * 1024;
 const MAX_VIDEO_BYTES = 15 * 1024 * 1024;
 const MAX_DIGITAL_BYTES = 200 * 1024 * 1024;
 const MAX_COURSE_VIDEO_BYTES = 300 * 1024 * 1024;
+
+/**
+ * Allège une image AVANT l'envoi : redimensionnement raisonnable + conversion
+ * dans un format moderne, jusqu'à passer sous la cible, sans dégrader
+ * visiblement la qualité. Les vidéos, GIF animés et fichiers non-image
+ * passent tels quels.
+ */
+export async function prepareUploadFile(file: File): Promise<File> {
+  if (!file.type.startsWith('image/')) return file;
+  if (file.type === 'image/gif') return file; // conserve l'animation
+  try {
+    const compressed = await compressImageFile(file, {
+      maxBytes: 1500 * 1024,
+      maxDimension: 2200,
+      mimeType: 'image/webp',
+    });
+    return compressed.size < file.size ? compressed : file;
+  } catch {
+    return file;
+  }
+}
 
 // Identifiant de l'utilisateur connecté (session locale) : sert à ranger tous
 // ses envois sous son dossier personnel `users/{id}/` afin que le poids de
@@ -37,10 +59,11 @@ export async function uploadMediaFile(file: File, folder: string): Promise<strin
     );
   }
 
-  const arrayBuffer = await file.arrayBuffer();
+  const ready = await prepareUploadFile(file);
+  const arrayBuffer = await ready.arrayBuffer();
   const uint8 = new Uint8Array(arrayBuffer);
 
-  return uploadToSeaweedFS(uint8, file.name, file.type, scopedFolder(folder));
+  return uploadToSeaweedFS(uint8, ready.name, ready.type, scopedFolder(folder));
 }
 
 /**
@@ -94,7 +117,8 @@ export async function uploadLibraryFile(file: File, folder: string): Promise<str
   if (file.size > MAX_LIBRARY_BYTES) {
     throw new Error(`Le fichier « ${file.name} » dépasse la limite de 50 Mo (${formatFileSize(file.size)}).`);
   }
-  const arrayBuffer = await file.arrayBuffer();
+  const ready = await prepareUploadFile(file);
+  const arrayBuffer = await ready.arrayBuffer();
   const uint8 = new Uint8Array(arrayBuffer);
-  return uploadToSeaweedFS(uint8, file.name, file.type || 'application/octet-stream', scopedFolder(folder));
+  return uploadToSeaweedFS(uint8, ready.name, ready.type || 'application/octet-stream', scopedFolder(folder));
 }

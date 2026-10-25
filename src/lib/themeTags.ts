@@ -48,7 +48,12 @@ export const THEME_TAGS: ThemeTagDef[] = [
   { name: 'booking_form', category: 'block', usage: '{{booking_form}}', description: 'Formulaire de réservation de rendez-vous' },
   { name: 'faq', category: 'block', usage: '{{faq}}', description: 'Foire aux questions dépliable', supportsLimit: true },
   { name: 'gallery', category: 'block', usage: '{{gallery limit="12"}}', description: "Galerie d'images avec visionneuse", supportsLimit: true },
-  { name: 'hebergements', category: 'block', usage: '{{hebergements limit="6"}}', description: "Hébergements publiés du marchand (villas, riads, chambres…) avec lien vers la fiche de réservation", supportsLimit: true },
+  { name: 'hebergements', category: 'block', usage: '{{hebergements limit="6"}}', description: "Hébergements publiés du marchand (hôtels, riads, villas, appartements, chambres…) avec lien vers la fiche de réservation", supportsLimit: true },
+  { name: 'hebergement_search', category: 'block', usage: '{{hebergement_search}}', description: "Barre de recherche d'hébergements : ville, voyageurs, dates + filtres par type (hôtel, riad, villa…) et grille de résultats", supportsLimit: true },
+  { name: 'events', category: 'block', usage: '{{events limit="6"}}', description: "Événements / rendez-vous du commerce (titre, date, lieu) avec lien vers la page Événements", supportsLimit: true },
+  { name: 'categories', category: 'block', usage: '{{categories}}', description: "Toutes les catégories du commerce sous forme de filtres : produits, services et types d'hébergement" },
+  { name: 'restauration', category: 'block', usage: '{{restauration limit="8"}}', description: "Carte du restaurant : plats, menus et boissons issus des catégories de restauration du catalogue", supportsLimit: true },
+  { name: 'default_form', category: 'block', usage: '{{default_form}}', description: "Formulaire par défaut du commerçant (celui créé dans Formulaires) avec bouton « Remplir le formulaire »" },
   { name: 'hero_banners', category: 'block', usage: '{{hero_banners}}', description: "Bannières d'accueil du marchand (slider automatique si plusieurs, ou simple image). Cible une bannière précise avec index=\"N\" (position) ou banner=\"ID\".", supportsLimit: true, extraAttrs: ['index', 'banner'] },
 
   // ── Balises Marketplace ──

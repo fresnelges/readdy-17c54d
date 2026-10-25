@@ -22,6 +22,11 @@ import FeaturedProductsTag from '@/components/feature/template-tags/FeaturedProd
 import FaqTag from '@/components/feature/template-tags/FaqTag';
 import GalleryTag from '@/components/feature/template-tags/GalleryTag';
 import HebergementsTag from '@/components/feature/template-tags/HebergementsTag';
+import HebergementSearchTag from '@/components/feature/template-tags/HebergementSearchTag';
+import EventsTag from '@/components/feature/template-tags/EventsTag';
+import CategoriesTag from '@/components/feature/template-tags/CategoriesTag';
+import RestaurationTag from '@/components/feature/template-tags/RestaurationTag';
+import DefaultFormTag from '@/components/feature/template-tags/DefaultFormTag';
 import HeroBannersTag from '@/components/feature/template-tags/HeroBannersTag';
 import TabsBlock, { type TabItem } from '@/components/feature/theme-blocks/TabsBlock';
 import BeforeAfterBlock from '@/components/feature/theme-blocks/BeforeAfterBlock';
@@ -259,6 +264,11 @@ export default function ThemeBlockRenderer({ schema }: { schema: ThemeBlockSchem
       case 'team': return <div key={key} className="py-8"><BlockShell><TeamTag /></BlockShell></div>;
       case 'portfolio': return <div key={key} className="py-8"><BlockShell><PortfolioTag /></BlockShell></div>;
       case 'hebergements': return <div key={key} className="py-8"><BlockShell><HebergementsTag limit={num(p.limit)} /></BlockShell></div>;
+      case 'hebergement_search': return <div key={key} className="py-8"><BlockShell><HebergementSearchTag limit={num(p.limit, 6)} /></BlockShell></div>;
+      case 'events': return <div key={key} className="py-8"><BlockShell><EventsTag limit={num(p.limit)} /></BlockShell></div>;
+      case 'categories': return <div key={key} className="py-8"><BlockShell><CategoriesTag /></BlockShell></div>;
+      case 'restauration': return <div key={key} className="py-8"><BlockShell><RestaurationTag limit={num(p.limit, 8)} /></BlockShell></div>;
+      case 'default_form': return <div key={key} className="py-8"><BlockShell><DefaultFormTag /></BlockShell></div>;
       case 'hero_banners': return <div key={key} className="py-8"><BlockShell><HeroBannersTag /></BlockShell></div>;
       case 'contact_form': return <div key={key} className="py-8"><BlockShell><ContactFormTag /></BlockShell></div>;
       case 'booking_form': return <div key={key} className="py-8"><BlockShell><BookingFormTag /></BlockShell></div>;

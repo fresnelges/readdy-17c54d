@@ -57,9 +57,7 @@ export default function PageGeneratorModal({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
-  const missingDefs = pageDefs.filter((d) => !existing.has(d.key));
-  const finalKey = (mode === 'existing' ? key : customKey).trim().toLowerCase().replace(/[^a-z0-9_-]/g, '-');
-  const finalLabel = mode === 'existing'
+  const finalKey = (mode === 'existing' ? key : customKey).trim().toLowerCase().replace(/[^a-z0-9_-]/g, '-');  const finalLabel = mode === 'existing'
     ? (pageDefs.find((d) => d.key === key)?.label || key)
     : (customLabel.trim() || customKey.trim());
 
@@ -77,7 +75,7 @@ Tu génères UNE SEULE page HTML d'un thème, en respectant scrupuleusement le s
 
 RÈGLES ABSOLUES
 1. Réutilise EXACTEMENT les mêmes classes CSS et la même structure de sections que la page d'accueil fournie.
-2. N'utilise QUE les balises Zifek : {{site_name}} {{site_description}} {{site_logo}} {{site_phone}} {{site_email}} {{site_address}} {{year}} ainsi que {{products}} {{services}} {{blog_posts}} {{faq}} {{gallery}} {{team}} {{partners}} {{portfolio}} {{testimonials}} {{contact_form}} {{booking_form}} {{marketplace_products}} {{marketplace_categories}} {{featured_products}}.
+2. N'utilise QUE les balises Zifek : {{site_name}} {{site_description}} {{site_logo}} {{site_phone}} {{site_email}} {{site_address}} {{year}} ainsi que {{products}} {{services}} {{blog_posts}} {{faq}} {{gallery}} {{team}} {{partners}} {{portfolio}} {{testimonials}} {{contact_form}} {{booking_form}} {{marketplace_products}} {{marketplace_categories}} {{featured_products}} {{hebergements}} {{hebergement_search}} {{events}} {{categories}} {{restauration}} {{default_form}}.
 3. PAS de JavaScript, PAS de CSS inline massif, PAS de texte fictif : uniquement la structure HTML + balises Zifek.
 4. Réponds UNIQUEMENT par le code HTML de la page, sans balise <html>/<body>, sans explication.
 
@@ -165,7 +163,7 @@ Renvoyez uniquement le HTML de la page « ${finalKey} ».`;
                 onClick={() => setMode('existing')}
                 className={`px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${mode === 'existing' ? 'bg-background-50 text-foreground-900 shadow-sm' : 'text-foreground-500'}`}
               >
-                Page manquante
+                Page du thème
               </button>
               <button
                 onClick={() => setMode('custom')}
@@ -176,19 +174,20 @@ Renvoyez uniquement le HTML de la page « ${finalKey} ».`;
             </div>
 
             {mode === 'existing' ? (
-              missingDefs.length === 0 ? (
-                <p className="text-xs text-foreground-500 bg-background-100 px-3 py-2.5 rounded-md">
-                  Toutes les pages prévues existent déjà. Utilise « Nouvelle page » pour en ajouter une.
+              <div>
+                <label className="block text-xs font-semibold text-foreground-600 mb-1.5">Page à (re)générer</label>
+                <select value={key} onChange={(e) => setKey(e.target.value)} className="w-full h-10 px-3 rounded-md border border-background-200/70 bg-background-50 text-sm cursor-pointer">
+                  <option value="">— Choisir une page —</option>
+                  {pageDefs.map((d) => (
+                    <option key={d.key} value={d.key}>
+                      {d.label}{existing.has(d.key) ? ' — existe déjà (sera remplacée)' : ' — à créer'}
+                    </option>
+                  ))}
+                </select>
+                <p className="text-[11px] text-foreground-400 mt-1.5">
+                  Seule cette page sera écrite. Les autres pages du thème ne sont jamais modifiées.
                 </p>
-              ) : (
-                <div>
-                  <label className="block text-xs font-semibold text-foreground-600 mb-1.5">Page manquante à générer</label>
-                  <select value={key} onChange={(e) => setKey(e.target.value)} className="w-full h-10 px-3 rounded-md border border-background-200/70 bg-background-50 text-sm cursor-pointer">
-                    <option value="">— Choisir une page —</option>
-                    {missingDefs.map((d) => <option key={d.key} value={d.key}>{d.label}</option>)}
-                  </select>
-                </div>
-              )
+              </div>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>

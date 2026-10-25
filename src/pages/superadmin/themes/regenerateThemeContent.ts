@@ -46,6 +46,8 @@ export const THEME_PAGE_LIST: ThemePageDef[] = [
   { key: 'politique', title: 'Politique' },
   { key: 'service', title: 'Page Services' },
   { key: 'produits', title: 'Boutique / Produits' },
+  { key: 'hebergement', title: 'Page Hébergements' },
+  { key: 'evenement', title: 'Page Événements' },
   { key: 'project', title: 'Page Projet' },
   { key: 'recuperation', title: 'Récupération' },
   { key: 'resetpassword', title: 'Reset Password' },

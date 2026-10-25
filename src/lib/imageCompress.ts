@@ -48,8 +48,9 @@ export async function compressImageFile(
     }
     if (!blob || blob.size >= file.size) return file;
 
-    const baseName = file.name.replace(/\.[^.]+$/, '') || 'capture';
-    return new File([blob], `${baseName}.jpg`, { type: mimeType });
+    const baseName = file.name.replace(/\.[^.]+$/, '') || 'image';
+    const extension = mimeType === 'image/png' ? 'png' : mimeType === 'image/webp' ? 'webp' : 'jpg';
+    return new File([blob], `${baseName}.${extension}`, { type: mimeType });
   } catch {
     // En cas d'échec, on renvoie le fichier d'origine (l'appelant gère la limite).
     return file;

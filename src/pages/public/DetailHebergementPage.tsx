@@ -186,8 +186,17 @@ export default function DetailHebergementPage() {
   }
 
   const meta = propertyTypeMeta(property.type);
-  const images = media.filter((m) => m.type !== 'video');
-  const current = media[activeMedia];
+  // Diaporama : on garde l'ordre du marchand et on retombe sur l'image de
+  // couverture s'il n'y a aucune photo dans la galerie.
+  const slides: MediaRow[] = media.length > 0
+    ? media
+    : property.cover_image
+      ? [{ id: -1, url: property.cover_image, type: 'image', caption: null, is_cover: true, sort_order: 0 }]
+      : [];
+  const slideIndex = Math.min(activeMedia, Math.max(0, slides.length - 1));
+  const current = slides[slideIndex];
+  const goPrev = () => setActiveMedia((i) => (slides.length ? (i - 1 + slides.length) % slides.length : 0));
+  const goNext = () => setActiveMedia((i) => (slides.length ? (i + 1) % slides.length : 0));
 
   return (
     <div className="min-h-screen bg-background-50">
@@ -204,33 +213,67 @@ export default function DetailHebergementPage() {
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
           {/* Colonne gauche : galerie + infos */}
           <div className="lg:col-span-2">
-            {/* Galerie */}
+            {/* Galerie — diaporama horizontal, images entièrement visibles */}
             <div className="rounded-xl overflow-hidden border border-background-200/70 bg-background-100">
-              <div className="aspect-[16/10]">
+              <div className="relative h-[260px] sm:h-[340px] lg:h-[420px] flex items-center justify-center bg-background-100">
                 {current ? (
                   current.type === 'video' ? (
-                    <video src={current.url} controls className="w-full h-full object-cover bg-black" />
+                    <video src={current.url} controls className="max-h-full max-w-full object-contain bg-black" />
                   ) : (
-                    <img src={current.url} alt={property.name} className="w-full h-full object-cover object-top" />
+                    <img
+                      src={current.url}
+                      alt={current.caption || property.name}
+                      title={`${property.name} — ${meta.label}`}
+                      className="max-h-full max-w-full object-contain"
+                    />
                   )
-                ) : property.cover_image ? (
-                  <img src={property.cover_image} alt={property.name} className="w-full h-full object-cover object-top" />
                 ) : (
-                  <div className="w-full h-full flex items-center justify-center text-foreground-300">
+                  <div className="flex flex-col items-center gap-2 text-foreground-300">
                     <i className="ri-image-line text-5xl"></i>
+                    <span className="text-xs text-foreground-400">Aucune photo pour ce bien</span>
                   </div>
                 )}
+
+                {slides.length > 1 && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={goPrev}
+                      aria-label="Image précédente"
+                      className="absolute left-2 md:left-3 top-1/2 -translate-y-1/2 w-8 h-8 md:w-9 md:h-9 rounded-full bg-background-50/90 backdrop-blur-sm border border-background-200/70 flex items-center justify-center text-foreground-700 hover:bg-background-50 transition-colors cursor-pointer"
+                    >
+                      <i className="ri-arrow-left-s-line text-lg"></i>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={goNext}
+                      aria-label="Image suivante"
+                      className="absolute right-2 md:right-3 top-1/2 -translate-y-1/2 w-8 h-8 md:w-9 md:h-9 rounded-full bg-background-50/90 backdrop-blur-sm border border-background-200/70 flex items-center justify-center text-foreground-700 hover:bg-background-50 transition-colors cursor-pointer"
+                    >
+                      <i className="ri-arrow-right-s-line text-lg"></i>
+                    </button>
+                    <span className="absolute bottom-3 right-3 px-2.5 py-1 rounded-full bg-foreground-950/60 text-background-50 text-[11px] font-medium">
+                      {slideIndex + 1} / {slides.length}
+                    </span>
+                  </>
+                )}
               </div>
+              {current?.caption && (
+                <div className="px-4 py-2 border-t border-background-200/70 bg-background-50">
+                  <p className="text-xs text-foreground-500 truncate">{current.caption}</p>
+                </div>
+              )}
             </div>
-            {media.length > 1 && (
-              <div className="flex items-center gap-2 mt-3 flex-wrap">
-                {media.map((m, i) => (
+
+            {slides.length > 1 && (
+              <div className="mt-3 flex items-center gap-2 overflow-x-auto pb-1">
+                {slides.map((m, i) => (
                   <button
                     key={m.id}
                     type="button"
                     onClick={() => setActiveMedia(i)}
-                    className={`w-16 h-16 rounded-lg overflow-hidden border-2 cursor-pointer transition-colors relative ${
-                      activeMedia === i ? 'border-primary-500' : 'border-background-200/70 hover:border-background-300/60'
+                    className={`relative w-[84px] h-[60px] flex-shrink-0 rounded-lg overflow-hidden border-2 cursor-pointer transition-colors ${
+                      slideIndex === i ? 'border-primary-500' : 'border-background-200/70 hover:border-background-300/60'
                     }`}
                   >
                     {m.type === 'video' ? (
@@ -238,7 +281,7 @@ export default function DetailHebergementPage() {
                         <i className="ri-play-circle-line text-xl"></i>
                       </span>
                     ) : (
-                      <img src={m.url} alt="" className="w-full h-full object-cover" />
+                      <img src={m.url} alt={m.caption || `${property.name} ${i + 1}`} className="w-full h-full object-cover" />
                     )}
                   </button>
                 ))}
