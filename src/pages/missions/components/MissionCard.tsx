@@ -61,13 +61,22 @@ export default function MissionCard({
 
       <div className="flex flex-col flex-1 p-3 md:p-4">
         <div className="flex items-start justify-between gap-2 mb-1.5">
-          <h3 className="text-[13px] md:text-sm font-bold font-heading text-foreground-950 line-clamp-2 leading-snug">{mission.titre}</h3>
+          <h3
+            onClick={isMine ? onManage : undefined}
+            role={isMine ? 'button' : undefined}
+            tabIndex={isMine ? 0 : undefined}
+            onKeyDown={isMine ? (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onManage(); } } : undefined}
+            title={isMine ? 'Ouvrir le détail de la mission et les candidatures' : undefined}
+            className={`text-[13px] md:text-sm font-bold font-heading text-foreground-950 line-clamp-2 leading-snug ${isMine ? 'cursor-pointer hover:text-primary-600 transition-colors' : ''}`}
+          >
+            {mission.titre}
+          </h3>
           <span className={`flex-shrink-0 px-2 py-0.5 rounded-full text-[10px] font-semibold whitespace-nowrap ${isMine ? 'bg-primary-100 text-primary-700' : statutMeta.className}`}>
             {isMine ? 'Ma campagne' : statutMeta.label}
           </span>
         </div>
 
-        <p className="text-[11px] text-foreground-500 mb-2 truncate">par {mission.auteur_nom || 'un membre Zifek'}</p>
+          <p className="text-[11px] text-foreground-500 mb-2 truncate">par {mission.auteur_nom || 'un membre Zifek'}</p>
 
         {mission.description && (
           <p className="hidden md:block text-xs text-foreground-600 leading-relaxed line-clamp-2 mb-3">{mission.description}</p>

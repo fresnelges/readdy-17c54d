@@ -1,5 +1,6 @@
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
 import { useTenant } from '@/hooks/useTenant';
+import { parseCharte, generatePalette, paletteToCssVars } from '@/lib/palette';
 
 // ─────────────────────────────────────────────────────────────
 // Applique les couleurs du site public (boutique/marketplace) aux
@@ -47,20 +48,38 @@ function hexToOklchChannels(hex: string): string | null {
 }
 
 export default function TenantColorBridge() {
-  const { isTenant, theme } = useTenant();
+  const { isTenant, theme, tenant } = useTenant();
   const primaryColor = theme?.primaryColor;
   const accentColor = theme?.accentColor;
   const chartCss = theme?.chartPaletteCss;
 
+  // Repli : quand aucun thème n'est appliqué (design natif), on reprend la
+  // charte graphique du commerce définie dans son tableau de bord pour que
+  // TOUS les boutons du design natif soient à ses couleurs.
+  const fallbackPalette = useMemo(() => {
+    const charte = parseCharte(tenant?.couleurcharte);
+    return charte ? generatePalette(charte) : null;
+  }, [tenant?.couleurcharte]);
+
   useEffect(() => {
     if (!isTenant) return;
     const parts: string[] = [];
-    if (chartCss) parts.push(chartCss);
+    const css = chartCss || (fallbackPalette ? paletteToCssVars(fallbackPalette) : '');
+    if (css) parts.push(css);
     const overrides: string[] = [];
-    const primary = primaryColor ? hexToOklchChannels(primaryColor) : null;
-    const accent = accentColor ? hexToOklchChannels(accentColor) : null;
+    const primaryHex = primaryColor || fallbackPalette?.primary;
+    const accentHex = accentColor || fallbackPalette?.accent;
+    const secondaryHex = fallbackPalette?.secondary;
+    const primary = primaryHex ? hexToOklchChannels(primaryHex) : null;
+    const primaryDark = fallbackPalette?.primaryDark ? hexToOklchChannels(fallbackPalette.primaryDark) : null;
+    const accent = accentHex ? hexToOklchChannels(accentHex) : null;
+    const accentDark = fallbackPalette?.accentDark ? hexToOklchChannels(fallbackPalette.accentDark) : null;
+    const secondary = secondaryHex ? hexToOklchChannels(secondaryHex) : null;
     if (primary) overrides.push(`--primary-500: ${primary};`);
+    if (primaryDark) overrides.push(`--primary-600: ${primaryDark};`);
     if (accent) overrides.push(`--accent-500: ${accent};`);
+    if (accentDark) overrides.push(`--accent-600: ${accentDark};`);
+    if (secondary) overrides.push(`--secondary-500: ${secondary};`);
     if (overrides.length > 0) parts.push(`:root { ${overrides.join(' ')} }`);
     if (parts.length === 0) return;
 
@@ -69,7 +88,7 @@ export default function TenantColorBridge() {
     style.textContent = parts.join('\n');
     document.head.appendChild(style);
     return () => style.remove();
-  }, [isTenant, primaryColor, accentColor, chartCss]);
+  }, [isTenant, primaryColor, accentColor, chartCss, fallbackPalette]);
 
   return null;
 }

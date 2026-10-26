@@ -70,7 +70,7 @@ export default function MissionsPanel({ user, typecompte }: Props) {
   const [candidatures, setCandidatures] = useState<MissionCandidature[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [tab, setTab] = useState<Tab>('campagnes');
+  const [tab, setTab] = useState<Tab>(Number(typecompte) === TYPE_COMPTE_CLIENT ? 'campagnes' : 'mes-campagnes');
   const [query, setQuery] = useState('');
   const [platformFilter, setPlatformFilter] = useState('all');
   const [categoryFilter, setCategoryFilter] = useState('all');

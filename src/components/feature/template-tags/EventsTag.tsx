@@ -104,17 +104,23 @@ export default function EventsTag({ limit }: EventsTagProps) {
                   <p className="text-xs text-foreground-600 leading-relaxed line-clamp-3">{ev.description}</p>
                 )}
                 {ev.end_datetime && formatDate(ev.end_datetime) && (
-                  <p className="mt-auto pt-3 text-[11px] text-foreground-400">
+                  <p className="text-[11px] text-foreground-400">
                     <i className="ri-time-line mr-1"></i>Jusqu&apos;au {formatDate(ev.end_datetime)}
                   </p>
                 )}
+                <Link
+                  to={`/evenement/${ev.id}`}
+                  className="mt-auto pt-3 inline-flex items-center gap-1 text-[11px] font-semibold text-primary-600 hover:text-primary-700 no-underline whitespace-nowrap"
+                >
+                  Voir l&apos;événement <i className="ri-arrow-right-s-line"></i>
+                </Link>
               </article>
             );
           })}
         </div>
 
         <div className="text-center mt-7">
-          <Link to="/page/evenement" className="inline-flex items-center gap-1.5 text-sm font-medium text-primary-600 hover:text-primary-700 no-underline whitespace-nowrap">
+          <Link to="/evenements" className="inline-flex items-center gap-1.5 text-sm font-medium text-primary-600 hover:text-primary-700 no-underline whitespace-nowrap">
             Tous les événements <i className="ri-arrow-right-s-line"></i>
           </Link>
         </div>

@@ -21,6 +21,7 @@ import {
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
+import { activateNativeDesign } from '@/lib/themeActivation';
 
 interface ThemeItem {
   id: number;
@@ -1603,8 +1604,31 @@ export default function ThemeStorePage() {
     }
   };
 
-  const isActive = (themeId: number) => activeTheme?.idtheme === themeId;
+  const isActive = (themeId: number) => activeTheme?.idtheme === themeId && activeTheme?.status !== 'native';
   const isFree = (theme: ThemeItem) => theme.prix === '0';
+  const nativeActive = activeTheme?.status === 'native';
+
+  /** Bascule le commerce sur le design natif Zifek (sans thème). */
+  const handleApplyNative = async () => {
+    setActionLoading(-1);
+    try {
+      await activateNativeDesign(commerceId);
+      setActiveTheme({
+        id: activeTheme?.id || 0,
+        idtheme: 0,
+        nomtheme: 'Design natif Zifek',
+        idcommerce: commerceId,
+        prix: '0',
+        status: 'native',
+        datedactivation: new Date().toISOString(),
+      });
+      showSuccess('Design natif Zifek activé : votre site utilise vos propres couleurs.');
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Erreur lors de l'activation du design natif");
+    } finally {
+      setActionLoading(null);
+    }
+  };
 
   const getTypeLabel = (type: string) => {
     const labels: Record<string, string> = {
@@ -1721,7 +1745,59 @@ export default function ThemeStorePage() {
           <p className="text-foreground-600">Aucun thème trouvé</p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 2xl:grid-cols-4 gap-5">
+          {/* Carte « Design natif » : aucun thème, le site utilise la charte du commerce */}
+          <div
+            className={`bg-background-50 border rounded-lg overflow-hidden transition-all flex flex-col ${
+              nativeActive
+                ? 'border-accent-300 ring-2 ring-accent-200/50'
+                : 'border-background-200/70 hover:border-background-300/60'
+            }`}
+          >
+            <div className="relative h-48 overflow-hidden bg-gradient-to-br from-background-100 via-background-50 to-secondary-50 flex items-center justify-center">
+              <div className="flex items-center gap-2">
+                <span className="w-10 h-10 rounded-lg bg-primary-500"></span>
+                <span className="w-10 h-10 rounded-lg bg-accent-500"></span>
+                <span className="w-10 h-10 rounded-lg bg-secondary-500"></span>
+              </div>
+              <span className="absolute top-3 left-3 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-background-50/90 text-foreground-700 backdrop-blur-sm">
+                Inclus
+              </span>
+              {nativeActive && (
+                <span className="absolute top-3 right-3 px-2 py-0.5 rounded-full text-[10px] font-bold bg-accent-100 text-accent-700 backdrop-blur-sm">
+                  Actif
+                </span>
+              )}
+            </div>
+            <div className="p-4 flex flex-col flex-1">
+              <h3 className="text-sm font-semibold text-foreground-900 mb-1">Design natif Zifek</h3>
+              <p className="text-xs text-foreground-500 leading-relaxed mb-4 flex-1 line-clamp-2">
+                La vitrine intégrée : rapide, responsive, et aux couleurs de votre charte graphique.
+              </p>
+              <div className="mb-3">
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-medium bg-secondary-100 text-secondary-800">
+                  <i className="ri-palette-line"></i>
+                  Vos couleurs
+                </span>
+              </div>
+              {nativeActive ? (
+                <div className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-full text-sm font-medium bg-accent-100 text-accent-700 cursor-default">
+                  <i className="ri-check-line"></i>
+                  Design natif actif
+                </div>
+              ) : (
+                <button
+                  onClick={handleApplyNative}
+                  disabled={actionLoading === -1}
+                  className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-full text-sm font-semibold whitespace-nowrap cursor-pointer bg-foreground-950 text-background-50 hover:bg-foreground-800 transition-all disabled:opacity-60"
+                >
+                  {actionLoading === -1 ? <i className="ri-loader-4-line animate-spin"></i> : <i className="ri-smartphone-line"></i>}
+                  Utiliser le design natif
+                </button>
+              )}
+            </div>
+          </div>
+
           {filteredThemes.map((theme) => {
             const free = isFree(theme);
             const active = isActive(theme.id);

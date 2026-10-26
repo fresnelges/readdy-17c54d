@@ -28,6 +28,7 @@ import ThemeTrafficModal from './components/ThemeTrafficModal';
 import CodeEditor from '@/components/feature/CodeEditor';
 import PageGeneratorModal from './components/PageGeneratorModal';
 import PageBlockEditor from './components/PageBlockEditor';
+import NativeDesignModal from './components/NativeDesignModal';
 import { isBlockSchema, serializeBlockSchema } from '@/lib/themeBlocks';
 import { convertHtmlToBlocks } from '@/lib/htmlToBlocksAi';
 
@@ -557,6 +558,7 @@ export default function ThemeBuilderPage() {
   // Repérage global : nombre de balises non-Zifek par thème
   const [repairCounts, setRepairCounts] = useState<Record<number, number>>({});
   const [showTagsDoc, setShowTagsDoc] = useState(false);
+  const [showNative, setShowNative] = useState(false);
   const [showTraffic, setShowTraffic] = useState(false);
   const [repairAllRunning, setRepairAllRunning] = useState(false);
   const [repairAllProgress, setRepairAllProgress] = useState('');
@@ -2192,6 +2194,14 @@ Réponds UNIQUEMENT avec l'objet JSON, pas de texte avant ou après.`;
             )}
           </button>
           <button
+            onClick={() => setShowNative(true)}
+            className="flex items-center gap-2 px-4 py-2.5 bg-background-100 border border-background-200/70 text-foreground-700 rounded-full text-sm font-medium whitespace-nowrap hover:bg-background-200/70 hover:text-foreground-900 transition-colors cursor-pointer"
+            title="Activer le design natif Zifek (sans thème) pour un commerce"
+          >
+            <i className="ri-smartphone-line"></i>
+            Design natif
+          </button>
+          <button
             onClick={() => setShowNewModal(true)}
             className="flex items-center gap-2 px-4 py-2.5 bg-foreground-950 text-background-50 rounded-full text-sm font-medium whitespace-nowrap hover:bg-foreground-800 transition-colors cursor-pointer"
           >
@@ -2267,7 +2277,7 @@ Réponds UNIQUEMENT avec l'objet JSON, pas de texte avant ou après.`;
           <p className="text-foreground-500 text-sm">Aucun thème trouvé</p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-4">
           {filteredThemes.map((theme) => (
             <div
               key={theme.id}
@@ -2419,6 +2429,7 @@ Réponds UNIQUEMENT avec l'objet JSON, pas de texte avant ou après.`;
       )}
 
       {showTagsDoc && <ThemeTagsDocModal onClose={() => setShowTagsDoc(false)} />}
+      {showNative && <NativeDesignModal onClose={() => setShowNative(false)} />}
       {showTraffic && <ThemeTrafficModal onClose={() => setShowTraffic(false)} />}
 
       {/* ========== EDITOR OVERLAY ========== */}

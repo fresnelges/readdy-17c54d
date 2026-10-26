@@ -8,6 +8,7 @@ import { buildSubdomain, buildSubdomainHost } from '@/lib/domain';
 import { getStoreCapabilities } from '@/lib/accountType';
 import InstallAppCard from '@/components/feature/InstallAppCard';
 import MyLinksSummaryCard from '@/pages/dashboard/components/MyLinksSummaryCard';
+import SiteClosedBanner from '@/pages/dashboard/components/SiteClosedBanner';
 
 interface DashboardStats {
   todayVisits: number;
@@ -263,6 +264,9 @@ export default function DashboardPage() {
 
   return (
     <div className="p-4 md:p-6">
+      {/* Site fermé : bandeau + réactivation en un clic */}
+      <SiteClosedBanner userId={user?.id} />
+
       {/* Récap devise */}
       <div className="flex items-center justify-between gap-3 mb-5 px-4 py-3 rounded-lg border border-background-200/70 bg-background-50">
         <div className="flex items-center gap-3 min-w-0">
@@ -661,6 +665,8 @@ export default function DashboardPage() {
           {([
             { icon: 'ri-add-line', label: 'Ajouter un produit', link: '/dashboard/products', color: 'bg-foreground-950 text-background-50 hover:bg-foreground-800' },
             { icon: 'ri-service-line', label: 'Créer un service', link: '/dashboard/services', color: 'bg-accent-500 text-background-50 hover:bg-accent-600' },
+            { icon: 'ri-calendar-event-line', label: 'Événements', link: '/dashboard/events', color: 'bg-background-50 border border-background-200/70 text-foreground-700 hover:bg-background-100' },
+            { icon: 'ri-graduation-cap-line', label: 'Formations', link: '/dashboard/formation', color: 'bg-background-50 border border-background-200/70 text-foreground-700 hover:bg-background-100' },
             ...(caps.services ? [{ icon: 'ri-briefcase-line', label: 'Portfolio', link: '/dashboard/services/portfolio', color: 'bg-background-50 border border-background-200/70 text-foreground-700 hover:bg-background-100' }] : []),
             { icon: 'ri-robot-2-line', label: 'Recherches IA', link: '/dashboard/socle?tab=notifications', color: 'bg-background-50 border border-background-200/70 text-foreground-700 hover:bg-background-100', badge: stats.aiSearchUnread },
             { icon: 'ri-history-line', label: 'Journal d\'activité', link: '/dashboard/journal', color: 'bg-background-50 border border-background-200/70 text-foreground-700 hover:bg-background-100' },

@@ -24,6 +24,7 @@ import GalleryTag from '@/components/feature/template-tags/GalleryTag';
 import HebergementsTag from '@/components/feature/template-tags/HebergementsTag';
 import HebergementSearchTag from '@/components/feature/template-tags/HebergementSearchTag';
 import EventsTag from '@/components/feature/template-tags/EventsTag';
+import FormationsTag from '@/components/feature/template-tags/FormationsTag';
 import CategoriesTag from '@/components/feature/template-tags/CategoriesTag';
 import RestaurationTag from '@/components/feature/template-tags/RestaurationTag';
 import DefaultFormTag from '@/components/feature/template-tags/DefaultFormTag';
@@ -266,6 +267,7 @@ export default function ThemeBlockRenderer({ schema }: { schema: ThemeBlockSchem
       case 'hebergements': return <div key={key} className="py-8"><BlockShell><HebergementsTag limit={num(p.limit)} /></BlockShell></div>;
       case 'hebergement_search': return <div key={key} className="py-8"><BlockShell><HebergementSearchTag limit={num(p.limit, 6)} /></BlockShell></div>;
       case 'events': return <div key={key} className="py-8"><BlockShell><EventsTag limit={num(p.limit)} /></BlockShell></div>;
+      case 'formations': return <div key={key} className="py-8"><BlockShell><FormationsTag limit={num(p.limit)} /></BlockShell></div>;
       case 'categories': return <div key={key} className="py-8"><BlockShell><CategoriesTag /></BlockShell></div>;
       case 'restauration': return <div key={key} className="py-8"><BlockShell><RestaurationTag limit={num(p.limit, 8)} /></BlockShell></div>;
       case 'default_form': return <div key={key} className="py-8"><BlockShell><DefaultFormTag /></BlockShell></div>;

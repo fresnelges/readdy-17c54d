@@ -66,9 +66,9 @@ export default function CreditCustomerPage() {
       })
     : '';
 
-  const handleTransaction = async (amount: number, description: string, paymentMethod?: string) => {
+  const handleTransaction = async (amount: number, description: string, paymentMethod?: string, proofUrl?: string | null) => {
     if (!txModal) return;
-    if (txModal.mode === 'credit') await credit.addCredit(customerId, amount, description, paymentMethod);
+    if (txModal.mode === 'credit') await credit.addCredit(customerId, amount, description, paymentMethod, proofUrl);
     else if (txModal.mode === 'payment') await credit.recordPayment(customerId, amount, description, paymentMethod);
     else if (txModal.mode === 'deposit') await credit.addDeposit(customerId, amount, description, paymentMethod);
     else await credit.addAdjustment(customerId, amount, description, txModal.reversesId ?? null);
@@ -330,6 +330,17 @@ export default function CreditCustomerPage() {
                 <div className={`text-sm font-bold flex-shrink-0 ${tx.type === 'payment' || tx.type === 'deposit' ? 'text-accent-600' : tx.type === 'credit' ? 'text-primary-700' : 'text-secondary-600'}`}>
                   {sign}{formatMoney(Math.abs(Number(tx.amount)), currency)}
                 </div>
+                {tx.proof_url && (
+                  <a
+                    href={tx.proof_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title="Voir la photo de preuve"
+                    className="w-9 h-9 rounded-md overflow-hidden border border-background-200/70 flex-shrink-0 no-underline"
+                  >
+                    <img src={tx.proof_url} alt="Preuve" className="w-full h-full object-cover object-top" />
+                  </a>
+                )}
                 <button onClick={() => setTxModal({ mode: 'adjustment', reversesId: tx.id })} title="Corriger"
                   className="w-8 h-8 rounded-full bg-background-100 text-foreground-500 flex items-center justify-center hover:bg-background-200/70 transition-colors cursor-pointer flex-shrink-0">
                   <i className="ri-arrow-go-back-line text-sm"></i>

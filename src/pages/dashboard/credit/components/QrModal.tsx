@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { QRCodeSVG } from 'qrcode.react';
+import { useRef, useState } from 'react';
+import { QRCodeCanvas, QRCodeSVG } from 'qrcode.react';
 import { useBrand } from '@/hooks/useBrand';
 
 interface Props {
@@ -12,6 +12,18 @@ interface Props {
 export default function QrModal({ title, subtitle, data, onClose }: Props) {
   const { brand } = useBrand();
   const [copied, setCopied] = useState(false);
+  const canvasRef = useRef<HTMLDivElement>(null);
+
+  /** Télécharge le QR affiché en image PNG haute définition. */
+  const exportImage = () => {
+    const canvas = canvasRef.current?.querySelector('canvas');
+    if (!canvas) return;
+    const link = document.createElement('a');
+    const safe = (title || 'qr-code').normalize('NFD').replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase();
+    link.download = `${safe || 'qr-code'}.png`;
+    link.href = canvas.toDataURL('image/png');
+    link.click();
+  };
 
   const copy = async () => {
     try {
@@ -75,6 +87,30 @@ export default function QrModal({ title, subtitle, data, onClose }: Props) {
               <i className={copied ? 'ri-check-line' : 'ri-file-copy-line'}></i>
               {copied ? 'Lien copié !' : 'Copier le lien'}
             </button>
+
+            <button
+              onClick={exportImage}
+              className="w-full h-11 rounded-full text-sm font-semibold whitespace-nowrap transition-colors cursor-pointer flex items-center justify-center gap-2 bg-background-100 border border-background-200/70 text-foreground-800 hover:bg-background-200/70"
+            >
+              <i className="ri-download-2-line"></i>
+              Exporter en image
+            </button>
+
+            {/* Canvas caché : sert uniquement à générer le PNG exporté. */}
+            <div ref={canvasRef} className="hidden" aria-hidden="true">
+              <QRCodeCanvas
+                value={data}
+                size={1024}
+                level="H"
+                fgColor="#172C43"
+                bgColor="#ffffff"
+                imageSettings={
+                  brand.logo
+                    ? { src: brand.logo, height: 240, width: 240, excavate: true }
+                    : undefined
+                }
+              />
+            </div>
           </div>
         </div>
       </div>

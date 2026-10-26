@@ -25,7 +25,7 @@ export default function TenantSidebar() {
   const location = useLocation();
   const { count: cartCount } = useCart();
   const [open, setOpen] = useState(false);
-  const [counts, setCounts] = useState({ products: 0, services: 0, hebergements: 0 });
+  const [counts, setCounts] = useState({ products: 0, services: 0, hebergements: 0, formations: 0, events: 0 });
   const [customPages, setCustomPages] = useState<{ slug: string; title: string }[]>([]);
   const nativeCurrency = normalizeCurrency(tenant?.monaie || 'MAD');
   const { currency, change } = useDisplayCurrency(nativeCurrency);
@@ -35,16 +35,20 @@ export default function TenantSidebar() {
     let cancelled = false;
     (async () => {
       try {
-        const [prodRes, svcRes, hebRes] = await Promise.all([
+        const [prodRes, svcRes, hebRes, formRes, evRes] = await Promise.all([
           supabase.from('product_items').select('id', { count: 'exact', head: true }).eq('idcommerce', tenant.id).eq('status', 'active'),
           supabase.from('nospartenairesservices').select('id', { count: 'exact', head: true }).eq('idcommerce', tenant.id),
           supabase.from('hebergement_properties').select('id', { count: 'exact', head: true }).eq('merchant_id', tenant.id).eq('published', true).eq('status', 'active'),
+          supabase.from('formations').select('id', { count: 'exact', head: true }).eq('id_formateur', tenant.id).or('status.is.null,status.eq.published,status.eq.active'),
+          supabase.from('events').select('id', { count: 'exact', head: true }).eq('id_user', String(tenant.id)),
         ]);
         if (cancelled) return;
         setCounts({
           products: prodRes.count || 0,
           services: svcRes.count || 0,
           hebergements: hebRes.count || 0,
+          formations: formRes.count || 0,
+          events: evRes.count || 0,
         });
       } catch {
         /* silencieux */
@@ -76,6 +80,12 @@ export default function TenantSidebar() {
   }
   if (counts.hebergements > 0) {
     links.push({ path: '/hebergements', label: 'Hébergements', icon: 'ri-hotel-bed-line' });
+  }
+  if (counts.formations > 0) {
+    links.push({ path: '/formations', label: 'Formations', icon: 'ri-graduation-cap-line' });
+  }
+  if (counts.events > 0) {
+    links.push({ path: '/evenements', label: 'Événements', icon: 'ri-calendar-event-line' });
   }
   if (caps.products) {
     links.push({ path: '/cart', label: 'Mon panier', icon: 'ri-shopping-cart-line' });

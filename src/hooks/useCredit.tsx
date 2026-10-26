@@ -26,6 +26,8 @@ export interface NewTransactionInput {
   description?: string;
   paymentMethod?: string;
   reversesTransactionId?: number | null;
+  /** Photo de preuve (produits pris à crédit, reçu…). */
+  proofUrl?: string | null;
 }
 
 export interface CreditStats {
@@ -327,20 +329,39 @@ export function useCredit() {
       if (isOffline()) return queueOffline();
 
       try {
-        const { data: inserted, error: insertError } = await supabase
-          .from('credit_transactions')
-          .insert({
-            merchant_id: merchantId,
-            customer_id: input.customerId,
-            type: input.type,
-            amount: input.amount,
-            description: input.description || null,
-            payment_method: input.paymentMethod || null,
-            created_by: merchantId,
-            reverses_transaction_id: input.reversesTransactionId ?? null,
-          })
-          .select('*')
-          .single();
+        const baseRow = {
+          merchant_id: merchantId,
+          customer_id: input.customerId,
+          type: input.type,
+          amount: input.amount,
+          description: input.description || null,
+          payment_method: input.paymentMethod || null,
+          created_by: merchantId,
+          reverses_transaction_id: input.reversesTransactionId ?? null,
+        };
+
+        let inserted: unknown = null;
+        let insertError: unknown = null;
+        {
+          const first = await supabase
+            .from('credit_transactions')
+            .insert(input.proofUrl ? { ...baseRow, proof_url: input.proofUrl } : baseRow)
+            .select('*')
+            .single();
+          inserted = first.data;
+          insertError = first.error;
+        }
+        // Si la colonne « preuve photo » n'est pas encore disponible, on
+        // enregistre la transaction sans la photo plutôt que d'échouer.
+        if (insertError && input.proofUrl) {
+          const retry = await supabase
+            .from('credit_transactions')
+            .insert(baseRow)
+            .select('*')
+            .single();
+          inserted = retry.data;
+          insertError = retry.error;
+        }
         if (insertError) throw insertError;
         const tx = inserted as CreditTransaction;
         setTransactions((prev) => [tx, ...prev]);
@@ -377,8 +398,8 @@ export function useCredit() {
   );
 
   const addCredit = useCallback(
-    (customerId: number, amount: number, description?: string, paymentMethod?: string) =>
-      addTransaction({ customerId, type: 'credit', amount, description, paymentMethod }),
+    (customerId: number, amount: number, description?: string, paymentMethod?: string, proofUrl?: string | null) =>
+      addTransaction({ customerId, type: 'credit', amount, description, paymentMethod, proofUrl }),
     [addTransaction]
   );
 

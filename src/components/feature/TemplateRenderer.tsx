@@ -25,6 +25,7 @@ import GalleryTag from '@/components/feature/template-tags/GalleryTag';
 import HebergementsTag from '@/components/feature/template-tags/HebergementsTag';
 import HebergementSearchTag from '@/components/feature/template-tags/HebergementSearchTag';
 import EventsTag from '@/components/feature/template-tags/EventsTag';
+import FormationsTag from '@/components/feature/template-tags/FormationsTag';
 import CategoriesTag from '@/components/feature/template-tags/CategoriesTag';
 import RestaurationTag from '@/components/feature/template-tags/RestaurationTag';
 import DefaultFormTag from '@/components/feature/template-tags/DefaultFormTag';
@@ -78,6 +79,7 @@ const KNOWN_BLOCK_TAGS = new Set([
   'hebergements',
   'hebergement_search',
   'events',
+  'formations',
   'categories',
   'restauration',
   'default_form',
@@ -315,6 +317,8 @@ function renderBlock(block: BlockRef, key: string): ReactNode {
       return <HebergementSearchTag key={key} limit={parseLimit(attrs.limit)} />;
     case 'events':
       return <EventsTag key={key} limit={parseLimit(attrs.limit)} />;
+    case 'formations':
+      return <FormationsTag key={key} limit={parseLimit(attrs.limit)} />;
     case 'categories':
       return <CategoriesTag key={key} />;
     case 'restauration':

@@ -37,6 +37,8 @@ export interface TenantUser {
   tva: string;
   /** Horaires d'ouverture structurés. */
   horaires_json: OpeningHours | null;
+  /** Le commerce a-t-il publié son site internet ? (false = site fermé) */
+  siteEnabled: boolean;
   /** Réseaux sociaux du commerce. */
   lienfacebook: string;
   lieninstagram: string;
@@ -233,6 +235,7 @@ export function TenantProvider({ children }: { children: ReactNode }) {
             couleurcharte: u.couleurcharte,
             datecreation: u.datecreation,
             tva: u.tva || '',
+            siteEnabled: u.site_enabled !== false,
             horaires_json: (u.horaires_json as OpeningHours | null) || null,
             lienfacebook: u.lienfacebook || '',
             lieninstagram: u.lieninstagram || '',
@@ -298,6 +301,7 @@ export function TenantProvider({ children }: { children: ReactNode }) {
               couleurcharte: u.couleurcharte,
               datecreation: u.datecreation,
               tva: u.tva || '',
+              siteEnabled: u.site_enabled !== false,
               horaires_json: (u.horaires_json as OpeningHours | null) || null,
               lienfacebook: u.lienfacebook || '',
               lieninstagram: u.lieninstagram || '',
@@ -333,17 +337,23 @@ export function TenantProvider({ children }: { children: ReactNode }) {
       const themeId = tenantUser.theme;
 
       if (themeId) {
-        // Get active theme assignment
+        // Dernier choix du commerce : un thème (status "active") OU le
+        // design natif (status "native"). On ne filtre donc plus sur le
+        // statut ici, sinon le design natif serait ignoré.
         const { data: activeTheme } = await supabase
           .from('sitewebthemeactuelle')
           .select('*')
           .eq('idcommerce', tenantUser.id)
-          .eq('status', 'active')
           .order('datedactivation', { ascending: false })
           .limit(1)
           .maybeSingle();
 
-        const resolvedThemeId = activeTheme ? activeTheme.idtheme : parseInt(themeId, 10);
+        const wantsNative = activeTheme?.status === 'native';
+        const resolvedThemeId = wantsNative
+          ? null
+          : activeTheme
+            ? activeTheme.idtheme
+            : parseInt(themeId, 10);
 
         if (resolvedThemeId && !isNaN(resolvedThemeId)) {
           // Get theme details

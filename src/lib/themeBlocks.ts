@@ -59,6 +59,7 @@ export const BLOCK_CATALOG: BlockCatalogEntry[] = [
   { type: 'hebergements', label: 'Hébergements', icon: 'ri-hotel-line', category: 'dynamique', description: 'Biens d’hébergement', defaultProps: { limit: 6 } },
   { type: 'hebergement_search', label: 'Recherche hébergement', icon: 'ri-search-eye-line', category: 'dynamique', description: 'Recherche + filtres par type d’hébergement (hôtel, riad, villa…)', defaultProps: { limit: 6 } },
   { type: 'events', label: 'Événements', icon: 'ri-calendar-event-line', category: 'dynamique', description: 'Agenda / événements du commerce', defaultProps: { limit: 6 } },
+  { type: 'formations', label: 'Formations', icon: 'ri-graduation-cap-line', category: 'dynamique', description: 'Formations en ligne avec inscription et paiement', defaultProps: { limit: 6 } },
   { type: 'categories', label: 'Catégories', icon: 'ri-apps-2-line', category: 'dynamique', description: 'Catégories produits, services et hébergements', defaultProps: {} },
   { type: 'restauration', label: 'Restauration', icon: 'ri-restaurant-2-line', category: 'dynamique', description: 'Carte du restaurant (plats, menus, boissons)', defaultProps: { limit: 8 } },
   { type: 'default_form', label: 'Formulaire par défaut', icon: 'ri-survey-line', category: 'dynamique', description: 'Le formulaire du marchand, prêt à remplir', defaultProps: {} },

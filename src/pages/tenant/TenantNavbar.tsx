@@ -76,7 +76,7 @@ export default function TenantNavbar() {
   const location = useLocation();
   const { user, logout } = useAuth(); // Get logged-in user (if any)
   const { count: cartCount } = useCart();
-  const [navCounts, setNavCounts] = useState({ products: 0, services: 0, hebergements: 0 });
+  const [navCounts, setNavCounts] = useState({ products: 0, services: 0, hebergements: 0, formations: 0, events: 0 });
   const [hebergementInstalled, setHebergementInstalled] = useState(false);
   const [logoFailedUrl, setLogoFailedUrl] = useState('');
   const [bookingInfo, setBookingInfo] = useState<{ hasBooking: boolean; defaultServiceId: number | null }>({ hasBooking: false, defaultServiceId: null });
@@ -128,12 +128,22 @@ export default function TenantNavbar() {
     let cancelled = false;
     (async () => {
       try {
-        const [prodRes, svcRes, hebRes] = await Promise.all([
+        const [prodRes, svcRes, hebRes, formRes, evRes] = await Promise.all([
           supabase.from('product_items').select('id', { count: 'exact', head: true }).eq('idcommerce', tenant.id).eq('status', 'active'),
           supabase.from('nospartenairesservices').select('id', { count: 'exact', head: true }).eq('idcommerce', tenant.id),
           supabase.from('hebergement_properties').select('id', { count: 'exact', head: true }).eq('merchant_id', tenant.id).eq('published', true).eq('status', 'active'),
+          supabase.from('formations').select('id', { count: 'exact', head: true }).eq('id_formateur', tenant.id).or('status.is.null,status.eq.published,status.eq.active'),
+          supabase.from('events').select('id', { count: 'exact', head: true }).eq('id_user', String(tenant.id)),
         ]);
-        if (!cancelled) setNavCounts({ products: prodRes.count || 0, services: svcRes.count || 0, hebergements: hebRes.count || 0 });
+        if (!cancelled) {
+          setNavCounts({
+            products: prodRes.count || 0,
+            services: svcRes.count || 0,
+            hebergements: hebRes.count || 0,
+            formations: formRes.count || 0,
+            events: evRes.count || 0,
+          });
+        }
       } catch { /* silent */ }
 
       // L'app « Hébergement » doit être installée ET active pour exposer la
@@ -244,6 +254,14 @@ export default function TenantNavbar() {
   // ET qu'au moins un bien est publié (jamais pour un compte Produit/Service seul).
   if (hebergementInstalled && navCounts.hebergements > 0) {
     allLinks.push({ key: 'hebergements', path: '/hebergements', label: 'Hébergements', icon: 'ri-hotel-bed-line', isExternal: false });
+  }
+  // Formations : le lien n'apparaît que si le commerce en a publié au moins une.
+  if (navCounts.formations > 0) {
+    allLinks.push({ key: 'formations', path: '/formations', label: 'Formations', icon: 'ri-graduation-cap-line', isExternal: false });
+  }
+  // Événements : accès à l'agenda dès qu'un événement est enregistré.
+  if (navCounts.events > 0) {
+    allLinks.push({ key: 'evenements', path: '/evenements', label: 'Événements', icon: 'ri-calendar-event-line', isExternal: false });
   }
   // Sur une marketplace : catégories + vendeurs, et l'espace vendeur si connecté en tant que vendeur
   if (isMarketplaceTheme(theme) && !isMarketplaceMixedAccount(tenant.type, tenant.typecompte)) {

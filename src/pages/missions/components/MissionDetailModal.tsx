@@ -39,6 +39,7 @@ export default function MissionDetailModal({
   const [vues, setVues] = useState<Record<number, string>>({});
   const [motif, setMotif] = useState<Record<number, string>>({});
   const [openMotif, setOpenMotif] = useState<number | null>(null);
+  const [previewLink, setPreviewLink] = useState<{ label: string; url: string } | null>(null);
 
   const run = async (id: number, action: () => Promise<void>) => {
     setBusyId(id);
@@ -157,20 +158,31 @@ export default function MissionDetailModal({
                           </span>
                         </div>
 
-                        <div className="flex flex-wrap gap-x-3 gap-y-1 mt-1.5">
+                        <div className="flex flex-wrap gap-x-3 gap-y-1.5 mt-1.5">
                           {liens.map(([key, value]) => {
                             const p = MISSION_PLATFORMS.find((x) => x.key === key);
                             return (
-                              <a
-                                key={key}
-                                href={value}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="text-[11px] text-primary-600 hover:text-primary-700 no-underline inline-flex items-center gap-1"
-                              >
-                                <i className={p?.icon || 'ri-link'}></i>
-                                {abonnes[key] ? Number(abonnes[key]).toLocaleString('fr-FR') : '—'}
-                              </a>
+                              <span key={key} className="inline-flex items-center gap-1.5">
+                                <a
+                                  href={value}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="text-[11px] text-primary-600 hover:text-primary-700 no-underline inline-flex items-center gap-1"
+                                >
+                                  <i className={p?.icon || 'ri-link'}></i>
+                                  {p?.label || key}
+                                  {abonnes[key] ? ` · ${Number(abonnes[key]).toLocaleString('fr-FR')}` : ''}
+                                </a>
+                                <button
+                                  type="button"
+                                  onClick={() => setPreviewLink({ label: `${p?.label || key} — ${c.auteur_nom || 'Candidat'}`, url: value })}
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-background-100 border border-background-200/70 text-[10px] font-semibold text-foreground-600 hover:text-foreground-900 hover:bg-background-200/70 whitespace-nowrap cursor-pointer transition-colors"
+                                  title="Analyser ce profil sans quitter Zifek"
+                                >
+                                  <i className="ri-eye-line"></i>
+                                  Visualiser
+                                </button>
+                              </span>
                             );
                           })}
                         </div>
@@ -283,6 +295,53 @@ export default function MissionDetailModal({
           )}
         </div>
       </div>
+
+      {/* Aperçu intégré du lien candidat (iframe) : tout analyser sans quitter Zifek */}
+      {previewLink && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center p-3 sm:p-6">
+          <div className="absolute inset-0 bg-black/60" onClick={() => setPreviewLink(null)} />
+          <div className="relative w-full max-w-5xl h-[85vh] bg-background-50 rounded-xl border border-background-200/70 flex flex-col overflow-hidden">
+            <div className="flex items-center justify-between gap-3 px-4 h-14 border-b border-background-200/70 flex-shrink-0">
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-foreground-900 truncate">{previewLink.label}</p>
+                <p className="text-[11px] text-foreground-400 truncate">{previewLink.url}</p>
+              </div>
+              <div className="flex items-center gap-2 flex-shrink-0">
+                <a
+                  href={previewLink.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-background-100 border border-background-200/70 text-[11px] font-semibold text-foreground-600 hover:bg-background-200/70 no-underline whitespace-nowrap"
+                >
+                  <i className="ri-external-link-line"></i>
+                  Nouvel onglet
+                </a>
+                <button
+                  onClick={() => setPreviewLink(null)}
+                  className="w-8 h-8 flex items-center justify-center rounded-full text-foreground-500 hover:bg-background-100 cursor-pointer"
+                >
+                  <i className="ri-close-line text-lg"></i>
+                </button>
+              </div>
+            </div>
+            <div className="flex-1 bg-background-100">
+              <iframe
+                src={previewLink.url}
+                title={previewLink.label}
+                className="w-full h-full border-0"
+                sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
+                referrerPolicy="no-referrer"
+              />
+            </div>
+            <div className="px-4 py-2 border-t border-background-200/70 flex-shrink-0">
+              <p className="text-[11px] text-foreground-400">
+                <i className="ri-information-line mr-1"></i>
+                Si la page reste vide, le réseau social bloque l&apos;affichage intégré : utilisez « Nouvel onglet ».
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

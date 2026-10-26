@@ -9,6 +9,12 @@ import TenantHome from './TenantHome';
 import ProduitsPublic from '@/pages/public/ProduitsPage';
 import HebergementsPage from '@/pages/public/HebergementsPage';
 import DetailHebergementPage from '@/pages/public/DetailHebergementPage';
+import EventsPage from '@/pages/public/EventsPage';
+import DetailEventPage from '@/pages/public/DetailEventPage';
+import FormationsPage from '@/pages/public/FormationsPage';
+import DetailFormationPage from '@/pages/public/DetailFormationPage';
+import TenantSiteGate from '@/components/feature/TenantSiteGate';
+import TenantColorBridge from '@/components/feature/TenantColorBridge';
 import DetailProduitPage from '@/pages/public/DetailProduitPage';
 import DetailAnnoncePage from '@/pages/public/DetailAnnoncePage';
 import RecherchePublic from '@/pages/public/RecherchePage';
@@ -156,13 +162,17 @@ export default function TenantStore() {
 
         <TenantFonts extraFont={theme?.fontFamily} />
 
+        {/* Couleurs du commerce appliquées au design natif (boutons, liens, accents) */}
+        <TenantColorBridge />
+
         {/* Facebook Pixel — suivi des visiteurs sur TOUTES les pages publiques (si configuré) */}
         <FacebookPixel />
 
         {/* Comptage des visites du site public (alimente les statistiques du marchand) */}
         <TenantVisitTracker />
 
-        <TenantThemeShell>
+        <TenantSiteGate>
+          <TenantThemeShell>
           <Routes>
             <Route path="/" element={<TenantHome />} />
             <Route path="/search" element={<RecherchePublic />} />
@@ -170,6 +180,10 @@ export default function TenantStore() {
             <Route path="/produits" element={<ProduitsPublic />} />
             <Route path="/hebergements" element={<HebergementsPage />} />
             <Route path="/hebergement/:id" element={<DetailHebergementPage />} />
+            <Route path="/evenements" element={<EventsPage />} />
+            <Route path="/evenement/:id" element={<DetailEventPage />} />
+            <Route path="/formations" element={<FormationsPage />} />
+            <Route path="/formation/:id" element={<DetailFormationPage />} />
             {caps.products && <Route path="/product/:id" element={<><ProductViewTracker /><DetailProduitPage /></>} />}
             <Route path="/produit/:id" element={<><ProductViewTracker /><DetailAnnoncePage /></>} />
             <Route path="/cart" element={<PanierPublic />} />
@@ -211,7 +225,8 @@ export default function TenantStore() {
             <Route path="/mylinks" element={<MyLinksPage />} />
             <Route path="*" element={<NotFound />} />
           </Routes>
-        </TenantThemeShell>
+          </TenantThemeShell>
+        </TenantSiteGate>
       </div>
     </BrowserRouter>
   );

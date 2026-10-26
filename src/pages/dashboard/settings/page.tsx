@@ -10,13 +10,14 @@ import DomainSettings from './components/DomainSettings';
 import MaintenanceSettings from './components/MaintenanceSettings';
 import NotificationSoundSettings from './components/NotificationSoundSettings';
 import AssistantVoiceSettings from './components/AssistantVoiceSettings';
+import SiteVisibilitySettings from './components/SiteVisibilitySettings';
 import ZifekNetworkCard from '@/components/feature/marketplace/ZifekNetworkCard';
 
 // Ancienne UI « Domaine » conservée mais désactivée (remplacée par <DomainSettings />).
 const DOMAIN_LEGACY_DISABLED = false;
 
-type SettingsTab = 'profile' | 'password' | 'domain' | 'apparence' | 'notifications' | 'assistant' | 'reseau' | 'maintenance' | 'danger';
-const SETTINGS_TABS: SettingsTab[] = ['profile', 'password', 'domain', 'apparence', 'notifications', 'assistant', 'reseau', 'maintenance', 'danger'];
+type SettingsTab = 'profile' | 'password' | 'domain' | 'site' | 'apparence' | 'notifications' | 'assistant' | 'reseau' | 'maintenance' | 'danger';
+const SETTINGS_TABS: SettingsTab[] = ['profile', 'password', 'domain', 'site', 'apparence', 'notifications', 'assistant', 'reseau', 'maintenance', 'danger'];
 
 function cleanDisplayUrl(url: string): string {
   return url.replace(/^https?:\/\//, '');
@@ -568,6 +569,7 @@ export default function SettingsPage() {
             { id: 'profile' as const, label: t('settings.tab_profile', { defaultValue: 'Profil' }), icon: 'ri-user-line' },
             { id: 'password' as const, label: t('settings.tab_password', { defaultValue: 'Mot de passe' }), icon: 'ri-lock-line' },
             { id: 'domain' as const, label: t('settings.tab_domain', { defaultValue: 'Domaine' }), icon: 'ri-global-line' },
+            { id: 'site' as const, label: 'Site internet', icon: 'ri-store-2-line' },
             { id: 'apparence' as const, label: t('settings.tab_appearance', { defaultValue: 'Apparence' }), icon: 'ri-palette-line' },
             { id: 'notifications' as const, label: t('settings.tab_notifications', { defaultValue: 'Notifications' }), icon: 'ri-notification-3-line' },
             { id: 'assistant' as const, label: 'Assistant', icon: 'ri-robot-2-line' },
@@ -805,6 +807,7 @@ export default function SettingsPage() {
         )}
 
         {activeTab === 'domain' && <DomainSettings />}
+        {activeTab === 'site' && <SiteVisibilitySettings />}
         {DOMAIN_LEGACY_DISABLED && activeTab === 'domain' && (
           <div className="bg-background-50 border border-background-200/70 rounded-lg p-5 md:p-6">
             <h3 className="text-sm font-semibold text-foreground-700 mb-1">Nom de domaine</h3>

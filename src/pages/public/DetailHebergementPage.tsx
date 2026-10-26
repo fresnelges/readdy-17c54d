@@ -24,6 +24,8 @@ export default function DetailHebergementPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [activeMedia, setActiveMedia] = useState(0);
+  // Lightbox plein écran (clic sur l'image de la galerie)
+  const [lightbox, setLightbox] = useState<number | null>(null);
 
   // Suivi de visite de la fiche hébergement publique (vues, IP, géo, provenance).
   useThemePageTracking('hebergement', tenant?.id ?? null, isTenant && !!tenant && !!property);
@@ -86,6 +88,18 @@ export default function DetailHebergementPage() {
   useEffect(() => {
     if (property) document.title = property.name;
   }, [property]);
+
+  // Navigation clavier de la lightbox (Échap pour fermer, flèches pour défiler)
+  useEffect(() => {
+    if (lightbox == null) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setLightbox(null);
+      if (e.key === 'ArrowLeft') setLightbox((i) => (i == null ? i : (i - 1 + Math.max(1, media.length)) % Math.max(1, media.length)));
+      if (e.key === 'ArrowRight') setLightbox((i) => (i == null ? i : (i + 1) % Math.max(1, media.length)));
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [lightbox, media.length]);
 
   const options = useMemo(
     () => (property ? bookableOptions(property, units) : []),
@@ -198,6 +212,12 @@ export default function DetailHebergementPage() {
   const goPrev = () => setActiveMedia((i) => (slides.length ? (i - 1 + slides.length) % slides.length : 0));
   const goNext = () => setActiveMedia((i) => (slides.length ? (i + 1) % slides.length : 0));
 
+  const lightboxIndex = lightbox != null ? Math.min(lightbox, Math.max(0, slides.length - 1)) : null;
+  const lightboxSlide = lightboxIndex != null ? slides[lightboxIndex] : null;
+  const closeLightbox = () => setLightbox(null);
+  const lightboxPrev = () => setLightbox((i) => (i == null || !slides.length ? i : (i - 1 + slides.length) % slides.length));
+  const lightboxNext = () => setLightbox((i) => (i == null || !slides.length ? i : (i + 1) % slides.length));
+
   return (
     <div className="min-h-screen bg-background-50">
       <div className="w-full px-4 md:px-6 max-w-7xl mx-auto py-6 md:py-10">
@@ -224,7 +244,8 @@ export default function DetailHebergementPage() {
                       src={current.url}
                       alt={current.caption || property.name}
                       title={`${property.name} — ${meta.label}`}
-                      className="max-h-full max-w-full object-contain"
+                      onClick={() => setLightbox(slideIndex)}
+                      className="max-h-full max-w-full object-contain cursor-zoom-in"
                     />
                   )
                 ) : (
@@ -256,6 +277,18 @@ export default function DetailHebergementPage() {
                       {slideIndex + 1} / {slides.length}
                     </span>
                   </>
+                )}
+
+                {current && current.type !== 'video' && (
+                  <button
+                    type="button"
+                    onClick={() => setLightbox(slideIndex)}
+                    aria-label="Afficher en plein écran"
+                    className="absolute bottom-3 left-3 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-background-50/90 backdrop-blur-sm border border-background-200/70 text-foreground-700 text-[11px] font-medium hover:bg-background-50 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <i className="ri-fullscreen-line"></i>
+                    Plein écran
+                  </button>
                 )}
               </div>
               {current?.caption && (
@@ -438,6 +471,61 @@ export default function DetailHebergementPage() {
           </div>
         </div>
       </div>
+
+      {/* Lightbox plein écran */}
+      {lightboxSlide && lightboxIndex != null && (
+        <div className="fixed inset-0 z-[95] bg-foreground-950/95 flex flex-col">
+          <div className="flex items-center justify-between px-4 md:px-6 h-14 flex-shrink-0">
+            <span className="text-xs text-background-50/80 truncate">
+              {property.name} · {lightboxIndex + 1} / {slides.length}
+            </span>
+            <button
+              type="button"
+              onClick={closeLightbox}
+              aria-label="Fermer"
+              className="w-9 h-9 rounded-full bg-background-50/15 hover:bg-background-50/25 flex items-center justify-center text-background-50 cursor-pointer transition-colors"
+            >
+              <i className="ri-close-line text-lg"></i>
+            </button>
+          </div>
+          <div className="flex-1 relative flex items-center justify-center px-4 pb-4">
+            {lightboxSlide.type === 'video' ? (
+              <video src={lightboxSlide.url} controls autoPlay className="max-h-full max-w-full object-contain" />
+            ) : (
+              <img
+                src={lightboxSlide.url}
+                alt={lightboxSlide.caption || property.name}
+                className="max-h-full max-w-full object-contain"
+              />
+            )}
+            {slides.length > 1 && (
+              <>
+                <button
+                  type="button"
+                  onClick={lightboxPrev}
+                  aria-label="Image précédente"
+                  className="absolute left-3 md:left-6 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-background-50/15 hover:bg-background-50/25 flex items-center justify-center text-background-50 cursor-pointer transition-colors"
+                >
+                  <i className="ri-arrow-left-s-line text-xl"></i>
+                </button>
+                <button
+                  type="button"
+                  onClick={lightboxNext}
+                  aria-label="Image suivante"
+                  className="absolute right-3 md:right-6 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-background-50/15 hover:bg-background-50/25 flex items-center justify-center text-background-50 cursor-pointer transition-colors"
+                >
+                  <i className="ri-arrow-right-s-line text-xl"></i>
+                </button>
+              </>
+            )}
+            {lightboxSlide.caption && (
+              <p className="absolute bottom-2 left-0 right-0 text-center text-xs text-background-50/80 px-6 truncate">
+                {lightboxSlide.caption}
+              </p>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

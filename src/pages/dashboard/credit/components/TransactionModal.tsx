@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { CREDIT_CURRENCIES, PAYMENT_METHODS, formatMoney, type CreditCustomer, type CreditTxType } from '@/lib/credit';
+import { uploadMediaFile } from '@/hooks/useUpload';
 
 interface Props {
   mode: CreditTxType;
@@ -8,7 +9,7 @@ interface Props {
   currency: string;
   balance: number;
   onClose: () => void;
-  onSubmit: (amount: number, description: string, paymentMethod?: string) => Promise<void>;
+  onSubmit: (amount: number, description: string, paymentMethod?: string, proofUrl?: string | null) => Promise<void>;
 }
 
 const MODE_META: Record<CreditTxType, { icon: string; accent: string; titleKey: string; hintKey: string }> = {
@@ -27,6 +28,28 @@ export default function TransactionModal({ mode, customer, currency, balance, on
   const [paymentMethod, setPaymentMethod] = useState(mode === 'payment' || mode === 'deposit' ? PAYMENT_METHODS[0] : '');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  // Photo de preuve (produits pris à crédit) — prise directement au téléphone.
+  const [proofUrl, setProofUrl] = useState('');
+  const [proofBusy, setProofBusy] = useState(false);
+  const [proofError, setProofError] = useState('');
+  const cameraRef = useRef<HTMLInputElement>(null);
+  const galleryRef = useRef<HTMLInputElement>(null);
+
+  const handleProof = async (file: File | undefined) => {
+    if (!file) return;
+    setProofBusy(true);
+    setProofError('');
+    try {
+      const url = await uploadMediaFile(file, 'credit-proofs');
+      setProofUrl(url);
+    } catch (err) {
+      setProofError(err instanceof Error ? err.message : "La photo n'a pas pu être envoyée.");
+    } finally {
+      setProofBusy(false);
+      if (cameraRef.current) cameraRef.current.value = '';
+      if (galleryRef.current) galleryRef.current.value = '';
+    }
+  };
 
   const meta = MODE_META[mode];
   const metaTitle = t(meta.titleKey, { defaultValue: meta.titleKey });
@@ -49,7 +72,7 @@ export default function TransactionModal({ mode, customer, currency, balance, on
     setSaving(true);
     setError('');
     try {
-      await onSubmit(numericAmount, description.trim(), paymentMethod || undefined);
+      await onSubmit(numericAmount, description.trim(), paymentMethod || undefined, proofUrl || null);
       onClose();
     } catch (e) {
       setError(e instanceof Error ? e.message : t('crf.save_error', { defaultValue: 'Erreur lors de l\u2019enregistrement' }));
@@ -142,6 +165,73 @@ export default function TransactionModal({ mode, customer, currency, balance, on
                 placeholder={mode === 'credit' ? t('crf.description_credit_ph', { defaultValue: 'Ex : sac de riz, huile…' }) : t('crf.description_payment_ph', { defaultValue: 'Ex : paiement partiel' })}
                 className="w-full h-11 px-3 rounded-lg border border-background-200/70 bg-background-50 text-sm text-foreground-950 focus:outline-none focus:border-primary-300 focus:ring-1 focus:ring-primary-300"
               />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-foreground-600 mb-1.5">
+                Photo de preuve <span className="text-foreground-400 font-normal">(optionnel)</span>
+              </label>
+              {proofUrl ? (
+                <div className="flex items-center gap-3 p-2.5 rounded-lg border border-accent-200 bg-accent-50">
+                  <img src={proofUrl} alt="Preuve" className="w-14 h-14 rounded-md object-cover object-top flex-shrink-0" />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-semibold text-accent-800 flex items-center gap-1">
+                      <i className="ri-checkbox-circle-line"></i>Photo enregistrée
+                    </p>
+                    <p className="text-[11px] text-foreground-500">Elle sera liée à cette opération.</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setProofUrl('')}
+                    className="w-8 h-8 flex items-center justify-center rounded-md hover:bg-background-100 text-foreground-500 cursor-pointer flex-shrink-0"
+                    aria-label="Retirer la photo"
+                  >
+                    <i className="ri-delete-bin-line"></i>
+                  </button>
+                </div>
+              ) : (
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => cameraRef.current?.click()}
+                    disabled={proofBusy}
+                    className="flex-1 flex items-center justify-center gap-2 h-11 rounded-lg border border-background-200/70 bg-background-50 text-xs font-semibold text-foreground-700 hover:bg-background-100 transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    {proofBusy ? <i className="ri-loader-4-line animate-spin"></i> : <i className="ri-camera-line text-base"></i>}
+                    Prendre une photo
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => galleryRef.current?.click()}
+                    disabled={proofBusy}
+                    className="w-11 h-11 flex items-center justify-center rounded-lg border border-background-200/70 bg-background-50 text-foreground-600 hover:bg-background-100 transition-colors cursor-pointer disabled:opacity-50"
+                    aria-label="Choisir une image"
+                  >
+                    <i className="ri-image-add-line"></i>
+                  </button>
+                  <input
+                    ref={cameraRef}
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    className="hidden"
+                    onChange={(e) => void handleProof(e.target.files?.[0])}
+                  />
+                  <input
+                    ref={galleryRef}
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => void handleProof(e.target.files?.[0])}
+                  />
+                </div>
+              )}
+              <p className="text-[11px] text-foreground-400 mt-1.5">
+                {mode === 'credit'
+                  ? 'Photographiez les produits remis : la preuve reste attachée au crédit.'
+                  : 'Vous pouvez joindre un reçu ou une photo justificative.'}
+              </p>
+              {proofError && <p className="text-[11px] text-red-600 mt-1">{proofError}</p>}
             </div>
 
             {(mode === 'payment' || mode === 'deposit') && (

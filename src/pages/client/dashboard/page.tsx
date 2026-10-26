@@ -16,6 +16,7 @@ import LookDuJour from './components/LookDuJour';
 import OverviewTab from './components/OverviewTab';
 import DownloadsTab from './components/DownloadsTab';
 import OrdersTab from './components/OrdersTab';
+import MyCoursesTab from './components/MyCoursesTab';
 import StoreBalancesTab from './components/StoreBalancesTab';
 import ClientWalletTab from './components/ClientWalletTab';
 import PaymentsTab from './components/PaymentsTab';
@@ -56,7 +57,7 @@ export default function ClientDashboardPage() {
   const { tab: routeTab } = useParams<{ tab?: string }>();
   const [searchParams] = useSearchParams();
   const requestedTab = (routeTab || searchParams.get('tab') || '').trim();
-  const allowedTabs = ['overview', 'files', 'downloads', 'closet', 'outfits', 'planning', 'chat', 'messages', 'profile', 'orders', 'payments', 'store', 'wallet', 'favorites', 'besoins', 'missions', 'revenues'] as const;
+  const allowedTabs = ['overview', 'files', 'downloads', 'closet', 'outfits', 'planning', 'chat', 'messages', 'profile', 'orders', 'payments', 'store', 'wallet', 'favorites', 'besoins', 'missions', 'revenues', 'courses'] as const;
   type ClientTab = (typeof allowedTabs)[number];
   const initialTab: ClientTab = (allowedTabs as readonly string[]).includes(requestedTab)
     ? (requestedTab as ClientTab)
@@ -212,6 +213,8 @@ export default function ClientDashboardPage() {
             )}
 
             {activeTab === 'orders' && <OrdersTab user={user} />}
+
+            {activeTab === 'courses' && <MyCoursesTab user={user} />}
 
             {activeTab === 'payments' && <PaymentsTab user={user} />}
 

@@ -10,7 +10,7 @@ import { formatMoney,
   type CreditCustomer,
   type CreditTxType,
 } from '@/lib/credit';
-import { parseAccountQrData } from '@/lib/accountQr';
+import { parseAccountQrData, buildAccountQrData } from '@/lib/accountQr';
 import CarnetView from './components/CarnetView';
 import ClientsView from './components/ClientsView';
 import ReportsView from './components/ReportsView';
@@ -67,10 +67,10 @@ function CreditPageInner() {
 
   const debtFor = (c: CreditCustomer) => Math.max(0, credit.balanceFor(c.id));
 
-  const handleTransaction = async (amount: number, description: string, paymentMethod?: string) => {
+  const handleTransaction = async (amount: number, description: string, paymentMethod?: string, proofUrl?: string | null) => {
     if (!txModal) return;
     const { mode, customer } = txModal;
-    if (mode === 'credit') await credit.addCredit(customer.id, amount, description, paymentMethod);
+    if (mode === 'credit') await credit.addCredit(customer.id, amount, description, paymentMethod, proofUrl);
     else if (mode === 'payment') await credit.recordPayment(customer.id, amount, description, paymentMethod);
     else if (mode === 'deposit') await credit.addDeposit(customer.id, amount, description, paymentMethod);
     else await credit.addAdjustment(customer.id, amount, description);
@@ -148,6 +148,22 @@ function CreditPageInner() {
             className="flex items-center gap-2 px-5 h-12 bg-background-100 border border-background-200/70 text-foreground-800 rounded-xl text-base font-bold whitespace-nowrap hover:bg-background-200/70 transition-colors cursor-pointer"
           >
             <i className="ri-user-add-line text-lg"></i>{t('crf.new_client', { defaultValue: 'Nouveau client' })}
+          </button>
+          <button
+            onClick={() => { setScanError(''); setScanner(true); }}
+            className="flex items-center gap-2 px-5 h-12 bg-foreground-950 text-background-50 rounded-xl text-base font-bold whitespace-nowrap hover:bg-foreground-800 transition-colors cursor-pointer"
+          >
+            <i className="ri-qr-scan-2-line text-lg"></i>{t('crf.scan_qr_big', { defaultValue: 'Scanner QR code' })}
+          </button>
+          <button
+            onClick={() => setQr({
+              title: 'Mon QR code marchand',
+              subtitle: 'À faire scanner par vos clients',
+              data: buildAccountQrData('merchant', user?.id || 0),
+            })}
+            className="flex items-center gap-2 px-5 h-12 bg-accent-500 text-background-50 rounded-xl text-base font-bold whitespace-nowrap hover:bg-accent-600 transition-colors cursor-pointer"
+          >
+            <i className="ri-qr-code-line text-lg"></i>{t('crf.my_qr', { defaultValue: 'Mon QR code' })}
           </button>
           <button
             onClick={() => setShowAdvanced((v) => !v)}

@@ -39,6 +39,8 @@ export interface CreditTransaction {
   payment_method: string | null;
   created_by: number | null;
   reverses_transaction_id: number | null;
+  /** Photo de preuve associée (produits pris à crédit, reçu…). */
+  proof_url?: string | null;
   created_at: string;
 }
 

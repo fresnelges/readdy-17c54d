@@ -6,6 +6,72 @@ import {
   type HebergementCategory, type CategoryInput,
 } from '@/lib/hebergement';
 import { uploadMediaFile, MEDIA_LIMITS } from '@/hooks/useUpload';
+import {
+  DndContext, closestCenter, KeyboardSensor, PointerSensor, useSensor, useSensors, type DragEndEvent,
+} from '@dnd-kit/core';
+import {
+  arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, rectSortingStrategy,
+} from '@dnd-kit/sortable';
+import { CSS } from '@dnd-kit/utilities';
+
+interface MediaItem { url: string; type: string }
+
+interface SortableMediaTileProps {
+  id: string;
+  item: MediaItem;
+  isCover: boolean;
+  onCover: () => void;
+  onRemove: () => void;
+}
+
+/** Vignette de galerie déplaçable (l'ordre est enregistré comme ordre d'affichage). */
+function SortableMediaTile({ id, item, isCover, onCover, onRemove }: SortableMediaTileProps) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id });
+  const style = {
+    transform: CSS.Transform.toString(transform),
+    transition,
+    opacity: isDragging ? 0.6 : 1,
+    zIndex: isDragging ? 20 : undefined,
+  };
+
+  return (
+    <div
+      ref={setNodeRef}
+      style={style}
+      className={`relative aspect-square rounded-lg overflow-hidden border bg-background-100 group ${isDragging ? 'border-primary-400 ring-2 ring-primary-200/60' : 'border-background-200/70'}`}
+    >
+      {item.type === 'video' ? (
+        <div className="w-full h-full flex items-center justify-center text-foreground-400"><i className="ri-video-line text-2xl"></i></div>
+      ) : (
+        <img src={item.url} alt="" className="w-full h-full object-cover" />
+      )}
+      {isCover && (
+        <span className="absolute top-1 left-1 px-1.5 py-0.5 rounded-full bg-primary-500 text-background-50 text-[9px] font-semibold">Couverture</span>
+      )}
+      <button
+        type="button"
+        {...attributes}
+        {...listeners}
+        title="Glisser pour réordonner"
+        className="absolute top-1 right-1 w-6 h-6 rounded-full bg-white/90 flex items-center justify-center cursor-grab active:cursor-grabbing touch-none"
+      >
+        <i className="ri-draggable text-[11px] text-foreground-700"></i>
+      </button>
+      <div className="absolute inset-x-0 bottom-0 flex items-center justify-between p-1 bg-black/45 opacity-0 group-hover:opacity-100 transition-opacity">
+        {item.type === 'image' && !isCover ? (
+          <button type="button" onClick={onCover} title="Définir en couverture"
+            className="w-6 h-6 rounded-full bg-white/90 flex items-center justify-center cursor-pointer">
+            <i className="ri-star-line text-[11px] text-foreground-700"></i>
+          </button>
+        ) : <span />}
+        <button type="button" onClick={onRemove} title="Retirer"
+          className="w-6 h-6 rounded-full bg-white/90 flex items-center justify-center cursor-pointer">
+          <i className="ri-delete-bin-line text-[11px] text-red-600"></i>
+        </button>
+      </div>
+    </div>
+  );
+}
 
 interface Props {
   initial: HebergementProperty | null;
@@ -55,9 +121,22 @@ export default function PropertyFormModal({
   const [bookingMode, setBookingMode] = useState<BookingMode>((initial?.booking_mode as BookingMode) || 'ENTIRE_PROPERTY');
   const [coverImage, setCoverImage] = useState(initial?.cover_image || '');
   const [published, setPublished] = useState(initial?.published ?? false);
-  const [mediaList, setMediaList] = useState<{ url: string; type: string }[]>(
+  const [mediaList, setMediaList] = useState<MediaItem[]>(
     (initialMedia || []).map((m) => ({ url: m.url, type: m.type || 'image' })),
   );
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
+  const mediaIds = mediaList.map((m, i) => `${m.url}-${i}`);
+  const handleMediaDragEnd = (event: DragEndEvent) => {
+    const { active, over } = event;
+    if (!over || active.id === over.id) return;
+    const oldIndex = mediaIds.indexOf(String(active.id));
+    const newIndex = mediaIds.indexOf(String(over.id));
+    if (oldIndex === -1 || newIndex === -1) return;
+    setMediaList((prev) => arrayMove(prev, oldIndex, newIndex));
+  };
   const [amenities, setAmenities] = useState<string[]>(initialAmenities || []);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState('');
@@ -380,44 +459,34 @@ export default function PropertyFormModal({
           <div>
             <div className="flex items-center justify-between mb-2">
               <label className="block text-xs font-semibold text-foreground-600">Galerie (photos &amp; vidéos)</label>
-              <span className="text-[11px] text-foreground-400">Images ≤ {MEDIA_LIMITS.image.label} · Vidéos ≤ {MEDIA_LIMITS.video.label}</span>
+              <span className="text-[11px] text-foreground-400">Glissez pour réordonner · Images ≤ {MEDIA_LIMITS.image.label}</span>
             </div>
             {uploadError && <p className="text-xs text-red-600 mb-2">{uploadError}</p>}
-            <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
-              {mediaList.map((m, i) => (
-                <div key={`${m.url}-${i}`} className="relative aspect-square rounded-lg overflow-hidden border border-background-200/70 bg-background-100 group">
-                  {m.type === 'video' ? (
-                    <div className="w-full h-full flex items-center justify-center text-foreground-400"><i className="ri-video-line text-2xl"></i></div>
-                  ) : (
-                    <img src={m.url} alt="" className="w-full h-full object-cover" />
-                  )}
-                  {coverImage === m.url && (
-                    <span className="absolute top-1 left-1 px-1.5 py-0.5 rounded-full bg-primary-500 text-background-50 text-[9px] font-semibold">Couverture</span>
-                  )}
-                  <div className="absolute inset-x-0 bottom-0 flex items-center justify-between p-1 bg-black/45 opacity-0 group-hover:opacity-100 transition-opacity">
-                    {m.type === 'image' && coverImage !== m.url ? (
-                      <button type="button" onClick={() => makeCover(m.url)} title="Définir en couverture"
-                        className="w-6 h-6 rounded-full bg-white/90 flex items-center justify-center cursor-pointer">
-                        <i className="ri-star-line text-[11px] text-foreground-700"></i>
-                      </button>
-                    ) : <span />}
-                    <button type="button" onClick={() => removeMedia(i)} title="Retirer"
-                      className="w-6 h-6 rounded-full bg-white/90 flex items-center justify-center cursor-pointer">
-                      <i className="ri-delete-bin-line text-[11px] text-red-600"></i>
-                    </button>
-                  </div>
+            <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleMediaDragEnd}>
+              <SortableContext items={mediaIds} strategy={rectSortingStrategy}>
+                <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+                  {mediaList.map((m, i) => (
+                    <SortableMediaTile
+                      key={`${m.url}-${i}`}
+                      id={`${m.url}-${i}`}
+                      item={m}
+                      isCover={coverImage === m.url}
+                      onCover={() => makeCover(m.url)}
+                      onRemove={() => removeMedia(i)}
+                    />
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={uploading}
+                    className="aspect-square rounded-lg border-2 border-dashed border-background-300/70 flex flex-col items-center justify-center gap-1 text-foreground-400 hover:border-primary-400 hover:text-primary-500 transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    {uploading ? <i className="ri-loader-4-line animate-spin text-xl"></i> : <i className="ri-add-line text-xl"></i>}
+                    <span className="text-[10px]">{uploading ? 'Envoi…' : 'Ajouter'}</span>
+                  </button>
                 </div>
-              ))}
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                disabled={uploading}
-                className="aspect-square rounded-lg border-2 border-dashed border-background-300/70 flex flex-col items-center justify-center gap-1 text-foreground-400 hover:border-primary-400 hover:text-primary-500 transition-colors cursor-pointer disabled:opacity-50"
-              >
-                {uploading ? <i className="ri-loader-4-line animate-spin text-xl"></i> : <i className="ri-add-line text-xl"></i>}
-                <span className="text-[10px]">{uploading ? 'Envoi…' : 'Ajouter'}</span>
-              </button>
-            </div>
+              </SortableContext>
+            </DndContext>
             <input
               ref={fileInputRef}
               type="file"

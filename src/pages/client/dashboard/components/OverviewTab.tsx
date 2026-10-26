@@ -1,8 +1,12 @@
 import { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useDisplayCurrency } from '@/hooks/useDisplayCurrency';
 import useDigitalDownloads from '@/hooks/useDigitalDownloads';
 import { listClientStoreAccounts, type ClientStoreAccount } from '@/lib/storeBalance';
+import { buildAccountQrData, parseAccountQrData } from '@/lib/accountQr';
+import QrScannerModal from '@/components/feature/QrScannerModal';
+import QrModal from '@/pages/dashboard/credit/components/QrModal';
 import type { ZifekUser } from '@/hooks/useAuth';
 
 interface CommandeRow {
@@ -21,6 +25,7 @@ interface CommandeRow {
 export type DashboardTab =
   | 'overview'
   | 'orders'
+  | 'courses'
   | 'payments'
   | 'files'
   | 'downloads'
@@ -71,6 +76,10 @@ export default function OverviewTab({ user, onOpenChat, onOpenTab }: Props) {
   const [stores, setStores] = useState<ClientStoreAccount[]>([]);
   const [loading, setLoading] = useState(true);
   const { downloads } = useDigitalDownloads(user?.id);
+  const navigate = useNavigate();
+  const [scannerOpen, setScannerOpen] = useState(false);
+  const [myQrOpen, setMyQrOpen] = useState(false);
+  const [scanError, setScanError] = useState('');
 
   useEffect(() => {
     if (!user) return;
@@ -135,6 +144,7 @@ export default function OverviewTab({ user, onOpenChat, onOpenTab }: Props) {
     { icon: 'ri-megaphone-line', label: 'Missions', color: 'bg-accent-100 text-accent-700', onClick: () => onOpenTab('revenues') },
     { icon: 'ri-chat-smile-3-line', label: 'Messages', color: 'bg-secondary-100 text-secondary-700', onClick: () => onOpenTab('messages') },
     { icon: 'ri-heart-3-line', label: 'Favoris', color: 'bg-primary-100 text-primary-700', onClick: () => onOpenTab('favorites') },
+    { icon: 'ri-graduation-cap-line', label: 'Mes formations', color: 'bg-accent-100 text-accent-700', onClick: () => onOpenTab('courses') },
   ];
 
   return (
@@ -148,6 +158,49 @@ export default function OverviewTab({ user, onOpenChat, onOpenTab }: Props) {
           Voici l&apos;essentiel de votre compte.
         </p>
       </div>
+
+      {/* Mes QR codes Zifek */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <button
+          type="button"
+          onClick={() => { setScanError(''); setScannerOpen(true); }}
+          className="flex items-center gap-3 bg-foreground-950 text-background-50 rounded-lg p-4 cursor-pointer hover:bg-foreground-800 transition-colors text-left"
+        >
+          <span className="w-11 h-11 rounded-full bg-accent-500 flex items-center justify-center flex-shrink-0">
+            <i className="ri-qr-scan-2-line text-xl"></i>
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-sm font-bold font-heading">Scanner un QR code</span>
+            <span className="block text-[11px] text-background-50/70 mt-0.5">
+              Payer, envoyer ou demander de l&apos;argent
+            </span>
+          </span>
+          <i className="ri-arrow-right-line text-base flex-shrink-0"></i>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setMyQrOpen(true)}
+          className="flex items-center gap-3 bg-background-50 border border-background-200/50 rounded-lg p-4 cursor-pointer hover:border-foreground-300/60 transition-colors text-left"
+        >
+          <span className="w-11 h-11 rounded-full bg-primary-100 text-primary-700 flex items-center justify-center flex-shrink-0">
+            <i className="ri-qr-code-line text-xl"></i>
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-sm font-bold font-heading text-foreground-950">Mon code QR Zifek</span>
+            <span className="block text-[11px] text-foreground-500 mt-0.5">
+              À faire scanner par un commerce ou un proche
+            </span>
+          </span>
+          <i className="ri-arrow-right-line text-base text-foreground-300 flex-shrink-0"></i>
+        </button>
+      </div>
+
+      {scanError && (
+        <div className="px-4 py-2.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 flex items-center gap-2">
+          <i className="ri-error-warning-line"></i>{scanError}
+        </div>
+      )}
 
       {/* Chiffres clés */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
@@ -260,6 +313,33 @@ export default function OverviewTab({ user, onOpenChat, onOpenTab }: Props) {
         </div>
         <i className="ri-arrow-right-line text-base flex-shrink-0"></i>
       </button>
+
+      {scannerOpen && (
+        <QrScannerModal
+          title="Scanner un QR Zifek"
+          hint="Scannez le code d'un commerce ou d'un client Zifek."
+          onResult={(raw) => {
+            const payload = parseAccountQrData(raw);
+            if (!payload) {
+              setScanError('Code QR non reconnu.');
+              setScannerOpen(false);
+              return;
+            }
+            setScannerOpen(false);
+            navigate(`/mon-compte/scan?type=${payload.type}&id=${payload.id}`);
+          }}
+          onClose={() => setScannerOpen(false)}
+        />
+      )}
+
+      {myQrOpen && (
+        <QrModal
+          title="Mon code QR Zifek"
+          subtitle={user.name || user.user_name}
+          data={buildAccountQrData('client', user.id)}
+          onClose={() => setMyQrOpen(false)}
+        />
+      )}
     </div>
   );
 }

@@ -123,7 +123,7 @@ export default function CustomerFormModal({ customer, currency, onClose, onSubmi
                 >
                   <option value="">{t('crf.not_defined', { defaultValue: 'Non définie' })}</option>
                   {DAYS.map((d) => (
-                    <option key={d} value={String(d)}>{t('crf.day_of_month', { defaultValue: 'Le {day} du mois', day: d })}</option>
+                    <option key={d} value={String(d)}>{`Le ${d} du mois`}</option>
                   ))}
                 </select>
               </div>
