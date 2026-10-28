@@ -55,6 +55,24 @@ export default function AppBuilderPage() {
     }
   };
 
+  /** Active / masque une app pour tous les commerçants (champ `active`). */
+  const [togglingId, setTogglingId] = useState<number | null>(null);
+
+  const handleToggleVisibility = async (app: AppEntry) => {
+    setTogglingId(app.id);
+    const next = app.active === 1 ? 0 : 1;
+    setApps((prev) => prev.map((a) => (a.id === app.id ? { ...a, active: next } : a)));
+    try {
+      const { error: updError } = await supabase.from('appstore').update({ active: next }).eq('id', app.id);
+      if (updError) throw updError;
+    } catch (err) {
+      setApps((prev) => prev.map((a) => (a.id === app.id ? { ...a, active: app.active } : a)));
+      setError(err instanceof Error ? err.message : 'Impossible de changer la visibilité');
+    } finally {
+      setTogglingId(null);
+    }
+  };
+
   const filteredApps = (() => {
     const filtered = apps.filter((a) => {
       if (activeTab === 'active' && a.active !== 1) return false;
@@ -191,7 +209,7 @@ export default function AppBuilderPage() {
           <p className="text-foreground-400 text-xs mt-1">Créez votre première app pour commencer</p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+        <div className="grid grid-cols-2 lg:grid-cols-3 gap-4">
           {filteredApps.map((app) => (
             <div
               key={app.id}
@@ -244,6 +262,28 @@ export default function AppBuilderPage() {
                   <span className={`text-[11px] font-medium whitespace-nowrap ${app.free === 1 ? 'text-accent-600' : 'text-foreground-600'}`}>
                     {app.free === 1 ? 'Gratuite' : `${parseInt(app.prix || '0', 10)} MAD`}
                   </span>
+                </div>
+                <div className="mt-2 flex items-center justify-between gap-2">
+                  <span className={`text-[10px] font-medium px-2 py-0.5 rounded-full whitespace-nowrap ${app.active === 1 ? 'bg-accent-100 text-accent-800' : 'bg-background-200/70 text-foreground-600'}`}>
+                    {app.active === 1 ? 'Visible marchands' : 'Masquée'}
+                  </span>
+                  <button
+                    onClick={() => handleToggleVisibility(app)}
+                    disabled={togglingId === app.id}
+                    className={`flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-semibold whitespace-nowrap transition-colors cursor-pointer disabled:opacity-50 ${
+                      app.active === 1
+                        ? 'bg-background-100 text-foreground-600 hover:bg-background-200/70'
+                        : 'bg-accent-500 text-background-50 hover:bg-accent-600'
+                    }`}
+                    title={app.active === 1 ? 'Masquer cette app dans le dashboard des marchands' : 'Afficher cette app aux marchands'}
+                  >
+                    {togglingId === app.id ? (
+                      <i className="ri-loader-4-line animate-spin"></i>
+                    ) : (
+                      <i className={app.active === 1 ? 'ri-eye-off-line' : 'ri-eye-line'}></i>
+                    )}
+                    {app.active === 1 ? 'Masquer' : 'Afficher aux marchands'}
+                  </button>
                 </div>
                 <div className="mt-3 flex gap-2">
                   <Link

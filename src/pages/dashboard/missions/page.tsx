@@ -7,7 +7,7 @@ export default function DashboardMissionsPage() {
   if (!user) return null;
   return (
     <div className="p-4 md:p-6">
-      <MissionsPanel user={user} typecompte={user.typecompte} />
+      <MissionsPanel user={user} typecompte={user.typecompte} detailBasePath="/dashboard/missions" />
     </div>
   );
 }

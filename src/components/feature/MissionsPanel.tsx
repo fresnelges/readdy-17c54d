@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   accepterCandidat,
   annoncerMission,
@@ -44,6 +44,11 @@ interface Props {
   user: MissionsUser;
   /** Type de compte : le contrôle de solde ne concerne que les commerces. */
   typecompte?: number | null;
+  /**
+   * Quand ce chemin est fourni (espace marchand), « Gérer » ouvre la page
+   * de détail dédiée (`/dashboard/missions/:id`) au lieu d'une modale.
+   */
+  detailBasePath?: string;
 }
 
 /** Seuil de solde portefeuille exigé pour lancer une campagne (en MAD). */
@@ -65,7 +70,8 @@ const CONTENT_CATEGORIES = [
   { key: 'post', label: 'Post / texte', icon: 'ri-file-text-line' },
 ];
 
-export default function MissionsPanel({ user, typecompte }: Props) {
+export default function MissionsPanel({ user, typecompte, detailBasePath }: Props) {
+  const navigate = useNavigate();
   const [missions, setMissions] = useState<Mission[]>([]);
   const [candidatures, setCandidatures] = useState<MissionCandidature[]>([]);
   const [loading, setLoading] = useState(true);
@@ -429,8 +435,8 @@ export default function MissionsPanel({ user, typecompte }: Props) {
                 myCandidature={myCand}
                 candidaturesCount={propsOf(mission.id).length}
                 onPostuler={() => setPostuler(mission)}
-                onManage={() => setDetail(mission)}
-                onDeliver={() => openDeliver(mission)}
+                onManage={() => (detailBasePath ? navigate(`${detailBasePath}/${mission.id}`) : setDetail(mission))}
+                onDeliver={() => (detailBasePath ? navigate(`${detailBasePath}/${mission.id}`) : openDeliver(mission))}
               />
             );
           })}

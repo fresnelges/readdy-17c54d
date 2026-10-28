@@ -105,6 +105,8 @@ import RevendeurPage from "../pages/dashboard/revendeur/page";
 import DashboardAbonnementPage from "../pages/dashboard/abonnement/page";
 import DashboardBesoinsPage from "../pages/dashboard/besoins/page";
 import DashboardMissionsPage from "../pages/dashboard/missions/page";
+import MissionDetailPage from "../pages/dashboard/missions/detail/page";
+import MerchantBlogPage from "../pages/dashboard/blog/page";
 import DashboardEventsPage from "../pages/dashboard/events/page";
 import DashboardDayActivityPage from "../pages/dashboard/activity/page";
 import MissionsPage from "../pages/missions/page";
@@ -472,6 +474,8 @@ const routes: RouteObject[] = [
       { path: "abonnement", element: <DashboardAbonnementPage /> },
       { path: "besoins", element: <DashboardBesoinsPage /> },
       { path: "missions", element: <DashboardMissionsPage /> },
+      { path: "missions/:id", element: <MissionDetailPage /> },
+      { path: "blog", element: <MerchantBlogPage /> },
       { path: "events", element: <DashboardEventsPage /> },
       { path: "activite", element: <DashboardDayActivityPage /> },
       { path: "abonnement/choisir", element: <DashboardChoisirAbonnementPage /> },

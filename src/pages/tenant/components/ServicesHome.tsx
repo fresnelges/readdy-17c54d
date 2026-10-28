@@ -22,6 +22,7 @@ import {
   type PersonRow,
 } from './HomeSections';
 import { CtaSection, BookingCalendarSection } from './HomeExtraSections';
+import ZifekBlogSection from '@/components/feature/ZifekBlogSection';
 
 // ─────────────────────────────────────────────────────────────
 // Page d'accueil publique — type de compte « Services » (cas 2)
@@ -257,5 +258,10 @@ export default function ServicesHome() {
     );
   }
 
-  return <div className="min-h-screen bg-background-50">{rendered}</div>;
+  return (
+    <div className="min-h-screen bg-background-50">
+      {rendered}
+      <ZifekBlogSection />
+    </div>
+  );
 }

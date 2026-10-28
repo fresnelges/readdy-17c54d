@@ -130,6 +130,7 @@ export function useZCallWebRTC(
   const remoteStreamsRef = useRef<Map<string, MediaStream>>(new Map());
   const pendingCandidatesRef = useRef<Map<string, unknown[]>>(new Map());
   const channelRef = useRef<ChannelLike | null>(null);
+  const helloTimerRef = useRef<number | null>(null);
 
   const pushRemotes = useCallback(() => {
     const list: RemotePeer[] = [];
@@ -137,6 +138,13 @@ export function useZCallWebRTC(
       list.push({ id, name: entry.name, stream: remoteStreamsRef.current.get(id) || null });
     });
     setRemotes(list);
+  }, []);
+
+  /** Un pair nous envoie-t-il réellement de la vidéo ? */
+  const remoteHasVideo = useCallback((peerId: string): boolean => {
+    const s = remoteStreamsRef.current.get(peerId);
+    if (!s) return false;
+    return s.getVideoTracks().some((t) => t.readyState === 'live' && !t.muted);
   }, []);
 
   const removePeer = useCallback((peerId: string) => {
@@ -179,18 +187,22 @@ export function useZCallWebRTC(
       pushRemotes();
     };
     pc.onconnectionstatechange = () => {
-      if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') {
-        // Réseau capricieux ou pair qui relance sa négociation : on ré-annonce
-        // notre présence, ce qui déclenche une nouvelle offre (redémarrage ICE).
+      if (pc.connectionState === 'failed') {
         const entry = peersRef.current.get(peerId);
         if (entry) entry.negotiating = false;
+        try { pc.restartIce(); } catch { /* ignore */ }
+        // On relance une négociation complète (le pair a peut-être redémarré).
         window.setTimeout(() => {
           void channelRef.current?.send({
             type: 'broadcast',
             event: 'hello',
             payload: { from: clientIdRef.current, name: userNameRef.current, wantReply: true },
           });
-        }, 1500);
+        }, 800);
+      }
+      if (pc.connectionState === 'disconnected') {
+        // Coupure passagère : on tente un redémarrage ICE avant tout.
+        try { pc.restartIce(); } catch { /* ignore */ }
       }
       if (pc.connectionState === 'closed') removePeer(peerId);
     };
@@ -214,8 +226,8 @@ export function useZCallWebRTC(
 
     const entry = peersRef.current.get(peerId);
     if (entry) {
-      // Déjà connecté : inutile de renégocier.
-      if (entry.pc.connectionState === 'connected') return;
+      // Déjà connecté ET on reçoit bien sa vidéo : inutile de renégocier.
+      if (entry.pc.connectionState === 'connected' && remoteHasVideo(peerId)) return;
       if (entry.negotiating) return;
       // Une négociation est déjà en cours côté signalisation : on laisse finir.
       if (entry.pc.signalingState !== 'stable') return;
@@ -246,7 +258,7 @@ export function useZCallWebRTC(
         if (e) e.negotiating = false;
       }, 6000);
     }
-  }, [getOrCreatePeer, userName]);
+  }, [getOrCreatePeer, userName, remoteHasVideo]);
 
   const handleOffer = useCallback(async (p: SignalPayload) => {
     if (!p.from || !p.sdp) return;
@@ -459,6 +471,38 @@ export function useZCallWebRTC(
             announce();
             pingBurst = [2000, 6000, 12000, 25000, 45000].map((ms) => window.setTimeout(announce, ms));
             pingTimer = window.setInterval(announce, 30000);
+
+            // ── Chien de garde média ──────────────────────────────────────
+            // Certains réseaux laissent la connexion « connected » alors que
+            // l'image n'arrive pas (tracks muettes, première offre perdue).
+            // Toutes les 5 s, si un pair ne nous envoie aucune vidéo, on
+            // relance la négociation — côté dominant uniquement, pour ne
+            // jamais provoquer de collision.
+            helloTimerRef.current = window.setInterval(() => {
+              if (cancelled) return;
+              const ids = Array.from(peersRef.current.keys());
+              // Un participant présent dans la salle mais absent du maillage
+              // (offre perdue au démarrage) → on redemande sa présence.
+              const known = new Set(ids);
+              for (const id of ids) {
+                if (id === clientIdRef.current) continue;
+                if (remoteHasVideo(id)) continue;
+                const entry = peersRef.current.get(id);
+                if (!entry) continue;
+                if (entry.negotiating || entry.pc.signalingState !== 'stable') continue;
+                if (clientIdRef.current > id) {
+                  void createOffer(id, entry.name);
+                }
+              }
+              // Aucun pair connu : on redemande poliment qui est là.
+              if (known.size === 0) {
+                void ch.send({
+                  type: 'broadcast',
+                  event: 'hello',
+                  payload: { from: clientIdRef.current, name: userNameRef.current, wantReply: true },
+                });
+              }
+            }, 5000);
           }
         });
     };
@@ -468,6 +512,8 @@ export function useZCallWebRTC(
     return () => {
       cancelled = true;
       if (pingTimer != null) window.clearInterval(pingTimer);
+      if (helloTimerRef.current != null) window.clearInterval(helloTimerRef.current);
+      helloTimerRef.current = null;
       pingBurst.forEach((id) => window.clearTimeout(id));
       pingBurst = [];
       try { void channelRef.current?.send({ type: 'broadcast', event: 'bye', payload: { from: clientIdRef.current } }); } catch { /* ignore */ }
@@ -487,7 +533,7 @@ export function useZCallWebRTC(
       setRemotes([]);
       setScreenSharing(false);
     };
-  }, [active, roomId, userName, publish, createOffer, handleOffer, handleAnswer, handleIce, removePeer]);
+  }, [active, roomId, userName, publish, createOffer, handleOffer, handleAnswer, handleIce, removePeer, remoteHasVideo]);
 
   return {
     clientId: clientIdRef.current,

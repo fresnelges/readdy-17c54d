@@ -228,6 +228,12 @@ export default function ZCallRoomPage() {
 
   const activePresenter = rc.participants.find((p) => p.presenting);
 
+  /** Retrouve les métadonnées (hôte / présente) d'un pair média. */
+  const peerMeta = (peerId: string) => {
+    const p = rc.participants.find((x) => x.id === peerId);
+    return { isHost: !!p?.isHost, presenting: !!p?.presenting };
+  };
+
   const acceptPresenter = async () => {
     rc.acknowledgePresenter();
     try {
@@ -510,19 +516,27 @@ export default function ZCallRoomPage() {
 
       {/* Corps */}
       <div className="flex-1 flex flex-col lg:flex-row min-h-0">
-        <div className="flex-1 min-w-0 min-h-0 overflow-y-auto p-3">
-          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
+        <div className="flex-1 min-w-0 min-h-0 overflow-y-auto p-2 md:p-3">
+          <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-2 md:gap-2.5 max-w-[1100px] mx-auto">
             <VideoTile
               stream={call.localStream}
               name={joinedName}
               muted
               isLocal
+              isHost={isHost}
               micOff={!call.micOn}
               videoOff={!call.camOn && !call.screenSharing}
               screen={call.screenSharing}
             />
             {call.remotes.map((p) => (
-              <VideoTile key={p.id} stream={p.stream} name={p.name} videoOff={!p.stream} />
+              <VideoTile
+                key={p.id}
+                stream={p.stream}
+                name={p.name}
+                videoOff={!p.stream}
+                isHost={peerMeta(p.id).isHost}
+                presenting={peerMeta(p.id).presenting}
+              />
             ))}
           </div>
           {!publish && (
@@ -611,12 +625,16 @@ export default function ZCallRoomPage() {
           onToggleCam={call.toggleCam}
           onToggleScreen={() => { void (call.screenSharing ? call.stopScreenShare() : call.startScreenShare()); }}
           onTogglePanel={setPanel}
+          onToggleTest={() => setCameraTestOpen(true)}
           onLeave={leave}
           showHand={rc.mutedAll && !isHost}
           handRaised={rc.handsRaised.some((h) => h.id === rc.selfId)}
           onToggleHand={() => rc.setOwnHand(!rc.handsRaised.some((h) => h.id === rc.selfId))}
         />
       </div>
+
+      {/* Test caméra/micro accessible pendant la réunion */}
+      <CameraTestPanel open={cameraTestOpen} onClose={() => setCameraTestOpen(false)} />
 
       {/* Modal sondage (hôte) */}
       {voteOpen && (
