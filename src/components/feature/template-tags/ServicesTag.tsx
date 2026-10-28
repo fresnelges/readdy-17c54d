@@ -78,7 +78,7 @@ export default function ServicesTag() {
   };
 
   return (
-    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+    <div className="grid grid-cols-2 md:grid-cols-3 gap-3 md:gap-5">
       {services.map((service) => {
         const coverUrl = getCoverImage(service.product_image);
         return (
@@ -86,7 +86,7 @@ export default function ServicesTag() {
             key={service.id}
             className="bg-background-50 border border-background-200/70 rounded-lg overflow-hidden hover:border-background-300/60 transition-all duration-200"
           >
-            <div className="h-44 bg-background-100 overflow-hidden">
+            <div className="aspect-[16/10] bg-background-100 overflow-hidden">
               {coverUrl ? (
                 <img
                   src={coverUrl}

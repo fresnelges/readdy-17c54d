@@ -171,7 +171,7 @@ export default function EventsPage() {
               return (
                 <Link
                   key={ev.id}
-                  to={`/evenement/${ev.id}`}
+                  to={`/events/${ev.id}`}
                   className="group bg-background-50 border border-background-200/70 rounded-lg overflow-hidden hover:border-background-300/60 transition-colors no-underline flex flex-col"
                 >
                   <div className="relative h-44 bg-background-100 overflow-hidden">

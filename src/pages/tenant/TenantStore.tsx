@@ -182,6 +182,8 @@ export default function TenantStore() {
             <Route path="/hebergement/:id" element={<DetailHebergementPage />} />
             <Route path="/evenements" element={<EventsPage />} />
             <Route path="/evenement/:id" element={<DetailEventPage />} />
+            <Route path="/events" element={<EventsPage />} />
+            <Route path="/events/:id" element={<DetailEventPage />} />
             <Route path="/formations" element={<FormationsPage />} />
             <Route path="/formation/:id" element={<DetailFormationPage />} />
             {caps.products && <Route path="/product/:id" element={<><ProductViewTracker /><DetailProduitPage /></>} />}

@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { Link } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 import { buildSubdomain, buildSubdomainHost } from '@/lib/domain';
@@ -1864,7 +1865,16 @@ export default function ThemeStorePage() {
                   </div>
 
                   {/* Actions */}
-                  <div className="flex flex-col sm:flex-row gap-2">
+                  <div className="flex flex-col gap-2">
+                    <div className="flex flex-col sm:flex-row gap-2">
+                    <Link
+                      to={`/dashboard/theme-blocks?theme=${theme.id}`}
+                      className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-full text-xs font-medium whitespace-nowrap no-underline cursor-pointer bg-primary-50 text-primary-700 hover:bg-primary-100 transition-all"
+                      title="Contenu du thème : blocs supplémentaires"
+                    >
+                      <i className="ri-settings-3-line"></i>
+                      Paramètres
+                    </Link>
                     <button
                       onClick={() => setPreviewTheme(theme)}
                       className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-full text-xs font-medium whitespace-nowrap cursor-pointer bg-background-100 text-foreground-600 hover:bg-background-200/70 transition-all"
@@ -1908,6 +1918,7 @@ export default function ThemeStorePage() {
                         )}
                       </button>
                     )}
+                    </div>
                   </div>
                 </div>
               </div>

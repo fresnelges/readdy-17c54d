@@ -88,7 +88,7 @@ export default function EventsTag({ limit }: EventsTagProps) {
           <h2 className="text-2xl md:text-3xl font-bold font-heading text-foreground-950">Nos prochains rendez-vous</h2>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+        <div className="grid grid-cols-2 md:grid-cols-3 gap-3 md:gap-5">
           {events.map((ev) => {
             const date = formatDate(ev.start_datetime);
             const time = formatTime(ev.start_datetime);
@@ -109,7 +109,7 @@ export default function EventsTag({ limit }: EventsTagProps) {
                   </p>
                 )}
                 <Link
-                  to={`/evenement/${ev.id}`}
+                  to={`/events/${ev.id}`}
                   className="mt-auto pt-3 inline-flex items-center gap-1 text-[11px] font-semibold text-primary-600 hover:text-primary-700 no-underline whitespace-nowrap"
                 >
                   Voir l&apos;événement <i className="ri-arrow-right-s-line"></i>
@@ -120,7 +120,7 @@ export default function EventsTag({ limit }: EventsTagProps) {
         </div>
 
         <div className="text-center mt-7">
-          <Link to="/evenements" className="inline-flex items-center gap-1.5 text-sm font-medium text-primary-600 hover:text-primary-700 no-underline whitespace-nowrap">
+          <Link to="/events" className="inline-flex items-center gap-1.5 text-sm font-medium text-primary-600 hover:text-primary-700 no-underline whitespace-nowrap">
             Tous les événements <i className="ri-arrow-right-s-line"></i>
           </Link>
         </div>

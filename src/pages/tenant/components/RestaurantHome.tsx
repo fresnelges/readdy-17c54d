@@ -17,6 +17,8 @@ import { getOpenState } from '@/lib/restaurantHours';
 import { MENU_ROLES, normalizeMenuRole } from '@/lib/menuRole';
 import { ProductsGrid, type HomeProduct } from './ProductGrid';
 import { AboutSection } from './HomeSections';
+import ThemeExtraBlocksRenderer from '@/components/feature/ThemeExtraBlocksRenderer';
+import HomeEventsSection from './HomeEventsSection';
 
 // ─────────────────────────────────────────────────────────────
 // Page d'accueil publique — type de compte « Restauration » (cas 4)
@@ -315,6 +317,8 @@ export default function RestaurantHome() {
       ) : (
         rendered
       )}
+      <HomeEventsSection />
+      <ThemeExtraBlocksRenderer />
     </div>
   );
 }

@@ -16,6 +16,8 @@ import { normalizeBlockConfig, orderedEnabledBlocks, productsGridClass } from '@
 import { AboutSection } from './HomeSections';
 import { CtaSection, BookingCalendarSection } from './HomeExtraSections';
 import ZifekBlogSection from '@/components/feature/ZifekBlogSection';
+import ThemeExtraBlocksRenderer from '@/components/feature/ThemeExtraBlocksRenderer';
+import HomeEventsSection from './HomeEventsSection';
 
 // ─────────────────────────────────────────────────────────────
 // Page d'accueil publique — type de compte « Boutique »
@@ -312,6 +314,8 @@ export default function BoutiqueHome() {
   return (
     <div className="min-h-screen bg-background-50">
       {rendered}
+      <HomeEventsSection />
+      <ThemeExtraBlocksRenderer />
       <ZifekBlogSection />
     </div>
   );

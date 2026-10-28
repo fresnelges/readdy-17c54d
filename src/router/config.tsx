@@ -51,6 +51,7 @@ import AnalyticsPage from "../pages/dashboard/analytics/page";
 import SettingsPage from "../pages/dashboard/settings/page";
 import AppStorePage from "../pages/dashboard/appstore/page";
 import ThemeStorePage from "../pages/dashboard/themestore/page";
+import ThemeBlocksPage from "../pages/dashboard/theme-blocks/page";
 import AppsManagementPage from "../pages/dashboard/apps/page";
 import AnalyticsAdvancedPage from "../pages/dashboard/apps/analytics-advanced/page";
 import CustomersManagerPage from "../pages/dashboard/apps/customers-manager/page";
@@ -497,6 +498,7 @@ const routes: RouteObject[] = [
       { path: "appstore", element: <AppStorePage /> },
       { path: "storage", element: <DashboardStoragePage /> },
       { path: "themestore", element: <ThemeStorePage /> },
+      { path: "theme-blocks", element: <ThemeBlocksPage /> },
       { path: "apps", element: <AppsManagementPage /> },
       { path: "analytics-advanced", element: <AnalyticsAdvancedPage /> },
       { path: "customers-manager/:customerId", element: <CustomerDetailPage /> },

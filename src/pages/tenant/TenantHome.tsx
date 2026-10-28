@@ -19,6 +19,8 @@ import MixteHome from './components/MixteHome';
 import RestaurantHome from './components/RestaurantHome';
 import MarketplaceHome from './components/MarketplaceHome';
 import ZifekBlogSection from '@/components/feature/ZifekBlogSection';
+import ThemeExtraBlocksRenderer from '@/components/feature/ThemeExtraBlocksRenderer';
+import HomeEventsSection from './components/HomeEventsSection';
 
 interface StatsData {
   productCount: number;
@@ -84,7 +86,13 @@ export default function TenantHome() {
 
   // Le thème du marchand garde la priorité s'il définit une vraie page d'accueil.
   if (!themePagesLoading && themeHomeContent && themeHomeContent.trim() && isUsableThemePage(themeHomeContent, theme?.stylesheet)) {
-    return <TemplateRenderer content={themeHomeContent} />;
+    return (
+      <div className="min-h-screen bg-background-50">
+        <TemplateRenderer content={themeHomeContent} />
+        <ThemeExtraBlocksRenderer />
+        <HomeEventsSection />
+      </div>
+    );
   }
 
   // Sinon : page d'accueil structurée selon le type de compte.

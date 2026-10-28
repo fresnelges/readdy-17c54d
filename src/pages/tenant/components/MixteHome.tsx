@@ -23,6 +23,8 @@ import {
   type PersonRow,
 } from './HomeSections';
 import ZifekBlogSection from '@/components/feature/ZifekBlogSection';
+import ThemeExtraBlocksRenderer from '@/components/feature/ThemeExtraBlocksRenderer';
+import HomeEventsSection from './HomeEventsSection';
 
 // ─────────────────────────────────────────────────────────────
 // Page d'accueil publique — type de compte « Mixte » (cas 3)
@@ -306,6 +308,8 @@ export default function MixteHome() {
   return (
     <div className="min-h-screen bg-background-50">
       {rendered}
+      <HomeEventsSection />
+      <ThemeExtraBlocksRenderer />
       <ZifekBlogSection />
     </div>
   );

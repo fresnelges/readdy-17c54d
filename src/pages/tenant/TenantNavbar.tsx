@@ -261,7 +261,7 @@ export default function TenantNavbar() {
   }
   // Événements : accès à l'agenda dès qu'un événement est enregistré.
   if (navCounts.events > 0) {
-    allLinks.push({ key: 'evenements', path: '/evenements', label: 'Événements', icon: 'ri-calendar-event-line', isExternal: false });
+    allLinks.push({ key: 'evenements', path: '/events', label: 'Événements', icon: 'ri-calendar-event-line', isExternal: false });
   }
   // Sur une marketplace : catégories + vendeurs, et l'espace vendeur si connecté en tant que vendeur
   if (isMarketplaceTheme(theme) && !isMarketplaceMixedAccount(tenant.type, tenant.typecompte)) {

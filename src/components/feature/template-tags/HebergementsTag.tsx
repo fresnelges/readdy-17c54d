@@ -111,7 +111,7 @@ export default function HebergementsTag({ limit }: HebergementsTagProps) {
           </p>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+        <div className="grid grid-cols-2 md:grid-cols-3 gap-3 md:gap-5">
           {properties.map((p) => {
             const meta = propertyTypeMeta(p.type);
             const cover = covers[p.id] || p.cover_image || '';
@@ -122,7 +122,7 @@ export default function HebergementsTag({ limit }: HebergementsTagProps) {
                 to={`/hebergement/${p.id}`}
                 className="bg-background-50 border border-background-200/70 rounded-lg overflow-hidden hover:border-background-300/60 transition-all duration-200 group no-underline flex flex-col"
               >
-                <div className="relative h-52 bg-background-100 overflow-hidden">
+                <div className="relative aspect-[16/10] bg-background-100 overflow-hidden">
                   {cover ? (
                     <img
                       src={cover}

@@ -68,7 +68,7 @@ export default function TestimonialsTag() {
   }
 
   return (
-    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+    <div className="grid grid-cols-2 md:grid-cols-3 gap-3 md:gap-5">
       {testimonials.map((t) => (
         <div
           key={t.id}

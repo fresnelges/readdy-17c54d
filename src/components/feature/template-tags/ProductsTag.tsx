@@ -97,7 +97,7 @@ export default function ProductsTag({ limit, categoryIds }: ProductsTagProps) {
   }
 
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+    <div className="grid grid-cols-2 md:grid-cols-3 gap-3 md:gap-5">
       {products.map((product) => {
         const imgSrc = getProductImage(product.media);
         const price = Number(product.price || 0);
@@ -112,7 +112,7 @@ export default function ProductsTag({ limit, categoryIds }: ProductsTagProps) {
             className="bg-background-50 border border-background-200/70 rounded-lg overflow-hidden hover:border-background-300/60 transition-all duration-200 group flex flex-col"
             data-product-shop="true"
           >
-            <Link to={`/product/${product.id}`} className="block h-48 bg-background-100 overflow-hidden relative no-underline">
+            <Link to={`/product/${product.id}`} className="block aspect-[16/10] bg-background-100 overflow-hidden relative no-underline">
               {imgSrc ? (
                 <img
                   src={imgSrc}

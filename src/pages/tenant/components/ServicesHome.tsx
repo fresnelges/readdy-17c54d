@@ -23,6 +23,8 @@ import {
 } from './HomeSections';
 import { CtaSection, BookingCalendarSection } from './HomeExtraSections';
 import ZifekBlogSection from '@/components/feature/ZifekBlogSection';
+import ThemeExtraBlocksRenderer from '@/components/feature/ThemeExtraBlocksRenderer';
+import HomeEventsSection from './HomeEventsSection';
 
 // ─────────────────────────────────────────────────────────────
 // Page d'accueil publique — type de compte « Services » (cas 2)
@@ -261,6 +263,8 @@ export default function ServicesHome() {
   return (
     <div className="min-h-screen bg-background-50">
       {rendered}
+      <HomeEventsSection />
+      <ThemeExtraBlocksRenderer />
       <ZifekBlogSection />
     </div>
   );

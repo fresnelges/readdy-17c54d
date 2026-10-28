@@ -2,10 +2,21 @@ import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useTenant } from '@/hooks/useTenant';
 import { useThemePageTracking } from '@/hooks/useThemePageTracking';
+import { countEventRegistrations, registerToEvent } from '@/lib/eventRegistrations';
 import {
   fetchMerchantEvent, fetchMerchantEvents, eventImage, eventDateLabel, eventEndLabel,
   eventTimeLabel, isEventPast, type PublicEvent,
 } from '@/lib/publicEvents';
+
+interface RegisterForm {
+  fullname: string;
+  email: string;
+  phone: string;
+  seats: string;
+  note: string;
+}
+
+const EMPTY_REGISTER: RegisterForm = { fullname: '', email: '', phone: '', seats: '1', note: '' };
 
 export default function DetailEventPage() {
   const { id } = useParams<{ id: string }>();
@@ -16,6 +27,14 @@ export default function DetailEventPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [registered, setRegistered] = useState(0);
+
+  // Inscription
+  const [registerOpen, setRegisterOpen] = useState(false);
+  const [form, setForm] = useState<RegisterForm>(EMPTY_REGISTER);
+  const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState('');
+  const [success, setSuccess] = useState(false);
 
   useThemePageTracking('evenement', tenant?.id ?? null, isTenant && !!tenant && !!event);
 
@@ -34,6 +53,8 @@ export default function DetailEventPage() {
         setEvent(found);
         const all = await fetchMerchantEvents(tenant.id);
         if (!cancelled) setOthers(all.filter((e) => e.id !== found.id).slice(0, 3));
+        const seats = await countEventRegistrations(found.id);
+        if (!cancelled) setRegistered(seats);
       } catch (err) {
         if (!cancelled) setError(err instanceof Error ? err.message : 'Erreur de chargement');
       } finally {
@@ -62,6 +83,44 @@ export default function DetailEventPage() {
     }
   };
 
+  const openRegister = () => {
+    setFormError('');
+    setSuccess(false);
+    setRegisterOpen(true);
+  };
+
+  const submitRegistration = async () => {
+    if (!event) return;
+    if (!form.fullname.trim()) {
+      setFormError('Indiquez votre nom complet pour réserver votre place.');
+      return;
+    }
+    if (!form.email.trim() && !form.phone.trim()) {
+      setFormError('Un email ou un téléphone est nécessaire pour vous confirmer la place.');
+      return;
+    }
+    setSaving(true);
+    setFormError('');
+    try {
+      await registerToEvent({
+        eventId: event.id,
+        merchantId: event.id_user || tenant?.id || null,
+        fullname: form.fullname,
+        email: form.email,
+        phone: form.phone,
+        seats: Number(form.seats) || 1,
+        note: form.note,
+      });
+      setRegistered((prev) => prev + (Number(form.seats) || 1));
+      setSuccess(true);
+      setForm(EMPTY_REGISTER);
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : "L'inscription n'a pas pu aboutir.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
   if (loading) {
     return (
       <div className="flex items-center justify-center py-24">
@@ -79,7 +138,7 @@ export default function DetailEventPage() {
         <h1 className="text-xl font-bold font-heading text-foreground-950 mb-2">Événement introuvable</h1>
         <p className="text-sm text-foreground-500 mb-6">Cet événement n&apos;existe pas ou n&apos;est plus publié.</p>
         <Link
-          to="/evenements"
+          to="/events"
           className="px-6 py-2.5 rounded-full bg-primary-500 text-background-50 text-sm font-semibold no-underline hover:bg-primary-600 transition-colors whitespace-nowrap"
         >
           Voir tous les événements
@@ -101,7 +160,7 @@ export default function DetailEventPage() {
         <nav className="flex items-center gap-1.5 text-xs text-foreground-400 mb-6 flex-wrap">
           <Link to="/" className="hover:text-foreground-700 no-underline whitespace-nowrap">Accueil</Link>
           <i className="ri-arrow-right-s-line"></i>
-          <Link to="/evenements" className="hover:text-foreground-700 no-underline whitespace-nowrap">Événements</Link>
+          <Link to="/events" className="hover:text-foreground-700 no-underline whitespace-nowrap">Événements</Link>
           <i className="ri-arrow-right-s-line"></i>
           <span className="text-foreground-600 truncate max-w-[220px]">{event.title || 'Événement'}</span>
         </nav>
@@ -149,6 +208,21 @@ export default function DetailEventPage() {
             )}
 
             <div className="mt-6 flex flex-wrap items-center gap-2">
+              {!past ? (
+                <button
+                  type="button"
+                  onClick={openRegister}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-primary-500 text-background-50 text-xs font-bold whitespace-nowrap hover:bg-primary-600 transition-colors cursor-pointer"
+                >
+                  <i className="ri-ticket-2-line"></i>
+                  S&apos;inscrire à l&apos;événement
+                </button>
+              ) : (
+                <span className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-background-100 border border-background-200/70 text-foreground-500 text-xs font-semibold whitespace-nowrap">
+                  <i className="ri-calendar-check-line"></i>
+                  Inscriptions closes
+                </span>
+              )}
               <button
                 type="button"
                 onClick={share}
@@ -214,7 +288,29 @@ export default function DetailEventPage() {
                     {tenant?.Ville && <span className="block text-xs text-foreground-500">{tenant.Ville}</span>}
                   </span>
                 </li>
+                <li className="flex items-start gap-2.5">
+                  <span className="w-8 h-8 rounded-md bg-accent-100 text-accent-700 flex items-center justify-center flex-shrink-0">
+                    <i className="ri-group-line text-sm"></i>
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block text-[11px] uppercase tracking-wide font-semibold text-foreground-400">Inscrits</span>
+                    <span className="block text-sm text-foreground-800">
+                      {registered > 0 ? `${registered} place${registered > 1 ? 's' : ''} réservée${registered > 1 ? 's' : ''}` : 'Soyez le premier à vous inscrire'}
+                    </span>
+                  </span>
+                </li>
               </ul>
+
+              {!past && (
+                <button
+                  type="button"
+                  onClick={openRegister}
+                  className="mt-4 w-full h-11 rounded-full bg-primary-500 text-background-50 text-sm font-bold whitespace-nowrap hover:bg-primary-600 transition-colors cursor-pointer flex items-center justify-center gap-2"
+                >
+                  <i className="ri-ticket-2-line"></i>
+                  Je m&apos;inscris
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -224,7 +320,7 @@ export default function DetailEventPage() {
           <section className="mt-12">
             <div className="flex items-center justify-between gap-3 mb-4">
               <h2 className="text-base font-bold font-heading text-foreground-950">Autres événements</h2>
-              <Link to="/evenements" className="text-xs font-semibold text-primary-600 hover:text-primary-700 no-underline whitespace-nowrap inline-flex items-center gap-1">
+              <Link to="/events" className="text-xs font-semibold text-primary-600 hover:text-primary-700 no-underline whitespace-nowrap inline-flex items-center gap-1">
                 Tout voir <i className="ri-arrow-right-s-line"></i>
               </Link>
             </div>
@@ -234,7 +330,7 @@ export default function DetailEventPage() {
                 return (
                   <Link
                     key={ev.id}
-                    to={`/evenement/${ev.id}`}
+                    to={`/events/${ev.id}`}
                     className="group flex items-center gap-3 p-3 bg-background-50 border border-background-200/70 rounded-lg hover:border-background-300/60 transition-colors no-underline"
                   >
                     <div className="w-16 h-16 rounded-md overflow-hidden bg-background-100 flex-shrink-0 flex items-center justify-center">
@@ -259,6 +355,139 @@ export default function DetailEventPage() {
           </section>
         )}
       </div>
+
+      {/* Modal d'inscription */}
+      {registerOpen && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center p-4">
+          <div className="absolute inset-0 bg-black/45" onClick={() => (saving ? undefined : setRegisterOpen(false))}></div>
+          <div className="relative w-full max-w-md bg-background-50 rounded-xl border border-background-200/70 max-h-[92vh] overflow-y-auto">
+            <div className="flex items-center justify-between px-5 h-14 border-b border-background-200/70 sticky top-0 bg-background-50 z-10">
+              <h3 className="text-sm font-bold text-foreground-950 flex items-center gap-2">
+                <i className="ri-ticket-2-line text-primary-500"></i>
+                Inscription à l&apos;événement
+              </h3>
+              <button
+                type="button"
+                onClick={() => (saving ? undefined : setRegisterOpen(false))}
+                className="w-8 h-8 flex items-center justify-center rounded-md hover:bg-background-100 cursor-pointer"
+              >
+                <i className="ri-close-line text-foreground-500"></i>
+              </button>
+            </div>
+
+            {success ? (
+              <div className="p-6 text-center">
+                <div className="w-14 h-14 rounded-full bg-accent-100 flex items-center justify-center mx-auto mb-4">
+                  <i className="ri-checkbox-circle-line text-2xl text-accent-700"></i>
+                </div>
+                <h4 className="text-base font-bold font-heading text-foreground-950 mb-1">Inscription enregistrée</h4>
+                <p className="text-sm text-foreground-600 mb-5">
+                  Votre place est bien notée. L&apos;organisateur vous recontactera pour la confirmation.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setRegisterOpen(false)}
+                  className="px-5 py-2.5 rounded-full bg-primary-500 text-background-50 text-sm font-semibold whitespace-nowrap hover:bg-primary-600 transition-colors cursor-pointer"
+                >
+                  Fermer
+                </button>
+              </div>
+            ) : (
+              <>
+                <div className="p-5 space-y-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-foreground-600 mb-1.5">
+                      Nom complet <span className="text-red-400">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={form.fullname}
+                      onChange={(e) => setForm({ ...form, fullname: e.target.value })}
+                      placeholder="Votre nom"
+                      className="w-full h-11 px-3 rounded-lg border border-background-200/70 bg-background-50 text-sm text-foreground-950 focus:outline-none focus:border-primary-300"
+                    />
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-foreground-600 mb-1.5">Email</label>
+                      <input
+                        type="email"
+                        value={form.email}
+                        onChange={(e) => setForm({ ...form, email: e.target.value })}
+                        placeholder="vous@exemple.com"
+                        className="w-full h-11 px-3 rounded-lg border border-background-200/70 bg-background-50 text-sm text-foreground-950 focus:outline-none focus:border-primary-300"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-foreground-600 mb-1.5">Téléphone</label>
+                      <input
+                        type="tel"
+                        value={form.phone}
+                        onChange={(e) => setForm({ ...form, phone: e.target.value })}
+                        placeholder="+212 6 00 00 00 00"
+                        className="w-full h-11 px-3 rounded-lg border border-background-200/70 bg-background-50 text-sm text-foreground-950 focus:outline-none focus:border-primary-300"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-foreground-600 mb-1.5">Nombre de places</label>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setForm({ ...form, seats: String(Math.max(1, (Number(form.seats) || 1) - 1)) })}
+                        className="w-10 h-11 rounded-lg border border-background-200/70 bg-background-50 text-foreground-700 hover:bg-background-100 cursor-pointer"
+                      >
+                        <i className="ri-subtract-line"></i>
+                      </button>
+                      <input
+                        type="number"
+                        min={1}
+                        value={form.seats}
+                        onChange={(e) => setForm({ ...form, seats: e.target.value })}
+                        className="w-16 h-11 text-center rounded-lg border border-background-200/70 bg-background-50 text-sm font-semibold text-foreground-950 focus:outline-none focus:border-primary-300"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setForm({ ...form, seats: String((Number(form.seats) || 1) + 1) })}
+                        className="w-10 h-11 rounded-lg border border-background-200/70 bg-background-50 text-foreground-700 hover:bg-background-100 cursor-pointer"
+                      >
+                        <i className="ri-add-line"></i>
+                      </button>
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-foreground-600 mb-1.5">Message (optionnel)</label>
+                    <textarea
+                      value={form.note}
+                      onChange={(e) => setForm({ ...form, note: e.target.value })}
+                      rows={3}
+                      maxLength={500}
+                      placeholder="Une question, une contrainte alimentaire…"
+                      className="w-full px-3 py-2.5 rounded-lg border border-background-200/70 bg-background-50 text-sm text-foreground-950 focus:outline-none focus:border-primary-300 resize-none"
+                    />
+                  </div>
+
+                  {formError && (
+                    <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{formError}</p>
+                  )}
+                </div>
+
+                <div className="px-5 pb-5">
+                  <button
+                    type="button"
+                    onClick={() => void submitRegistration()}
+                    disabled={saving}
+                    className="w-full h-12 rounded-full bg-primary-500 text-background-50 text-sm font-bold whitespace-nowrap hover:bg-primary-600 transition-colors cursor-pointer disabled:opacity-60 flex items-center justify-center gap-2"
+                  >
+                    {saving ? <i className="ri-loader-4-line animate-spin"></i> : <i className="ri-check-line"></i>}
+                    Confirmer mon inscription
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
