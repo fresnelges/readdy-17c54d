@@ -19,6 +19,9 @@ export interface BlogArticle {
   created_at: string | null;
   updated_at: string | null;
   category_id: number | null;
+  /** Commerce propriétaire de l'article (blog du marchand). */
+  idcommerce?: number | null;
+  author_id?: number | null;
 }
 
 export function slugify(value: string): string {
@@ -34,10 +37,34 @@ export function slugify(value: string): string {
 export async function listPublishedArticles(limit = 60): Promise<BlogArticle[]> {
   const { data, error } = await supabase
     .from('blog_articles')
-    .select('id, title, slug, excerpt, content, cover_image, tags, status, published_at, created_at, updated_at, category_id')
+    .select('id, title, slug, excerpt, content, cover_image, tags, status, published_at, created_at, updated_at, category_id, idcommerce, author_id')
     .eq('status', 'published')
     .order('published_at', { ascending: false })
     .limit(limit);
+  if (error) throw error;
+  return (data || []) as BlogArticle[];
+}
+
+/** Articles publiés d'un commerce (blog de sa boutique). */
+export async function listPublishedArticlesForCommerce(commerceId: number, limit = 60): Promise<BlogArticle[]> {
+  const { data, error } = await supabase
+    .from('blog_articles')
+    .select('id, title, slug, excerpt, content, cover_image, tags, status, published_at, created_at, updated_at, category_id, idcommerce, author_id')
+    .eq('status', 'published')
+    .eq('idcommerce', commerceId)
+    .order('published_at', { ascending: false })
+    .limit(limit);
+  if (error) throw error;
+  return (data || []) as BlogArticle[];
+}
+
+/** Articles d'un commerce, brouillons compris (espace marchand). */
+export async function listArticlesForCommerce(commerceId: number): Promise<BlogArticle[]> {
+  const { data, error } = await supabase
+    .from('blog_articles')
+    .select('*')
+    .eq('idcommerce', commerceId)
+    .order('created_at', { ascending: false });
   if (error) throw error;
   return (data || []) as BlogArticle[];
 }
@@ -58,7 +85,19 @@ export async function getArticleBySlug(slug: string): Promise<BlogArticle | null
     .eq('slug', slug)
     .maybeSingle();
   if (error) throw error;
-  return (data as BlogArticle) || null;
+  if (data) return data as BlogArticle;
+  // Les liens peuvent utiliser l'identifiant quand le slug est absent.
+  const numeric = Number(slug);
+  if (Number.isFinite(numeric) && numeric > 0) {
+    const { data: byId, error: idError } = await supabase
+      .from('blog_articles')
+      .select('*')
+      .eq('id', numeric)
+      .maybeSingle();
+    if (idError) throw idError;
+    return (byId as BlogArticle) || null;
+  }
+  return null;
 }
 
 /** Enregistre une consultation (article précis ou page liste). */

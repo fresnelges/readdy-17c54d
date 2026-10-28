@@ -9,11 +9,15 @@ interface ClientNotification {
   message: string | null;
   is_read: number | null;
   created_at: string | null;
+  /** Entité liée (mission, commande…) : sert à ouvrir la bonne page. */
+  publication_id: number | null;
 }
 
 // Icône + couleurs par type (aligné avec la cloche marchand, en style « dressing »).
 const TYPE_META: Record<string, { icon: string; className: string; label: string }> = {
   order: { icon: 'ri-shopping-bag-3-line', className: 'bg-foreground-100 text-foreground-700', label: 'Commande' },
+  mission: { icon: 'ri-megaphone-line', className: 'bg-primary-100 text-primary-700', label: 'Mission' },
+  candidature: { icon: 'ri-megaphone-line', className: 'bg-primary-100 text-primary-700', label: 'Candidature' },
   payment: { icon: 'ri-bank-card-line', className: 'bg-foreground-100 text-foreground-700', label: 'Paiement' },
   booking: { icon: 'ri-calendar-check-line', className: 'bg-accent-100 text-accent-700', label: 'Rendez-vous' },
   message: { icon: 'ri-chat-3-line', className: 'bg-secondary-100 text-secondary-700', label: 'Message' },
@@ -40,11 +44,35 @@ function timeAgo(dateStr: string | null): string {
   return new Date(dateStr).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
 }
 
-/** Cible de navigation au clic sur une notification client. */
-function targetFor(type: string | null): string | null {
+/**
+ * Cible de navigation au clic sur une notification client.
+ * Chaque type mène à SA page réelle : la mission concernée, la commande,
+ * la messagerie, le planning, le portefeuille… — plus jamais dans le vide.
+ */
+function targetFor(type: string | null, publicationId: number | null): string {
+  const id = Number(publicationId) || 0;
   switch (type) {
-    case 'booking': return '/mon-planning';
-    default: return null;
+    case 'mission':
+    case 'candidature':
+      return id > 0 ? `/mon-compte/missions/${id}` : '/mon-compte/missions';
+    case 'order':
+      return '/mon-compte/orders';
+    case 'payment':
+    case 'payment_failed':
+      return '/mon-compte/payments';
+    case 'message':
+    case 'contact':
+      return '/mon-compte/messages';
+    case 'booking':
+      return '/mon-planning';
+    case 'store_transfer':
+    case 'money_request':
+    case 'loyalty_points':
+      return '/mon-compte/wallet';
+    case 'form':
+      return '/mon-compte/messages';
+    default:
+      return '/mon-compte/overview';
   }
 }
 
@@ -66,7 +94,7 @@ export default function ClientNotificationsBell() {
     setLoading(true);
     supabase
       .from('notifications')
-      .select('id, type, message, is_read, created_at')
+      .select('id, type, message, is_read, created_at, publication_id')
       .eq('user_id', user.id)
       .order('created_at', { ascending: false })
       .limit(30)
@@ -115,11 +143,8 @@ export default function ClientNotificationsBell() {
 
   const handleClick = (n: ClientNotification) => {
     markAsRead(n.id);
-    const target = targetFor(n.type);
-    if (target) {
-      setOpen(false);
-      navigate(target);
-    }
+    setOpen(false);
+    navigate(targetFor(n.type, n.publication_id));
   };
 
   const markAllAsRead = () => {
@@ -200,6 +225,7 @@ export default function ClientNotificationsBell() {
                         <p className="mt-1 text-xs text-foreground-400">{timeAgo(n.created_at)}</p>
                       </div>
                       {n.is_read === 0 && <span className="w-2 h-2 rounded-full bg-accent-500 flex-shrink-0 mt-1.5"></span>}
+                      <i className="ri-arrow-right-s-line text-foreground-300 flex-shrink-0 mt-1.5"></i>
                     </button>
                   );
                 })}

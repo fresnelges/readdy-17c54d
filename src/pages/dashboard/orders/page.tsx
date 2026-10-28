@@ -17,6 +17,7 @@ import type { FinanceInvoiceItem } from '@/lib/finance';
 import { reserveDocNumber } from '@/lib/invoiceNumbering';
 import type { FinanceInvoice } from '@/lib/finance';
 import EntityActivityTabs from '@/components/feature/EntityActivityTabs';
+import PackOrderDetails from './components/PackOrderDetails';
 
 interface CommandeRow {
   id: number;
@@ -755,6 +756,8 @@ export default function OrdersPage() {
                         <p className="text-sm text-foreground-800">{order.details}</p>
                       </div>
                     )}
+
+                    <PackOrderDetails orderId={order.id} />
 
                     {order.noteclient && (
                       <div className="mb-4 px-3 py-2 bg-background-100 rounded-lg">

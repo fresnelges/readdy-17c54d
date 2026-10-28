@@ -23,6 +23,7 @@ import PaymentsTab from './components/PaymentsTab';
 import BesoinsPanel from '@/components/feature/BesoinsPanel';
 import MissionsPanel from '@/components/feature/MissionsPanel';
 import CreatorEarningsTab from './components/CreatorEarningsTab';
+import PacksTab from './components/PacksTab';
 import MobileBottomNav from '@/components/feature/MobileBottomNav';
 import ClientAssistantDock from '@/components/feature/ClientAssistantDock';
 import FavoritesTab from './components/FavoritesTab';
@@ -57,7 +58,7 @@ export default function ClientDashboardPage() {
   const { tab: routeTab } = useParams<{ tab?: string }>();
   const [searchParams] = useSearchParams();
   const requestedTab = (routeTab || searchParams.get('tab') || '').trim();
-  const allowedTabs = ['overview', 'files', 'downloads', 'closet', 'outfits', 'planning', 'chat', 'messages', 'profile', 'orders', 'payments', 'store', 'wallet', 'favorites', 'besoins', 'missions', 'revenues', 'courses'] as const;
+  const allowedTabs = ['overview', 'files', 'downloads', 'closet', 'outfits', 'planning', 'chat', 'messages', 'profile', 'orders', 'payments', 'store', 'wallet', 'favorites', 'besoins', 'missions', 'revenues', 'courses', 'packs'] as const;
   type ClientTab = (typeof allowedTabs)[number];
   const initialTab: ClientTab = (allowedTabs as readonly string[]).includes(requestedTab)
     ? (requestedTab as ClientTab)
@@ -223,8 +224,10 @@ export default function ClientDashboardPage() {
             )}
 
             {activeTab === 'missions' && (
-              <MissionsPanel user={user} typecompte={user.typecompte} />
+              <MissionsPanel user={user} typecompte={user.typecompte} detailBasePath="/mon-compte/missions" />
             )}
+
+            {activeTab === 'packs' && <PacksTab user={user} />}
 
             {activeTab === 'revenues' && <CreatorEarningsTab />}
 

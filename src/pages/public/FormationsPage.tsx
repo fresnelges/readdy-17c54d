@@ -164,7 +164,7 @@ export default function FormationsPage() {
             </p>
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-5">
             {filtered.map((f) => {
               const price = formationPrice(f);
               return (
@@ -173,7 +173,7 @@ export default function FormationsPage() {
                   to={`/formation/${f.id}`}
                   className="group bg-background-50 border border-background-200/70 rounded-lg overflow-hidden hover:border-background-300/60 transition-colors no-underline flex flex-col"
                 >
-                  <div className="relative h-44 bg-background-100 overflow-hidden">
+                  <div className="relative aspect-[4/3] bg-background-100 overflow-hidden">
                     {f.image ? (
                       <img
                         src={f.image}

@@ -45,13 +45,13 @@ import TenantVisitTracker, { ProductViewTracker } from '@/components/feature/Ten
 import { getStoreCapabilities } from '@/lib/accountType';
 import CustomPage from '@/pages/public/CustomPage';
 import MyLinksPage from './MyLinksPage';
+import { TenantBlogPage, TenantBlogArticlePage } from './TenantBlog';
 
 // Pages gérées par le thème (rendues depuis sitewebthemepage) accessibles
 // via leurs propres chemins « classiques » utilisés par les gabarits.
 const THEME_ALIAS_PAGES: { path: string; key: string }[] = [
   { path: '/apropos', key: 'apropos' },
   { path: '/contact', key: 'contact' },
-  { path: '/blog', key: 'blog' },
   { path: '/faq', key: 'faq' },
   { path: '/gallery', key: 'gallery' },
   { path: '/galerie', key: 'gallery' },
@@ -202,6 +202,9 @@ export default function TenantStore() {
             <Route path="/call/:roomId" element={<ZCallRoomPage />} />
             <Route path="/zcall/:slug" element={<ZCallRoomPage />} />
             <Route path="/page/:pageKey" element={<TenantThemePage />} />
+            <Route path="/page/blog" element={<TenantBlogPage />} />
+            <Route path="/blog" element={<TenantBlogPage />} />
+            <Route path="/blog/:slug" element={<TenantBlogArticlePage />} />
             <Route path="/p/:slug" element={<CustomPage />} />
             {THEME_ALIAS_PAGES.map((alias) => (
               <Route key={alias.path} path={alias.path} element={<TenantThemePage pageKey={alias.key} />} />

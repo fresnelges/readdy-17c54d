@@ -12,6 +12,7 @@ import { isDigitalProduct } from '@/lib/productType';
 import { menuRoleLabel } from '@/lib/menuRole';
 import { getOrganizationByCommerce } from '@/lib/zifekCore';
 import ReviewsSection from '@/components/feature/ReviewsSection';
+import RecommendedSection from '@/components/feature/RecommendedSection';
 import FavoriteButton from '@/components/feature/FavoriteButton';
 import { useThemePageTracking } from '@/hooks/useThemePageTracking';
 
@@ -435,6 +436,13 @@ export default function DetailProduitPage() {
             emptyLabel="Aucun avis sur ce produit pour le moment. Soyez le premier à donner votre avis."
           />
         </div>
+
+        <RecommendedSection
+          kind="product"
+          excludeId={product.id}
+          tenantId={product.idcommerce ?? (isTenant && tenant ? Number(tenant.id) : null)}
+          currency={monaie}
+        />
       </div>
     </div>
   );

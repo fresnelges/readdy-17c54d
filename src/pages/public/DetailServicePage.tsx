@@ -7,6 +7,7 @@ import { htmlToText } from '@/lib/display';
 import { useDisplayCurrency } from '@/hooks/useDisplayCurrency';
 import { getOrganizationByCommerce } from '@/lib/zifekCore';
 import ReviewsSection from '@/components/feature/ReviewsSection';
+import RecommendedSection from '@/components/feature/RecommendedSection';
 import FavoriteButton from '@/components/feature/FavoriteButton';
 
 interface ServiceItem {
@@ -350,6 +351,14 @@ export default function DetailServicePage() {
             emptyLabel="Aucun avis sur ce service pour le moment. Soyez le premier à donner votre avis."
           />
         </div>
+
+        <RecommendedSection
+          kind="service"
+          excludeId={service.id}
+          tenantId={service.idcommerce ?? (isTenant && tenant ? Number(tenant.id) : null)}
+          currency={monaie}
+          title="Vous aimerez aussi"
+        />
       </div>
     </div>
   );

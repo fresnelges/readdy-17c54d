@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { useTenant } from '@/hooks/useTenant';
 import {
   formatArticleDate,
   getVisitCounts,
   listPublishedArticles,
+  listPublishedArticlesForCommerce,
   readingMinutes,
   type BlogArticle,
 } from '@/lib/blog';
@@ -17,6 +19,7 @@ const FALLBACK_COVER =
  * gestion, vente…), avec le compteur de lectures réel.
  */
 export default function ZifekBlogSection({ limit = 3 }: { limit?: number }) {
+  const { tenant, isTenant } = useTenant();
   const [articles, setArticles] = useState<BlogArticle[]>([]);
   const [views, setViews] = useState<Record<number, number>>({});
   const [loading, setLoading] = useState(true);
@@ -25,7 +28,15 @@ export default function ZifekBlogSection({ limit = 3 }: { limit?: number }) {
     let alive = true;
     (async () => {
       try {
-        const rows = await listPublishedArticles(limit);
+        // Sur la boutique d'un marchand, on affiche SES articles ;
+        // s'il n'en a pas encore, on retombe sur les conseils Zifek.
+        let rows: BlogArticle[] = [];
+        if (isTenant && tenant?.id) {
+          rows = await listPublishedArticlesForCommerce(tenant.id, limit);
+        }
+        if (rows.length === 0) {
+          rows = await listPublishedArticles(limit);
+        }
         if (!alive) return;
         setArticles(rows);
         if (rows.length > 0) {
@@ -41,7 +52,7 @@ export default function ZifekBlogSection({ limit = 3 }: { limit?: number }) {
     return () => {
       alive = false;
     };
-  }, [limit]);
+  }, [limit, isTenant, tenant?.id]);
 
   if (loading || articles.length === 0) return null;
 
@@ -51,14 +62,14 @@ export default function ZifekBlogSection({ limit = 3 }: { limit?: number }) {
         <div className="flex flex-wrap items-end justify-between gap-3 mb-6">
           <div>
             <span className="inline-block px-2.5 py-1 rounded-full bg-accent-100 text-accent-900 text-[11px] font-semibold mb-2">
-              Blog Zifek
+              Blog
             </span>
             <h2 className="text-xl md:text-2xl font-bold font-heading text-foreground-950 flex items-center">
               <i className="ri-quill-pen-line mr-2 text-primary-500"></i>
-              Conseils pour votre activité
+              {isTenant ? 'Nos derniers articles' : 'Conseils pour votre activité'}
             </h2>
             <p className="text-sm text-foreground-500 mt-1">
-              Nos guides pratiques pour vendre, gérer et développer votre commerce.
+              {isTenant ? 'Les nouveautés et conseils de la maison.' : 'Nos guides pratiques pour vendre, gérer et développer votre commerce.'}
             </p>
           </div>
           <Link

@@ -70,6 +70,8 @@ export default function CreatorEarningsTab() {
 
   const validated = rows.filter((r) => r.statut === 'validee');
   const pending = rows.filter((r) => r.statut === 'acceptee' || r.statut === 'livree');
+  // Historique des paiements : seules les publications validées sont réglées.
+  const payments = [...validated].sort((a, b) => (a.date < b.date ? 1 : -1));
 
   const totalsByCurrency = validated.reduce<Record<string, number>>((acc, row) => {
     const key = row.monaie || 'MAD';
@@ -113,7 +115,7 @@ export default function CreatorEarningsTab() {
           </span>
           <div>
             <p className="text-xs font-semibold uppercase tracking-wider text-background-50/80">
-              Gains validés (missions terminées)
+              Gains cumulés
             </p>
             <div className="mt-1.5 flex flex-wrap items-baseline gap-x-3 gap-y-1">
               {currencies.length === 0 ? (
@@ -137,6 +139,14 @@ export default function CreatorEarningsTab() {
           <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-background-50/15 font-medium whitespace-nowrap">
             <i className="ri-time-line"></i>
             {pending.length} en attente
+          </span>
+          <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-background-50/15 font-medium whitespace-nowrap">
+            <i className="ri-eye-line"></i>
+            {totalViews.toLocaleString('fr-FR')} vues
+          </span>
+          <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-background-50/15 font-medium whitespace-nowrap">
+            <i className="ri-file-list-3-line"></i>
+            {validated.length} paiement{validated.length > 1 ? 's' : ''}
           </span>
         </div>
       </div>
@@ -219,6 +229,54 @@ export default function CreatorEarningsTab() {
           Seules les publications validées par le propriétaire de la campagne sont rémunérées.
         </p>
       </div>
+
+      {/* Historique des paiements reçus : chaque publication validée = un règlement. */}
+      <section className="bg-background-50 border border-background-200/40 rounded-xl overflow-hidden">
+        <div className="flex items-center justify-between gap-3 px-4 md:px-5 py-3.5 border-b border-background-200/40">
+          <div>
+            <h3 className="text-sm font-bold font-heading text-foreground-950 flex items-center gap-2">
+              <i className="ri-wallet-3-line text-accent-600"></i>
+              Historique des paiements reçus
+            </h3>
+            <p className="text-[11px] text-foreground-500 mt-0.5">
+              Chaque publication validée par le commerce donne lieu à un paiement.
+            </p>
+          </div>
+          <span className="text-[11px] font-semibold text-foreground-500 whitespace-nowrap">
+            {payments.length} règlement{payments.length > 1 ? 's' : ''}
+          </span>
+        </div>
+
+        {payments.length === 0 ? (
+          <div className="px-4 md:px-5 py-8 text-center">
+            <p className="text-xs text-foreground-400">
+              Aucun paiement pour le moment. Les montants validés apparaîtront ici.
+            </p>
+          </div>
+        ) : (
+          <div className="divide-y divide-background-200/40">
+            {payments.map((p) => (
+              <div key={`pay-${p.id}`} className="flex items-center gap-3 px-4 md:px-5 py-3">
+                <span className="w-9 h-9 rounded-full bg-accent-100 text-accent-700 flex items-center justify-center flex-shrink-0">
+                  <i className="ri-checkbox-circle-line"></i>
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-semibold text-foreground-900 truncate">{p.missionTitre}</p>
+                  <p className="text-[11px] text-foreground-500">
+                    {formatDate(p.date)} · {(Number(p.vuesValidees) || 0).toLocaleString('fr-FR')} vues retenues
+                  </p>
+                </div>
+                <div className="text-right flex-shrink-0">
+                  <p className="text-sm font-bold text-accent-700 whitespace-nowrap">
+                    +{formatMoney(p.montantDu, p.monaie)}
+                  </p>
+                  <p className="text-[10px] text-foreground-400">Payé</p>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
     </div>
   );
 }

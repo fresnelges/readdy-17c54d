@@ -61,7 +61,7 @@ function ProductCard({
       data-product-shop="true"
       className="group relative flex flex-col overflow-hidden rounded-xl border border-background-200/70 bg-background-50 transition-all duration-300 hover:-translate-y-0.5 hover:border-primary-300/80"
     >
-      <Link to={`/product/${product.id}`} className="relative block aspect-[4/3] bg-background-100 overflow-hidden no-underline">
+      <Link to={`/product/${product.id}`} className="relative block aspect-[16/10] bg-background-100 overflow-hidden no-underline">
         {imgSrc ? (
           <img
             src={imgSrc}

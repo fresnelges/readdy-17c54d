@@ -295,7 +295,7 @@ export default function HebergementsPage() {
             <p className="text-sm text-foreground-500">Essayez de modifier vos critères de recherche (dates, ville, type…).</p>
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-5">
             {visible.map((p) => {
               const meta = categoryMeta(categories, p.type);
               const mode = bookingModeMeta(p.booking_mode);
@@ -311,7 +311,7 @@ export default function HebergementsPage() {
                   to={`/hebergement/${p.id}`}
                   className="bg-background-50 border border-background-200/70 rounded-lg overflow-hidden hover:border-background-300/60 transition-all duration-200 group no-underline flex flex-col"
                 >
-                  <div className="relative h-52 bg-background-100 overflow-hidden">
+                  <div className="relative aspect-[4/3] bg-background-100 overflow-hidden">
                     {cover ? (
                       <img src={cover} alt={p.name} title={`${p.name} — hébergement`}
                         className="w-full h-full object-cover object-top group-hover:scale-105 transition-transform duration-300" />

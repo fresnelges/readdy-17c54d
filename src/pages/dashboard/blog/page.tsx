@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { supabase } from '@/lib/supabase';
-import { slugify, formatArticleDate, listAllArticles, type BlogArticle } from '@/lib/blog';
+import { useAuth } from '@/hooks/useAuth';
+import { slugify, formatArticleDate, listArticlesForCommerce, type BlogArticle } from '@/lib/blog';
 import ImagePicker from '@/components/feature/ImagePicker';
+import { runDocumentAi } from '@/lib/documentAi';
 
 // ─────────────────────────────────────────────────────────────
 // Blog du marchand — créer, illustrer et publier des articles.
@@ -36,12 +38,41 @@ function cleanContent(raw: string): string {
     .join('\n');
 }
 
-/** Sans image, l'article en reçoit une automatiquement (visuel d'illustration). */
-function fallbackCover(): string {
-  return 'https://readdy.ai/api/search-image?query=Editorial%20magazine%20photograph%20of%20a%20bright%20warm%20workspace%20with%20natural%20light%2C%20soft%20neutral%20tones%2C%20minimal%20composition%2C%20professional%20blog%20illustration&width=1200&height=800&seq=blog-cover-default&orientation=landscape';
+/** Visuels de couverture de secours : un article a toujours une image. */
+const FALLBACK_COVERS = [
+  'https://readdy.ai/api/search-image?query=Editorial%20magazine%20photograph%20of%20a%20bright%20warm%20workspace%20with%20natural%20light%2C%20soft%20neutral%20tones%2C%20minimal%20composition%2C%20professional%20blog%20illustration&width=1200&height=800&seq=blog-cover-default&orientation=landscape',
+  'https://readdy.ai/api/search-image?query=Hands%20writing%20in%20a%20notebook%20on%20a%20warm%20wooden%20table%20with%20coffee%20cup%2C%20cream%20and%20terracotta%20tones%2C%20soft%20morning%20light%2C%20editorial%20lifestyle%20photography%2C%20calm%20and%20human%20atmosphere&width=1200&height=800&seq=blog-cover-writing&orientation=landscape',
+  'https://readdy.ai/api/search-image?query=Small%20artisan%20shop%20interior%20with%20handmade%20products%20on%20wooden%20shelves%2C%20warm%20beige%20and%20olive%20tones%2C%20natural%20daylight%2C%20authentic%20craft%20atmosphere%2C%20editorial%20photography&width=1200&height=800&seq=blog-cover-shop&orientation=landscape',
+  'https://readdy.ai/api/search-image?query=Person%20holding%20smartphone%20while%20creating%20a%20social%20media%20post%20in%20a%20cafe%2C%20warm%20neutral%20palette%2C%20shallow%20depth%20of%20field%2C%20modern%20lifestyle%20editorial%20photography&width=1200&height=800&seq=blog-cover-social&orientation=landscape',
+  'https://readdy.ai/api/search-image?query=Clean%20flat%20lay%20of%20desktop%20with%20documents%2C%20pen%20and%20laptop%20on%20cream%20surface%2C%20minimal%20warm%20tones%2C%20soft%20shadows%2C%20professional%20editorial%20photography&width=1200&height=800&seq=blog-cover-office&orientation=landscape',
+  'https://readdy.ai/api/search-image?query=Team%20of%20two%20people%20discussing%20around%20a%20table%20in%20a%20bright%20studio%2C%20warm%20sand%20and%20clay%20tones%2C%20natural%20light%2C%20authentic%20candid%20business%20editorial%20photography&width=1200&height=800&seq=blog-cover-team&orientation=landscape',
+];
+
+/** Choisit une couverture stable à partir du titre (même article = même image). */
+function pickCover(title: string): string {
+  const seed = Array.from(title).reduce((sum, ch) => sum + ch.charCodeAt(0), 0);
+  return FALLBACK_COVERS[seed % FALLBACK_COVERS.length];
+}
+
+/** Consigne envoyée à l'assistant : une rédaction naturelle, sans marqueurs IA. */
+function buildInstruction(title: string, tags: string, excerpt: string): string {
+  const theme = tags.trim() ? `Mots-clés à couvrir naturellement : ${tags.trim()}.` : '';
+  const angle = excerpt.trim() ? `Angle souhaité : ${excerpt.trim()}.` : '';
+  return [
+    `Rédige un article de blog en français de 500 à 700 mots sur le sujet : « ${title} ».`,
+    theme,
+    angle,
+    'Écris comme un rédacteur humain : ton chaleureux, phrases de longueur variée, exemples concrets, aucune formule robotique.',
+    'Structure : une introduction de 2 phrases, 3 à 4 sous-titres courts, une conclusion avec un appel à l’action simple.',
+    'N’utilise AUCUN caractère spécial en début de ligne : pas de #, pas de *, pas de -, pas de puces, pas de numérotation.',
+    'Les sous-titres doivent être de simples lignes courtes, sans point final, séparées par une ligne vide.',
+    'N’écris jamais « en tant qu’IA », ne mentionne pas l’intelligence artificielle, et ne mets pas de titre principal (il existe déjà).',
+  ].filter(Boolean).join('\n');
 }
 
 export default function MerchantBlogPage() {
+  const { user } = useAuth();
+  const commerceId = user?.id || 0;
   const [articles, setArticles] = useState<BlogArticle[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -52,18 +83,19 @@ export default function MerchantBlogPage() {
   const [pickerOpen, setPickerOpen] = useState(false);
   const [notice, setNotice] = useState('');
   const [deleteId, setDeleteId] = useState<number | null>(null);
+  const [aiBusy, setAiBusy] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError('');
     try {
-      setArticles(await listAllArticles());
+      setArticles(commerceId ? await listArticlesForCommerce(commerceId) : []);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Impossible de charger les articles.');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [commerceId]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -97,11 +129,13 @@ export default function MerchantBlogPage() {
         slug,
         excerpt: String(editing.excerpt || '').trim() || null,
         content: cleanContent(String(editing.content || '')),
-        cover_image: String(editing.cover_image || '').trim() || fallbackCover(),
+        cover_image: String(editing.cover_image || '').trim() || pickCover(title),
         tags: String(editing.tags || '').trim() || null,
         status: publish ? 'published' : 'draft',
         published_at: publish ? (editing.published_at || new Date().toISOString()) : null,
         updated_at: new Date().toISOString(),
+        author_id: editing.author_id || commerceId || null,
+        idcommerce: editing.idcommerce || commerceId || null,
       };
 
       if (editing.id) {
@@ -118,6 +152,38 @@ export default function MerchantBlogPage() {
       toast(e instanceof Error ? e.message : "Enregistrement impossible.");
     } finally {
       setSaving(false);
+    }
+  };
+
+  /** Rédaction complète de l'article par l'assistant IA, image comprise. */
+  const writeWithAi = async () => {
+    if (!editing) return;
+    const title = String(editing.title || '').trim();
+    if (!title) {
+      toast("Indiquez d'abord un titre : l'assistant s'en sert comme sujet.");
+      return;
+    }
+    setAiBusy(true);
+    try {
+      const { result } = await runDocumentAi({
+        action: 'write',
+        instruction: buildInstruction(title, String(editing.tags || ''), String(editing.excerpt || '')),
+      });
+      const cleaned = cleanContent(result.replace(/\*\*/g, ''));
+      if (!cleaned) throw new Error('Réponse vide de l’assistant');
+      const plain = cleaned.replace(/^##\s*/gm, '');
+      const autoExcerpt = plain.split('\n').filter(Boolean)[1] || plain;
+      setEditing((prev) => (prev ? {
+        ...prev,
+        content: cleaned,
+        excerpt: String(prev.excerpt || '').trim() || autoExcerpt.slice(0, 180),
+        cover_image: String(prev.cover_image || '').trim() || pickCover(title),
+      } : prev));
+      toast('Article rédigé. Relisez et ajustez à votre voix avant de publier.');
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "L'assistant n'a pas pu écrire l'article.");
+    } finally {
+      setAiBusy(false);
     }
   };
 
@@ -328,6 +394,15 @@ export default function MerchantBlogPage() {
                   <label className="text-xs font-semibold text-foreground-600">Contenu</label>
                   <span className="text-[10px] text-foreground-400">Les lignes courtes deviennent des sous-titres</span>
                 </div>
+                <button
+                  type="button"
+                  onClick={writeWithAi}
+                  disabled={aiBusy}
+                  className="w-full mb-2 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-accent-500 text-background-50 text-xs font-semibold whitespace-nowrap cursor-pointer hover:bg-accent-600 disabled:opacity-60 transition-colors"
+                >
+                  {aiBusy ? <i className="ri-loader-4-line animate-spin"></i> : <i className="ri-sparkling-2-line"></i>}
+                  {aiBusy ? 'L’assistant rédige…' : "Écrire cet article avec l'assistant IA"}
+                </button>
                 <textarea
                   value={String(editing.content || '')}
                   onChange={(e) => setEditing({ ...editing, content: e.target.value })}

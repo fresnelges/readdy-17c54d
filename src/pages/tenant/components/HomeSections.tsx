@@ -113,7 +113,7 @@ function ServiceCard({ service, monaie }: { service: ServiceRow; monaie: string 
 
   return (
     <div className={CARD_SHELL}>
-      <Link to={`/service/${service.id}`} className="relative block aspect-[4/3] overflow-hidden no-underline">
+      <Link to={`/service/${service.id}`} className="relative block aspect-[16/10] overflow-hidden no-underline">
         <img
           src={img || PLACEHOLDER}
           alt={service.titre}
@@ -203,7 +203,7 @@ export function PortfolioGrid({ items, monaie }: { items: ProjectRow[]; monaie: 
           to={`/portfolio?item=${item.id}`}
           className={`${CARD_SHELL} no-underline`}
         >
-          <div className="relative aspect-[4/3] overflow-hidden bg-background-100">
+          <div className="relative aspect-[16/10] overflow-hidden bg-background-100">
             <img
               src={coverImage(item.product_image) || PLACEHOLDER}
               alt={item.titre}

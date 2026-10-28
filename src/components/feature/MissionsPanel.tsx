@@ -136,7 +136,13 @@ export default function MissionsPanel({ user, typecompte, detailBasePath }: Prop
       return `${m.titre} ${m.description || ''} ${m.ville || ''} ${m.auteur_nom || ''}`.toLowerCase().includes(q);
     };
     const campagnes = missions
-      .filter((m) => m.statut === 'ouverte' && match(m));
+      .filter((m) => {
+        // Une mission à laquelle j'ai déjà candidaté reste visible,
+        // même si les candidatures ont été fermées entre-temps.
+        const alreadyApplied = !!myCandidatureOf(m.id);
+        const open = m.statut === 'ouverte' || (alreadyApplied && m.statut !== 'terminee');
+        return open && match(m);
+      });
     const mine = missions
       .filter((m) => m.user_id === myId)
       .sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
@@ -202,8 +208,9 @@ export default function MissionsPanel({ user, typecompte, detailBasePath }: Prop
   const handlePostuler = async (mission: Mission, input: { liens: Record<string, string>; abonnes: Record<string, number>; message: string }) => {
     await postulerMission(mission, { id: myId, nom: authorName, email: user.email || null }, input);
     setPostuler(null);
-    setTab('mes-candidatures');
-    showToast('Candidature envoyée au propriétaire de la mission.');
+    // On reste sur la liste : la mission continue de s'afficher avec son statut.
+    // Le détail (/mon-compte/missions/:id) permet de déposer les liens de publication.
+    showToast('Candidature envoyée. Cliquez sur la mission pour suivre et déposer vos liens.');
     await load();
   };
 

@@ -390,7 +390,7 @@ export default function ProduitsPublic() {
               <p className="text-foreground-500">{search.trim() ? 'Aucun produit ne correspond à votre recherche' : 'Aucun produit pour le moment'}</p>
             </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 md:gap-6">
               {visibleProducts.map((product) => {
                 const imgSrc = getProductImage(product.media);
                 const price = Number(product.price || 0);

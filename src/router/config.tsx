@@ -12,6 +12,7 @@ import ForgotPasswordPage from "../pages/auth/forgot-password/page";
 import ResetPasswordPage from "../pages/auth/reset-password/page";
 import ClientDashboardPage from "../pages/client/dashboard/page";
 import ClientScanPage from "../pages/client/scan/page";
+import ClientMissionDetailPage from "../pages/client/dashboard/missions/detail/page";
 import DashboardPage from "../pages/dashboard/page";
 import DashboardLayout from "../components/feature/DashboardLayout";
 import ProductsPage from "../pages/dashboard/products/page";
@@ -297,6 +298,10 @@ const routes: RouteObject[] = [
   {
     path: "/mon-compte/scan",
     element: <ClientScanPage />,
+  },
+  {
+    path: "/mon-compte/missions/:id",
+    element: <ClientMissionDetailPage />,
   },
   {
     path: "/mon-planning",

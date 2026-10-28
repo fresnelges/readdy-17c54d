@@ -162,7 +162,7 @@ export default function EventsPage() {
             </p>
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+          <div className="grid grid-cols-2 md:grid-cols-3 gap-3 md:gap-6">
             {filtered.map((ev) => {
               const cover = eventImage(ev);
               const date = eventShortDate(ev.start_datetime);

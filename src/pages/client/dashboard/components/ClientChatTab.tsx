@@ -34,6 +34,13 @@ import { fetchCommerceOpenState } from '@/lib/storeOpenStatus';
 import { DEFAULT_STORE_LOGO, storeLogoOr } from '@/lib/defaultImages';
 import ChatMediaGallery from './ChatMediaGallery';
 import MerchantCardModal from './MerchantCardModal';
+import TravelPackCard from './TravelPackCard';
+import {
+  buildTravelPack,
+  isTravelPackRequest,
+  reserveTravelPack,
+  type TravelPack,
+} from '@/lib/travelPack';
 import VendorRatingBadge from '@/components/feature/marketplace/VendorRatingBadge';
 import { fetchVendorRatings, type VendorRating } from '@/lib/vendorReviews';
 import ChatLocationBadge from './ChatLocationBadge';
@@ -56,6 +63,10 @@ interface ChatMessage {
   role: 'user' | 'assistant';
   content: string;
   results?: SearchResult[];
+  /** Pack voyage composé par l'assistant (hébergement + guide + chauffeur…). */
+  pack?: TravelPack;
+  /** Pack déjà réservé (empêche un double envoi). */
+  packReserved?: boolean;
   /** Note vocale : le message s'affiche comme un audio (réécoutable). */
   audio?: { url: string; duration: number };
 }
@@ -63,6 +74,7 @@ interface ChatMessage {
 type SearchResult = ChatSearchResult;
 
 const SUGGESTIONS = [
+  { icon: 'ri-flight-takeoff-line', text: 'Week-end à Fès, budget 2000 dirhams' },
   { icon: 'ri-scissors-line', text: 'Je veux me coiffer à Fès' },
   { icon: 'ri-hotel-line', text: 'Je veux aller à Marrakech visiter le désert' },
   { icon: 'ri-service-line', text: 'Je cherche un service de beauté' },
@@ -335,6 +347,8 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [checkoutAddress, setCheckoutAddress] = useState('');
   const [placing, setPlacing] = useState(false);
+  // Réservation d'un pack voyage en cours (index du message concerné).
+  const [packBusy, setPackBusy] = useState<number | null>(null);
   // Paiement du panier avec le solde du portefeuille Zifek.
   const [useWalletPay, setUseWalletPay] = useState(false);
   const [wallet, setWallet] = useState<{ balance: number; currency: string } | null>(null);
@@ -582,6 +596,33 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
     } catch { /* best-effort */ }
   }, [user, toggleFav, productCurrency]);
 
+  /**
+   * Compose et affiche un pack voyage complet (hébergement + guide + chauffeur
+   * + table locale) dans le budget cité par le client.
+   * Renvoie true si un pack a effectivement été proposé.
+   */
+  const handleTravelPack = useCallback(async (text: string): Promise<boolean> => {
+    try {
+      const built = await buildTravelPack(text);
+      if (!built) return false;
+      const { pack } = built;
+      const parts = pack.items
+        .map((i) => `• ${i.name}${i.merchantName ? ` (${i.merchantName})` : ''} — ${i.price.toLocaleString('fr-FR')} ${i.currency}`)
+        .join('\n');
+      setMessages((prev) => [
+        ...prev,
+        {
+          role: 'assistant',
+          content: `🗺️ J'ai composé un pack complet pour ${pack.destination} du ${formatWhen(pack.checkIn)} au ${formatWhen(pack.checkOut)} (${pack.nights} nuit${pack.nights > 1 ? 's' : ''}, ${pack.guests} personne${pack.guests > 1 ? 's' : ''}).\n\n${parts}\n\nTotal : ${pack.total.toLocaleString('fr-FR')} ${pack.currency}${pack.budget > 0 ? ` pour un budget de ${pack.budget.toLocaleString('fr-FR')} ${pack.currency}` : ''}.\n\nOuvrez le détail, puis cliquez sur « Tout réserver » : chaque commerce (logement, guide, chauffeur, restaurant) reçoit sa réservation.`,
+          pack,
+        },
+      ]);
+      return true;
+    } catch {
+      return false;
+    }
+  }, []);
+
   const handleSend = useCallback(async (raw?: string, audio?: { url: string; duration: number; blob?: Blob; mime?: string }) => {
     const text = (raw ?? input).trim();
     if (!text || loading || !user) return;
@@ -729,6 +770,17 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
       }
       setLoading(false);
       return;
+    }
+
+    // ── Voyage / week-end : l'assistant compose un PACK COMPLET. ──
+    // Hébergement + guide + chauffeur + table locale, dans le budget cité,
+    // puis réservation de toutes les prestations en un clic.
+    if (isTravelPackRequest(text)) {
+      const handled = await handleTravelPack(text);
+      if (handled) {
+        setLoading(false);
+        return;
+      }
     }
 
     // ── Prise de rendez-vous par l'IA (« réserve-moi un dentiste mardi 17h30 »). ──
@@ -1040,7 +1092,7 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
       }]);
     }
     setLoading(false);
-  }, [input, loading, user, messages, items, subtotal, currency, chatCurrency, clearCart, pushAssistant, addProductToCart, resolveOrderTarget, startOrderWithTarget]);
+  }, [input, loading, user, messages, items, subtotal, currency, chatCurrency, clearCart, pushAssistant, addProductToCart, resolveOrderTarget, startOrderWithTarget, handleTravelPack]);
 
   // Confirmation finale : c'est ici (et seulement ici) que la commande du chat
   // IA est réellement créée, après validation du récapitulatif par le client.
@@ -1092,6 +1144,42 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
     }
     setPlacing(false);
   }, [user, items, currency, checkoutAddress, placing, clearCart, pushAssistant, useWalletPay, refreshWallet]);
+
+  /**
+   * Réservation de TOUT le pack voyage : une commande par commerce,
+   * la réservation d'hébergement, les rendez-vous des services réservables
+   * et une notification pour chaque commerce concerné.
+   */
+  const handleReservePack = useCallback(async (pack: TravelPack, messageIndex: number) => {
+    if (!user || packBusy !== null) return;
+    setPackBusy(messageIndex);
+    setLoading(true);
+    try {
+      const result = await reserveTravelPack(pack, {
+        id: user.id,
+        name: user.name,
+        email: user.email,
+        telephone: user.telephone,
+      });
+      if (result.ok) {
+        const refs = result.orderIds.map((id) => `#${id}`).join(', ');
+        const lines = [
+          `✅ Pack ${pack.destination} réservé : ${pack.items.length} prestation${pack.items.length > 1 ? 's' : ''} pour ${pack.total.toLocaleString('fr-FR')} ${pack.currency}${refs ? ` (commande${result.orderIds.length > 1 ? 's' : ''} ${refs})` : ''}.`,
+          result.hotels > 0 ? '🏨 Hébergement enregistré — le propriétaire confirme la disponibilité.' : '',
+          result.appointments > 0 ? `📅 ${result.appointments} rendez-vous créé${result.appointments > 1 ? 's' : ''}.` : '',
+          `🔔 ${result.merchants} commerce${result.merchants > 1 ? 's' : ''} notifié${result.merchants > 1 ? 's' : ''}.`,
+        ].filter(Boolean);
+        pushAssistant(lines.join('\n'));
+        setMessages((prev) => prev.map((m, i) => (i === messageIndex ? { ...m, packReserved: true } : m)));
+      } else {
+        pushAssistant(`❌ Je n'ai pas pu finaliser la réservation du pack${result.error ? ` (${result.error})` : ''}. Réessayez dans un instant.`);
+      }
+    } catch {
+      pushAssistant("❌ La réservation du pack a échoué. Réessayez dans un instant.");
+    }
+    setPackBusy(null);
+    setLoading(false);
+  }, [user, packBusy, pushAssistant]);
 
   // Exécution de l'action RDV UNIQUEMENT après confirmation explicite du client
   // (« confirmez-vous ? »). Évite un clic malheureux.
@@ -1586,6 +1674,16 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
                       </div>
                     </div>
                   ))}
+                </div>
+              )}
+              {msg.pack && (
+                <div className="mt-1 sm:ml-11">
+                  <TravelPackCard
+                    pack={msg.pack}
+                    busy={packBusy === i}
+                    reserved={!!msg.packReserved}
+                    onReserve={() => { void handleReservePack(msg.pack as TravelPack, i); }}
+                  />
                 </div>
               )}
             </div>

@@ -66,18 +66,22 @@ export default function DetailFormationPage() {
   useEffect(() => { void load(); }, [load]);
 
   const handleEnroll = async () => {
-    if (!formation || !tenant) return;
+    if (!formation) return;
     if (!user) {
       navigate(`/register-client?redirect=/formation/${formation.id}`);
       return;
     }
+    // Le formateur est le commerce du thème ; sur le site principal on
+    // retombe sur le formateur enregistré dans la formation.
+    const merchantId = tenant?.id || formation.id_formateur || 0;
     const price = formationPrice(formation);
     setBusy(true);
     setError('');
     setMessage('');
     try {
       if (price <= 0) {
-        await grantFormationAccess({ formationId: formation.id, merchantId: tenant.id, userId: user.id });
+        if (!merchantId) throw new Error('Formateur introuvable pour cette formation.');
+        await grantFormationAccess({ formationId: formation.id, merchantId, userId: user.id });
         setHasAccess(true);
         setMessage('Inscription confirmée ! Votre formation est disponible ci-dessous.');
         return;
@@ -86,7 +90,7 @@ export default function DetailFormationPage() {
       // Formation payante : même tunnel de paiement que le checkout boutique.
       const orderId = await createFormationOrder({
         formation,
-        merchantId: tenant.id,
+        merchantId,
         userId: user.id,
         buyerName: user.name || user.user_name || 'Client',
         buyerEmail: user.email || '',
@@ -374,8 +378,11 @@ export default function DetailFormationPage() {
           onClose={() => setPayOrder(null)}
           onPaid={() => {
             void (async () => {
-              if (user && tenant) {
-                await grantFormationAccess({ formationId: formation.id, merchantId: tenant.id, userId: user.id });
+              if (user) {
+                const merchantId = tenant?.id || formation.id_formateur || 0;
+                if (merchantId) {
+                  await grantFormationAccess({ formationId: formation.id, merchantId, userId: user.id });
+                }
                 setHasAccess(true);
                 setMessage('Paiement confirmé ! Votre accès à la formation est ouvert.');
               }

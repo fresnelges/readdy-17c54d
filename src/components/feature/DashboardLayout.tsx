@@ -288,7 +288,11 @@ function notificationTarget(n: Notification): string | null {
     case 'besoin':
       return '/dashboard/besoins';
     case 'mission':
-      return '/dashboard/missions';
+      // Une notification de mission ouvre la mission concernée (candidature,
+      // publication à vérifier…) au lieu de la simple liste.
+      return n.publication_id && n.publication_id > 0
+        ? `/dashboard/missions/${n.publication_id}`
+        : '/dashboard/missions';
     case 'message':
       return '/dashboard/messages';
     case 'contact':

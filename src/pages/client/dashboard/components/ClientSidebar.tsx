@@ -17,6 +17,7 @@ export type ClientSidebarTab =
   | 'besoins'
   | 'missions'
   | 'revenues'
+  | 'packs'
   | 'outfits'
   | 'closet'
   | 'files'
@@ -66,6 +67,7 @@ export default function ClientSidebar({
     { id: 'payments', icon: 'ri-receipt-line', label: 'Historique des paiements' },
     { id: 'besoins', icon: 'ri-hand-heart-line', label: 'Besoins' },
     { id: 'missions', icon: 'ri-megaphone-line', label: 'Missions' },
+    { id: 'packs', icon: 'ri-luggage-cart-line', label: 'Mes packs' },
     { id: 'revenues', icon: 'ri-money-dollar-circle-line', label: 'Mes gains créateur' },
   ];
 

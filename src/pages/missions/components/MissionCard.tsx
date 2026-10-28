@@ -39,6 +39,8 @@ export default function MissionCard({
   const plateformes = (mission.plateformes || []).filter(Boolean);
   const media = (mission.media || []).filter((m) => m && m.url);
   const cover = media.find((m) => m.type !== 'video') || media[0];
+  /** Le détail est accessible au propriétaire et à tout candidat déjà inscrit. */
+  const openable = isMine || !!myCandidature;
 
   return (
     <article className="flex flex-col bg-background-50 border border-background-200/70 rounded-lg overflow-hidden h-full">
@@ -62,12 +64,12 @@ export default function MissionCard({
       <div className="flex flex-col flex-1 p-3 md:p-4">
         <div className="flex items-start justify-between gap-2 mb-1.5">
           <h3
-            onClick={isMine ? onManage : undefined}
-            role={isMine ? 'button' : undefined}
-            tabIndex={isMine ? 0 : undefined}
-            onKeyDown={isMine ? (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onManage(); } } : undefined}
-            title={isMine ? 'Ouvrir le détail de la mission et les candidatures' : undefined}
-            className={`text-[13px] md:text-sm font-bold font-heading text-foreground-950 line-clamp-2 leading-snug ${isMine ? 'cursor-pointer hover:text-primary-600 transition-colors' : ''}`}
+            onClick={openable ? onManage : undefined}
+            role={openable ? 'button' : undefined}
+            tabIndex={openable ? 0 : undefined}
+            onKeyDown={openable ? (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onManage(); } } : undefined}
+            title={openable ? 'Ouvrir le détail de la mission' : undefined}
+            className={`text-[13px] md:text-sm font-bold font-heading text-foreground-950 line-clamp-2 leading-snug ${openable ? 'cursor-pointer hover:text-primary-600 transition-colors' : ''}`}
           >
             {mission.titre}
           </h3>
@@ -137,18 +139,22 @@ export default function MissionCard({
               </span>
               <span className="md:hidden">{candidaturesCount}</span>
             </button>
-          ) : myCandidature?.statut === 'acceptee' || myCandidature?.statut === 'rejetee' ? (
+          ) : myCandidature?.statut === 'acceptee' || myCandidature?.statut === 'rejetee' || myCandidature?.statut === 'livree' ? (
             <button
               onClick={onDeliver}
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-full bg-accent-500 text-background-50 text-xs font-semibold whitespace-nowrap cursor-pointer hover:bg-accent-600 transition-colors"
             >
               <i className="ri-upload-cloud-2-line"></i>
-              <span className="hidden md:inline">Ma publication</span>
+              <span className="hidden md:inline">Mes liens</span>
             </button>
           ) : myCandidature ? (
-            <span className={`px-2.5 py-1.5 rounded-full text-[10px] font-semibold whitespace-nowrap ${candMeta?.className || ''}`}>
+            <button
+              onClick={onManage}
+              className={`px-2.5 py-1.5 rounded-full text-[10px] font-semibold whitespace-nowrap cursor-pointer ${candMeta?.className || 'bg-background-100 text-foreground-600'}`}
+              title="Suivre ma candidature"
+            >
               {candMeta?.label || myCandidature.statut}
-            </span>
+            </button>
           ) : mission.statut === 'ouverte' ? (
             <button
               onClick={onPostuler}

@@ -256,7 +256,7 @@ export default function RestaurantHome() {
                   <h3 className="text-lg md:text-xl font-bold font-heading text-foreground-950">{g.def.sectionLabel}</h3>
                   <span className="text-xs font-medium text-foreground-500 bg-background-200/50 px-2 py-0.5 rounded-full">{g.items.length}</span>
                 </div>
-                <ProductsGrid products={g.items} monaie={monaie} columns={config.productsColumns} />
+                <ProductsGrid products={g.items} monaie={monaie} columns={3} />
               </div>
             ))}
             {menuGroups.unassigned.length > 0 && (
@@ -267,12 +267,12 @@ export default function RestaurantHome() {
                   </span>
                   <h3 className="text-lg md:text-xl font-bold font-heading text-foreground-950">Autres</h3>
                 </div>
-                <ProductsGrid products={menuGroups.unassigned} monaie={monaie} columns={config.productsColumns} />
+                <ProductsGrid products={menuGroups.unassigned} monaie={monaie} columns={3} />
               </div>
             )}
           </div>
         ) : (
-          <ProductsGrid products={menu.slice(0, MENU_LIMIT)} monaie={monaie} columns={config.productsColumns} />
+          <ProductsGrid products={menu.slice(0, MENU_LIMIT)} monaie={monaie} columns={3} />
         )}
         <div className="mt-8 flex justify-center">
           <Link

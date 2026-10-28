@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
 import { uploadMediaFile } from '@/hooks/useUpload';
+import EmbedPreview from '@/components/feature/EmbedPreview';
 import {
   accepterCandidat,
   computeMissionPayout,
@@ -105,6 +106,8 @@ export default function MissionDetailPage() {
 
   // Validation (côté propriétaire)
   const [vuesInput, setVuesInput] = useState<Record<number, string>>({});
+  // Aperçu intégré de la publication, directement dans la carte du candidat.
+  const [inlinePreviewId, setInlinePreviewId] = useState<number | null>(null);
 
   const myId = Number(user?.id || 0);
 
@@ -514,6 +517,42 @@ export default function MissionDetailPage() {
                           </div>
                         )}
 
+                        {/* Publication livrée : lien + aperçu INTÉGRÉ dans la carte */}
+                        {c.lien_publication && (
+                          <div className="mt-2 rounded-lg border border-background-200/60 bg-background-100/50 p-2">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <a
+                                href={c.lien_publication}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-primary-50 text-primary-700 text-[11px] font-semibold no-underline whitespace-nowrap hover:bg-primary-100 transition-colors"
+                              >
+                                <i className="ri-external-link-line"></i>
+                                Voir la publication
+                              </a>
+                              <button
+                                type="button"
+                                onClick={() => setInlinePreviewId(inlinePreviewId === c.id ? null : c.id)}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-background-50 border border-background-200/70 text-foreground-700 text-[11px] font-semibold whitespace-nowrap cursor-pointer hover:bg-background-200/60 transition-colors"
+                                title="Afficher la publication directement dans la carte"
+                              >
+                                <i className="ri-window-line"></i>
+                                {inlinePreviewId === c.id ? "Masquer l'aperçu" : 'Aperçu intégré'}
+                              </button>
+                              <span className="text-[10px] text-foreground-400 truncate max-w-[180px]">{c.lien_publication}</span>
+                            </div>
+
+                            {inlinePreviewId === c.id && (
+                              <div className="mt-2 rounded-lg overflow-hidden border border-background-200/70 bg-background-100 aspect-video">
+                                <EmbedPreview
+                                  url={c.lien_publication}
+                                  title={`Publication de ${c.auteur_nom || 'ce candidat'}`}
+                                />
+                              </div>
+                            )}
+                          </div>
+                        )}
+
                         {/* Actions */}
                         <div className="flex items-center gap-1.5 flex-wrap mt-2.5">
                           {c.statut === 'en_attente' && (
@@ -748,19 +787,7 @@ export default function MissionDetailPage() {
 
           <div className="aspect-[4/3] bg-background-100">
             {browserUrl ? (
-              /\.(mp4|webm|mov)(\?|$)/i.test(browserUrl) ? (
-                <video src={browserUrl} controls className="w-full h-full bg-black" />
-              ) : /\.(png|jpg|jpeg|webp|gif|avif)(\?|$)/i.test(browserUrl) ? (
-                <img src={browserUrl} alt="Aperçu" className="w-full h-full object-contain" />
-              ) : (
-                <iframe
-                  src={browserUrl}
-                  title="Aperçu du contenu"
-                  className="w-full h-full bg-white"
-                  sandbox="allow-scripts allow-same-origin allow-popups allow-forms"
-                  referrerPolicy="no-referrer"
-                ></iframe>
-              )
+              <EmbedPreview url={browserUrl} title="Contenu de la mission" />
             ) : (
               <div className="w-full h-full flex flex-col items-center justify-center px-6 text-center">
                 <i className="ri-window-line text-2xl text-foreground-300 mb-1"></i>
@@ -786,7 +813,8 @@ export default function MissionDetailPage() {
           )}
 
           <p className="px-3 py-2 text-[10px] text-foreground-400 leading-relaxed border-t border-background-200/70">
-            Certains réseaux sociaux bloquent l&apos;affichage intégré. Utilisez alors « Nouvel onglet ».
+            Les publications Facebook, Instagram, TikTok et YouTube s&apos;affichent via leur lecteur officiel.
+            Un profil ou un autre site s&apos;ouvre avec « Nouvel onglet ».
           </p>
         </aside>
       </div>

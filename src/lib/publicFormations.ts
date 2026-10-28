@@ -120,7 +120,7 @@ export async function hasFormationAccess(userId: number, formationId: number): P
       .eq('iduser', userId)
       .limit(1)
       .maybeSingle();
-    if (data && !data.revoked_at && (data.status || 'active').toLowerCase() !== 'revoked') return true;
+    if (data && !data.revoked_at && (data.status || 'granted').toLowerCase() !== 'revoked') return true;
   } catch {
     /* on retombe sur la vérification de commande */
   }
@@ -170,7 +170,7 @@ export async function enrollFreeFormation(params: {
   if (existing?.id) {
     const { error } = await supabase
       .from('cours_access')
-      .update({ status: 'active', granted_at: new Date().toISOString(), revoked_at: null })
+      .update({ status: 'granted', granted_at: new Date().toISOString(), revoked_at: null })
       .eq('id', existing.id);
     if (error) throw error;
     return;
@@ -180,7 +180,7 @@ export async function enrollFreeFormation(params: {
     idcommerce: merchantId,
     cours_id: formationId,
     iduser: userId,
-    status: 'active',
+    status: 'granted',
     granted_by: userId,
     granted_at: new Date().toISOString(),
   });
@@ -207,7 +207,7 @@ export async function fetchMyFormations(userId: number): Promise<
   if (error) throw error;
   const rows = (data || []) as { cours_id: number | null; granted_at: string | null; status: string | null; revoked_at: string | null }[];
   const ids = rows
-    .filter((r) => r.cours_id && !r.revoked_at && (r.status || 'active').toLowerCase() !== 'revoked')
+    .filter((r) => r.cours_id && !r.revoked_at && (r.status || 'granted').toLowerCase() !== 'revoked')
     .map((r) => Number(r.cours_id));
   if (ids.length === 0) return [];
 
