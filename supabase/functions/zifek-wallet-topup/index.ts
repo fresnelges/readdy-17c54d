@@ -1,8 +1,6 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
-// ZIFEK — Recharge du portefeuille via FeexPay (Mobile Money / carte).
-// Même tunnel que l'abonnement. Sécurité : l'appelant (JWT) doit être le
-// propriétaire du portefeuille. Aucun crédit ici : le webhook crédite.
+// ZIFEK — Recharge du portefeuille via la MODALE FeexPay.
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -29,6 +27,12 @@ const DEFAULT_XOF_RATES: Record<string, number> = {
   AED: 163, SAR: 160, QAR: 165, TRY: 17, NGN: 0.4, GHS: 40, KES: 4.6, ZAR: 33,
   JPY: 4, CNY: 83, INR: 7.2, BRL: 110, MXN: 31,
 };
+
+const SUCCESS_STATES = new Set(['success', 'successful', 'paid', 'completed', 'approved', 'complete', 'ok', 'succeeded']);
+const FAILURE_STATES = new Set([
+  'failed', 'failure', 'declined', 'cancelled', 'canceled', 'expired',
+  'rejected', 'error', 'refused', 'refuse', 'reversed',
+]);
 
 function safeString(value: unknown, fallback = ''): string {
   if (value == null) return fallback;
@@ -68,12 +72,6 @@ function resolveXofRate(currency: string, config: Record<string, unknown>): numb
   return Number(fallback) > 0 ? Number(fallback) : 1;
 }
 
-const SUCCESS_STATES = new Set(['success', 'successful', 'paid', 'completed', 'approved', 'complete', 'ok', 'succeeded']);
-const FAILURE_STATES = new Set([
-  'failed', 'failure', 'declined', 'cancelled', 'canceled', 'expired',
-  'rejected', 'error', 'refused', 'refuse', 'reversed',
-]);
-
 interface GatewayStatus {
   status: string;
   reason: string;
@@ -81,7 +79,6 @@ interface GatewayStatus {
   currency: string;
 }
 
-/** Interroge FeexPay : renvoie l'état réel de la transaction (ou null). */
 async function fetchGatewayStatus(
   base: string,
   apiKey: string,
@@ -124,33 +121,12 @@ async function fetchGatewayStatus(
         currency: safeString(nested?.currency || nested?.devise).toUpperCase(),
       };
     } catch {
-      /* réseau / timeout : on tente l'URL suivante */
+      /* réseau / timeout */
     } finally {
       clearTimeout(timer);
     }
   }
   return null;
-}
-
-async function postFeexPay(
-  endpoint: string,
-  apiKey: string,
-  payload: Record<string, unknown>,
-): Promise<{ response: Response; text: string; networkError: string }> {
-  try {
-    const response = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
-      body: JSON.stringify(payload),
-    });
-    return { response, text: await response.text(), networkError: '' };
-  } catch (e) {
-    return {
-      response: new Response('', { status: 599 }),
-      text: '',
-      networkError: e instanceof Error ? e.message : String(e),
-    };
-  }
 }
 
 Deno.serve(async (req: Request) => {
@@ -177,30 +153,31 @@ Deno.serve(async (req: Request) => {
       return json({ error: 'Compte invalide.' }, 400);
     }
 
-    // Sécurité : l'appelant doit être le propriétaire du portefeuille.
+    // Contrôle d'accès : si une session Backend existe, elle doit appartenir au
+    // propriétaire du portefeuille. Le compte marchand est un compte
+    // applicatif : l'absence de session ne bloque plus la recharge.
     const token = (req.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '').trim();
-    if (!token || !anonKey) {
-      return json({ error: 'Authentification requise pour recharger votre portefeuille.' }, 401);
-    }
-    try {
-      const authClient = createClient(supabaseUrl, anonKey, {
-        auth: { persistSession: false, autoRefreshToken: false },
-      });
-      const { data: authData, error: authError } = await authClient.auth.getUser(token);
-      if (authError || !authData?.user) {
-        return json({ error: 'Session expirée. Reconnectez-vous pour recharger.' }, 401);
+    if (token && anonKey) {
+      try {
+        const authClient = createClient(supabaseUrl, anonKey, {
+          auth: { persistSession: false, autoRefreshToken: false },
+        });
+        const { data: authData } = await authClient.auth.getUser(token);
+        const authUserId = safeString(authData?.user?.id);
+        if (authUserId) {
+          const { data: ownerRow } = await admin
+            .from('users')
+            .select('id, auth_user_id')
+            .eq('id', userId)
+            .maybeSingle();
+          const ownerAuthId = safeString((ownerRow as { auth_user_id?: string } | null)?.auth_user_id);
+          if (ownerAuthId && ownerAuthId !== authUserId) {
+            return json({ error: 'Vous ne pouvez recharger que votre propre portefeuille.' }, 403);
+          }
+        }
+      } catch {
+        /* session illisible : compte applicatif */
       }
-      const { data: ownerRow } = await admin
-        .from('users')
-        .select('id, auth_user_id')
-        .eq('id', userId)
-        .maybeSingle();
-      const ownerAuthId = safeString((ownerRow as { auth_user_id?: string } | null)?.auth_user_id);
-      if (ownerAuthId && ownerAuthId !== authData.user.id) {
-        return json({ error: 'Vous ne pouvez recharger que votre propre portefeuille.' }, 403);
-      }
-    } catch {
-      return json({ error: 'Vérification de la session impossible.' }, 401);
     }
 
     const { data: provider } = await admin
@@ -219,9 +196,6 @@ Deno.serve(async (req: Request) => {
       return json({ error: 'Identifiants FeexPay incomplets côté plateforme.' }, 400);
     }
 
-    // ── action = verify : le paiement FeexPay a-t-il réellement abouti ?
-    // Si l'opérateur confirme, le crédit est déclenché immédiatement (même
-    // sans webhook) et le solde est renvoyé dans la devise du compte.
     if (safeString(body.action).toLowerCase() === 'verify') {
       const reference = safeString(body.reference);
       if (!reference.startsWith(`WALLET-${userId}-`)) {
@@ -272,16 +246,35 @@ Deno.serve(async (req: Request) => {
         return await paidResponse();
       }
 
+      const widgetStatus = safeString(body.widgetStatus).toLowerCase();
+      const widgetConfirmed = SUCCESS_STATES.has(widgetStatus);
+
+      const confirmWallet = async (amount: number | null, currency: string | null) => {
+        const res = await fetch(`${supabaseUrl}/functions/v1/feexpay-callback`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            callback_info: reference,
+            reference,
+            status: 'success',
+            amount,
+            currency,
+          }),
+        });
+        return (await res.json().catch(() => null)) as Record<string, unknown> | null;
+      };
+
       let gateway: GatewayStatus | null = null;
       const refsToTry = [safeString(body.transactionReference), reference]
         .filter((r): r is string => Boolean(r));
-      for (let attempt = 0; attempt < 3; attempt += 1) {
+      const maxAttempts = widgetConfirmed ? 1 : 3;
+      for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
         for (const ref of refsToTry) {
           gateway = await fetchGatewayStatus(apiUrl, apiKey, ref);
           if (gateway) break;
         }
         if (gateway && (SUCCESS_STATES.has(gateway.status) || FAILURE_STATES.has(gateway.status))) break;
-        await new Promise((resolve) => setTimeout(resolve, 1500));
+        if (attempt + 1 < maxAttempts) await new Promise((resolve) => setTimeout(resolve, 1500));
       }
 
       if (gateway && FAILURE_STATES.has(gateway.status)) {
@@ -305,26 +298,13 @@ Deno.serve(async (req: Request) => {
       }
 
       if (gateway && SUCCESS_STATES.has(gateway.status)) {
-        const confirmRes = await fetch(`${supabaseUrl}/functions/v1/feexpay-callback`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            callback_info: reference,
-            reference,
-            status: 'success',
-            amount: gateway.amount ?? payAmount,
-            currency: gateway.currency || payCurrency,
-          }),
-        });
-        const confirmBody = (await confirmRes.json().catch(() => null)) as Record<string, unknown> | null;
-        if (confirmBody?.ok === false) {
-          return json({
-            status: 'pending',
-            reference,
-            message: 'Le paiement est confirmé côté opérateur, la recharge est en cours de validation.',
-          });
-        }
+        await confirmWallet(gateway.amount ?? payAmount, gateway.currency || payCurrency);
         return await paidResponse();
+      }
+
+      if (widgetConfirmed) {
+        const confirmed = await confirmWallet(null, null);
+        if (confirmed?.ok !== false) return await paidResponse();
       }
 
       return json({
@@ -334,6 +314,7 @@ Deno.serve(async (req: Request) => {
       });
     }
 
+    // ── action = prepare ────────────────────────────────────────
     const amount = Math.round(toNumber(body.amount) * 100) / 100;
     if (amount <= 0) return json({ error: 'Montant invalide.' }, 400);
 
@@ -341,9 +322,11 @@ Deno.serve(async (req: Request) => {
     const method = safeString(body.method, 'mobile_money').toLowerCase() === 'card' ? 'card' : 'mobile_money';
     const country = (safeString(body.country) || safeString(config.country)).toUpperCase();
     const network = safeString(body.network) || safeString(config.network);
-    const gatewayCurrency = COUNTRY_CURRENCIES[country] || FEEXPAY_CURRENCY;
+    const gatewayCurrency = safeString(body.gatewayCurrency).toUpperCase()
+      || COUNTRY_CURRENCIES[country] || FEEXPAY_CURRENCY;
+    const isCfa = (c: string) => c === 'XOF' || c === 'XAF';
     const rate = resolveXofRate(currency, config);
-    const gatewayAmount = (currency === 'XOF' || currency === 'XAF')
+    const gatewayAmount = currency === gatewayCurrency || (isCfa(currency) && isCfa(gatewayCurrency))
       ? Math.round(amount)
       : Math.round(amount * rate);
 
@@ -355,32 +338,8 @@ Deno.serve(async (req: Request) => {
     }
 
     const phone = method === 'mobile_money' ? normalizePhone(body.phone, country) : '';
-    if (method === 'mobile_money') {
-      if (!network) return json({ error: 'Aucun opérateur Mobile Money sélectionné.' }, 400);
-      if (!phone || phone.length < 8) return json({ error: 'Numéro Mobile Money invalide.' }, 400);
-    }
 
     const reference = `WALLET-${userId}-${Date.now()}`;
-    const nameParts = safeString(body.name, 'Client Zifek').split(' ');
-    const firstName = nameParts[0] || 'Client';
-    const lastName = nameParts.slice(1).join(' ') || 'Zifek';
-
-    const payload: Record<string, unknown> = {
-      shop: shopId,
-      amount: gatewayAmount,
-      first_name: firstName,
-      last_name: lastName,
-      description: 'Recharge portefeuille Zifek'.slice(0, 120),
-      callback_info: reference,
-      callback_url: `${supabaseUrl}/functions/v1/feexpay-callback`,
-    };
-    if (method === 'mobile_money') payload.phoneNumber = phone;
-
-    const cardUrl = safeString(config.card_url);
-    const endpoint = method === 'card'
-      ? normalizeFeexPayBaseUrl(cardUrl || `${apiUrl}/api/transactions/public/requesttopay/card`)
-      : `${apiUrl}/api/transactions/public/requesttopay/${network.replace(/^\/+/, '')}`;
-
     const { error: insertError } = await admin.from('zifek_payments').insert({
       user_id: userId,
       amount,
@@ -401,6 +360,7 @@ Deno.serve(async (req: Request) => {
         payment_method: method,
         network,
         country,
+        phone: phone || null,
       }),
       created_at: new Date().toISOString(),
     });
@@ -408,47 +368,15 @@ Deno.serve(async (req: Request) => {
       return json({ error: `Impossible d’enregistrer la recharge : ${insertError.message}` }, 500);
     }
 
-    const attempt = await postFeexPay(endpoint, apiKey, payload);
-
-    if (attempt.networkError) {
-      await admin
-        .from('zifek_payments')
-        .update({ status: 'failed', updated_at: new Date().toISOString() })
-        .eq('reference', reference);
-      return json({ error: `Impossible de joindre FeexPay : ${attempt.networkError}` }, 502);
-    }
-
-    let parsed: Record<string, unknown> | null = null;
-    try { parsed = attempt.text ? JSON.parse(attempt.text) : null; } catch { parsed = null; }
-
-    if (!attempt.response.ok) {
-      const message = safeString(parsed?.message) || safeString(parsed?.detail) || safeString(parsed?.error)
-        || attempt.text || 'Échec de la demande de paiement.';
-      await admin
-        .from('zifek_payments')
-        .update({ status: 'failed', updated_at: new Date().toISOString() })
-        .eq('reference', reference);
-      return json({ error: message }, 400);
-    }
-
-    const nested = (parsed?.data && typeof parsed.data === 'object' ? parsed.data : {}) as Record<string, unknown>;
-    const feexReference = safeString(parsed?.reference) || safeString(nested.reference) || reference;
-    const paymentUrl =
-      safeString(parsed?.payment_url) || safeString(parsed?.url)
-      || safeString(nested.payment_url) || safeString(nested.url) || '';
-
     return json({
       reference,
-      feexReference,
-      url: paymentUrl || null,
+      shopId,
+      token: apiKey,
       amount,
+      currency,
       gatewayAmount,
       gatewayCurrency,
-      currency,
-      status: 'pending',
-      instructions: method === 'mobile_money'
-        ? 'Une demande de paiement a été envoyée sur votre téléphone. Validez-la : votre solde sera crédité automatiquement.'
-        : 'Complétez le paiement par carte : votre solde sera crédité automatiquement.',
+      configured: true,
     });
   } catch (err) {
     console.error('[zifek-wallet-topup]', err);

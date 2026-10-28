@@ -19,6 +19,7 @@ import VotePanel from './zcall/components/VotePanel';
 import YoutubePanel from './zcall/components/YoutubePanel';
 import HostControls from './zcall/components/HostControls';
 import SignupModal from './zcall/components/SignupModal';
+import CameraTestPanel from './zcall/components/CameraTestPanel';
 
 // ─── Logo de marque ZIFEK ───────────────────────────────────────────────
 const BRAND_LOGO = 'https://storage.helloreaddy.io/project_files/59392c9e-e303-496e-bac1-59ba5941cf65/07452721-5131-4b23-922e-acc73d68a0a9_compressed_zifek.webp';
@@ -62,6 +63,7 @@ export default function ZCallRoomPage() {
   const [displayName, setDisplayName] = useState('');
   const [panel, setPanel] = useState<Panel>('none');
   const [showSignup, setShowSignup] = useState(false);
+  const [cameraTestOpen, setCameraTestOpen] = useState(false);
   const [recordMsg, setRecordMsg] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
 
@@ -337,6 +339,7 @@ export default function ZCallRoomPage() {
   if (!joined && meeting) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-background-50 p-4">
+        <CameraTestPanel open={cameraTestOpen} onClose={() => setCameraTestOpen(false)} />
         <div className="max-w-md w-full">
           <div className="bg-background-50 border border-background-200/70 rounded-2xl p-8 text-center">
             <div className="w-20 h-20 mx-auto mb-4 rounded-2xl overflow-hidden border border-background-200/70 bg-background-100">
@@ -390,6 +393,16 @@ export default function ZCallRoomPage() {
                 </p>
               )}
             </div>
+
+            {!isLive || isHost ? (
+              <button
+                onClick={() => setCameraTestOpen(true)}
+                className="w-full mb-2 py-2.5 bg-background-100 text-foreground-700 rounded-full text-xs font-semibold cursor-pointer hover:bg-background-200/70 transition-colors flex items-center justify-center gap-2 whitespace-nowrap"
+              >
+                <i className="ri-vidicon-line"></i>
+                Tester ma caméra
+              </button>
+            ) : null}
 
             <button
               onClick={handleJoin}

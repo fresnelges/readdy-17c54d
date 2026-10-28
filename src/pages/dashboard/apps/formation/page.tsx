@@ -4,6 +4,7 @@ import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 import CategoryManager from './components/CategoryManager';
 import CatalogTab from './components/CatalogTab';
+import TrackingTab from './components/TrackingTab';
 
 interface Formation {
   id: number;
@@ -30,7 +31,7 @@ interface SubCategory {
 export default function FormationPage() {
   const { user } = useAuth();
   const navigate = useNavigate();
-  const [tab, setTab] = useState<'mine' | 'catalogue'>('mine');
+  const [tab, setTab] = useState<'mine' | 'catalogue' | 'tracking'>('mine');
   const [formations, setFormations] = useState<Formation[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [subs, setSubs] = useState<SubCategory[]>([]);
@@ -172,9 +173,19 @@ export default function FormationPage() {
         >
           Catalogue
         </button>
+        <button
+          onClick={() => setTab('tracking')}
+          className={`px-4 py-1.5 rounded-full text-sm font-medium whitespace-nowrap transition-colors cursor-pointer ${tab === 'tracking' ? 'bg-background-50 text-foreground-900 shadow-sm' : 'text-foreground-500 hover:text-foreground-700'}`}
+        >
+          Suivi &amp; inscrits
+        </button>
       </div>
 
       {tab === 'catalogue' && <CatalogTab />}
+
+      {tab === 'tracking' && user && (
+        <TrackingTab userId={user.id} currency={user.monaie || 'MAD'} />
+      )}
 
       {tab === 'mine' && (<>
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">

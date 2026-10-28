@@ -34,7 +34,7 @@ import {
 
 const GRID_LIMIT = 9;
 const FEATURED_LIMIT = 3;
-const FEATURED_PRODUCTS_LIMIT = 4;
+const FEATURED_PRODUCTS_LIMIT = 3;
 
 export default function MixteHome() {
   const { tenant, theme, isTenant } = useTenant();

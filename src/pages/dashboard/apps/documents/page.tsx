@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useAuth } from '@/hooks/useAuth';
 import {
   fetchDocuments,
@@ -16,6 +16,7 @@ import {
   type DocFolder,
   type DocType,
 } from '@/lib/documents';
+import { importDocumentFile, IMPORT_ACCEPT } from '@/lib/docImport';
 import DocumentEditorModal from '../file-manager/components/DocumentEditorModal';
 import DocsShareModal from '@/components/feature/DocsShareModal';
 import ShareLinksPanel from './components/ShareLinksPanel';
@@ -56,6 +57,10 @@ export default function DocumentsPage() {
   // Création de dossier
   const [showCreateFolder, setShowCreateFolder] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
+
+  // Import de fichiers depuis l'appareil
+  const importInputRef = useRef<HTMLInputElement | null>(null);
+  const [importing, setImporting] = useState(false);
 
   // Déplacement
   const [moveDoc, setMoveDoc] = useState<DocDocument | null>(null);
@@ -275,6 +280,25 @@ export default function DocumentsPage() {
     setRenameName('');
   };
 
+  const handleImportFiles = async (files: FileList | null) => {
+    if (!user || !files || files.length === 0) return;
+    setImporting(true);
+    setError(null);
+    const created: DocDocument[] = [];
+    const failures: string[] = [];
+    for (const file of Array.from(files)) {
+      try {
+        created.push(await importDocumentFile(user.id, file, currentFolderId));
+      } catch (err) {
+        failures.push(`${file.name} — ${err instanceof Error ? err.message : 'import impossible'}`);
+      }
+    }
+    if (created.length > 0) setDocuments((prev) => [...created, ...prev]);
+    if (failures.length > 0) setError(failures.join(' · '));
+    setImporting(false);
+    if (importInputRef.current) importInputRef.current.value = '';
+  };
+
   return (
     <div className="p-4 md:p-6">
       {/* En-tête */}
@@ -287,8 +311,27 @@ export default function DocumentsPage() {
           <p className="text-sm text-foreground-500 mt-1">
             {documents.length} document{documents.length !== 1 ? 's' : ''} · {folders.length} dossier{folders.length !== 1 ? 's' : ''}
           </p>
+          <p className="text-xs text-foreground-400 mt-1">
+            Créez un document ou importez un fichier Word, Excel, PowerPoint, CSV ou PDF depuis votre appareil.
+          </p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
+          <input
+            ref={importInputRef}
+            type="file"
+            multiple
+            accept={IMPORT_ACCEPT}
+            className="hidden"
+            onChange={(e) => void handleImportFiles(e.target.files)}
+          />
+          <button
+            onClick={() => importInputRef.current?.click()}
+            disabled={importing}
+            className="flex items-center gap-2 px-4 py-2.5 bg-accent-500 text-background-50 rounded-full text-sm font-medium whitespace-nowrap cursor-pointer hover:bg-accent-600 transition-colors disabled:opacity-60 disabled:cursor-wait"
+          >
+            <i className={importing ? 'ri-loader-4-line animate-spin' : 'ri-upload-cloud-2-line'}></i>
+            {importing ? 'Import…' : 'Importer un fichier'}
+          </button>
           <button
             onClick={() => setShowCreateFolder(true)}
             className="flex items-center gap-2 px-4 py-2.5 bg-background-100 text-foreground-800 rounded-full text-sm font-medium whitespace-nowrap cursor-pointer hover:bg-background-200/70 transition-colors"

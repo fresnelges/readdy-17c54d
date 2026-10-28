@@ -63,6 +63,7 @@ interface BaseNavItem {
 
 const BASE_NAV_ITEMS: BaseNavItem[] = [
   { icon: 'ri-dashboard-line', label: 'Tableau de bord', tkey: 'dash.dashboard', path: '/dashboard' },
+  { icon: 'ri-sun-line', label: 'Mon activité du jour', path: '/dashboard/activite' },
   { icon: 'ri-shopping-bag-3-line', label: 'Produits', tkey: 'dash.products', path: '/dashboard/products' },
   { icon: 'ri-archive-line', label: 'Gestion de stock', path: '/dashboard/gestion-stock' },
   { icon: 'ri-shopping-cart-2-line', label: 'Ma caisse', tkey: 'dash.caisse', path: '/dashboard/caisse', appPage: 'caisse' },
@@ -92,6 +93,72 @@ const BASE_NAV_ITEMS: BaseNavItem[] = [
   { icon: 'ri-palette-line', label: 'ThemeStore', tkey: 'dash.themestore', path: '/dashboard/themestore' },
   { icon: 'ri-settings-3-line', label: 'Paramètres', tkey: 'dash.settings', path: '/dashboard/settings' },
 ];
+
+/**
+ * Regroupement du menu latéral.
+ * Objectif : un commerçant qui arrive doit voir peu de lignes. Les fonctions
+ * avancées sont rangées dans des sections dépliables, ouvertes uniquement
+ * quand on en a besoin (ou quand une page de la section est active).
+ */
+const NAV_GROUPS: { key: string; label: string; icon: string; paths: string[] }[] = [
+  {
+    key: 'vente',
+    label: 'Vendre',
+    icon: 'ri-store-3-line',
+    paths: [
+      '/dashboard/products',
+      '/dashboard/gestion-stock',
+      '/dashboard/caisse',
+      '/dashboard/services',
+      '/dashboard/orders',
+      '/dashboard/customers',
+      '/dashboard/credit',
+      '/dashboard/restaurant',
+      '/dashboard/marketplace',
+    ],
+  },
+  {
+    key: 'communication',
+    label: 'Clients & communication',
+    icon: 'ri-megaphone-line',
+    paths: ['/dashboard/messages', '/dashboard/missions', '/dashboard/besoins'],
+  },
+  {
+    key: 'finance',
+    label: 'Argent',
+    icon: 'ri-wallet-3-line',
+    paths: ['/dashboard/wallet', '/dashboard/payments', '/dashboard/revendeur', '/dashboard/abonnement'],
+  },
+  {
+    key: 'site',
+    label: 'Mon site internet',
+    icon: 'ri-global-line',
+    paths: ['/dashboard/mon-siteweb', '/dashboard/themestore', '/dashboard/mylinks-stats'],
+  },
+  {
+    key: 'croissance',
+    label: 'Croissance & outils',
+    icon: 'ri-line-chart-line',
+    paths: ['/dashboard/analytics', '/dashboard/appstore', '/dashboard/apps'],
+  },
+  {
+    key: 'entreprise',
+    label: 'Mon entreprise',
+    icon: 'ri-building-4-line',
+    paths: ['/dashboard/core', '/dashboard/users', '/dashboard/journal'],
+  },
+  {
+    key: 'systeme',
+    label: 'Contenus & réglages',
+    icon: 'ri-settings-3-line',
+    paths: ['/dashboard/media', '/dashboard/documents', '/dashboard/storage', '/dashboard/socle', '/dashboard/settings'],
+  },
+];
+
+function groupKeyForPath(path: string): string | null {
+  const found = NAV_GROUPS.find((g) => g.paths.includes(path));
+  return found ? found.key : null;
+}
 
 // Entrée dédiée aux commerces de restauration (affichée seulement si typecompte = 2).
 const RESTAURANT_NAV_ITEM: BaseNavItem = {
@@ -259,6 +326,28 @@ export default function DashboardLayout() {
     }
   });
   const [searchQuery, setSearchQuery] = useState('');
+  /** Sections du menu dépliées (accordéons) — mémorisées d'une visite à l'autre. */
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(() => {
+    try {
+      const raw = localStorage.getItem('zifek-nav-groups');
+      if (raw) return JSON.parse(raw) as Record<string, boolean>;
+    } catch {
+      /* stockage indisponible */
+    }
+    return { vente: true };
+  });
+
+  const toggleGroup = useCallback((key: string) => {
+    setOpenGroups((prev) => {
+      const next = { ...prev, [key]: !prev[key] };
+      try {
+        localStorage.setItem('zifek-nav-groups', JSON.stringify(next));
+      } catch {
+        /* stockage indisponible */
+      }
+      return next;
+    });
+  }, []);
   const [siteUrl, setSiteUrl] = useState<string>('');
   const [isCustomDomain, setIsCustomDomain] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -521,6 +610,14 @@ export default function DashboardLayout() {
   useEffect(() => {
     setAccountMenuOpen(false);
     setNotificationsOpen(false);
+  }, [location.pathname]);
+
+  // Ouvre automatiquement la section qui contient la page consultée, pour que
+  // l'élément actif soit toujours visible après un clic.
+  useEffect(() => {
+    const key = groupKeyForPath(location.pathname);
+    if (!key) return;
+    setOpenGroups((prev) => (prev[key] ? prev : { ...prev, [key]: true }));
   }, [location.pathname]);
 
   // Charge les notifications quand l'utilisateur est disponible
@@ -889,6 +986,25 @@ export default function DashboardLayout() {
     );
   };
 
+  // Menu groupé : l'accueil reste seul en haut, les autres liens sont rangés
+  // dans des sections dépliables (Vendre, Argent, Mon site…).
+  const dashboardItem = baseFiltered.find((item) => item.path === '/dashboard') || null;
+  const groupedBase = NAV_GROUPS
+    .map((group) => ({
+      ...group,
+      items: baseFiltered.filter((item) => item.path !== '/dashboard' && group.paths.includes(item.path)),
+    }))
+    .filter((group) => group.items.length > 0);
+  const dayActivityItem = baseFiltered.find((item) => item.path === '/dashboard/activite') || null;
+  const ungroupedBase = baseFiltered.filter(
+    (item) =>
+      item.path !== '/dashboard' &&
+      item.path !== '/dashboard/activite' &&
+      !NAV_GROUPS.some((group) => group.paths.includes(item.path)),
+  );
+  const appsOpen = !!openGroups.apps;
+  const hasActiveApp = allowedApps.some((app) => isActive(`/dashboard/${app.nompage}`));
+
   return (
     <div className="min-h-screen bg-background-100 flex overflow-x-hidden">
       {mobileMenuOpen && (
@@ -988,34 +1104,82 @@ export default function DashboardLayout() {
                 </>
               ) : (
                 <>
-                  {baseBeforeApps.map((item) => renderBaseLink(item))}
-                  {allowedApps.length > 0 && (
-                    <div className="pt-1">
-                      <div className="px-3 pb-1 flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-foreground-300">
-                        <i className="ri-pushpin-2-fill"></i>
-                        Apps épinglées
-                      </div>
-                      <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
-                        <SortableContext items={allowedApps.map((a) => a.nompage)} strategy={verticalListSortingStrategy}>
-                          <div className="space-y-0.5">
-                            {allowedApps.map((app) => (
-                              <SortableNavApp
-                                key={app.nompage}
-                                id={app.nompage}
-                                to={`/dashboard/${app.nompage}`}
-                                icon={app.icon}
-                                label={app.label}
-                                active={isActive(`/dashboard/${app.nompage}`)}
-                                badge={app.nompage === 'customer-support' ? unreadContactCount : 0}
-                                onNavigate={() => setMobileMenuOpen(false)}
-                              />
-                            ))}
+                  {dashboardItem && renderBaseLink(dashboardItem)}
+                  {dayActivityItem && renderBaseLink(dayActivityItem)}
+                  {groupedBase.map((group) => {
+                    const open = !!openGroups[group.key];
+                    const active = group.items.some((item) => isActive(item.path));
+                    return (
+                      <div key={group.key} className="pt-0.5">
+                        <button
+                          type="button"
+                          onClick={() => toggleGroup(group.key)}
+                          className={`w-full flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium transition-colors cursor-pointer ${
+                            active
+                              ? 'text-primary-700 font-semibold'
+                              : 'text-foreground-700 hover:bg-background-100 hover:text-foreground-950'
+                          }`}
+                          aria-expanded={open}
+                        >
+                          <i className={`${group.icon} text-lg w-5 h-5 flex items-center justify-center flex-shrink-0`}></i>
+                          <span className="leading-snug flex-1 text-left">{group.label}</span>
+                          {active && <span className="w-1.5 h-1.5 rounded-full bg-primary-500 flex-shrink-0"></span>}
+                          <i className={`ri-arrow-down-s-line text-base text-foreground-400 transition-transform flex-shrink-0 ${open ? 'rotate-180' : ''}`}></i>
+                        </button>
+                        {open && (
+                          <div className="mt-0.5 ml-4 pl-2 border-l border-background-200/70 space-y-0.5">
+                            {group.items.map((item) => renderBaseLink(item))}
                           </div>
-                        </SortableContext>
-                      </DndContext>
+                        )}
+                      </div>
+                    );
+                  })}
+                  {ungroupedBase.length > 0 && (
+                    <div className="space-y-0.5 pt-0.5">
+                      {ungroupedBase.map((item) => renderBaseLink(item))}
                     </div>
                   )}
-                  {baseAfterApps.map((item) => renderBaseLink(item))}
+                  {allowedApps.length > 0 && (
+                    <div className="pt-0.5">
+                      <button
+                        type="button"
+                        onClick={() => toggleGroup('apps')}
+                        className={`w-full flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium transition-colors cursor-pointer ${
+                          hasActiveApp
+                            ? 'text-primary-700 font-semibold'
+                            : 'text-foreground-700 hover:bg-background-100 hover:text-foreground-950'
+                        }`}
+                        aria-expanded={appsOpen}
+                      >
+                        <i className="ri-pushpin-2-line text-lg w-5 h-5 flex items-center justify-center flex-shrink-0"></i>
+                        <span className="leading-snug flex-1 text-left">Mes applications</span>
+                        <span className="text-[10px] font-semibold text-foreground-400 flex-shrink-0">{allowedApps.length}</span>
+                        <i className={`ri-arrow-down-s-line text-base text-foreground-400 transition-transform flex-shrink-0 ${appsOpen ? 'rotate-180' : ''}`}></i>
+                      </button>
+                      {appsOpen && (
+                        <div className="mt-0.5 ml-4 pl-2 border-l border-background-200/70">
+                          <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
+                            <SortableContext items={allowedApps.map((a) => a.nompage)} strategy={verticalListSortingStrategy}>
+                              <div className="space-y-0.5">
+                                {allowedApps.map((app) => (
+                                  <SortableNavApp
+                                    key={app.nompage}
+                                    id={app.nompage}
+                                    to={`/dashboard/${app.nompage}`}
+                                    icon={app.icon}
+                                    label={app.label}
+                                    active={isActive(`/dashboard/${app.nompage}`)}
+                                    badge={app.nompage === 'customer-support' ? unreadContactCount : 0}
+                                    onNavigate={() => setMobileMenuOpen(false)}
+                                  />
+                                ))}
+                              </div>
+                            </SortableContext>
+                          </DndContext>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </>
               )}
             </div>

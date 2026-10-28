@@ -22,11 +22,27 @@ export default function VideoTile({ stream, name, muted, isLocal, videoOff, scre
     const el = ref.current;
     if (!el) return;
     if (el.srcObject !== stream) el.srcObject = stream;
+    if (stream) {
+      // Les navigateurs peuvent bloquer la lecture automatique d'un flux
+      // distant (surtout avec le son) : on la relance explicitement.
+      const played = el.play();
+      if (played && typeof played.catch === 'function') played.catch(() => { /* clic utilisateur requis */ });
+    }
   }, [stream]);
 
   return (
     <div className="relative bg-foreground-950 rounded-xl overflow-hidden aspect-video flex items-center justify-center">
-      <video ref={ref} autoPlay playsInline muted={muted} className="w-full h-full object-cover" />
+      <video
+        ref={ref}
+        autoPlay
+        playsInline
+        muted={muted}
+        className="w-full h-full object-cover"
+        onClick={(e) => {
+          const el = e.currentTarget;
+          if (el.paused) void el.play().catch(() => {});
+        }}
+      />
       {videoOff && (
         <div className="absolute inset-0 flex items-center justify-center bg-foreground-950">
           <div className="w-14 h-14 rounded-full bg-white/10 flex items-center justify-center">

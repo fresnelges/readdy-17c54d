@@ -289,13 +289,22 @@ export default function DashboardPage() {
       </div>
 
       {/* Welcome */}
-      <div className="mb-6 md:mb-8">
-        <h2 className="text-xl md:text-2xl font-bold font-heading text-foreground-950 mb-1">
-          Bonjour, {user.name.split(' ')[0]} !
-        </h2>
-        <p className="text-sm text-foreground-500">
-          Voici un aperçu de votre activité sur {user.nomcommerce}
-        </p>
+      <div className="mb-6 md:mb-8 flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
+        <div>
+          <h2 className="text-xl md:text-2xl font-bold font-heading text-foreground-950 mb-1">
+            Bonjour, {user.name.split(' ')[0]} !
+          </h2>
+          <p className="text-sm text-foreground-500">
+            Voici un aperçu de votre activité sur {user.nomcommerce}
+          </p>
+        </div>
+        <Link
+          to="/dashboard/activite"
+          className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-full bg-primary-500 text-background-50 text-sm font-semibold whitespace-nowrap hover:bg-primary-600 transition-colors cursor-pointer flex-shrink-0"
+        >
+          <i className="ri-sun-line"></i>
+          Mon activité du jour
+        </Link>
       </div>
 
       {/* Onboarding « vivant » : étapes cochées automatiquement + progression */}
@@ -663,6 +672,7 @@ export default function DashboardPage() {
         <h3 className="text-sm font-semibold text-foreground-700 mb-3">Actions rapides</h3>
         <div className="flex flex-wrap gap-2">
           {([
+            { icon: 'ri-sun-line', label: 'Mon activité du jour', link: '/dashboard/activite', color: 'bg-primary-500 text-background-50 hover:bg-primary-600' },
             { icon: 'ri-add-line', label: 'Ajouter un produit', link: '/dashboard/products', color: 'bg-foreground-950 text-background-50 hover:bg-foreground-800' },
             { icon: 'ri-service-line', label: 'Créer un service', link: '/dashboard/services', color: 'bg-accent-500 text-background-50 hover:bg-accent-600' },
             { icon: 'ri-calendar-event-line', label: 'Événements', link: '/dashboard/events', color: 'bg-background-50 border border-background-200/70 text-foreground-700 hover:bg-background-100' },
@@ -692,93 +702,33 @@ export default function DashboardPage() {
         </div>
       </div>
 
-      {/* Getting Started */}
-      <div className="bg-background-50 border border-background-200/70 rounded-lg p-5 md:p-6">
-        <div className="flex items-start gap-4">
-          <div className="w-10 h-10 rounded-full bg-primary-100 flex items-center justify-center flex-shrink-0">
-            <i className="ri-rocket-line text-primary-600 text-lg"></i>
-          </div>
-          <div>
-            <h3 className="text-base font-semibold font-heading text-foreground-950 mb-2">
-              Commencez à construire votre boutique
-            </h3>
-            <p className="text-sm text-foreground-500 mb-4 leading-relaxed">
-              Votre espace ZIFEK est prêt. Ajoutez vos premiers produits ou services, personnalisez votre boutique, et commencez à vendre.
-            </p>
-            <div className="flex flex-col sm:flex-row gap-3">
-              <Link
-                to="/dashboard/products"
-                className="flex items-center gap-2 px-5 py-2.5 bg-primary-500 text-background-50 rounded-full text-sm font-medium whitespace-nowrap hover:bg-primary-600 transition-colors cursor-pointer"
-              >
-                <i className="ri-add-line"></i>
-                Ajouter mon premier produit
-              </Link>
-              <Link
-                to="/dashboard/analytics"
-                className="flex items-center gap-2 px-5 py-2.5 border border-background-200/70 text-foreground-700 rounded-full text-sm font-medium whitespace-nowrap hover:bg-background-100 transition-colors cursor-pointer"
-              >
-                <i className="ri-play-circle-line"></i>
-                Voir les statistiques
-              </Link>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Info Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-6">
-        <div className="bg-background-50 border border-background-200/70 rounded-lg p-5">
-          <h4 className="text-sm font-semibold text-foreground-700 mb-3 flex items-center gap-2">
-            <i className="ri-information-line text-accent-500"></i>
-            Informations boutique
-          </h4>
-          <div className="space-y-2 text-sm">
-            <div className="flex justify-between">
-              <span className="text-foreground-500">Nom</span>
-              <span className="text-foreground-900 font-medium">{user.nomcommerce}</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-foreground-500">Type</span>
-              <span className="text-foreground-900 font-medium capitalize">{user.type}</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-foreground-500">Devise</span>
-              <span className="text-foreground-900 font-medium">{user.monaie}</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-foreground-500">Plan</span>
-              <span className="text-foreground-900 font-medium">
-                {user.package === 0 ? 'Gratuit' : user.package === 1 ? 'Partenaire' : user.package === 2 ? 'Business' : 'Premium'}
+      {/* Explorer : raccourcis vers les espaces regroupés du menu */}
+      <div className="mb-6 md:mb-8">
+        <h3 className="text-sm font-semibold text-foreground-700 mb-3">Explorer mon espace</h3>
+        <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-3">
+          {([
+            { icon: 'ri-store-3-line', label: 'Vendre', desc: 'Produits, commandes, clients', link: '/dashboard/products' },
+            { icon: 'ri-wallet-3-line', label: 'Argent', desc: 'Portefeuille & paiements', link: '/dashboard/wallet' },
+            { icon: 'ri-global-line', label: 'Mon site', desc: 'Thèmes et pages', link: '/dashboard/mon-siteweb' },
+            { icon: 'ri-megaphone-line', label: 'Communication', desc: 'Messages, missions', link: '/dashboard/messages' },
+            { icon: 'ri-line-chart-line', label: 'Croissance', desc: 'Statistiques & apps', link: '/dashboard/analytics' },
+            { icon: 'ri-settings-3-line', label: 'Réglages', desc: 'Contenus & paramètres', link: '/dashboard/settings' },
+          ] as Array<{ icon: string; label: string; desc: string; link: string }>).map((item) => (
+            <Link
+              key={item.label}
+              to={item.link}
+              className="group bg-background-50 border border-background-200/70 rounded-lg p-4 hover:border-primary-300/70 hover:bg-primary-50/30 transition-colors cursor-pointer"
+            >
+              <span className="w-9 h-9 rounded-lg bg-background-100 text-foreground-700 flex items-center justify-center mb-2 group-hover:bg-primary-100 group-hover:text-primary-700 transition-colors">
+                <i className={`${item.icon} text-lg`}></i>
               </span>
-            </div>
-          </div>
-        </div>
-
-        <div className="bg-background-50 border border-background-200/70 rounded-lg p-5">
-          <h4 className="text-sm font-semibold text-foreground-700 mb-3 flex items-center gap-2">
-            <i className="ri-lightbulb-line text-primary-500"></i>
-            Conseils ZIFEK
-          </h4>
-          <ul className="space-y-2.5 text-sm text-foreground-600">
-            <li className="flex items-start gap-2">
-              <i className="ri-checkbox-circle-line text-accent-500 mt-0.5"></i>
-              Ajoutez au moins 5 produits pour attirer plus de clients
-            </li>
-            <li className="flex items-start gap-2">
-              <i className="ri-checkbox-circle-line text-accent-500 mt-0.5"></i>
-              Personnalisez les couleurs de votre boutique
-            </li>
-            <li className="flex items-start gap-2">
-              <i className="ri-checkbox-circle-line text-accent-500 mt-0.5"></i>
-              Connectez une passerelle de paiement
-            </li>
-            <li className="flex items-start gap-2">
-              <i className="ri-checkbox-circle-line text-accent-500 mt-0.5"></i>
-              Utilisez l&apos;IA pour générer vos descriptions
-            </li>
-          </ul>
+              <p className="text-sm font-semibold text-foreground-900">{item.label}</p>
+              <p className="text-[11px] text-foreground-500 mt-0.5">{item.desc}</p>
+            </Link>
+          ))}
         </div>
       </div>
+
     </div>
   );
 }

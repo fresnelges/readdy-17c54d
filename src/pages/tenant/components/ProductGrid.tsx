@@ -59,70 +59,72 @@ function ProductCard({
   return (
     <div
       data-product-shop="true"
-      className="bg-background-50 border border-background-200/70 rounded-lg overflow-hidden hover:border-background-300/60 transition-all duration-200 group flex flex-col"
+      className="group relative flex flex-col overflow-hidden rounded-xl border border-background-200/70 bg-background-50 transition-all duration-300 hover:-translate-y-0.5 hover:border-primary-300/80"
     >
-      <Link to={`/product/${product.id}`} className="block h-48 bg-background-100 overflow-hidden relative no-underline">
+      <Link to={`/product/${product.id}`} className="relative block aspect-[4/3] bg-background-100 overflow-hidden no-underline">
         {imgSrc ? (
           <img
             src={imgSrc}
             alt={product.name}
-            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+            title={`${product.name} — produit`}
+            className="w-full h-full object-cover object-top transition-transform duration-500 group-hover:scale-[1.06]"
           />
         ) : (
           <div className="w-full h-full flex items-center justify-center">
             <i className="ri-shopping-bag-line text-3xl text-foreground-300"></i>
           </div>
         )}
-        <div className="absolute top-2 left-2 flex flex-col items-start gap-1">
+        <div className="absolute inset-0 bg-gradient-to-t from-foreground-950/70 via-foreground-950/5 to-transparent"></div>
+        <div className="absolute top-2.5 left-2.5 flex flex-col items-start gap-1">
           {badge && (
-            <span className="px-2 py-0.5 bg-accent-500 text-background-50 rounded-full text-xs font-semibold flex items-center gap-1">
-              <i className="ri-star-fill text-[10px]"></i>
+            <span className="px-2 py-0.5 bg-accent-500 text-background-50 rounded-full text-[10px] font-bold flex items-center gap-1">
+              <i className="ri-star-fill text-[9px]"></i>
               {badge}
             </span>
           )}
-          {digital && (
-            <span className="px-2 py-0.5 bg-secondary-500 text-background-50 rounded-full text-xs font-semibold flex items-center gap-1">
-              <i className="ri-download-cloud-2-line"></i>
-            </span>
-          )}
           {promo && (
-            <span className="px-2 py-0.5 bg-primary-500 text-background-50 rounded-full text-xs font-semibold">
+            <span className="px-2 py-0.5 bg-primary-500 text-background-50 rounded-full text-[10px] font-bold">
               Promo
             </span>
           )}
         </div>
+        {digital && (
+          <span className="absolute top-2.5 right-2.5 w-7 h-7 rounded-full bg-background-50/90 text-secondary-700 flex items-center justify-center">
+            <i className="ri-download-cloud-2-line text-xs"></i>
+          </span>
+        )}
+        <span className="absolute bottom-2.5 left-2.5 flex items-baseline gap-1.5 rounded-full bg-background-50/95 px-2.5 py-1">
+          {promo && product.discount_price != null ? (
+            <>
+              <span className="text-xs md:text-sm font-bold text-primary-700">{display(Number(product.discount_price), cur)}</span>
+              <span className="text-[10px] text-foreground-400 line-through">{display(price, cur)}</span>
+            </>
+          ) : (
+            <span className="text-xs md:text-sm font-bold text-primary-700">{price ? display(price, cur) : 'Gratuit'}</span>
+          )}
+        </span>
       </Link>
-      <div className="p-4 flex flex-col flex-1">
+      <div className="flex flex-col flex-1 p-3.5 md:p-4">
         <Link to={`/product/${product.id}`} className="no-underline">
-          <h3 className="text-sm font-semibold text-foreground-900 mb-1 line-clamp-2 hover:text-primary-600 transition-colors">
+          <h3 className="text-sm font-semibold text-foreground-900 line-clamp-2 group-hover:text-primary-700 transition-colors">
             {product.name}
           </h3>
         </Link>
-        <div className="flex items-center gap-2 mt-auto pt-2">
-          {promo && product.discount_price != null ? (
-            <>
-              <span className="text-base font-bold text-primary-600">{display(Number(product.discount_price), cur)}</span>
-              <span className="text-xs text-foreground-400 line-through">{display(price, cur)}</span>
-            </>
-          ) : (
-            <span className="text-base font-bold text-primary-600">{price ? display(price, cur) : ''}</span>
-          )}
-        </div>
         {price > 0 && original(eff, cur) && (
-          <span className="block mt-0.5 text-[11px] text-foreground-400">{original(eff, cur)}</span>
+          <span className="block mt-1 text-[10px] text-foreground-400">{original(eff, cur)}</span>
         )}
         <button
           type="button"
           onClick={() => onAdd(product)}
           disabled={outOfStock}
-          className={`mt-3 w-full flex items-center justify-center gap-2 py-2 rounded-md text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+          className={`mt-3 w-full flex items-center justify-center gap-1.5 py-2 rounded-lg text-[11px] md:text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
             outOfStock
               ? 'bg-background-100 text-foreground-400 cursor-not-allowed'
-              : 'bg-primary-500 text-background-50 hover:bg-primary-600'
+              : 'bg-primary-50 text-primary-700 hover:bg-primary-500 hover:text-background-50'
           }`}
         >
           <i className={digital ? 'ri-download-2-line' : 'ri-shopping-cart-line'}></i>
-          {outOfStock ? 'Rupture de stock' : 'Ajouter au panier'}
+          {outOfStock ? 'Rupture de stock' : digital ? 'Acheter' : 'Ajouter au panier'}
         </button>
       </div>
     </div>

@@ -1,17 +1,28 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '@/lib/supabase';
+import { useAuth } from '@/hooks/useAuth';
 import {
+  FEEXPAY_MIN_AMOUNT,
+  computeFeexPayAmount,
   getFeexPayActiveCountries,
+  getFeexPayGatewayCurrency,
+  isFeexPayAmountValid,
   resolveFeexPayNetworks,
+  resolveXofRateFor,
   type FeexPayConfig,
 } from '@/lib/feexpay';
 import { CURRENCIES, normalizeCurrency } from '@/lib/currency';
+import FeexPayModal, { type FeexPayWidgetState } from '@/components/feature/FeexPayModal';
+import { readWidgetOutcome } from '@/lib/shopPayment';
 
 // ─────────────────────────────────────────────────────────────
-// Recharge du portefeuille Zifek via Mobile Money (FeexPay).
-// Même tunnel que le paiement d'abonnement : le client reçoit une
-// demande de paiement sur son téléphone, la valide, et le solde est
-// crédité automatiquement dès la confirmation de l'opérateur.
+// Recharge du portefeuille Zifek via la MODALE FeexPay.
+//
+// Exactement le même tunnel que le checkout d'une boutique :
+//   1. on prépare la recharge côté serveur (référence + identifiants) ;
+//   2. la modale FeexPay s'ouvre ici même (pays, opérateur, téléphone) ;
+//   3. dès que le paiement est validé, le solde est crédité et l'écran de
+//      succès s'affiche immédiatement — plus de page « paiement en cours ».
 // ─────────────────────────────────────────────────────────────
 
 interface Props {
@@ -22,31 +33,57 @@ interface Props {
   onCredited: () => void;
 }
 
+type Phase = 'form' | 'preparing' | 'widget' | 'verifying' | 'paid' | 'pending';
+
 const PRESETS = [500, 1000, 2500, 5000];
 
+const formatMoney = (value: number): string =>
+  (Number(value) || 0).toLocaleString('fr-FR', { maximumFractionDigits: 2 });
+
+interface PrepareResult {
+  reference: string;
+  shopId: string;
+  token: string;
+  amount: number;
+  currency: string;
+  gatewayAmount: number;
+  gatewayCurrency: string;
+}
+
+interface VerifyResult {
+  status: 'paid' | 'failed' | 'pending';
+  creditedAmount?: number;
+  creditedCurrency?: string;
+  balance?: number;
+  message?: string;
+}
+
 export default function WalletTopUpModal({ open, userId, currency, onClose, onCredited }: Props) {
+  const { user } = useAuth();
   const [config, setConfig] = useState<FeexPayConfig | null>(null);
-  // Devise de la recharge : par défaut celle du compte (commerçant ou client),
-  // modifiable si l'utilisateur souhaite recharger dans une autre devise.
   const [payCurrency, setPayCurrency] = useState(() => normalizeCurrency(currency || 'MAD'));
   const [amount, setAmount] = useState<number>(1000);
   const [country, setCountry] = useState('');
   const [network, setNetwork] = useState('');
-  const [phone, setPhone] = useState('');
-  const [submitting, setSubmitting] = useState(false);
+  const [phase, setPhase] = useState<Phase>('form');
   const [error, setError] = useState('');
-  const [pending, setPending] = useState<{ reference: string; amount: number; currency: string; spent: number } | null>(null);
-  const [checking, setChecking] = useState(false);
-  const [checkMsg, setCheckMsg] = useState('');
-  const [success, setSuccess] = useState<{ amount: number; currency: string; balance: number | null } | null>(null);
+  const [notice, setNotice] = useState('');
+  const [widget, setWidget] = useState<FeexPayWidgetState | null>(null);
+  const [paid, setPaid] = useState<{ amount: number; currency: string; balance: number | null } | null>(null);
+  const lastTxnRef = useRef('');
+  const widgetOkRef = useRef(false);
 
-  // La devise du compte est proposée par défaut à chaque ouverture.
+  // Réinitialise l'écran à chaque ouverture.
   useEffect(() => {
-    if (open) setPayCurrency(normalizeCurrency(currency || 'MAD'));
-    else {
-      setSuccess(null);
-      setCheckMsg('');
+    if (open) {
+      setPayCurrency(normalizeCurrency(currency || 'MAD'));
+      setPhase('form');
       setError('');
+      setNotice('');
+      setWidget(null);
+      setPaid(null);
+      widgetOkRef.current = false;
+      lastTxnRef.current = '';
     }
   }, [open, currency]);
 
@@ -73,11 +110,21 @@ export default function WalletTopUpModal({ open, userId, currency, onClose, onCr
     return () => { active = false; };
   }, [open]);
 
-  const countries = getFeexPayActiveCountries(config);
-  const operators = resolveFeexPayNetworks(config).filter((o) => o.enabled && o.country === country);
+  const countries = useMemo(() => getFeexPayActiveCountries(config), [config]);
+  const operators = useMemo(
+    () => resolveFeexPayNetworks(config).filter((o) => o.enabled && o.country === country),
+    [config, country],
+  );
 
-  const submit = useCallback(async () => {
+  const gatewayCurrency = getFeexPayGatewayCurrency(country);
+  const rate = resolveXofRateFor(payCurrency, config);
+  const gatewayAmount = computeFeexPayAmount(amount || 0, rate, payCurrency, undefined, gatewayCurrency);
+
+  const reference = widget?.reference || '';
+
+  const prepare = useCallback(async () => {
     setError('');
+    setNotice('');
     if (!Number.isFinite(amount) || amount <= 0) {
       setError('Indiquez un montant valide.');
       return;
@@ -86,26 +133,29 @@ export default function WalletTopUpModal({ open, userId, currency, onClose, onCr
       setError('Choisissez votre pays et votre opérateur Mobile Money.');
       return;
     }
-    if (phone.trim().length < 8) {
-      setError('Indiquez un numéro Mobile Money valide.');
+    if (!isFeexPayAmountValid(gatewayAmount)) {
+      setError(gatewayAmount < FEEXPAY_MIN_AMOUNT
+        ? `Le montant converti (${formatMoney(gatewayAmount)} ${gatewayCurrency}) est inférieur au minimum de ${FEEXPAY_MIN_AMOUNT} ${gatewayCurrency}.`
+        : `Le montant converti (${formatMoney(gatewayAmount)} ${gatewayCurrency}) dépasse le maximum autorisé.`);
       return;
     }
 
-    setSubmitting(true);
+    setPhase('preparing');
     try {
       const { data, error: fnError } = await supabase.functions.invoke('zifek-wallet-topup', {
         body: {
+          action: 'prepare',
           userId,
           amount,
           currency: payCurrency,
           country,
           network,
+          gatewayCurrency,
           method: 'mobile_money',
-          phone,
         },
       });
       if (fnError) {
-        let message = 'La recharge n’a pas pu être initiée.';
+        let message = 'La recharge n’a pas pu être préparée.';
         const ctx = (fnError as { context?: { json?: () => Promise<{ error?: string }> } }).context;
         if (ctx && typeof ctx.json === 'function') {
           try {
@@ -115,69 +165,112 @@ export default function WalletTopUpModal({ open, userId, currency, onClose, onCr
         }
         throw new Error(message);
       }
-      const res = data as { reference?: string } | null;
-      setPending({ reference: String(res?.reference || ''), amount, currency: payCurrency, spent: Math.round(amount * 1.006 * 100) / 100 });
+      const res = data as PrepareResult | null;
+      if (!res?.shopId || !res?.token) {
+        throw new Error('La fenêtre de paiement n’est pas encore configurée. Contactez le support.');
+      }
+      const operatorLabel = operators.find((o) => o.slug === network)?.label || '';
+      setWidget({
+        reference: res.reference,
+        amount: res.gatewayAmount,
+        currency: res.gatewayCurrency,
+        shopId: res.shopId,
+        token: res.token,
+        description: 'Recharge portefeuille Zifek',
+        payCase: 'MOBILE',
+        firstName: (user?.name || 'Client').split(' ')[0] || 'Client',
+        email: user?.email || '',
+        phone: '',
+        country,
+        network: operatorLabel.split(' ')[0] || '',
+      });
+      setPhase('widget');
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'La recharge n’a pas pu être initiée.');
-    } finally {
-      setSubmitting(false);
+      setPhase('form');
+      setError(e instanceof Error ? e.message : 'La recharge n’a pas pu être préparée.');
     }
-  }, [amount, country, network, phone, userId, payCurrency]);
+  }, [amount, country, network, gatewayAmount, gatewayCurrency, userId, payCurrency, operators, user]);
 
-  /** Vérifie auprès de FeexPay si le paiement a abouti (le solde est alors crédité). */
-  const checkStatus = useCallback(async (silent = false) => {
-    if (!pending?.reference) return;
-    if (!silent) setChecking(true);
+  const verify = useCallback(async (transactionReference = '', widgetSuccess = false, silent = false) => {
+    if (!reference) {
+      setPhase('form');
+      setError('Référence de paiement perdue. Recommencez la recharge.');
+      return;
+    }
+    if (!silent) setPhase('verifying');
+    setError('');
     try {
       const { data, error: fnError } = await supabase.functions.invoke('zifek-wallet-topup', {
-        body: { action: 'verify', userId, reference: pending.reference },
+        body: {
+          action: 'verify',
+          userId,
+          reference,
+          widgetStatus: widgetSuccess ? 'success' : '',
+          transactionReference,
+        },
       });
       if (fnError) {
-        if (!silent) setCheckMsg('Vérification impossible pour le moment. Réessayez dans un instant.');
+        let message = 'Vérification impossible pour le moment.';
+        const ctx = (fnError as { context?: { json?: () => Promise<{ error?: string }> } }).context;
+        if (ctx && typeof ctx.json === 'function') {
+          try {
+            const body = await ctx.json();
+            if (body?.error) message = body.error;
+          } catch { /* message par défaut */ }
+        }
+        throw new Error(message);
+      }
+      const res = (data || {}) as VerifyResult;
+      if (res.status === 'paid') {
+        setPaid({
+          amount: Number(res.creditedAmount) || amount,
+          currency: String(res.creditedCurrency || payCurrency),
+          balance: Number.isFinite(Number(res.balance)) ? Number(res.balance) : null,
+        });
+        setPhase('paid');
+        setNotice('');
+        onCredited();
         return;
       }
-      const res = data as {
-        status?: string;
-        creditedAmount?: number;
-        creditedCurrency?: string;
-        balance?: number;
-        message?: string;
-      } | null;
-      const status = String(res?.status || 'pending').toLowerCase();
-      if (status === 'paid') {
-        const credited = Number(res?.creditedAmount) || pending.amount;
-        setSuccess({
-          amount: credited,
-          currency: String(res?.creditedCurrency || pending.currency || currency),
-          balance: Number.isFinite(Number(res?.balance)) ? Number(res?.balance) : null,
-        });
-        setPending(null);
-        setCheckMsg('');
-        onCredited();
-      } else if (status === 'failed') {
-        setCheckMsg(res?.message || 'Le paiement a été refusé ou annulé. Vérifiez votre solde Mobile Money puis réessayez.');
-      } else if (!silent) {
-        setCheckMsg(res?.message || 'Paiement pas encore confirmé. Validez la demande reçue sur votre téléphone.');
+      if (res.status === 'failed') {
+        setWidget(null);
+        setPhase('form');
+        setError(res.message || 'Le paiement a été refusé. Vérifiez votre solde Mobile Money puis réessayez.');
+        return;
       }
-    } catch {
-      if (!silent) setCheckMsg('Vérification impossible pour le moment.');
-    } finally {
-      if (!silent) setChecking(false);
+      setPhase('pending');
+      setNotice(res.message || 'Le paiement n’est pas encore confirmé par l’opérateur.');
+    } catch (e) {
+      setPhase('pending');
+      setNotice(e instanceof Error ? e.message : 'Vérification impossible pour le moment.');
     }
-  }, [pending, userId, currency, onCredited]);
+  }, [reference, userId, amount, payCurrency, onCredited]);
 
-  // Vérification automatique tant que le paiement est en attente.
+  const handleWidgetResult = (result: unknown) => {
+    const outcome = readWidgetOutcome(result);
+    lastTxnRef.current = outcome.transactionReference;
+    widgetOkRef.current = outcome.success;
+    void verify(outcome.transactionReference, outcome.success);
+  };
+
+  // Tant que l'opérateur n'a pas répondu, on réinterroge discrètement.
   useEffect(() => {
-    if (!pending?.reference) return;
-    const first = window.setTimeout(() => { void checkStatus(true); }, 4000);
-    const timer = window.setInterval(() => { void checkStatus(true); }, 6000);
-    return () => {
-      window.clearTimeout(first);
-      window.clearInterval(timer);
-    };
-  }, [pending?.reference, checkStatus]);
+    if (phase !== 'pending') return;
+    let tries = 0;
+    const timer = window.setInterval(() => {
+      tries += 1;
+      if (tries > 10) {
+        window.clearInterval(timer);
+        return;
+      }
+      void verify(lastTxnRef.current, widgetOkRef.current, true);
+    }, 4000);
+    return () => window.clearInterval(timer);
+  }, [phase, verify]);
 
   if (!open) return null;
+
+  const busy = phase === 'preparing' || phase === 'verifying';
 
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/40 px-0 sm:px-4">
@@ -188,38 +281,39 @@ export default function WalletTopUpModal({ open, userId, currency, onClose, onCr
           </span>
           <div className="min-w-0 flex-1">
             <p className="text-sm font-bold font-heading text-foreground-950">Recharger mon portefeuille</p>
-            <p className="text-[11px] text-foreground-500">Paiement Mobile Money sécurisé</p>
+            <p className="text-[11px] text-foreground-500">Paiement sécurisé Mobile Money</p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="w-8 h-8 flex items-center justify-center rounded-full text-foreground-500 hover:bg-background-100 transition-colors cursor-pointer"
+            disabled={busy}
+            className="w-8 h-8 flex items-center justify-center rounded-full text-foreground-500 hover:bg-background-100 disabled:opacity-40 transition-colors cursor-pointer"
             aria-label="Fermer"
           >
             <i className="ri-close-line"></i>
           </button>
         </div>
 
-        {success ? (
+        {phase === 'paid' && paid ? (
           <div className="p-6 text-center">
             <div className="w-16 h-16 rounded-full bg-accent-100 flex items-center justify-center mx-auto mb-4">
               <i className="ri-checkbox-circle-fill text-3xl text-accent-600"></i>
             </div>
             <h3 className="text-lg font-bold font-heading text-accent-700">Recharge effectuée</h3>
             <p className="text-sm text-foreground-700 mt-2 leading-relaxed">
-              <strong>{success.amount.toLocaleString('fr-FR', { maximumFractionDigits: 2 })} {success.currency}</strong>{' '}
+              <strong>{formatMoney(paid.amount)} {paid.currency}</strong>{' '}
               ont bien été crédités sur votre portefeuille.
             </p>
-            {success.balance !== null && (
+            {paid.balance !== null && (
               <div className="mt-4 px-3 py-2.5 rounded-lg bg-background-100 text-xs text-foreground-600">
                 Nouveau solde :{' '}
                 <strong className="text-foreground-950">
-                  {success.balance.toLocaleString('fr-FR')} {success.currency}
+                  {formatMoney(paid.balance)} {paid.currency}
                 </strong>
               </div>
             )}
             <p className="mt-3 text-[11px] text-foreground-500 leading-relaxed">
-              Paiement FeexPay confirmé. Le crédit est visible immédiatement dans la devise de votre compte.
+              Paiement confirmé. Le crédit est visible immédiatement dans la devise de votre compte.
             </p>
             <button
               type="button"
@@ -229,57 +323,6 @@ export default function WalletTopUpModal({ open, userId, currency, onClose, onCr
               <i className="ri-check-line mr-1.5"></i>
               Terminer
             </button>
-          </div>
-        ) : pending ? (
-          <div className="p-4">
-            <div className="text-center mb-4">
-              <div className="w-14 h-14 rounded-full bg-secondary-100 text-secondary-700 flex items-center justify-center mx-auto mb-3">
-                <i className="ri-smartphone-line text-2xl"></i>
-              </div>
-              <h3 className="text-base font-bold font-heading text-foreground-950">Paiement en cours</h3>
-              <p className="text-xs text-foreground-500 mt-1 leading-relaxed">
-                Une demande de <strong>{pending.amount.toLocaleString('fr-FR')} {pending.currency}</strong> a été envoyée au{' '}
-                <strong>{phone}</strong>. Validez-la sur votre téléphone : votre solde sera crédité aussitôt.
-              </p>
-            </div>
-
-            <div className="px-3 py-2.5 bg-background-100/70 rounded-lg text-[11px] text-foreground-600 space-y-1 mb-3">
-              <p className="flex items-center justify-between gap-3">
-                <span>Référence</span>
-                <span className="font-mono break-all text-right text-foreground-800">{pending.reference}</span>
-              </p>
-            </div>
-
-            {checkMsg && (
-              <div className={`mb-3 px-3 py-2.5 rounded-lg text-xs leading-relaxed ${
-                checkMsg.startsWith('Paiement confirmé')
-                  ? 'bg-accent-50 text-accent-700 border border-accent-200'
-                  : checkMsg.startsWith('Le paiement a été refusé')
-                    ? 'bg-red-50 text-red-600 border border-red-200'
-                    : 'bg-background-100 text-foreground-600 border border-background-200/70'
-              }`}>
-                {checkMsg}
-              </div>
-            )}
-
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={() => { void checkStatus(false); }}
-                disabled={checking}
-                className="flex-1 py-2.5 rounded-full bg-primary-500 text-background-50 text-sm font-semibold hover:bg-primary-600 disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap flex items-center justify-center gap-2"
-              >
-                {checking ? <i className="ri-loader-4-line animate-spin"></i> : <i className="ri-refresh-line"></i>}
-                Vérifier
-              </button>
-              <button
-                type="button"
-                onClick={() => { setPending(null); setCheckMsg(''); }}
-                className="px-4 py-2.5 rounded-full bg-background-100 text-foreground-700 text-sm font-medium hover:bg-background-200/70 transition-colors cursor-pointer whitespace-nowrap"
-              >
-                Nouveau
-              </button>
-            </div>
           </div>
         ) : (
           <div className="p-4 space-y-4">
@@ -291,7 +334,8 @@ export default function WalletTopUpModal({ open, userId, currency, onClose, onCr
                     key={p}
                     type="button"
                     onClick={() => setAmount(p)}
-                    className={`py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                    disabled={phase !== 'form'}
+                    className={`py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap disabled:opacity-60 ${
                       amount === p
                         ? 'bg-primary-500 text-background-50'
                         : 'bg-background-100 text-foreground-700 hover:bg-background-200/70'
@@ -307,71 +351,113 @@ export default function WalletTopUpModal({ open, userId, currency, onClose, onCr
                   min={1}
                   value={amount || ''}
                   onChange={(e) => setAmount(Number(e.target.value) || 0)}
-                  className="w-full px-3 py-2.5 pr-16 rounded-lg border border-background-200/70 bg-background-50 text-sm font-semibold text-foreground-900 focus:outline-none focus:border-primary-300"
+                  disabled={phase !== 'form'}
+                  className="w-full px-3 py-2.5 pr-16 rounded-lg border border-background-200/70 bg-background-50 text-sm font-semibold text-foreground-900 focus:outline-none focus:border-primary-300 disabled:opacity-60"
                 />
                 <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-foreground-400">{payCurrency}</span>
               </div>
             </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-foreground-600 mb-1.5">Devise</label>
-              <select
-                value={payCurrency}
-                onChange={(e) => setPayCurrency(normalizeCurrency(e.target.value))}
-                className="w-full px-3 py-2.5 rounded-lg border border-background-200/70 bg-background-50 text-sm text-foreground-900 focus:outline-none focus:border-primary-300 cursor-pointer"
-              >
-                {CURRENCIES.map((c) => (
-                  <option key={c.code} value={c.code}>{c.flag} {c.code} — {c.label}</option>
-                ))}
-              </select>
-              <p className="text-[11px] text-foreground-400 mt-1.5 leading-relaxed">
-                Devise de votre compte par défaut. Modifiez-la seulement si vous rechargez dans une autre devise.
-              </p>
-            </div>
+            {phase === 'form' && (
+              <>
+                <div>
+                  <label className="block text-xs font-semibold text-foreground-600 mb-1.5">Devise</label>
+                  <select
+                    value={payCurrency}
+                    onChange={(e) => setPayCurrency(normalizeCurrency(e.target.value))}
+                    className="w-full px-3 py-2.5 rounded-lg border border-background-200/70 bg-background-50 text-sm text-foreground-900 focus:outline-none focus:border-primary-300 cursor-pointer"
+                  >
+                    {CURRENCIES.map((c) => (
+                      <option key={c.code} value={c.code}>{c.flag} {c.code} — {c.label}</option>
+                    ))}
+                  </select>
+                  <p className="text-[11px] text-foreground-400 mt-1.5 leading-relaxed">
+                    Devise de votre compte par défaut. Modifiez-la seulement si vous rechargez dans une autre devise.
+                  </p>
+                </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold text-foreground-600 mb-1.5">Pays</label>
-                <select
-                  value={country}
-                  onChange={(e) => {
-                    const c = e.target.value;
-                    setCountry(c);
-                    const first = resolveFeexPayNetworks(config).find((o) => o.enabled && o.country === c);
-                    setNetwork(first?.slug || '');
-                  }}
-                  className="w-full px-3 py-2.5 rounded-lg border border-background-200/70 bg-background-50 text-sm text-foreground-900 focus:outline-none focus:border-primary-300 cursor-pointer"
-                >
-                  {countries.length === 0 && <option value="">— À configurer —</option>}
-                  {countries.map((c) => <option key={c.code} value={c.code}>{c.label}</option>)}
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-foreground-600 mb-1.5">Opérateur</label>
-                <select
-                  value={network}
-                  onChange={(e) => setNetwork(e.target.value)}
-                  className="w-full px-3 py-2.5 rounded-lg border border-background-200/70 bg-background-50 text-sm text-foreground-900 focus:outline-none focus:border-primary-300 cursor-pointer"
-                >
-                  {operators.length === 0 && <option value="">— Aucun opérateur —</option>}
-                  {operators.map((o) => <option key={`${o.country}-${o.slug}`} value={o.slug}>{o.label}</option>)}
-                </select>
-              </div>
-            </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="min-w-0">
+                    <label className="block text-xs font-semibold text-foreground-600 mb-1.5">Pays</label>
+                    <select
+                      value={country}
+                      onChange={(e) => {
+                        const c = e.target.value;
+                        setCountry(c);
+                        const first = resolveFeexPayNetworks(config).find((o) => o.enabled && o.country === c);
+                        setNetwork(first?.slug || '');
+                      }}
+                      className="w-full px-3 py-2.5 rounded-lg border border-background-200/70 bg-background-50 text-sm text-foreground-900 focus:outline-none focus:border-primary-300 cursor-pointer"
+                    >
+                      {countries.length === 0 && <option value="">— À configurer —</option>}
+                      {countries.map((c) => <option key={c.code} value={c.code}>{c.label}</option>)}
+                    </select>
+                  </div>
+                  <div className="min-w-0">
+                    <label className="block text-xs font-semibold text-foreground-600 mb-1.5">Opérateur</label>
+                    <select
+                      value={network}
+                      onChange={(e) => setNetwork(e.target.value)}
+                      className="w-full px-3 py-2.5 rounded-lg border border-background-200/70 bg-background-50 text-sm text-foreground-900 focus:outline-none focus:border-primary-300 cursor-pointer"
+                    >
+                      {operators.length === 0 && <option value="">— Aucun opérateur —</option>}
+                      {operators.map((o) => <option key={`${o.country}-${o.slug}`} value={o.slug}>{o.label}</option>)}
+                    </select>
+                  </div>
+                </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-foreground-600 mb-1.5">Numéro Mobile Money</label>
-              <input
-                type="tel"
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                placeholder="Ex. 01 23 45 67 89"
-                className="w-full px-3 py-2.5 rounded-lg border border-background-200/70 bg-background-50 text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300"
-              />
-              <p className="text-[11px] text-foreground-400 mt-1.5 leading-relaxed">
-                Le montant est prélevé sur votre compte Mobile Money. Votre solde Zifek est crédité dès la confirmation de l’opérateur.
-              </p>
-            </div>
+                <div className="rounded-lg bg-secondary-50 border border-secondary-100 px-3 py-2.5">
+                  <div className="flex items-center justify-between gap-3 text-xs">
+                    <span className="text-foreground-600">Débité sur votre compte Mobile Money</span>
+                    <span className="font-bold text-foreground-900 whitespace-nowrap">
+                      {formatMoney(gatewayAmount)} {gatewayCurrency}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-foreground-500 mt-1">
+                    Conversion automatique : 1 {payCurrency} ≈ {rate.toLocaleString('fr-FR', { maximumFractionDigits: 2 })} {gatewayCurrency}.
+                  </p>
+                </div>
+              </>
+            )}
+
+            {(phase === 'widget' || phase === 'verifying') && widget && (
+              <div className="rounded-lg border border-background-200/70 bg-background-100/40 px-3 py-3">
+                {phase === 'widget' ? (
+                  <FeexPayModal
+                    state={widget}
+                    onResult={handleWidgetResult}
+                    onFallback={() => { void verify(); }}
+                  />
+                ) : (
+                  <div className="flex items-center gap-2 text-xs text-foreground-600">
+                    <i className="ri-loader-4-line animate-spin text-primary-500"></i>
+                    Confirmation du paiement…
+                  </div>
+                )}
+              </div>
+            )}
+
+            {phase === 'preparing' && (
+              <div className="flex items-center gap-2 text-xs text-foreground-600 px-1">
+                <i className="ri-loader-4-line animate-spin text-primary-500"></i>
+                Préparation du paiement…
+              </div>
+            )}
+
+            {phase === 'pending' && (
+              <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-foreground-700 leading-relaxed">
+                <p className="font-semibold text-foreground-900 mb-1">Paiement en attente de confirmation</p>
+                <p>{notice || 'Validez la demande reçue sur votre téléphone.'}</p>
+                <button
+                  type="button"
+                  onClick={() => { void verify(lastTxnRef.current, widgetOkRef.current); }}
+                  className="mt-2 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-foreground-950 text-background-50 text-[11px] font-semibold whitespace-nowrap cursor-pointer hover:bg-foreground-800 transition-colors"
+                >
+                  <i className="ri-refresh-line"></i>
+                  Vérifier à nouveau
+                </button>
+              </div>
+            )}
 
             {error && (
               <div className="px-3 py-2.5 rounded-lg bg-red-50 text-red-600 text-xs flex items-start gap-2">
@@ -380,14 +466,20 @@ export default function WalletTopUpModal({ open, userId, currency, onClose, onCr
               </div>
             )}
 
-            <button
-              type="button"
-              onClick={() => { void submit(); }}
-              disabled={submitting}
-              className="w-full py-3 rounded-full bg-primary-500 text-background-50 text-sm font-bold hover:bg-primary-600 disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap flex items-center justify-center gap-2"
-            >
-              {submitting ? <><i className="ri-loader-4-line animate-spin"></i>Envoi…</> : <><i className="ri-secure-payment-line"></i>Payer {amount ? `${amount.toLocaleString('fr-FR')} ${payCurrency}` : ''}</>}
-            </button>
+            {phase === 'form' && (
+              <button
+                type="button"
+                onClick={() => { void prepare(); }}
+                className="w-full py-3 rounded-full bg-primary-500 text-background-50 text-sm font-bold hover:bg-primary-600 transition-colors cursor-pointer whitespace-nowrap flex items-center justify-center gap-2"
+              >
+                <i className="ri-secure-payment-line"></i>
+                Payer {amount ? `${amount.toLocaleString('fr-FR')} ${payCurrency}` : ''}
+              </button>
+            )}
+
+            <p className="text-[11px] text-foreground-400 leading-relaxed text-center">
+              Le montant est prélevé sur votre compte Mobile Money. Votre solde est crédité dès la confirmation du paiement.
+            </p>
           </div>
         )}
       </div>

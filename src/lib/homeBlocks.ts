@@ -272,15 +272,17 @@ export function normalizeProductsColumns(value: unknown): number {
   return normalizeColumnCount(value, DEFAULT_PRODUCT_COLUMNS);
 }
 
-/** Classe Tailwind de la grille selon le nombre de colonnes. */
+/** Classe Tailwind de la grille selon le nombre de colonnes.
+ *  Règle d'affichage : 3 par ligne sur ordinateur, 2 par ligne sur mobile
+ *  (le format « 3×3×3 » demandé côté desktop, « 2×2×2 » côté mobile). */
 export function gridClass(columns: number, fallback = 3): string {
   switch (normalizeColumnCount(columns, fallback)) {
     case 2:
-      return 'grid grid-cols-1 sm:grid-cols-2 gap-5';
+      return 'grid grid-cols-2 gap-3 md:gap-5';
     case 4:
-      return 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5';
+      return 'grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-5';
     default:
-      return 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5';
+      return 'grid grid-cols-2 lg:grid-cols-3 gap-3 md:gap-5';
   }
 }
 

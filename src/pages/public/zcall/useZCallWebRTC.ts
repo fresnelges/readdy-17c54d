@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { supabase } from '@/lib/supabase';
+import { buildMediaConstraints, readDevicePrefs } from '@/lib/zcallDevices';
 
 // ─────────────────────────────────────────────────────────────
 // ZCall — visioconférence WebRTC NATIVE (sans Jitsi).
@@ -7,18 +8,39 @@ import { supabase } from '@/lib/supabase';
 // Topologie « maillage » (mesh) : chaque participant est connecté
 // directement aux autres. La SIGNALISATION (échange des offres/réponses/ICE)
 // passe par le temps réel du Backend (canal broadcast), le média circule en
-// peer-to-peer. Aucun serveur tiers, aucune page Jitsi : tout est chez nous.
+// peer-to-peer.
 //
-// Structure pensée pour évoluer : lorsqu'un serveur média (SFU) sera ajouté
-// pour les lives à grande échelle, seul le transport changera — la salle, le
-// bloc-notes et les fichiers partagés restent identiques.
+// Point clé de fiabilité : deux participants ne doivent JAMAIS créer une
+// offre en même temps (phénomène de « glare » qui casse la connexion et
+// laisse chacun devant son propre écran). On applique donc une règle
+// déterministe : c'est toujours le client dont l'identifiant est le plus
+// grand qui envoie l'offre au plus petit. L'autre répond, puisqu'il reçoit
+// une offre.
 // ─────────────────────────────────────────────────────────────
 
-const ICE_SERVERS = [
+const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env || {};
+
+/** Serveurs ICE : STUN publics + TURN optionnel (indispensable derrière
+ *  certains réseaux d'entreprise / opérateurs mobile). */
+interface IceServerConfig {
+  urls: string;
+  username?: string;
+  credential?: string;
+}
+
+const ICE_SERVERS: IceServerConfig[] = [
   { urls: 'stun:stun.l.google.com:19302' },
   { urls: 'stun:stun1.l.google.com:19302' },
   { urls: 'stun:stun2.l.google.com:19302' },
 ];
+
+if (env.VITE_PUBLIC_TURN_URL) {
+  ICE_SERVERS.push({
+    urls: env.VITE_PUBLIC_TURN_URL,
+    username: env.VITE_PUBLIC_TURN_USERNAME || '',
+    credential: env.VITE_PUBLIC_TURN_CREDENTIAL || '',
+  });
+}
 
 export interface RemotePeer {
   id: string;
@@ -32,6 +54,7 @@ interface SignalPayload {
   name?: string;
   sdp?: unknown;
   candidate?: unknown;
+  wantReply?: boolean;
 }
 
 interface ChannelLike {
@@ -52,6 +75,11 @@ type IceArg = Parameters<RTCPeerConnection['addIceCandidate']>[0];
 interface PeerEntry {
   pc: RTCPeerConnection;
   name: string;
+  /** Une négociation est en cours : on n'en lance pas une seconde. */
+  negotiating: boolean;
+  /** Nombre de tentatives de connexion (pour décider du redémarrage ICE). */
+  attempts: number;
+  retryTimer: number | null;
 }
 
 function randomId(): string {
@@ -95,6 +123,7 @@ export function useZCallWebRTC(
   const [error, setError] = useState<string | null>(null);
 
   const clientIdRef = useRef<string>('');
+  const userNameRef = useRef(userName);
   const localStreamRef = useRef<MediaStream | null>(null);
   const cameraTrackRef = useRef<MediaStreamTrack | null>(null);
   const peersRef = useRef<Map<string, PeerEntry>>(new Map());
@@ -113,6 +142,7 @@ export function useZCallWebRTC(
   const removePeer = useCallback((peerId: string) => {
     const entry = peersRef.current.get(peerId);
     if (entry) {
+      if (entry.retryTimer) window.clearTimeout(entry.retryTimer);
       try { entry.pc.close(); } catch { /* déjà fermé */ }
       peersRef.current.delete(peerId);
     }
@@ -123,7 +153,10 @@ export function useZCallWebRTC(
 
   const getOrCreatePeer = useCallback((peerId: string, name: string): RTCPeerConnection => {
     const existing = peersRef.current.get(peerId);
-    if (existing) return existing.pc;
+    if (existing) {
+      if (name && name !== existing.name) existing.name = name;
+      return existing.pc;
+    }
 
     const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
     const ls = localStreamRef.current;
@@ -141,14 +174,28 @@ export function useZCallWebRTC(
     pc.ontrack = (e) => {
       let stream = remoteStreamsRef.current.get(peerId);
       if (!stream) { stream = new MediaStream(); remoteStreamsRef.current.set(peerId, stream); }
-      stream.addTrack(e.track);
+      // Un même flux peut arriver par pistes séparées : on évite les doublons.
+      if (!stream.getTracks().some((t) => t.id === e.track.id)) stream.addTrack(e.track);
       pushRemotes();
     };
     pc.onconnectionstatechange = () => {
-      if (pc.connectionState === 'failed' || pc.connectionState === 'closed') removePeer(peerId);
+      if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') {
+        // Réseau capricieux ou pair qui relance sa négociation : on ré-annonce
+        // notre présence, ce qui déclenche une nouvelle offre (redémarrage ICE).
+        const entry = peersRef.current.get(peerId);
+        if (entry) entry.negotiating = false;
+        window.setTimeout(() => {
+          void channelRef.current?.send({
+            type: 'broadcast',
+            event: 'hello',
+            payload: { from: clientIdRef.current, name: userNameRef.current, wantReply: true },
+          });
+        }, 1500);
+      }
+      if (pc.connectionState === 'closed') removePeer(peerId);
     };
 
-    peersRef.current.set(peerId, { pc, name });
+    peersRef.current.set(peerId, { pc, name: name || 'Participant', negotiating: false, retryTimer: null, attempts: 0 });
     pushRemotes();
     return pc;
   }, [pushRemotes, removePeer]);
@@ -160,10 +207,30 @@ export function useZCallWebRTC(
     pendingCandidatesRef.current.delete(peerId);
   }, []);
 
+  /** Envoie une offre — réservé au client « dominant » (anti-glare). */
   const createOffer = useCallback(async (peerId: string, name: string) => {
+    if (!peerId || peerId === clientIdRef.current) return;
+    if (!(clientIdRef.current > peerId)) return;
+
+    const entry = peersRef.current.get(peerId);
+    if (entry) {
+      // Déjà connecté : inutile de renégocier.
+      if (entry.pc.connectionState === 'connected') return;
+      if (entry.negotiating) return;
+      // Une négociation est déjà en cours côté signalisation : on laisse finir.
+      if (entry.pc.signalingState !== 'stable') return;
+    }
+
     const pc = getOrCreatePeer(peerId, name);
+    const current = peersRef.current.get(peerId);
+    if (current) {
+      current.negotiating = true;
+      current.attempts += 1;
+    }
     try {
-      const offer = await pc.createOffer();
+      // Deuxième essai (réseau capricieux) : on relance la collecte ICE.
+      const restart = (current?.attempts || 1) > 1;
+      const offer = await pc.createOffer(restart ? { iceRestart: true } : undefined);
       await pc.setLocalDescription(offer);
       await channelRef.current?.send({
         type: 'broadcast',
@@ -172,6 +239,12 @@ export function useZCallWebRTC(
       });
     } catch (e) {
       console.error('[zcall] createOffer', e);
+    } finally {
+      // On relâche le verrou une fois la réponse attendue (ou après délai).
+      window.setTimeout(() => {
+        const e = peersRef.current.get(peerId);
+        if (e) e.negotiating = false;
+      }, 6000);
     }
   }, [getOrCreatePeer, userName]);
 
@@ -179,6 +252,11 @@ export function useZCallWebRTC(
     if (!p.from || !p.sdp) return;
     const pc = getOrCreatePeer(p.from, p.name || 'Participant');
     try {
+      // Offre reçue alors qu'on avait déjà proposé : on annule notre offre
+      // locale pour accepter la leur (évite l'état bloqué « have-local-offer »).
+      if (pc.signalingState === 'have-local-offer') {
+        try { await pc.setLocalDescription({ type: 'rollback' } as unknown as RemoteDescArg); } catch { /* ignore */ }
+      }
       await pc.setRemoteDescription(p.sdp as RemoteDescArg);
       await flushPending(p.from, pc);
       const answer = await pc.createAnswer();
@@ -197,6 +275,7 @@ export function useZCallWebRTC(
     if (!p.from || !p.sdp) return;
     const entry = peersRef.current.get(p.from);
     if (!entry) return;
+    if (entry.pc.signalingState !== 'have-local-offer') return;
     try {
       await entry.pc.setRemoteDescription(p.sdp as RemoteDescArg);
       await flushPending(p.from, entry.pc);
@@ -283,9 +362,12 @@ export function useZCallWebRTC(
 
   // ── Cycle de vie : média local + signalisation + nettoyage ──
   useEffect(() => {
-    if (!active || !roomId) return;
+    if (!active || !roomId) return undefined;
     let cancelled = false;
+    let pingTimer: number | null = null;
+    let pingBurst: number[] = [];
     if (!clientIdRef.current) clientIdRef.current = randomId();
+    userNameRef.current = userName;
 
     const setupMedia = async (): Promise<MediaStream | null> => {
       // Mode SPECTATEUR (live) : on ne publie rien, on ne fait que recevoir.
@@ -294,18 +376,28 @@ export function useZCallWebRTC(
         setMicOn(false);
         return null;
       }
+      const prefs = readDevicePrefs();
       try {
-        return await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+        // On utilise la caméra et le micro choisis dans le test matériel.
+        return await navigator.mediaDevices.getUserMedia(buildMediaConstraints(prefs));
       } catch {
         try {
-          const audioOnly = await navigator.mediaDevices.getUserMedia({ audio: true });
-          setCamOn(false);
-          return audioOnly;
+          // Matériel mémorisé introuvable : on retombe sur les périphériques par défaut.
+          return await navigator.mediaDevices.getUserMedia({
+            video: { width: { ideal: 1280 }, height: { ideal: 720 } },
+            audio: { echoCancellation: true, noiseSuppression: true },
+          });
         } catch {
-          setMicOn(false);
-          setCamOn(false);
-          setError('Caméra et micro indisponibles — vous rejoignez en mode consultation.');
-          return null;
+          try {
+            const audioOnly = await navigator.mediaDevices.getUserMedia({ audio: true });
+            setCamOn(false);
+            return audioOnly;
+          } catch {
+            setMicOn(false);
+            setCamOn(false);
+            setError('Caméra et micro indisponibles — vous rejoignez en mode consultation.');
+            return null;
+          }
         }
       }
     };
@@ -326,16 +418,47 @@ export function useZCallWebRTC(
       channelRef.current = ch;
 
       ch.on('broadcast', { event: 'hello' }, ({ payload }) => {
-        if (payload.from && payload.from !== clientIdRef.current) void createOffer(payload.from, payload.name || 'Participant');
+        if (!payload.from || payload.from === clientIdRef.current) return;
+        // Règle déterministe : seul le plus grand identifiant propose.
+        // L'autre répond à l'invitation pour qu'une offre finisse par partir.
+        if (clientIdRef.current > payload.from) {
+          void createOffer(payload.from, payload.name || 'Participant');
+        } else if (payload.wantReply) {
+          void ch.send({
+            type: 'broadcast',
+            event: 'hello',
+            payload: { from: clientIdRef.current, name: userName, wantReply: false },
+          });
+        }
       })
-        .on('broadcast', { event: 'offer' }, ({ payload }) => { if (payload.to === clientIdRef.current) void handleOffer(payload); })
-        .on('broadcast', { event: 'answer' }, ({ payload }) => { if (payload.to === clientIdRef.current) void handleAnswer(payload); })
-        .on('broadcast', { event: 'ice' }, ({ payload }) => { if (payload.to === clientIdRef.current) void handleIce(payload); })
-        .on('broadcast', { event: 'bye' }, ({ payload }) => { if (payload.from && payload.from !== clientIdRef.current) removePeer(payload.from); })
+        .on('broadcast', { event: 'offer' }, ({ payload }) => {
+          if (payload.to === clientIdRef.current) void handleOffer(payload);
+        })
+        .on('broadcast', { event: 'answer' }, ({ payload }) => {
+          if (payload.to === clientIdRef.current) void handleAnswer(payload);
+        })
+        .on('broadcast', { event: 'ice' }, ({ payload }) => {
+          if (payload.to === clientIdRef.current) void handleIce(payload);
+        })
+        .on('broadcast', { event: 'bye' }, ({ payload }) => {
+          if (payload.from && payload.from !== clientIdRef.current) removePeer(payload.from);
+        })
         .subscribe((st: string) => {
           if (st === 'SUBSCRIBED') {
             setStatus('connected');
-            void ch.send({ type: 'broadcast', event: 'hello', payload: { from: clientIdRef.current, name: userName } });
+            const announce = () => {
+              if (cancelled) return;
+              void ch.send({
+                type: 'broadcast',
+                event: 'hello',
+                payload: { from: clientIdRef.current, name: userNameRef.current, wantReply: true },
+              });
+            };
+            // Annonce répétée au démarrage : si un message de présence se perd,
+            // une nouvelle offre finit toujours par être échangée.
+            announce();
+            pingBurst = [2000, 6000, 12000, 25000, 45000].map((ms) => window.setTimeout(announce, ms));
+            pingTimer = window.setInterval(announce, 30000);
           }
         });
     };
@@ -344,8 +467,14 @@ export function useZCallWebRTC(
 
     return () => {
       cancelled = true;
+      if (pingTimer != null) window.clearInterval(pingTimer);
+      pingBurst.forEach((id) => window.clearTimeout(id));
+      pingBurst = [];
       try { void channelRef.current?.send({ type: 'broadcast', event: 'bye', payload: { from: clientIdRef.current } }); } catch { /* ignore */ }
-      peersRef.current.forEach((e) => { try { e.pc.close(); } catch { /* ignore */ } });
+      peersRef.current.forEach((e) => {
+        if (e.retryTimer) window.clearTimeout(e.retryTimer);
+        try { e.pc.close(); } catch { /* ignore */ }
+      });
       peersRef.current.clear();
       remoteStreamsRef.current.clear();
       pendingCandidatesRef.current.clear();
