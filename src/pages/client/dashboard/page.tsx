@@ -24,6 +24,7 @@ import BesoinsPanel from '@/components/feature/BesoinsPanel';
 import MissionsPanel from '@/components/feature/MissionsPanel';
 import CreatorEarningsTab from './components/CreatorEarningsTab';
 import PacksTab from './components/PacksTab';
+import ClientAppStoreTab from './components/ClientAppStoreTab';
 import MobileBottomNav from '@/components/feature/MobileBottomNav';
 import ClientAssistantDock from '@/components/feature/ClientAssistantDock';
 import FavoritesTab from './components/FavoritesTab';
@@ -58,7 +59,7 @@ export default function ClientDashboardPage() {
   const { tab: routeTab } = useParams<{ tab?: string }>();
   const [searchParams] = useSearchParams();
   const requestedTab = (routeTab || searchParams.get('tab') || '').trim();
-  const allowedTabs = ['overview', 'files', 'downloads', 'closet', 'outfits', 'planning', 'chat', 'messages', 'profile', 'orders', 'payments', 'store', 'wallet', 'favorites', 'besoins', 'missions', 'revenues', 'courses', 'packs'] as const;
+  const allowedTabs = ['overview', 'files', 'downloads', 'closet', 'outfits', 'planning', 'chat', 'messages', 'profile', 'orders', 'payments', 'store', 'wallet', 'favorites', 'besoins', 'missions', 'revenues', 'courses', 'packs', 'appstore', 'mes-applis'] as const;
   type ClientTab = (typeof allowedTabs)[number];
   const initialTab: ClientTab = (allowedTabs as readonly string[]).includes(requestedTab)
     ? (requestedTab as ClientTab)
@@ -228,6 +229,10 @@ export default function ClientDashboardPage() {
             )}
 
             {activeTab === 'packs' && <PacksTab user={user} />}
+
+            {activeTab === 'appstore' && <ClientAppStoreTab user={user} mode="store" />}
+
+            {activeTab === 'mes-applis' && <ClientAppStoreTab user={user} mode="installed" />}
 
             {activeTab === 'revenues' && <CreatorEarningsTab />}
 

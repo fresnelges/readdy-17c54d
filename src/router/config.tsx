@@ -13,6 +13,7 @@ import ResetPasswordPage from "../pages/auth/reset-password/page";
 import ClientDashboardPage from "../pages/client/dashboard/page";
 import ClientScanPage from "../pages/client/scan/page";
 import ClientMissionDetailPage from "../pages/client/dashboard/missions/detail/page";
+import ClientAppHost from "../pages/client/apps/ClientAppHost";
 import DashboardPage from "../pages/dashboard/page";
 import DashboardLayout from "../components/feature/DashboardLayout";
 import ProductsPage from "../pages/dashboard/products/page";
@@ -295,6 +296,10 @@ const routes: RouteObject[] = [
   {
     path: "/mon-compte/:tab",
     element: <ClientDashboardPage />,
+  },
+  {
+    path: "/mon-compte/apps/:slug",
+    element: <ClientAppHost />,
   },
   {
     path: "/mon-compte/scan",

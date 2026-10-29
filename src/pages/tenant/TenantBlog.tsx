@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useTenant } from '@/hooks/useTenant';
+import ArticleContent from '@/components/feature/ArticleContent';
 import {
-  articleParagraphs,
   formatArticleDate,
   getArticleBySlug,
   listPublishedArticles,
@@ -199,8 +199,6 @@ export function TenantBlogArticlePage() {
     return () => { alive = false; };
   }, [slug]);
 
-  const blocks = articleParagraphs(article?.content || null);
-
   if (loading) {
     return (
       <div className="flex items-center justify-center py-32">
@@ -266,28 +264,8 @@ export function TenantBlogArticlePage() {
             <span className="flex items-center gap-1"><i className="ri-time-line"></i>{readingMinutes(article.content)} min de lecture</span>
           </div>
 
-          <div className="mt-6 space-y-4">
-            {blocks.map((b, i) => {
-              if (b.type === 'h2') {
-                return <h2 key={i} className="text-lg md:text-xl font-bold font-heading text-foreground-950 pt-2">{b.text}</h2>;
-              }
-              if (b.type === 'h3') {
-                return <h3 key={i} className="text-base font-semibold text-foreground-900 pt-1">{b.text}</h3>;
-              }
-              if (b.type === 'quote') {
-                return <blockquote key={i} className="border-l-2 border-accent-400 pl-4 text-sm italic text-foreground-700">{b.text}</blockquote>;
-              }
-              if (b.type === 'li') {
-                return (
-                  <div key={i} className="flex items-start gap-2 text-sm text-foreground-700 leading-relaxed">
-                    <i className="ri-checkbox-blank-circle-fill text-[5px] mt-2 text-accent-500"></i>
-                    <span>{b.text}</span>
-                  </div>
-                );
-              }
-              return <p key={i} className="text-sm md:text-[15px] text-foreground-700 leading-relaxed">{b.text}</p>;
-            })}
-            {blocks.length === 0 && <p className="text-sm text-foreground-500">Le contenu de cet article sera bientôt disponible.</p>}
+          <div className="mt-6">
+            <ArticleContent content={article.content} />
           </div>
         </div>
       </article>

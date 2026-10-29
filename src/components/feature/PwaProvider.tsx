@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
+import { useTenant } from '@/hooks/useTenant';
 import {
   registerServiceWorker,
   isStandalone,
@@ -60,6 +61,10 @@ const DISMISS_KEY = 'zifek-pwa-install-dismissed';
 
 export function PwaProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth();
+  // Sur un site public (boutique d'un marchand), on n'affiche jamais la
+  // bannière « Mise à jour disponible » : elle est réservée aux espaces
+  // connectés (dashboard marchand / compte client).
+  const { isTenant } = useTenant();
   const [online, setOnline] = useState(typeof navigator !== 'undefined' ? navigator.onLine : true);
   const [pending, setPending] = useState(0);
   const [syncing, setSyncing] = useState(false);
@@ -469,7 +474,7 @@ export function PwaProvider({ children }: { children: ReactNode }) {
       {children}
 
       {/* Bannière de mise à jour de l'application (nouvelles pages / version) */}
-      {updateReady && (
+      {updateReady && !isTenant && (
         <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[95] w-[360px] max-w-[calc(100vw-2rem)] bg-background-50 border border-primary-200/70 rounded-xl p-4">
           <div className="flex items-start gap-3">
             <div className="w-10 h-10 rounded-lg bg-primary-500 text-background-50 flex items-center justify-center flex-shrink-0">
@@ -499,7 +504,7 @@ export function PwaProvider({ children }: { children: ReactNode }) {
       )}
 
       {/* Bandeau hors-ligne */}
-      {!online && (
+      {!online && !isTenant && (
         <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[90] px-4 py-2.5 rounded-full bg-foreground-950 text-background-50 text-xs font-medium flex items-center gap-2 shadow-lg">
           <i className="ri-wifi-off-line"></i>
           Hors ligne — vos modifications sont enregistrées et seront synchronisées.
@@ -507,7 +512,7 @@ export function PwaProvider({ children }: { children: ReactNode }) {
       )}
 
       {/* Indicateur de synchronisation */}
-      {online && (pending > 0 || syncing) && (
+      {online && !isTenant && (pending > 0 || syncing) && (
         <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[90] px-4 py-2.5 rounded-full bg-accent-500 text-background-50 text-xs font-medium flex items-center gap-2 shadow-lg">
           <i className={syncing ? 'ri-loader-4-line animate-spin' : 'ri-cloud-line'}></i>
           {syncing ? 'Synchronisation en cours…' : `${pending} opération(s) à synchroniser`}

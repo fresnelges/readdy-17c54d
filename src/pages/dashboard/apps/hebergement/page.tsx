@@ -110,6 +110,7 @@ function HebergementInner() {
           createCategory={h.createCategory}
           createProperty={h.createProperty}
           updateProperty={h.updateProperty}
+          toggleFeatured={h.toggleFeatured}
           deleteProperty={h.deleteProperty}
           savePropertyMedia={h.savePropertyMedia}
           savePropertyAmenities={h.savePropertyAmenities}

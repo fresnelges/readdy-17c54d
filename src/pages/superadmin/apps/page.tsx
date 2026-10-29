@@ -3,6 +3,8 @@ import { Link } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import AppFormModal, { getTypeLabel, type AppEntry } from './components/AppFormModal';
 import InstalledAppsTab from './components/InstalledAppsTab';
+import AppReviewTab from './components/AppReviewTab';
+import ClientAppsAdminTab from './components/ClientAppsAdminTab';
 
 export default function AppBuilderPage() {
   const [apps, setApps] = useState<AppEntry[]>([]);
@@ -13,7 +15,7 @@ export default function AppBuilderPage() {
   const [sortBy, setSortBy] = useState<'default' | 'category' | 'price-asc' | 'price-desc'>('default');
   const [modalOpen, setModalOpen] = useState(false);
   const [editingApp, setEditingApp] = useState<AppEntry | null>(null);
-  const [view, setView] = useState<'catalog' | 'installed'>('catalog');
+  const [view, setView] = useState<'catalog' | 'installed' | 'reviews' | 'clientApps'>('catalog');
 
   useEffect(() => { fetchApps(); }, []);
 
@@ -134,6 +136,24 @@ export default function AppBuilderPage() {
           }`}
         >
           Apps installées
+        </button>
+        <button
+          onClick={() => setView('reviews')}
+          className={`flex items-center gap-1.5 px-4 py-1.5 rounded-full text-sm font-medium whitespace-nowrap transition-colors cursor-pointer ${
+            view === 'reviews' ? 'bg-background-50 text-foreground-900 shadow-sm' : 'text-foreground-500 hover:text-foreground-700'
+          }`}
+        >
+          <i className="ri-shield-check-line"></i>
+          Validation
+        </button>
+        <button
+          onClick={() => setView('clientApps')}
+          className={`flex items-center gap-1.5 px-4 py-1.5 rounded-full text-sm font-medium whitespace-nowrap transition-colors cursor-pointer ${
+            view === 'clientApps' ? 'bg-background-50 text-foreground-900 shadow-sm' : 'text-foreground-500 hover:text-foreground-700'
+          }`}
+        >
+          <i className="ri-user-smile-line"></i>
+          Mini-apps utilisateurs
         </button>
       </div>
 
@@ -308,8 +328,12 @@ export default function AppBuilderPage() {
         </div>
           )}
         </>
-      ) : (
+      ) : view === 'installed' ? (
         <InstalledAppsTab />
+      ) : view === 'reviews' ? (
+        <AppReviewTab />
+      ) : (
+        <ClientAppsAdminTab />
       )}
 
       {/* Form Modal */}

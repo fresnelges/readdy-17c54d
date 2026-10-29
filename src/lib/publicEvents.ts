@@ -13,7 +13,13 @@ export interface PublicEvent {
   id_haut: string | null;
   id_milieu: string | null;
   id_bas: string | null;
+  /** Nombre total de places (null = illimité). */
+  capacity?: number | null;
+  /** Inscriptions ouvertes (fermées automatiquement quand c'est complet). */
+  registration_open?: boolean | null;
 }
+
+const EVENT_COLUMNS = 'id, title, description, start_datetime, end_datetime, status, id_user, code, id_haut, id_milieu, id_bas, capacity, registration_open';
 
 export function isHttpUrl(value: string | null | undefined): boolean {
   if (!value) return false;
@@ -72,7 +78,7 @@ export function isEventPast(ev: PublicEvent): boolean {
 export async function fetchMerchantEvents(merchantId: number): Promise<PublicEvent[]> {
   const { data, error } = await supabase
     .from('events')
-    .select('id, title, description, start_datetime, end_datetime, status, id_user, code, id_haut, id_milieu, id_bas')
+    .select(EVENT_COLUMNS)
     .eq('id_user', String(merchantId))
     .order('start_datetime', { ascending: true });
   if (error) throw error;
@@ -84,7 +90,7 @@ export async function fetchMerchantEvents(merchantId: number): Promise<PublicEve
 export async function fetchMerchantEvent(merchantId: number, eventId: number): Promise<PublicEvent | null> {
   const { data, error } = await supabase
     .from('events')
-    .select('id, title, description, start_datetime, end_datetime, status, id_user, code, id_haut, id_milieu, id_bas')
+    .select(EVENT_COLUMNS)
     .eq('id', eventId)
     .eq('id_user', String(merchantId))
     .maybeSingle();

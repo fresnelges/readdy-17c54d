@@ -12,6 +12,7 @@ import ThemeTagsReference from './components/ThemeTagsReference';
 import ThemeTagGuard from './components/ThemeTagGuard';
 import VersionHistory from './components/VersionHistory';
 import ThemeImageField from './components/ThemeImageField';
+import ThemeCoverEditor from './components/ThemeCoverEditor';
 import { getDefaultPageContent } from './defaultPageContent';
 import { getBlueprintPageContent, blueprintNavTitle } from './blueprintPageContent';
 import { THEME_BLUEPRINTS, buildBlueprintPromptBlock, getBlueprintBadge, inferBlueprintIdFromCategory } from '@/lib/themeBlueprints';
@@ -2292,6 +2293,12 @@ Réponds UNIQUEMENT avec l'objet JSON, pas de texte avant ou après.`;
                     <span className="text-xs text-foreground-400">Aperçu</span>
                   </div>
                 )}
+                <ThemeCoverEditor
+                  themeId={theme.id}
+                  themeTitle={theme.titre}
+                  currentUrl={theme.imagecouverture}
+                  onSaved={(url) => setThemes((prev) => prev.map((t) => (t.id === theme.id ? { ...t, imagecouverture: url } : t)))}
+                />
                 {theme.is_imported && (
                   <span className="absolute top-2 left-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-accent-100 text-accent-700">
                     <i className="ri-download-cloud-line text-[10px]"></i>

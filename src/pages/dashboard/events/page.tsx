@@ -4,6 +4,7 @@ import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 import { uploadMediaFile } from '@/hooks/useUpload';
 import { eventImage, eventDateLabel, isEventPast, type PublicEvent } from '@/lib/publicEvents';
+import { fetchEventRegistrations, type EventRegistration } from '@/lib/eventRegistrations';
 
 type Filter = 'all' | 'published' | 'draft' | 'upcoming';
 
@@ -15,6 +16,8 @@ interface FormState {
   end: string;
   image: string;
   published: boolean;
+  /** Nombre total de places (vide = illimité). */
+  capacity: string;
 }
 
 const EMPTY_FORM: FormState = {
@@ -25,6 +28,7 @@ const EMPTY_FORM: FormState = {
   end: '',
   image: '',
   published: true,
+  capacity: '',
 };
 
 function toInputValue(value: string | null): string {
@@ -47,6 +51,8 @@ export default function DashboardEventsPage() {
   const [imageBusy, setImageBusy] = useState(false);
   const [deleting, setDeleting] = useState<PublicEvent | null>(null);
   const [feedback, setFeedback] = useState('');
+  const [registrations, setRegistrations] = useState<EventRegistration[]>([]);
+  const [regModal, setRegModal] = useState<{ event: PublicEvent; rows: EventRegistration[]; loading: boolean } | null>(null);
 
   const load = useCallback(async () => {
     if (!user?.id) { setLoading(false); return; }
@@ -55,11 +61,18 @@ export default function DashboardEventsPage() {
     try {
       const { data, error: err } = await supabase
         .from('events')
-        .select('id, title, description, start_datetime, end_datetime, status, id_user, code, id_haut, id_milieu, id_bas')
+        .select('id, title, description, start_datetime, end_datetime, status, id_user, code, id_haut, id_milieu, id_bas, capacity, registration_open')
         .eq('id_user', String(user.id))
         .order('start_datetime', { ascending: false });
       if (err) throw err;
       setEvents((data || []) as PublicEvent[]);
+      // Inscriptions de tous les événements du commerce (pour les compteurs + l'export CSv).
+      const { data: regs } = await supabase
+        .from('event_registrations')
+        .select('*')
+        .eq('merchant_id', String(user.id))
+        .order('created_at', { ascending: false });
+      setRegistrations((regs || []) as EventRegistration[]);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Impossible de charger les événements.');
     } finally {
@@ -79,11 +92,57 @@ export default function DashboardEventsPage() {
     });
   }, [events, filter]);
 
+  /** Places réservées par événement (somme des sièges). */
+  const seatsByEvent = useMemo(() => {
+    const map: Record<number, number> = {};
+    registrations.forEach((r) => {
+      if (String(r.status || 'confirmed') === 'cancelled') return;
+      map[r.event_id] = (map[r.event_id] || 0) + (Number(r.seats) || 1);
+    });
+    return map;
+  }, [registrations]);
+
+  const openRegistrations = async (ev: PublicEvent) => {
+    setRegModal({ event: ev, rows: [], loading: true });
+    try {
+      const rows = await fetchEventRegistrations(ev.id);
+      setRegModal({ event: ev, rows, loading: false });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Impossible de charger les inscrits.');
+      setRegModal({ event: ev, rows: [], loading: false });
+    }
+  };
+
+  /** Export CSV des inscrits d'un événement (compatible Excel). */
+  const exportRegistrationsCsv = (ev: PublicEvent, rows: EventRegistration[]) => {
+    const esc = (value: unknown) => `"${String(value ?? '').replace(/"/g, '""')}"`;
+    const header = ['Nom', 'Email', 'Téléphone', 'Places', 'Message', 'Statut', 'Date'];
+    const lines = rows.map((r) => [
+      r.fullname,
+      r.email || '',
+      r.phone || '',
+      r.seats || 1,
+      r.note || '',
+      r.status || 'confirmed',
+      r.created_at ? new Date(r.created_at).toLocaleString('fr-FR') : '',
+    ].map(esc).join(';'));
+    const csv = `\uFEFF${[header.map(esc).join(';'), ...lines].join('\r\n')}`;
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    const safe = (ev.title || 'evenement').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    a.download = `inscrits-${safe || ev.id}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
   const openCreate = () => {
     setFormError('');
     setForm({ ...EMPTY_FORM });
   };
-
   const openEdit = (ev: PublicEvent) => {
     setFormError('');
     setForm({
@@ -94,6 +153,7 @@ export default function DashboardEventsPage() {
       end: toInputValue(ev.end_datetime),
       image: eventImage(ev),
       published: ev.status == null || Number(ev.status) === 1,
+      capacity: ev.capacity != null ? String(ev.capacity) : '',
     });
   };
 
@@ -120,12 +180,19 @@ export default function DashboardEventsPage() {
     try {
       const payload = {
         title: form.title.trim(),
-        description: form.description.trim() || null,
+        // La table `events` exige une description et une date de fin : on
+        // fournit des valeurs sûres pour éviter « L'événement n'a pas pu être enregistré ».
+        description: form.description.trim(),
         start_datetime: form.start,
-        end_datetime: form.end || null,
+        end_datetime: form.end || form.start,
         status: form.published ? 1 : 0,
         id_user: String(user.id),
-        id_haut: form.image || null,
+        id_haut: form.image || '',
+        id_milieu: '',
+        id_bas: '',
+        code: '',
+        capacity: form.capacity.trim() ? Math.max(1, Number(form.capacity)) : null,
+        registration_open: true,
       };
       if (form.id) {
         const { error: err } = await supabase.from('events').update(payload).eq('id', form.id);
@@ -246,7 +313,7 @@ export default function DashboardEventsPage() {
           </button>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {filtered.map((ev) => {
             const cover = eventImage(ev);
             const published = ev.status == null || Number(ev.status) === 1;
@@ -275,7 +342,30 @@ export default function DashboardEventsPage() {
                   {ev.description && (
                     <p className="text-xs text-foreground-600 line-clamp-2 mt-1.5">{ev.description}</p>
                   )}
-                  <div className="mt-auto pt-4 flex items-center gap-2">
+                  {(() => {
+                    const seats = seatsByEvent[ev.id] || 0;
+                    const cap = ev.capacity != null ? Number(ev.capacity) : null;
+                    const isFull = cap != null && seats >= cap;
+                    return (
+                      <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[11px]">
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-secondary-100 text-secondary-900 font-semibold">
+                          <i className="ri-group-line"></i>{seats} inscrit{seats > 1 ? 's' : ''}{cap != null ? ` / ${cap} places` : ''}
+                        </span>
+                        {isFull && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-red-100 text-red-600 font-semibold">
+                            <i className="ri-lock-line"></i>Complet
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })()}
+                  <div className="mt-auto pt-4 flex items-center gap-2 flex-wrap">
+                    <button
+                      onClick={() => void openRegistrations(ev)}
+                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-secondary-500 text-background-50 text-xs font-semibold hover:bg-secondary-600 transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      <i className="ri-group-line"></i>Inscrits
+                    </button>
                     <button
                       onClick={() => openEdit(ev)}
                       className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-background-100 border border-background-200/70 text-xs font-medium text-foreground-700 hover:bg-background-200/70 transition-colors cursor-pointer whitespace-nowrap"
@@ -360,6 +450,23 @@ export default function DashboardEventsPage() {
               </div>
 
               <div>
+                <label className="block text-xs font-semibold text-foreground-600 mb-1.5">
+                  Nombre de places <span className="text-foreground-400 font-normal">(vide = illimité)</span>
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  value={form.capacity}
+                  onChange={(e) => setForm({ ...form, capacity: e.target.value })}
+                  placeholder="Ex : 50"
+                  className="w-full h-11 px-3 rounded-lg border border-background-200/70 bg-background-50 text-sm text-foreground-950 focus:outline-none focus:border-primary-300"
+                />
+                <p className="text-[11px] text-foreground-400 mt-1">
+                  Les inscriptions se ferment automatiquement quand toutes les places sont prises.
+                </p>
+              </div>
+
+              <div>
                 <label className="block text-xs font-semibold text-foreground-600 mb-1.5">Image de l&apos;événement</label>
                 {form.image ? (
                   <div className="flex items-center gap-3">
@@ -426,6 +533,69 @@ export default function DashboardEventsPage() {
                 {saving ? <i className="ri-loader-4-line animate-spin"></i> : <i className="ri-save-line"></i>}
                 {form.id ? 'Enregistrer les modifications' : "Créer l'événement"}
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {regModal && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center p-4">
+          <div className="absolute inset-0 bg-black/40" onClick={() => setRegModal(null)}></div>
+          <div className="relative w-full max-w-2xl bg-background-50 rounded-xl border border-background-200/70 max-h-[90vh] flex flex-col">
+            <div className="flex items-center justify-between gap-3 px-5 h-14 border-b border-background-200/70 flex-shrink-0">
+              <div className="min-w-0">
+                <h3 className="text-sm font-bold text-foreground-950 truncate">Inscrits — {regModal.event.title || 'Événement'}</h3>
+                <p className="text-[11px] text-foreground-500">
+                  {regModal.rows.reduce((s, r) => s + (Number(r.seats) || 1), 0)} place(s) réservée(s)
+                  {regModal.event.capacity != null ? ` sur ${regModal.event.capacity}` : ''}
+                </p>
+              </div>
+              <div className="flex items-center gap-1.5 flex-shrink-0">
+                <button
+                  onClick={() => exportRegistrationsCsv(regModal.event, regModal.rows)}
+                  disabled={regModal.rows.length === 0}
+                  className="flex items-center gap-1.5 px-3 py-2 rounded-full bg-secondary-500 text-background-50 text-xs font-semibold whitespace-nowrap hover:bg-secondary-600 transition-colors cursor-pointer disabled:opacity-40"
+                >
+                  <i className="ri-file-excel-2-line"></i>CSV
+                </button>
+                <button onClick={() => setRegModal(null)} className="w-8 h-8 flex items-center justify-center rounded-md hover:bg-background-100 cursor-pointer">
+                  <i className="ri-close-line text-foreground-500"></i>
+                </button>
+              </div>
+            </div>
+            <div className="overflow-y-auto flex-1">
+              {regModal.loading ? (
+                <div className="flex items-center justify-center py-16">
+                  <i className="ri-loader-4-line animate-spin text-xl text-primary-500"></i>
+                </div>
+              ) : regModal.rows.length === 0 ? (
+                <div className="py-14 text-center px-6">
+                  <i className="ri-group-line text-3xl text-foreground-300"></i>
+                  <p className="text-sm text-foreground-600 mt-2">Aucune inscription pour le moment.</p>
+                  <p className="text-xs text-foreground-400 mt-1">Les visiteurs peuvent s&apos;inscrire depuis la page publique de l&apos;événement.</p>
+                </div>
+              ) : (
+                <div className="divide-y divide-background-200/70">
+                  {regModal.rows.map((r) => (
+                    <div key={r.id} className="flex items-start gap-3 px-4 py-3">
+                      <span className="w-9 h-9 rounded-full bg-secondary-100 text-secondary-800 flex items-center justify-center flex-shrink-0 text-xs font-bold uppercase">
+                        {(r.fullname || '?').trim().charAt(0)}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm font-semibold text-foreground-900 truncate">{r.fullname}</p>
+                        <p className="text-[11px] text-foreground-500 truncate">
+                          {[r.email, r.phone].filter(Boolean).join(' · ') || 'Aucun contact'}
+                        </p>
+                        {r.note && <p className="text-[11px] text-foreground-600 mt-0.5 line-clamp-2">{r.note}</p>}
+                        <p className="text-[10px] text-foreground-400 mt-0.5">{r.created_at ? new Date(r.created_at).toLocaleString('fr-FR') : ''}</p>
+                      </div>
+                      <span className="px-2 py-0.5 rounded-full bg-background-100 text-foreground-700 text-[10px] font-semibold whitespace-nowrap">
+                        {r.seats || 1} place{(r.seats || 1) > 1 ? 's' : ''}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         </div>

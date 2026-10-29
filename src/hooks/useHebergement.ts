@@ -100,7 +100,12 @@ export function useHebergement() {
       if (mediaRes.error) throw mediaRes.error;
       if (amenityRes.error) throw amenityRes.error;
 
-      setProperties((propRes.data || []) as HebergementProperty[]);
+      // Les biens mis en avant (étoile) remontent toujours en tête de liste.
+      const sortedProperties = ((propRes.data || []) as HebergementProperty[]).slice().sort((a, b) => {
+        if (Boolean(b.featured) !== Boolean(a.featured)) return Number(Boolean(b.featured)) - Number(Boolean(a.featured));
+        return String(b.created_at || '').localeCompare(String(a.created_at || ''));
+      });
+      setProperties(sortedProperties);
       setUnits((unitRes.data || []) as HebergementUnit[]);
       setBlocks((blockRes.data || []) as HebergementBlock[]);
       setReservations((resaRes.data || []) as HebergementReservation[]);
@@ -180,6 +185,22 @@ export function useHebergement() {
       .eq('id', id);
     if (updErr) throw updErr;
     setProperties((prev) => prev.map((p) => (p.id === id ? { ...p, ...patch } : p)));
+  }, []);
+
+  /** Met en avant (ou retire) un bien — piloté par l'étoile de la carte. */
+  const toggleFeatured = useCallback(async (id: number, featured: boolean) => {
+    const { error: updErr } = await supabase
+      .from('hebergement_properties')
+      .update({ featured, updated_at: new Date().toISOString() })
+      .eq('id', id);
+    if (updErr) throw updErr;
+    setProperties((prev) => {
+      const next = prev.map((p) => (p.id === id ? { ...p, featured } : p));
+      return next.slice().sort((a, b) => {
+        if (Boolean(b.featured) !== Boolean(a.featured)) return Number(Boolean(b.featured)) - Number(Boolean(a.featured));
+        return String(b.created_at || '').localeCompare(String(a.created_at || ''));
+      });
+    });
   }, []);
 
   const deleteProperty = useCallback(async (id: number) => {
@@ -637,6 +658,7 @@ export function useHebergement() {
     unitName,
     createProperty,
     updateProperty,
+    toggleFeatured,
     deleteProperty,
     createUnit,
     updateUnit,

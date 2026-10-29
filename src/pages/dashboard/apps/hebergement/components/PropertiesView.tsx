@@ -16,6 +16,7 @@ interface Props {
   createCategory: (input: CategoryInput) => Promise<HebergementCategory | null>;
   createProperty: (data: Partial<HebergementProperty>) => Promise<HebergementProperty>;
   updateProperty: (id: number, patch: Partial<HebergementProperty>) => Promise<void>;
+  toggleFeatured: (id: number, featured: boolean) => Promise<void>;
   deleteProperty: (id: number) => Promise<void>;
   savePropertyMedia: (propertyId: number, items: { url: string; type: string; caption?: string }[]) => Promise<void>;
   savePropertyAmenities: (propertyId: number, names: string[]) => Promise<void>;
@@ -24,7 +25,7 @@ interface Props {
 
 export default function PropertiesView({
   properties, unitsFor, mediaFor, amenitiesFor, currency, categories, createCategory,
-  createProperty, updateProperty, deleteProperty,
+  createProperty, updateProperty, toggleFeatured, deleteProperty,
   savePropertyMedia, savePropertyAmenities, onAddUnit,
 }: Props) {
   const [modalOpen, setModalOpen] = useState(false);
@@ -103,7 +104,7 @@ export default function PropertiesView({
           </button>
         </div>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {properties.map((p) => {
             const meta = categoryMeta(categories, p.type);
             const mode = bookingModeMeta(p.booking_mode);
@@ -127,7 +128,26 @@ export default function PropertiesView({
                     ) : (
                       <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-background-200/90 text-foreground-600 backdrop-blur-sm">Brouillon</span>
                     )}
+                    {p.featured && (
+                      <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-accent-500 text-background-50 backdrop-blur-sm flex items-center gap-1">
+                        <i className="ri-star-fill text-[10px]"></i>À la une
+                      </span>
+                    )}
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => void toggleFeatured(p.id, !p.featured)}
+                    disabled={busyId === p.id}
+                    title={p.featured ? 'Retirer de la une' : 'Mettre en avant'}
+                    aria-label={p.featured ? 'Retirer de la une' : 'Mettre en avant'}
+                    className={`absolute top-2.5 right-2.5 z-10 w-9 h-9 flex items-center justify-center rounded-full transition-colors cursor-pointer disabled:opacity-50 ${
+                      p.featured
+                        ? 'bg-accent-500 text-background-50 hover:bg-accent-600'
+                        : 'bg-background-50/90 text-foreground-500 hover:bg-background-50 hover:text-accent-600'
+                    }`}
+                  >
+                    <i className={`${p.featured ? 'ri-star-fill' : 'ri-star-line'} text-base`}></i>
+                  </button>
                 </div>
 
                 <div className="p-4 flex flex-col flex-1">

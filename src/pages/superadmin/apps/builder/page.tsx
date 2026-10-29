@@ -6,14 +6,16 @@ import FormsPanel from './components/FormsPanel';
 import DataPanel from './components/DataPanel';
 import SettingsPanel from './components/SettingsPanel';
 import AiBuilderModal from './components/AiBuilderModal';
+import AiChatPanel from './components/AiChatPanel';
 import ImportModal from './components/ImportModal';
 import AppPreviewPanel from './components/AppPreviewPanel';
 import VersionsPanel from './components/VersionsPanel';
 import { exportAppToZip } from './exportApp';
 
-type Tab = 'preview' | 'pages' | 'forms' | 'data' | 'versions' | 'settings';
+type Tab = 'ia' | 'preview' | 'pages' | 'forms' | 'data' | 'versions' | 'settings';
 
 const TABS: { key: Tab; label: string; icon: string }[] = [
+  { key: 'ia', label: 'Assistant IA', icon: 'ri-sparkling-2-line' },
   { key: 'preview', label: 'Aperçu', icon: 'ri-eye-line' },
   { key: 'pages', label: 'Pages', icon: 'ri-pages-line' },
   { key: 'forms', label: 'Formulaires', icon: 'ri-survey-line' },
@@ -36,7 +38,7 @@ export default function AppBuilderPage() {
   const [app, setApp] = useState<AppInfo | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [tab, setTab] = useState<Tab>('preview');
+  const [tab, setTab] = useState<Tab>('ia');
   const [aiOpen, setAiOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
@@ -197,6 +199,9 @@ export default function AppBuilderPage() {
       </div>
 
       {/* Panels */}
+      {tab === 'ia' && (
+        <AiChatPanel appId={appId} appName={app.nom} onChanged={() => setRefreshKey((k) => k + 1)} />
+      )}
       {tab === 'preview' && <AppPreviewPanel appId={appId} nompage={app.nompage} />}
       {tab === 'pages' && <PagesPanel key={refreshKey} appId={appId} nompage={app.nompage} />}
       {tab === 'forms' && <FormsPanel key={refreshKey} appId={appId} />}

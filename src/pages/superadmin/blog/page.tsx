@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import ImagePicker from '@/components/feature/ImagePicker';
+import BlogRichEditor from '@/components/feature/BlogRichEditor';
 import {
   formatArticleDate,
   getVisitCounts,
@@ -391,16 +392,11 @@ export default function SuperAdminBlogPage() {
               <div>
                 <label className="block text-xs font-medium text-foreground-500 mb-1">
                   Contenu
-                  <span className="ml-1 font-normal text-foreground-400">
-                    (## titre, ### sous-titre, - puce, &gt; citation)
-                  </span>
                 </label>
-                <textarea
+                <BlogRichEditor
                   value={draft.content}
-                  onChange={(e) => setDraft({ ...draft, content: e.target.value })}
-                  rows={12}
-                  className="w-full px-3 py-2 bg-background-50 border border-background-200/70 rounded-lg text-sm font-mono leading-relaxed focus:outline-none focus:border-primary-300 resize-y"
-                  placeholder={'## Introduction\nVotre premier paragraphe...\n\n- Point clé 1\n- Point clé 2'}
+                  onChange={(html) => setDraft({ ...draft, content: html })}
+                  placeholder="Rédigez l’article. Ajoutez images, vidéos, titres et citations avec la barre d’outils."
                 />
               </div>
             </div>

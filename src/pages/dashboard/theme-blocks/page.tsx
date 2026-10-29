@@ -263,6 +263,51 @@ function BlockEditor({
         {uploadError && (
           <p className="text-[11px] text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{uploadError}</p>
         )}
+
+        {/* Aperçu en direct du bloc en cours d'édition */}
+        <div className="pt-3 border-t border-background-200/60">
+          <p className="text-[10px] uppercase tracking-wider font-semibold text-foreground-400 mb-2 flex items-center gap-1.5">
+            <i className="ri-eye-line"></i>Aperçu en direct
+          </p>
+          <div className="relative overflow-hidden rounded-xl border border-background-200/70 bg-background-50">
+            {block.backgroundImage ? (
+              <>
+                <div className="absolute inset-0 bg-cover bg-center" style={{ backgroundImage: `url(${block.backgroundImage})` }} aria-hidden="true"></div>
+                <div className="absolute inset-0 bg-background-50/85" aria-hidden="true"></div>
+              </>
+            ) : null}
+            <div className="relative p-4">
+              <div className={`flex ${block.layout === 'center' || block.layout === 'full' ? 'flex-col items-center text-center gap-3' : block.layout === 'image-right' ? 'flex-row-reverse items-center gap-3' : 'flex-row items-center gap-3'}`}>
+                {!block.hideImage && block.image && (
+                  <div className="w-24 h-20 rounded-lg overflow-hidden bg-background-100 flex-shrink-0">
+                    <img src={block.image} alt="" className="w-full h-full object-cover object-top" />
+                  </div>
+                )}
+                <div className="min-w-0 flex-1">
+                  {!block.hideTitle && block.title.trim() && (
+                    <h4 className="text-sm font-bold font-heading text-foreground-950 leading-snug">{block.title}</h4>
+                  )}
+                  {!block.hideDescription && block.description.trim() && (
+                    <p className="text-[11px] text-foreground-600 leading-relaxed mt-1 whitespace-pre-line line-clamp-4">{block.description}</p>
+                  )}
+                  {!block.hideButton && block.buttonLabel.trim() && (
+                    <span className="inline-flex items-center gap-1 mt-2 px-3 py-1.5 rounded-full bg-primary-500 text-background-50 text-[10px] font-semibold whitespace-nowrap">
+                      {block.buttonLabel}<i className="ri-arrow-right-line"></i>
+                    </span>
+                  )}
+                  {block.hideTitle && block.hideDescription && block.hideButton && (!block.image || block.hideImage) && (
+                    <p className="text-[11px] text-foreground-400 italic">Rien à afficher pour l&apos;instant.</p>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+          {block.hidden && (
+            <p className="text-[10px] text-foreground-400 mt-1.5 flex items-center gap-1">
+              <i className="ri-eye-off-line"></i>Bloc masqué : il n&apos;apparaîtra pas sur le site.
+            </p>
+          )}
+        </div>
       </div>
     </div>
   );

@@ -49,6 +49,14 @@ interface AnnonceRow {
   disponible: boolean | null;
 }
 
+interface EventRow {
+  id: number;
+  title: string | null;
+  description: string | null;
+  start_datetime: string | null;
+  id_haut: string | null;
+}
+
 function formatPrice(value: number | null | undefined, currency: string): string {
   const n = Number(value);
   if (!Number.isFinite(n)) return '—';
@@ -109,6 +117,7 @@ export default function MyLinksPage() {
   const [products, setProducts] = useState<ProductRow[]>([]);
   const [services, setServices] = useState<ServiceRow[]>([]);
   const [annonces, setAnnonces] = useState<AnnonceRow[]>([]);
+  const [events, setEvents] = useState<EventRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [copied, setCopied] = useState(false);
   const [headline, setHeadline] = useState('');
@@ -171,6 +180,17 @@ export default function MyLinksPage() {
         setProducts((prodRes.data || []) as ProductRow[]);
         setServices((servRes.data || []) as ServiceRow[]);
         setAnnonces((annRes.data || []) as AnnonceRow[]);
+
+        // Prochains événements du commerce (agenda visible depuis le lien en bio).
+        const { data: evRows } = await supabase
+          .from('events')
+          .select('id, title, description, start_datetime, id_haut')
+          .eq('id_user', String(tenant.id))
+          .eq('status', 1)
+          .gte('start_datetime', new Date().toISOString())
+          .order('start_datetime', { ascending: true })
+          .limit(3);
+        if (active) setEvents((evRows || []) as EventRow[]);
 
         // Offre mise en avant (chargée séparément pour ne pas dépendre des listes).
         const kind = String(cfg?.featured_kind || '') as FeaturedKind;
@@ -713,7 +733,7 @@ export default function MyLinksPage() {
         {socials.length > 0 && (
           <div className="mt-5">
             <h2 className="text-xs font-semibold uppercase tracking-wider text-foreground-400 mb-2">Suivez-nous</h2>
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
               {socials.map((s) => (
                 <a
                   key={s.label}
@@ -721,10 +741,13 @@ export default function MyLinksPage() {
                   target="_blank"
                   rel="noopener noreferrer"
                   title={s.label}
-                  className="flex items-center gap-1.5 px-3 py-2 rounded-full bg-background-50 border border-background-200/70 text-xs font-medium text-foreground-700 hover:border-primary-300 hover:text-primary-700 transition-colors no-underline"
+                  className="group flex items-center gap-2.5 px-3 py-3 rounded-lg bg-background-50 border border-background-200/70 hover:border-primary-300 hover:bg-primary-50/40 transition-colors no-underline min-w-0"
                 >
-                  <i className={`${s.icon} text-sm`}></i>
-                  {s.label}
+                  <span className="w-9 h-9 rounded-full bg-primary-100 text-primary-700 flex items-center justify-center flex-shrink-0 group-hover:bg-primary-500 group-hover:text-background-50 transition-colors">
+                    <i className={`${s.icon} text-base`}></i>
+                  </span>
+                  <span className="min-w-0 flex-1 text-sm font-medium text-foreground-900 truncate">{s.label}</span>
+                  <i className="ri-arrow-right-up-line text-foreground-400 flex-shrink-0"></i>
                 </a>
               ))}
             </div>
@@ -737,6 +760,44 @@ export default function MyLinksPage() {
           </div>
         ) : (
           <>
+            {/* ── Événements ── */}
+            {events.length > 0 && (
+              <section className="mt-7">
+                <div className="flex items-center justify-between mb-3 gap-2">
+                  <h2 className="text-sm font-semibold text-foreground-900 flex items-center gap-2">
+                    <i className="ri-calendar-event-line text-accent-600"></i>
+                    Événements
+                  </h2>
+                  <Link to="/events" className="text-xs text-primary-700 hover:text-primary-600 no-underline whitespace-nowrap">
+                    Tout voir
+                  </Link>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {events.map((ev) => {
+                    const date = ev.start_datetime ? new Date(ev.start_datetime) : null;
+                    const day = date && !Number.isNaN(date.getTime()) ? date.toLocaleDateString('fr-FR', { day: '2-digit' }) : '--';
+                    const month = date && !Number.isNaN(date.getTime()) ? date.toLocaleDateString('fr-FR', { month: 'short' }).replace('.', '') : '---';
+                    return (
+                      <Link
+                        key={ev.id}
+                        to={`/events/${ev.id}`}
+                        className="flex items-center gap-3 p-3 rounded-lg border border-background-200/70 bg-background-50 hover:border-primary-300 transition-colors no-underline"
+                      >
+                        <span className="w-12 h-12 rounded-md bg-accent-50 border border-accent-100 text-accent-700 flex flex-col items-center justify-center flex-shrink-0 leading-none">
+                          <span className="text-sm font-bold">{day}</span>
+                          <span className="text-[9px] font-semibold uppercase mt-0.5">{month}</span>
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-sm font-medium text-foreground-900 truncate">{ev.title || 'Événement'}</span>
+                          <span className="block text-[11px] text-foreground-500 truncate">{firstSentence(ev.description, 60) || 'Détails et inscription'}</span>
+                        </span>
+                        <i className="ri-arrow-right-s-line text-foreground-400 flex-shrink-0"></i>
+                      </Link>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
             {/* ── Produits ── */}
             {products.length > 0 && (
               <section className="mt-7">
@@ -749,7 +810,7 @@ export default function MyLinksPage() {
                     Tout voir
                   </Link>
                 </div>
-                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
                   {products.map((p) => {
                     const image = resolveMediaUrl(getProductImage(p.media));
                     const price = p.discount_enabled && p.discount_price != null ? p.discount_price : p.price;
@@ -799,7 +860,7 @@ export default function MyLinksPage() {
                     Tout voir
                   </Link>
                 </div>
-                <div className="space-y-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   {services.map((s) => (
                     <button
                       key={s.id}
@@ -852,7 +913,7 @@ export default function MyLinksPage() {
                     Tout voir
                   </Link>
                 </div>
-                <div className="space-y-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   {annonces.map((a) => (
                     <button
                       key={a.id}
@@ -896,7 +957,7 @@ export default function MyLinksPage() {
               </section>
             )}
 
-            {products.length === 0 && services.length === 0 && annonces.length === 0 && (
+            {products.length === 0 && services.length === 0 && annonces.length === 0 && events.length === 0 && (
               <div className="mt-8 rounded-lg border border-background-200/70 bg-background-50 px-4 py-8 text-center">
                 <div className="w-12 h-12 rounded-full bg-background-100 flex items-center justify-center mx-auto mb-2">
                   <i className="ri-store-2-line text-xl text-foreground-400"></i>

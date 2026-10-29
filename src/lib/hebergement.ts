@@ -44,6 +44,8 @@ export interface HebergementProperty {
   booking_mode: BookingMode;
   status: PropertyStatus;
   published: boolean;
+  /** Bien mis en avant (étoile) : apparaît en premier sur le site public. */
+  featured?: boolean;
   cover_image: string | null;
   created_at: string;
   updated_at: string;

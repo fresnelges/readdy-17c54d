@@ -3,6 +3,7 @@ import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 import { slugify, formatArticleDate, listArticlesForCommerce, type BlogArticle } from '@/lib/blog';
 import ImagePicker from '@/components/feature/ImagePicker';
+import BlogRichEditor from '@/components/feature/BlogRichEditor';
 import { runDocumentAi } from '@/lib/documentAi';
 
 // ─────────────────────────────────────────────────────────────
@@ -124,11 +125,14 @@ export default function MerchantBlogPage() {
     setSaving(true);
     try {
       const slug = editing.slug || slugify(title);
+      const rawContent = String(editing.content || '');
+      const isHtml = /<[a-z][\s\S]*>/i.test(rawContent);
       const payload = {
         title,
         slug,
         excerpt: String(editing.excerpt || '').trim() || null,
-        content: cleanContent(String(editing.content || '')),
+        // Le contenu peut être du HTML riche (éditeur) ou du texte historique.
+        content: isHtml ? rawContent : cleanContent(rawContent),
         cover_image: String(editing.cover_image || '').trim() || pickCover(title),
         tags: String(editing.tags || '').trim() || null,
         status: publish ? 'published' : 'draft',
@@ -403,12 +407,9 @@ export default function MerchantBlogPage() {
                   {aiBusy ? <i className="ri-loader-4-line animate-spin"></i> : <i className="ri-sparkling-2-line"></i>}
                   {aiBusy ? 'L’assistant rédige…' : "Écrire cet article avec l'assistant IA"}
                 </button>
-                <textarea
+                <BlogRichEditor
                   value={String(editing.content || '')}
-                  onChange={(e) => setEditing({ ...editing, content: e.target.value })}
-                  rows={10}
-                  placeholder="Écrivez naturellement. Les titres se détectent tout seuls, sans caractère spécial."
-                  className="w-full px-3 py-2.5 rounded-lg border border-background-200/70 bg-background-100 text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300 resize-y leading-relaxed"
+                  onChange={(html) => setEditing((prev) => (prev ? { ...prev, content: html } : prev))}
                 />
               </div>
 
