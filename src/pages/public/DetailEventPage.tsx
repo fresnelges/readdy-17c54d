@@ -1,11 +1,23 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
+import { supabase } from '@/lib/supabase';
 import { useTenant } from '@/hooks/useTenant';
 import { useThemePageTracking } from '@/hooks/useThemePageTracking';
-import { countEventRegistrations, registerToEvent } from '@/lib/eventRegistrations';
+import { countEventRegistrations } from '@/lib/eventRegistrations';
+import {
+  checkoutEventRegistration,
+  eventPaymentLabel,
+  getEventPaymentAvailability,
+  type EventPaymentAvailability,
+} from '@/lib/eventPayment';
+import {
+  FEEXPAY_MIN_AMOUNT,
+  resolveFeexPayNetworks,
+  type FeexPayConfig,
+} from '@/lib/feexpay';
 import {
   fetchMerchantEvent, fetchMerchantEvents, eventImage, eventDateLabel, eventEndLabel,
-  eventTimeLabel, isEventPast, type PublicEvent,
+  eventTimeLabel, eventTotal, isEventPast, isEventPaid, type PublicEvent,
 } from '@/lib/publicEvents';
 
 interface RegisterForm {
@@ -14,9 +26,18 @@ interface RegisterForm {
   phone: string;
   seats: string;
   note: string;
+  network: string;
+  msisdn: string;
+  country: string;
 }
 
-const EMPTY_REGISTER: RegisterForm = { fullname: '', email: '', phone: '', seats: '1', note: '' };
+const EMPTY_REGISTER: RegisterForm = {
+  fullname: '', email: '', phone: '', seats: '1', note: '', network: '', msisdn: '', country: '',
+};
+
+function money(value: number, currency: string): string {
+  return `${Number(value || 0).toLocaleString('fr-FR', { maximumFractionDigits: 2 })} ${currency}`;
+}
 
 export default function DetailEventPage() {
   const { id } = useParams<{ id: string }>();
@@ -34,7 +55,12 @@ export default function DetailEventPage() {
   const [form, setForm] = useState<RegisterForm>(EMPTY_REGISTER);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState('');
-  const [success, setSuccess] = useState(false);
+  const [success, setSuccess] = useState<{ title: string; message: string; pending: boolean } | null>(null);
+
+  // Paiement en ligne
+  const [availability, setAvailability] = useState<EventPaymentAvailability | null>(null);
+  const [payChoice, setPayChoice] = useState<'online' | 'offline'>('offline');
+  const [payConfig, setPayConfig] = useState<FeexPayConfig | null>(null);
 
   useThemePageTracking('evenement', tenant?.id ?? null, isTenant && !!tenant && !!event);
 
@@ -68,6 +94,33 @@ export default function DetailEventPage() {
     if (event?.title) document.title = event.title;
   }, [event]);
 
+  // Disponibilité du paiement en ligne (autorisation SuperAdmin) + opérateurs.
+  useEffect(() => {
+    if (!event) return;
+    let active = true;
+    (async () => {
+      const result = await getEventPaymentAvailability(event.id_user);
+      if (!active) return;
+      setAvailability(result);
+      if (result.online) {
+        setPayChoice('online');
+        const { data } = await supabase
+          .from('payment_providers')
+          .select('config')
+          .eq('provider', 'feexpay')
+          .maybeSingle();
+        const cfg = (data?.config || null) as FeexPayConfig | null;
+        if (!active) return;
+        setPayConfig(cfg);
+        const defaultCountry = String((cfg as Record<string, unknown> | null)?.country || '').toUpperCase();
+        setForm((prev) => ({ ...prev, country: defaultCountry }));
+      } else {
+        setPayChoice('offline');
+      }
+    })();
+    return () => { active = false; };
+  }, [event]);
+
   const share = async () => {
     const url = window.location.href;
     try {
@@ -85,9 +138,19 @@ export default function DetailEventPage() {
 
   const openRegister = () => {
     setFormError('');
-    setSuccess(false);
+    setSuccess(null);
     setRegisterOpen(true);
   };
+
+  const seatsValue = Math.max(1, Number(form.seats) || 1);
+  const currency = event?.currency || 'EUR';
+  const total = event ? eventTotal(event, seatsValue) : 0;
+  const paid = !!event && isEventPaid(event);
+
+  const operators = useMemo(() => {
+    if (!payConfig) return [];
+    return resolveFeexPayNetworks(payConfig).filter((o) => o.enabled && o.country === form.country);
+  }, [payConfig, form.country]);
 
   const submitRegistration = async () => {
     if (!event) return;
@@ -99,33 +162,67 @@ export default function DetailEventPage() {
       setFormError('Un email ou un téléphone est nécessaire pour vous confirmer la place.');
       return;
     }
-    setSaving(true);
-    setFormError('');
-    const requested = Math.max(1, Number(form.seats) || 1);
     const cap = event.capacity != null ? Number(event.capacity) : null;
     if (event.registration_open === false) {
       setFormError('Les inscriptions à cet événement sont fermées.');
-      setSaving(false);
       return;
     }
-    if (cap != null && registered + requested > cap) {
+    if (cap != null && registered + seatsValue > cap) {
       const left = Math.max(0, cap - registered);
       setFormError(left > 0 ? `Il ne reste que ${left} place${left > 1 ? 's' : ''} disponible${left > 1 ? 's' : ''}.` : 'Cet événement est complet.');
-      setSaving(false);
       return;
     }
+
+    const useOnline = paid && payChoice === 'online' && availability?.online === true;
+    if (useOnline) {
+      if (!form.network) { setFormError('Choisissez votre opérateur Mobile Money.'); return; }
+      if ((form.msisdn || form.phone).replace(/\D/g, '').length < 8) {
+        setFormError('Indiquez le numéro Mobile Money qui sera débité.');
+        return;
+      }
+    }
+
+    setSaving(true);
+    setFormError('');
     try {
-      await registerToEvent({
+      const result = await checkoutEventRegistration({
         eventId: event.id,
-        merchantId: event.id_user || tenant?.id || null,
         fullname: form.fullname,
         email: form.email,
         phone: form.phone,
-        seats: Number(form.seats) || 1,
+        seats: seatsValue,
         note: form.note,
+        payOnline: useOnline,
+        network: useOnline ? form.network : undefined,
+        country: useOnline ? form.country : undefined,
+        phoneNumber: useOnline ? (form.msisdn || form.phone) : undefined,
       });
-      setRegistered((prev) => prev + (Number(form.seats) || 1));
-      setSuccess(true);
+
+      if (!result.ok) {
+        setFormError(result.error || "L'inscription n'a pas pu aboutir.");
+        return;
+      }
+
+      setRegistered((prev) => prev + seatsValue);
+      if (result.pending) {
+        setSuccess({
+          title: 'Demande de paiement envoyée',
+          message: result.instructions || 'Validez le paiement sur votre téléphone pour confirmer votre place.',
+          pending: true,
+        });
+      } else if (result.offline) {
+        setSuccess({
+          title: 'Inscription confirmée',
+          message: `Votre place est réservée. Le règlement de ${money(result.amount || total, result.currency || currency)} se fait sur place.`,
+          pending: false,
+        });
+      } else {
+        setSuccess({
+          title: 'Inscription confirmée',
+          message: "Votre place est bien notée. L'organisateur vous recontactera pour les détails.",
+          pending: false,
+        });
+      }
       setForm(EMPTY_REGISTER);
     } catch (err) {
       setFormError(err instanceof Error ? err.message : "L'inscription n'a pas pu aboutir.");
@@ -166,7 +263,6 @@ export default function DetailEventPage() {
   const endTime = eventTimeLabel(event.end_datetime);
   const endDate = eventEndLabel(event.end_datetime);
   const past = isEventPast(event);
-  // Places restantes : capacité facultative (null = illimité).
   const capacity = event.capacity != null ? Number(event.capacity) : null;
   const remaining = capacity != null ? Math.max(0, capacity - registered) : null;
   const full = capacity != null && remaining !== null && remaining <= 0;
@@ -208,6 +304,15 @@ export default function DetailEventPage() {
                 <span className="px-2.5 py-1 rounded-full bg-background-50/90 text-foreground-800 text-[11px] font-semibold">
                   <i className="ri-calendar-line mr-1"></i>{startLabel}
                 </span>
+                {paid ? (
+                  <span className="px-2.5 py-1 rounded-full bg-primary-500 text-background-50 text-[11px] font-bold">
+                    <i className="ri-price-tag-3-line mr-1"></i>{money(Number(event.price), currency)} / place
+                  </span>
+                ) : (
+                  <span className="px-2.5 py-1 rounded-full bg-secondary-100 text-secondary-900 text-[11px] font-semibold">
+                    <i className="ri-gift-line mr-1"></i>Entrée gratuite
+                  </span>
+                )}
               </div>
               <h1 className="text-2xl md:text-4xl font-bold font-heading text-background-50 leading-tight">
                 {event.title || 'Événement'}
@@ -226,6 +331,26 @@ export default function DetailEventPage() {
               <p className="text-sm text-foreground-500">Le marchand n&apos;a pas encore ajouté de description pour cet événement.</p>
             )}
 
+            {paid && (
+              <div className="mt-5 rounded-lg border border-primary-200/70 bg-primary-50/60 p-4">
+                <div className="flex items-start gap-3">
+                  <span className="w-9 h-9 rounded-full bg-primary-500 text-background-50 flex items-center justify-center flex-shrink-0">
+                    <i className="ri-secure-payment-line"></i>
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-foreground-950">
+                      Tarif : {money(Number(event.price), currency)} par place
+                    </p>
+                    <p className="text-xs text-foreground-600 mt-1">
+                      {availability?.online
+                        ? `Paiement en ligne disponible (${availability.methods.map(eventPaymentLabel).join(', ')}) ou règlement sur place.`
+                        : availability?.reason || 'Règlement sur place auprès de l’organisateur.'}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            )}
+
             <div className="mt-6 flex flex-wrap items-center gap-2">
               {!closed ? (
                 <button
@@ -234,7 +359,7 @@ export default function DetailEventPage() {
                   className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-primary-500 text-background-50 text-xs font-bold whitespace-nowrap hover:bg-primary-600 transition-colors cursor-pointer"
                 >
                   <i className="ri-ticket-2-line"></i>
-                  S&apos;inscrire à l&apos;événement
+                  {paid ? 'Réserver ma place' : "S'inscrire à l'événement"}
                 </button>
               ) : (
                 <span className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-background-100 border border-background-200/70 text-foreground-500 text-xs font-semibold whitespace-nowrap">
@@ -297,6 +422,28 @@ export default function DetailEventPage() {
                     </span>
                   </li>
                 )}
+                {event.location && (
+                  <li className="flex items-start gap-2.5">
+                    <span className="w-8 h-8 rounded-md bg-background-100 text-foreground-600 flex items-center justify-center flex-shrink-0">
+                      <i className="ri-map-pin-line text-sm"></i>
+                    </span>
+                    <span className="min-w-0">
+                      <span className="block text-[11px] uppercase tracking-wide font-semibold text-foreground-400">Lieu</span>
+                      <span className="block text-sm text-foreground-800">{event.location}</span>
+                    </span>
+                  </li>
+                )}
+                <li className="flex items-start gap-2.5">
+                  <span className="w-8 h-8 rounded-md bg-primary-100 text-primary-700 flex items-center justify-center flex-shrink-0">
+                    <i className="ri-price-tag-3-line text-sm"></i>
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block text-[11px] uppercase tracking-wide font-semibold text-foreground-400">Tarif</span>
+                    <span className="block text-sm font-semibold text-foreground-800">
+                      {paid ? `${money(Number(event.price), currency)} / place` : 'Gratuit'}
+                    </span>
+                  </span>
+                </li>
                 <li className="flex items-start gap-2.5">
                   <span className="w-8 h-8 rounded-md bg-background-100 text-foreground-600 flex items-center justify-center flex-shrink-0">
                     <i className="ri-store-2-line text-sm"></i>
@@ -333,7 +480,7 @@ export default function DetailEventPage() {
                   className="mt-4 w-full h-11 rounded-full bg-primary-500 text-background-50 text-sm font-bold whitespace-nowrap hover:bg-primary-600 transition-colors cursor-pointer flex items-center justify-center gap-2"
                 >
                   <i className="ri-ticket-2-line"></i>
-                  Je m&apos;inscris
+                  {paid ? 'Réserver et payer' : 'Je m’inscris'}
                 </button>
               )}
             </div>
@@ -389,7 +536,7 @@ export default function DetailEventPage() {
             <div className="flex items-center justify-between px-5 h-14 border-b border-background-200/70 sticky top-0 bg-background-50 z-10">
               <h3 className="text-sm font-bold text-foreground-950 flex items-center gap-2">
                 <i className="ri-ticket-2-line text-primary-500"></i>
-                Inscription à l&apos;événement
+                {paid ? 'Réserver ma place' : "Inscription à l'événement"}
               </h3>
               <button
                 type="button"
@@ -402,13 +549,11 @@ export default function DetailEventPage() {
 
             {success ? (
               <div className="p-6 text-center">
-                <div className="w-14 h-14 rounded-full bg-accent-100 flex items-center justify-center mx-auto mb-4">
-                  <i className="ri-checkbox-circle-line text-2xl text-accent-700"></i>
+                <div className={`w-14 h-14 rounded-full flex items-center justify-center mx-auto mb-4 ${success.pending ? 'bg-secondary-100' : 'bg-accent-100'}`}>
+                  <i className={`text-2xl ${success.pending ? 'ri-smartphone-line text-secondary-700' : 'ri-checkbox-circle-line text-accent-700'}`}></i>
                 </div>
-                <h4 className="text-base font-bold font-heading text-foreground-950 mb-1">Inscription enregistrée</h4>
-                <p className="text-sm text-foreground-600 mb-5">
-                  Votre place est bien notée. L&apos;organisateur vous recontactera pour la confirmation.
-                </p>
+                <h4 className="text-base font-bold font-heading text-foreground-950 mb-1">{success.title}</h4>
+                <p className="text-sm text-foreground-600 mb-5">{success.message}</p>
                 <button
                   type="button"
                   onClick={() => setRegisterOpen(false)}
@@ -459,7 +604,7 @@ export default function DetailEventPage() {
                     <div className="flex items-center gap-2">
                       <button
                         type="button"
-                        onClick={() => setForm({ ...form, seats: String(Math.max(1, (Number(form.seats) || 1) - 1)) })}
+                        onClick={() => setForm({ ...form, seats: String(Math.max(1, seatsValue - 1)) })}
                         className="w-10 h-11 rounded-lg border border-background-200/70 bg-background-50 text-foreground-700 hover:bg-background-100 cursor-pointer"
                       >
                         <i className="ri-subtract-line"></i>
@@ -473,13 +618,103 @@ export default function DetailEventPage() {
                       />
                       <button
                         type="button"
-                        onClick={() => setForm({ ...form, seats: String((Number(form.seats) || 1) + 1) })}
+                        onClick={() => setForm({ ...form, seats: String(seatsValue + 1) })}
                         className="w-10 h-11 rounded-lg border border-background-200/70 bg-background-50 text-foreground-700 hover:bg-background-100 cursor-pointer"
                       >
                         <i className="ri-add-line"></i>
                       </button>
+                      {paid && (
+                        <span className="ml-auto text-sm font-bold text-primary-700 whitespace-nowrap">
+                          {money(total, currency)}
+                        </span>
+                      )}
                     </div>
                   </div>
+
+                  {/* Choix du paiement */}
+                  {paid && (
+                    <div className="rounded-lg border border-background-200/70 p-3 space-y-2.5">
+                      <p className="text-xs font-semibold text-foreground-700">Paiement</p>
+                      {availability?.online && (
+                        <button
+                          type="button"
+                          onClick={() => setPayChoice('online')}
+                          className={`w-full flex items-start gap-2.5 p-2.5 rounded-md border text-left cursor-pointer transition-colors ${
+                            payChoice === 'online' ? 'border-primary-300 bg-primary-50/60' : 'border-background-200/70 bg-background-50 hover:bg-background-100/60'
+                          }`}
+                        >
+                          <i className={`${payChoice === 'online' ? 'ri-radio-button-line text-primary-600' : 'ri-checkbox-blank-circle-line text-foreground-400'} mt-0.5`}></i>
+                          <span className="min-w-0">
+                            <span className="block text-sm font-medium text-foreground-900">Payer maintenant</span>
+                            <span className="block text-[11px] text-foreground-500">
+                              {availability.methods.map((m) => `${eventPaymentLabel(m)}`).join(' · ')} — place confirmée immédiatement
+                            </span>
+                          </span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setPayChoice('offline')}
+                        className={`w-full flex items-start gap-2.5 p-2.5 rounded-md border text-left cursor-pointer transition-colors ${
+                          payChoice === 'offline' ? 'border-primary-300 bg-primary-50/60' : 'border-background-200/70 bg-background-50 hover:bg-background-100/60'
+                        }`}
+                      >
+                        <i className={`${payChoice === 'offline' ? 'ri-radio-button-line text-primary-600' : 'ri-checkbox-blank-circle-line text-foreground-400'} mt-0.5`}></i>
+                        <span className="min-w-0">
+                          <span className="block text-sm font-medium text-foreground-900">Réserver sans payer</span>
+                          <span className="block text-[11px] text-foreground-500">Vous réglez sur place auprès de l&apos;organisateur</span>
+                        </span>
+                      </button>
+
+                      {payChoice === 'online' && availability?.online && (
+                        <div className="pt-1 space-y-3">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div>
+                              <label className="block text-[11px] font-semibold text-foreground-600 mb-1">Pays</label>
+                              <select
+                                value={form.country}
+                                onChange={(e) => setForm({ ...form, country: e.target.value, network: '' })}
+                                className="w-full h-10 px-2.5 rounded-md border border-background-200/70 bg-background-50 text-sm text-foreground-950 focus:outline-none focus:border-primary-300 cursor-pointer"
+                              >
+                                <option value="">— Choisir —</option>
+                                {Array.from(new Set(resolveFeexPayNetworks(payConfig).filter((o) => o.enabled).map((o) => o.country))).map((c) => (
+                                  <option key={c} value={c}>{c}</option>
+                                ))}
+                              </select>
+                            </div>
+                            <div>
+                              <label className="block text-[11px] font-semibold text-foreground-600 mb-1">Opérateur</label>
+                              <select
+                                value={form.network}
+                                onChange={(e) => setForm({ ...form, network: e.target.value })}
+                                className="w-full h-10 px-2.5 rounded-md border border-background-200/70 bg-background-50 text-sm text-foreground-950 focus:outline-none focus:border-primary-300 cursor-pointer"
+                              >
+                                <option value="">— Choisir —</option>
+                                {operators.map((o) => (
+                                  <option key={`${o.country}-${o.slug}`} value={o.slug}>{o.label}</option>
+                                ))}
+                              </select>
+                            </div>
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-semibold text-foreground-600 mb-1">Numéro Mobile Money</label>
+                            <input
+                              type="tel"
+                              value={form.msisdn}
+                              onChange={(e) => setForm({ ...form, msisdn: e.target.value })}
+                              placeholder="Numéro qui sera débité"
+                              className="w-full h-10 px-2.5 rounded-md border border-background-200/70 bg-background-50 text-sm text-foreground-950 focus:outline-none focus:border-primary-300"
+                            />
+                            <p className="text-[10px] text-foreground-400 mt-1 flex items-center gap-1">
+                              <i className="ri-information-line"></i>
+                              Le montant est converti en franc CFA si nécessaire (minimum {FEEXPAY_MIN_AMOUNT} XOF).
+                            </p>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
                   <div>
                     <label className="block text-xs font-semibold text-foreground-600 mb-1.5">Message (optionnel)</label>
                     <textarea
@@ -505,7 +740,11 @@ export default function DetailEventPage() {
                     className="w-full h-12 rounded-full bg-primary-500 text-background-50 text-sm font-bold whitespace-nowrap hover:bg-primary-600 transition-colors cursor-pointer disabled:opacity-60 flex items-center justify-center gap-2"
                   >
                     {saving ? <i className="ri-loader-4-line animate-spin"></i> : <i className="ri-check-line"></i>}
-                    Confirmer mon inscription
+                    {paid && payChoice === 'online' && availability?.online
+                      ? `Payer ${money(total, currency)}`
+                      : paid
+                        ? 'Réserver ma place'
+                        : 'Confirmer mon inscription'}
                   </button>
                 </div>
               </>

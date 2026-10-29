@@ -14,6 +14,7 @@ import ClientChatTab from './components/ClientChatTab';
 import ClientPrivateMessagesTab from './components/ClientPrivateMessagesTab';
 import LookDuJour from './components/LookDuJour';
 import OverviewTab from './components/OverviewTab';
+import StudySpaceTab from './components/StudySpaceTab';
 import DownloadsTab from './components/DownloadsTab';
 import OrdersTab from './components/OrdersTab';
 import MyCoursesTab from './components/MyCoursesTab';
@@ -59,7 +60,7 @@ export default function ClientDashboardPage() {
   const { tab: routeTab } = useParams<{ tab?: string }>();
   const [searchParams] = useSearchParams();
   const requestedTab = (routeTab || searchParams.get('tab') || '').trim();
-  const allowedTabs = ['overview', 'files', 'downloads', 'closet', 'outfits', 'planning', 'chat', 'messages', 'profile', 'orders', 'payments', 'store', 'wallet', 'favorites', 'besoins', 'missions', 'revenues', 'courses', 'packs', 'appstore', 'mes-applis'] as const;
+  const allowedTabs = ['overview', 'etudes', 'files', 'downloads', 'closet', 'outfits', 'planning', 'chat', 'messages', 'profile', 'orders', 'payments', 'store', 'wallet', 'favorites', 'besoins', 'missions', 'revenues', 'courses', 'packs', 'appstore', 'mes-applis'] as const;
   type ClientTab = (typeof allowedTabs)[number];
   const initialTab: ClientTab = (allowedTabs as readonly string[]).includes(requestedTab)
     ? (requestedTab as ClientTab)
@@ -213,6 +214,8 @@ export default function ClientDashboardPage() {
             {activeTab === 'overview' && (
               <OverviewTab user={user} onOpenChat={() => setActiveTab('chat')} onOpenTab={(t) => setActiveTab(t)} />
             )}
+
+            {activeTab === 'etudes' && <StudySpaceTab />}
 
             {activeTab === 'orders' && <OrdersTab user={user} />}
 
@@ -424,6 +427,7 @@ export default function ClientDashboardPage() {
         <MobileBottomNav
           items={[
             { icon: 'ri-dashboard-line', label: 'Compte', to: '/mon-compte/overview', active: activeTab === 'overview' },
+            { icon: 'ri-sticky-note-line', label: 'Notes', to: '/mon-compte/apps/zifek-notes', active: false },
             { icon: 'ri-shopping-bag-3-line', label: 'Achats', to: '/mon-compte/orders', active: activeTab === 'orders' },
             { icon: 'ri-megaphone-line', label: 'Missions', to: '/mon-compte/missions', active: activeTab === 'missions' },
             { icon: 'ri-chat-smile-3-line', label: 'Messages', to: '/mon-compte/messages', active: activeTab === 'messages' },

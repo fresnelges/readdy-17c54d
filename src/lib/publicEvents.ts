@@ -17,9 +17,27 @@ export interface PublicEvent {
   capacity?: number | null;
   /** Inscriptions ouvertes (fermées automatiquement quand c'est complet). */
   registration_open?: boolean | null;
+  /** Prix d'entrée (null ou 0 = gratuit). */
+  price?: number | null;
+  /** Devise du prix. */
+  currency?: string | null;
+  /** Lieu de l'événement (facultatif). */
+  location?: string | null;
 }
 
-const EVENT_COLUMNS = 'id, title, description, start_datetime, end_datetime, status, id_user, code, id_haut, id_milieu, id_bas, capacity, registration_open';
+const EVENT_COLUMNS = 'id, title, description, start_datetime, end_datetime, status, id_user, code, id_haut, id_milieu, id_bas, capacity, registration_open, price, currency, location';
+
+/** Vrai si l'événement est payant. */
+export function isEventPaid(ev: PublicEvent): boolean {
+  return Number(ev.price || 0) > 0;
+}
+
+/** Montant total pour un nombre de places donné. */
+export function eventTotal(ev: PublicEvent, seats: number): number {
+  const unit = Number(ev.price || 0);
+  if (!(unit > 0)) return 0;
+  return Math.round(unit * Math.max(1, seats) * 100) / 100;
+}
 
 export function isHttpUrl(value: string | null | undefined): boolean {
   if (!value) return false;

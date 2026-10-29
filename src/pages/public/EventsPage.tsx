@@ -205,6 +205,23 @@ export default function EventsPage() {
                       <i className="ri-calendar-line"></i>
                       <span className="truncate">{date.full}{time ? ` · ${time}` : ''}</span>
                     </p>
+                    <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                      {Number(ev.price || 0) > 0 ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-accent-100 text-accent-900 text-[10px] font-bold">
+                          <i className="ri-price-tag-3-line"></i>
+                          {Number(ev.price).toLocaleString('fr-FR', { maximumFractionDigits: 2 })} {ev.currency || 'EUR'}
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-background-100 text-foreground-600 text-[10px] font-semibold">
+                          <i className="ri-gift-line"></i>Gratuit
+                        </span>
+                      )}
+                      {ev.location && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-secondary-100 text-secondary-900 text-[10px] font-medium truncate max-w-full">
+                          <i className="ri-map-pin-line"></i>{ev.location}
+                        </span>
+                      )}
+                    </div>
                     {ev.description && (
                       <p className="text-xs text-foreground-600 leading-relaxed line-clamp-3 mt-2">{ev.description}</p>
                     )}

@@ -3,8 +3,9 @@ import { Link } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 import { uploadMediaFile } from '@/hooks/useUpload';
-import { eventImage, eventDateLabel, isEventPast, type PublicEvent } from '@/lib/publicEvents';
+import { eventImage, eventDateLabel, isEventPast, isEventPaid, type PublicEvent } from '@/lib/publicEvents';
 import { fetchEventRegistrations, type EventRegistration } from '@/lib/eventRegistrations';
+import { buildSubdomain } from '@/lib/domain';
 
 type Filter = 'all' | 'published' | 'draft' | 'upcoming';
 
@@ -18,6 +19,11 @@ interface FormState {
   published: boolean;
   /** Nombre total de places (vide = illimité). */
   capacity: string;
+  /** Prix d'entrée (vide ou 0 = gratuit). */
+  price: string;
+  currency: string;
+  /** Lieu de l'événement (facultatif). */
+  location: string;
 }
 
 const EMPTY_FORM: FormState = {
@@ -29,6 +35,9 @@ const EMPTY_FORM: FormState = {
   image: '',
   published: true,
   capacity: '',
+  price: '',
+  currency: 'EUR',
+  location: '',
 };
 
 function toInputValue(value: string | null): string {
@@ -41,6 +50,8 @@ function toInputValue(value: string | null): string {
 
 export default function DashboardEventsPage() {
   const { user } = useAuth();
+  /** Page publique des événements : TOUJOURS sur le sous-domaine du commerce. */
+  const publicEventsUrl = user?.user_name ? `${buildSubdomain(user.user_name).replace(/\/+$/, '')}/events` : '';
   const [events, setEvents] = useState<PublicEvent[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -61,7 +72,7 @@ export default function DashboardEventsPage() {
     try {
       const { data, error: err } = await supabase
         .from('events')
-        .select('id, title, description, start_datetime, end_datetime, status, id_user, code, id_haut, id_milieu, id_bas, capacity, registration_open')
+        .select('id, title, description, start_datetime, end_datetime, status, id_user, code, id_haut, id_milieu, id_bas, capacity, registration_open, price, currency, location')
         .eq('id_user', String(user.id))
         .order('start_datetime', { ascending: false });
       if (err) throw err;
@@ -141,7 +152,7 @@ export default function DashboardEventsPage() {
 
   const openCreate = () => {
     setFormError('');
-    setForm({ ...EMPTY_FORM });
+    setForm({ ...EMPTY_FORM, currency: user?.monaie || 'EUR' });
   };
   const openEdit = (ev: PublicEvent) => {
     setFormError('');
@@ -154,6 +165,9 @@ export default function DashboardEventsPage() {
       image: eventImage(ev),
       published: ev.status == null || Number(ev.status) === 1,
       capacity: ev.capacity != null ? String(ev.capacity) : '',
+      price: ev.price != null && Number(ev.price) > 0 ? String(ev.price) : '',
+      currency: ev.currency || user?.monaie || 'EUR',
+      location: ev.location || '',
     });
   };
 
@@ -193,6 +207,9 @@ export default function DashboardEventsPage() {
         code: '',
         capacity: form.capacity.trim() ? Math.max(1, Number(form.capacity)) : null,
         registration_open: true,
+        price: form.price.trim() ? Math.max(0, Number(form.price)) : null,
+        currency: form.currency || 'EUR',
+        location: form.location.trim() || null,
       };
       if (form.id) {
         const { error: err } = await supabase.from('events').update(payload).eq('id', form.id);
@@ -252,12 +269,20 @@ export default function DashboardEventsPage() {
           >
             <i className="ri-add-line text-base"></i>Nouvel événement
           </button>
-          <Link
-            to="/evenements"
-            className="flex items-center gap-2 px-4 h-11 bg-background-100 border border-background-200/70 text-foreground-700 rounded-xl text-sm font-medium whitespace-nowrap hover:bg-background-200/70 transition-colors no-underline"
-          >
-            <i className="ri-external-link-line"></i>Voir la page publique
-          </Link>
+          {publicEventsUrl ? (
+            <a
+              href={publicEventsUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex items-center gap-2 px-4 h-11 bg-background-100 border border-background-200/70 text-foreground-700 rounded-xl text-sm font-medium whitespace-nowrap hover:bg-background-200/70 transition-colors no-underline"
+            >
+              <i className="ri-external-link-line"></i>Voir la page publique
+            </a>
+          ) : (
+            <span className="flex items-center gap-2 px-4 h-11 bg-background-100 border border-background-200/70 text-foreground-400 rounded-xl text-sm font-medium whitespace-nowrap">
+              <i className="ri-external-link-line"></i>Voir la page publique
+            </span>
+          )}
         </div>
       </div>
 
@@ -339,6 +364,12 @@ export default function DashboardEventsPage() {
                     <i className="ri-calendar-line"></i>
                     <span className="truncate">{eventDateLabel(ev.start_datetime)}</span>
                   </p>
+                  {ev.location && (
+                    <p className="text-xs text-foreground-500 mt-1 flex items-center gap-1.5">
+                      <i className="ri-map-pin-line"></i>
+                      <span className="truncate">{ev.location}</span>
+                    </p>
+                  )}
                   {ev.description && (
                     <p className="text-xs text-foreground-600 line-clamp-2 mt-1.5">{ev.description}</p>
                   )}
@@ -348,6 +379,16 @@ export default function DashboardEventsPage() {
                     const isFull = cap != null && seats >= cap;
                     return (
                       <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[11px]">
+                        {isEventPaid(ev) ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-accent-100 text-accent-900 font-semibold">
+                            <i className="ri-price-tag-3-line"></i>
+                            {Number(ev.price).toLocaleString('fr-FR', { maximumFractionDigits: 2 })} {ev.currency || 'EUR'}
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-background-100 text-foreground-600 font-semibold">
+                            <i className="ri-gift-line"></i>Gratuit
+                          </span>
+                        )}
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-secondary-100 text-secondary-900 font-semibold">
                           <i className="ri-group-line"></i>{seats} inscrit{seats > 1 ? 's' : ''}{cap != null ? ` / ${cap} places` : ''}
                         </span>
@@ -464,6 +505,49 @@ export default function DashboardEventsPage() {
                 <p className="text-[11px] text-foreground-400 mt-1">
                   Les inscriptions se ferment automatiquement quand toutes les places sont prises.
                 </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-foreground-600 mb-1.5">
+                    Prix d&apos;entrée <span className="text-foreground-400 font-normal">(vide = gratuit)</span>
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    value={form.price}
+                    onChange={(e) => setForm({ ...form, price: e.target.value })}
+                    placeholder="Ex : 15"
+                    className="w-full h-11 px-3 rounded-lg border border-background-200/70 bg-background-50 text-sm text-foreground-950 focus:outline-none focus:border-primary-300"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-foreground-600 mb-1.5">Devise</label>
+                  <select
+                    value={form.currency}
+                    onChange={(e) => setForm({ ...form, currency: e.target.value })}
+                    className="w-full h-11 px-3 rounded-lg border border-background-200/70 bg-background-50 text-sm text-foreground-950 focus:outline-none focus:border-primary-300 cursor-pointer"
+                  >
+                    {['EUR', 'XOF', 'XAF', 'MAD', 'USD', 'GBP', 'CHF', 'CAD', 'DZD', 'TND', 'NGN', 'GHS', 'KES'].map((c) => (
+                      <option key={c} value={c}>{c}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <p className="text-[11px] text-foreground-400 -mt-1">
+                Un prix renseigné permet au visiteur de payer en ligne (si le paiement est activé par la plateforme) ou de réserver en réglant sur place.
+              </p>
+
+              <div>
+                <label className="block text-xs font-semibold text-foreground-600 mb-1.5">Lieu (optionnel)</label>
+                <input
+                  type="text"
+                  value={form.location}
+                  onChange={(e) => setForm({ ...form, location: e.target.value })}
+                  placeholder="Ex : Salle polyvalente, 12 rue des Arts"
+                  className="w-full h-11 px-3 rounded-lg border border-background-200/70 bg-background-50 text-sm text-foreground-950 focus:outline-none focus:border-primary-300"
+                />
               </div>
 
               <div>

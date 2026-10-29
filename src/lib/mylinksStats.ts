@@ -1,16 +1,16 @@
 import { supabase } from '@/lib/supabase';
 
 // ─────────────────────────────────────────────────────────────
-// mylinksStats — capteur de trafic et statistiques de la page /mylinks.
+// mylinksStats — capteur de trafic de la page /mylinks.
 //
-// Toutes les mesures sont écrites dans `visitesiteweb` (la table de visites
-// déjà utilisée par le site public), avec un marqueur dans `source` :
-//   • vue   →  « mylinks:<canal> »            (direct, facebook, tiktok…)
-//   • clic  →  « mylinks-click:<type>:<id>:<titre> »
+// Les mesures sont écrites dans `visitesiteweb` par une fonction Backend
+// (`mylinks-visit`) qui capte l'IP réelle et la résout en pays/ville.
+// Le navigateur ne peut pas connaître l'IP du visiteur, d'où le passage
+// par le serveur.
 //
-// Cela évite d'introduire une nouvelle table et de nouvelles règles d'accès :
-// les écritures restent anonymes (best-effort) et la lecture est réservée au
-// commerçant propriétaire de la boutique.
+// Marqueurs utilisés dans `source` :
+//   • vue  →  « mylinks:<canal> »
+//   • clic →  « mylinks-click:<type>:<id>:<titre> »
 // ─────────────────────────────────────────────────────────────
 
 const SESSION_KEY = 'zifek_mylinks_session';
@@ -19,7 +19,6 @@ const CLICK_KEY_PREFIX = 'zifek_mylinks_click_';
 export const MYLINKS_VIEW_PREFIX = 'mylinks:';
 export const MYLINKS_CLICK_PREFIX = 'mylinks-click:';
 
-/** Identifiant de session stable (une seule visite comptée par session). */
 export function myLinksSessionId(): string {
   try {
     const existing = window.sessionStorage.getItem(SESSION_KEY);
@@ -32,7 +31,7 @@ export function myLinksSessionId(): string {
   }
 }
 
-/** Canal d'arrivée déduit du référent (aucun pistage externe, aucune IP). */
+/** Canal d'arrivée déduit du référent. */
 export function myLinksChannel(): string {
   const ref = typeof document !== 'undefined' ? document.referrer || '' : '';
   if (/facebook|fb\.me/i.test(ref)) return 'facebook';
@@ -52,6 +51,28 @@ interface TenantLike {
   user_name?: string | null;
 }
 
+interface VisitPayload {
+  merchantId: number;
+  boutiqueName: string;
+  subdomain: string;
+  kind: 'view' | 'click';
+  channel: string;
+  targetKind?: string;
+  targetId?: number;
+  targetTitle?: string;
+  page?: string;
+}
+
+async function sendVisit(payload: VisitPayload): Promise<void> {
+  try {
+    await supabase.functions.invoke('mylinks-visit', {
+      body: { ...payload, session: myLinksSessionId() },
+    });
+  } catch {
+    /* best-effort : une visite non enregistrée ne gêne jamais le visiteur */
+  }
+}
+
 /** Enregistre une vue de la page MyLinks (une fois par session). */
 export async function trackMyLinksView(tenant: TenantLike): Promise<void> {
   if (!tenant?.id) return;
@@ -62,25 +83,19 @@ export async function trackMyLinksView(tenant: TenantLike): Promise<void> {
     /* stockage indisponible : on mesure quand même */
   }
 
-  const channel = myLinksChannel();
-  try {
-    await supabase.from('visitesiteweb').insert({
-      boutique_nom: tenant.nomcommerce || tenant.name || '',
-      subdomain: tenant.user_name || '',
-      boutique_id: tenant.id,
-      source: `${MYLINKS_VIEW_PREFIX}${channel}`,
-      visiteur: myLinksSessionId(),
-      ip: '',
-      date: new Date().toISOString(),
-    });
-  } catch {
-    /* best-effort : une visite non enregistrée ne doit jamais gêner */
-  }
+  await sendVisit({
+    merchantId: tenant.id,
+    boutiqueName: tenant.nomcommerce || tenant.name || '',
+    subdomain: tenant.user_name || '',
+    kind: 'view',
+    channel: myLinksChannel(),
+    page: typeof window !== 'undefined' ? window.location.pathname : '',
+  });
 }
 
 interface ClickInput {
   tenant: TenantLike;
-  kind: 'product' | 'service' | 'annonce' | 'featured' | 'button' | 'site';
+  kind: 'product' | 'service' | 'annonce' | 'featured' | 'button' | 'site' | 'event' | 'blog';
   id?: number | null;
   title?: string | null;
 }
@@ -106,20 +121,17 @@ export async function trackMyLinksClick(input: ClickInput): Promise<void> {
     /* stockage indisponible */
   }
 
-  const label = cleanTitle(input.title);
-  try {
-    await supabase.from('visitesiteweb').insert({
-      boutique_nom: tenant.nomcommerce || tenant.name || '',
-      subdomain: tenant.user_name || '',
-      boutique_id: tenant.id,
-      source: `${MYLINKS_CLICK_PREFIX}${kind}:${targetId}${label ? `:${label}` : ''}`,
-      visiteur: myLinksSessionId(),
-      ip: '',
-      date: new Date().toISOString(),
-    });
-  } catch {
-    /* best-effort */
-  }
+  await sendVisit({
+    merchantId: tenant.id,
+    boutiqueName: tenant.nomcommerce || tenant.name || '',
+    subdomain: tenant.user_name || '',
+    kind: 'click',
+    channel: myLinksChannel(),
+    targetKind: kind,
+    targetId,
+    targetTitle: cleanTitle(input.title),
+    page: typeof window !== 'undefined' ? window.location.pathname : '',
+  });
 }
 
 export interface MyLinksSourceCount {
@@ -139,6 +151,11 @@ export interface MyLinksDayPoint {
   count: number;
 }
 
+export interface MyLinksGeoCount {
+  label: string;
+  count: number;
+}
+
 export interface MyLinksStats {
   totalViews: number;
   weekViews: number;
@@ -147,6 +164,8 @@ export interface MyLinksStats {
   totalClicks: number;
   conversion: number;
   sources: MyLinksSourceCount[];
+  countries: MyLinksGeoCount[];
+  cities: MyLinksGeoCount[];
   topOffers: MyLinksOfferClick[];
   daily: MyLinksDayPoint[];
 }
@@ -158,10 +177,21 @@ const KIND_LABEL: Record<string, string> = {
   featured: 'Offre à la une',
   button: 'Bouton',
   site: 'Site de la boutique',
+  event: 'Événement',
+  blog: 'Article',
 };
 
 export function myLinksKindLabel(kind: string): string {
   return KIND_LABEL[kind] || kind;
+}
+
+interface VisitRow {
+  source: string | null;
+  visiteur: string | null;
+  date: string | null;
+  pays: string | null;
+  ville: string | null;
+  ip: string | null;
 }
 
 /** Charge les statistiques agrégées des N derniers jours. */
@@ -170,7 +200,7 @@ export async function loadMyLinksStats(merchantId: number, days = 30): Promise<M
 
   const { data, error } = await supabase
     .from('visitesiteweb')
-    .select('source, visiteur, date')
+    .select('source, visiteur, date, pays, ville, ip')
     .eq('boutique_id', merchantId)
     .or('source.like.mylinks:%,source.like.mylinks-click:%')
     .gte('date', since)
@@ -179,12 +209,14 @@ export async function loadMyLinksStats(merchantId: number, days = 30): Promise<M
 
   if (error) throw error;
 
-  const rows = (data || []) as { source: string | null; visiteur: string | null; date: string | null }[];
+  const rows = (data || []) as VisitRow[];
   const todayKey = new Date().toISOString().slice(0, 10);
   const weekLimit = Date.now() - 7 * 24 * 3600 * 1000;
 
   const visitors = new Set<string>();
   const sources = new Map<string, number>();
+  const countries = new Map<string, number>();
+  const cities = new Map<string, number>();
   const offers = new Map<string, MyLinksOfferClick>();
   const daily = new Map<string, number>();
 
@@ -205,9 +237,7 @@ export async function loadMyLinksStats(merchantId: number, days = 30): Promise<M
       const key = `${kind}:${id}`;
       const existing = offers.get(key);
       if (existing) existing.count += 1;
-      else {
-        offers.set(key, { kind, id, title: titleParts.join(':').trim() || myLinksKindLabel(kind), count: 1 });
-      }
+      else offers.set(key, { kind, id, title: titleParts.join(':').trim() || myLinksKindLabel(kind), count: 1 });
       return;
     }
 
@@ -219,6 +249,8 @@ export async function loadMyLinksStats(merchantId: number, days = 30): Promise<M
 
     const channel = source.slice(MYLINKS_VIEW_PREFIX.length).split(':')[0] || 'direct';
     sources.set(channel, (sources.get(channel) || 0) + 1);
+    if (row.pays) countries.set(row.pays, (countries.get(row.pays) || 0) + 1);
+    if (row.ville) cities.set(row.ville, (cities.get(row.ville) || 0) + 1);
 
     if (row.date) {
       const day = String(row.date).slice(0, 10);
@@ -237,6 +269,12 @@ export async function loadMyLinksStats(merchantId: number, days = 30): Promise<M
     });
   }
 
+  const toSorted = (map: Map<string, number>): MyLinksGeoCount[] =>
+    Array.from(map.entries())
+      .map(([label, count]) => ({ label, count }))
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 8);
+
   return {
     totalViews,
     weekViews,
@@ -244,9 +282,9 @@ export async function loadMyLinksStats(merchantId: number, days = 30): Promise<M
     uniqueVisitors: visitors.size,
     totalClicks,
     conversion: totalViews > 0 ? Math.round((totalClicks / totalViews) * 1000) / 10 : 0,
-    sources: Array.from(sources.entries())
-      .map(([label, count]) => ({ label, count }))
-      .sort((a, b) => b.count - a.count),
+    sources: toSorted(sources),
+    countries: toSorted(countries),
+    cities: toSorted(cities),
     topOffers: Array.from(offers.values()).sort((a, b) => b.count - a.count).slice(0, 10),
     daily: dailySeries,
   };

@@ -161,6 +161,8 @@ import DetailHebergementPage from "../pages/public/DetailHebergementPage";
 import DetailProduitPage from "../pages/public/DetailProduitPage";
 import DetailAnnoncePage from "../pages/public/DetailAnnoncePage";
 import ServicesPublic from "../pages/public/ServicesPage";
+import EventsPage from "../pages/public/EventsPage";
+import DetailEventPage from "../pages/public/DetailEventPage";
 import PartenairesPublic from "../pages/public/PartenairesPage";
 import PortfolioPublic from "../pages/public/PortfolioPage";
 import EquipePublic from "../pages/public/EquipePage";
@@ -378,6 +380,23 @@ const routes: RouteObject[] = [
   {
     path: "/service/:id",
     element: <DetailAnnoncePage />,
+  },
+  // ── Agenda public du commerce (page « Événements » + détail) ──
+  {
+    path: "/events",
+    element: <EventsPage />,
+  },
+  {
+    path: "/events/:id",
+    element: <DetailEventPage />,
+  },
+  {
+    path: "/evenements",
+    element: <EventsPage />,
+  },
+  {
+    path: "/evenements/:id",
+    element: <DetailEventPage />,
   },
   {
     path: "/partenaires",

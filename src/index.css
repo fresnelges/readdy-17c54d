@@ -567,3 +567,57 @@ h1, h2, h3, h4, h5, h6 {
 .blog-content .blog-figure + p {
   margin-top: 0.5em;
 }
+
+/* ── Gamification des quiz (Zifek Flashcards) ── */
+@keyframes zfPop {
+  0% { transform: scale(0.92); opacity: 0; }
+  60% { transform: scale(1.04); opacity: 1; }
+  100% { transform: scale(1); opacity: 1; }
+}
+.zf-pop { animation: zfPop 0.28s cubic-bezier(0.22, 0.61, 0.36, 1); }
+
+@keyframes zfDropIn {
+  0% { transform: translateY(-14px); opacity: 0; }
+  100% { transform: translateY(0); opacity: 1; }
+}
+.zf-drop-in { animation: zfDropIn 0.35s ease-out; }
+
+@keyframes zfShake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-8px); }
+  40% { transform: translateX(7px); }
+  60% { transform: translateX(-5px); }
+  80% { transform: translateX(3px); }
+}
+.zf-shake { animation: zfShake 0.42s ease-in-out; }
+
+@keyframes zfFall {
+  0% { transform: translate3d(0, -12vh, 0) rotate(0deg); opacity: 1; }
+  100% { transform: translate3d(0, 85vh, 0) rotate(540deg); opacity: 0; }
+}
+.zf-confetti {
+  position: absolute;
+  top: 0;
+  display: block;
+  border-radius: 2px;
+  animation: zfFall 1.15s ease-in forwards;
+}
+
+@keyframes zfPulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.08); }
+}
+.zf-pulse { animation: zfPulse 1.1s ease-in-out infinite; }
+
+@keyframes zfFloatUp {
+  0% { transform: translateY(0); opacity: 1; }
+  100% { transform: translateY(-46px); opacity: 0; }
+}
+.zf-float-up {
+  animation: zfFloatUp 1s ease-out forwards;
+  pointer-events: none;
+}
+
+/* Carte de révision cliquable (retournement doux) */
+.zf-flip-card { transition: transform 0.25s ease, box-shadow 0.25s ease; }
+.zf-flip-card:hover { transform: translateY(-2px); }

@@ -20,27 +20,44 @@ import { buildMediaConstraints, readDevicePrefs } from '@/lib/zcallDevices';
 
 const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env || {};
 
-/** Serveurs ICE : STUN publics + TURN optionnel (indispensable derrière
- *  certains réseaux d'entreprise / opérateurs mobile). */
+/**
+ * Serveurs ICE — 100 % infrastructure Zifek.
+ *
+ * Aucun service tiers n'est utilisé : le STUN/TURN est le nôtre (coturn sur
+ * notre VPS, exposé en `turn.zifek.fr`). Les valeurs viennent de l'env :
+ *   VITE_PUBLIC_ZCALL_STUN_URL     (ex: stun:turn.zifek.fr:3478)
+ *   VITE_PUBLIC_ZCALL_TURN_URL     (ex: turn:turn.zifek.fr:3478?transport=udp)
+ *   VITE_PUBLIC_ZCALL_TURN_URLS    (liste séparée par des virgules)
+ *   VITE_PUBLIC_ZCALL_TURN_USERNAME / VITE_PUBLIC_ZCALL_TURN_CREDENTIAL
+ */
 interface IceServerConfig {
-  urls: string;
+  urls: string | string[];
   username?: string;
   credential?: string;
 }
 
-const ICE_SERVERS: IceServerConfig[] = [
-  { urls: 'stun:stun.l.google.com:19302' },
-  { urls: 'stun:stun1.l.google.com:19302' },
-  { urls: 'stun:stun2.l.google.com:19302' },
-];
+function buildIceServers(): IceServerConfig[] {
+  const servers: IceServerConfig[] = [];
+  const stun = env.VITE_PUBLIC_ZCALL_STUN_URL || 'stun:turn.zifek.fr:3478';
+  servers.push({ urls: stun });
 
-if (env.VITE_PUBLIC_TURN_URL) {
-  ICE_SERVERS.push({
-    urls: env.VITE_PUBLIC_TURN_URL,
-    username: env.VITE_PUBLIC_TURN_USERNAME || '',
-    credential: env.VITE_PUBLIC_TURN_CREDENTIAL || '',
-  });
+  const turnList = (env.VITE_PUBLIC_ZCALL_TURN_URLS || '')
+    .split(',')
+    .map((u) => u.trim())
+    .filter(Boolean);
+  if (env.VITE_PUBLIC_ZCALL_TURN_URL) turnList.unshift(env.VITE_PUBLIC_ZCALL_TURN_URL);
+
+  if (turnList.length > 0) {
+    servers.push({
+      urls: turnList.length === 1 ? turnList[0] : turnList,
+      username: env.VITE_PUBLIC_ZCALL_TURN_USERNAME || '',
+      credential: env.VITE_PUBLIC_ZCALL_TURN_CREDENTIAL || '',
+    });
+  }
+  return servers;
 }
+
+const ICE_SERVERS: IceServerConfig[] = buildIceServers();
 
 export interface RemotePeer {
   id: string;

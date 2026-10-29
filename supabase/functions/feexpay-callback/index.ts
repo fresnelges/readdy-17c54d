@@ -245,6 +245,162 @@ async function logUnmatchedCallback(
   }
 }
 
+/**
+ * Confirme le paiement d'une inscription à un événement (référence « EVT-<id>-… »).
+ * La place est confirmée uniquement ici, et le commerce est crédité du net.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function confirmEventPayment(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  admin: any,
+  internalReference: string,
+  candidates: string[],
+  status: string,
+  payload: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  const match = internalReference.match(/^EVT-(\d+)-/i);
+  let registrationId = match ? Number(match[1]) : 0;
+
+  const { data: paymentRow } = await admin
+    .from('zifek_payments')
+    .select('id, user_id, amount, currency, status, reference, payload')
+    .in('reference', candidates)
+    .limit(1)
+    .maybeSingle();
+
+  const payment = paymentRow as Record<string, unknown> | null;
+  if (!payment) {
+    return { ok: false, reason: 'paiement_inscription_evenement_introuvable', registrationId, candidates };
+  }
+
+  let paymentPayload: Record<string, unknown> = {};
+  try {
+    paymentPayload = payment.payload ? JSON.parse(String(payment.payload)) : {};
+  } catch {
+    paymentPayload = {};
+  }
+  registrationId = Number(paymentPayload.registration_id) || registrationId;
+  const paymentId = Number(payment.id) || 0;
+  const merchantId = Number(payment.user_id) || 0;
+
+  if (toStr(payment.status).toLowerCase() === 'paid') {
+    return { ok: true, already: true, kind: 'event_registration', registrationId };
+  }
+
+  if (status && !SUCCESS_STATES.has(status) && !FAILURE_STATES.has(status)) {
+    return { ok: true, pending: true, kind: 'event_registration', registrationId, status };
+  }
+
+  if (FAILURE_STATES.has(status)) {
+    const detail = declineLabel(payload);
+    await logDeclinedPayment(admin, {
+      flow: 'event',
+      user_id: merchantId > 0 ? String(merchantId) : null,
+      amount: Number(payment.amount) || null,
+      currency: toStr(payment.currency) || null,
+      reference: internalReference || candidates[0] || null,
+      error_code: pickString(payload, ['reason', 'error_code', 'code']) || null,
+      error_message: `Paiement inscription refusé — ${detail}`,
+      http_status: 200,
+      raw_response: JSON.stringify({ internalReference, candidates, status, payload }).slice(0, 4000),
+    }, gatewayFacts(payload));
+
+    await admin
+      .from('zifek_payments')
+      .update({ status: 'failed', updated_at: new Date().toISOString() })
+      .eq('id', paymentId);
+
+    if (registrationId) {
+      await admin
+        .from('event_registrations')
+        .update({ status: 'cancelled', payment_status: 'failed' })
+        .eq('id', registrationId);
+    }
+    return { ok: false, reason: 'paiement_non_reussi', kind: 'event_registration', registrationId, status, detail };
+  }
+
+  const amount = Number(payment.amount) || 0;
+  const currency = toStr(payment.currency) || 'EUR';
+  const now = new Date().toISOString();
+
+  await admin
+    .from('zifek_payments')
+    .update({
+      status: 'paid',
+      updated_at: now,
+      payload: JSON.stringify({ ...paymentPayload, paid_at: now, gateway_status: status || 'success' }),
+    })
+    .eq('id', paymentId);
+
+  if (!registrationId) {
+    return { ok: true, kind: 'event_registration', registrationId: 0, paymentId, amount, currency };
+  }
+
+  // 🔒 La place est confirmée MAINTENANT (paiement encaissé).
+  await admin
+    .from('event_registrations')
+    .update({
+      status: 'confirmed',
+      payment_status: 'paid',
+      paid_at: now,
+      payment_reference: internalReference || candidates[0] || null,
+    })
+    .eq('id', registrationId);
+
+  const commissionAmount = Number(paymentPayload.commission_amount)
+    || Math.round(amount * (Number(paymentPayload.commission_percent) || 0)) / 100;
+  const netAmount = Math.max(0, Math.round((amount - commissionAmount) * 100) / 100);
+
+  if (merchantId > 0 && netAmount > 0) {
+    try {
+      const { data: existing } = await admin
+        .from('wallet_transactions')
+        .select('id')
+        .eq('user_id', merchantId)
+        .eq('methode', 'vente_evenement')
+        .like('note', `%inscription #${registrationId}%`)
+        .limit(1)
+        .maybeSingle();
+      if (!existing) {
+        const { data: owner } = await admin.from('users').select('solde').eq('id', merchantId).maybeSingle();
+        const credited = await toAccountAmount(admin, merchantId, netAmount, currency);
+        if (credited.amount > 0) {
+          const next = Math.round((Number(owner?.solde) || 0) + credited.amount);
+          await admin.from('users').update({ solde: next }).eq('id', merchantId);
+          await admin.from('wallet_transactions').insert({
+            user_id: merchantId,
+            type: 'recharge',
+            montant: credited.amount,
+            methode: 'vente_evenement',
+            statut: 'complete',
+            reference: internalReference || candidates[0] || null,
+            note: `Événement payé en ligne — inscription #${registrationId} (net de ${commissionAmount.toLocaleString('fr-FR')} ${currency} de frais)`,
+            created_at: now,
+          });
+        }
+      }
+    } catch (e) {
+      console.error('[feexpay-callback] credit event wallet', e);
+    }
+  }
+
+  const message = `Inscription payée — événement — ${amount.toLocaleString('fr-FR')} ${currency}`;
+  if (merchantId > 0) {
+    try {
+      await admin.from('notifications').insert({
+        user_id: merchantId,
+        sender_id: 0,
+        type: 'event',
+        message,
+        is_read: 0,
+        created_at: now,
+      });
+    } catch { /* best-effort */ }
+  }
+
+  return { ok: true, kind: 'event_registration', registrationId, paymentId, amount, currency };
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
@@ -303,6 +459,14 @@ Deno.serve(async (req: Request) => {
     if (bookingRef) {
       const bookingResult = await confirmBookingPayment(admin, bookingRef, candidates, status, merged);
       return json(bookingResult);
+    }
+
+    // ── Paiement d'une INSCRIPTION À UN ÉVÉNEMENT (référence « EVT-<id>-… »).
+    // La place n'est confirmée qu'après encaissement réel.
+    const eventRef = candidates.find((c) => /^EVT-\d+-/i.test(c));
+    if (eventRef) {
+      const eventResult = await confirmEventPayment(admin, eventRef, candidates, status, merged);
+      return json(eventResult);
     }
 
     // ── Paiement d'une commande de BOUTIQUE (référence « SHOP-<id>-… »).

@@ -22,6 +22,7 @@ interface Item {
 
 const ACCOUNT_ITEMS: Item[] = [
   { id: 'overview', icon: 'ri-dashboard-line', label: 'Tableau de bord' },
+  { id: 'etudes', icon: 'ri-book-open-line', label: "Mon espace d'études" },
   { id: 'appstore', icon: 'ri-store-3-line', label: 'App Store' },
   { id: 'mes-applis', icon: 'ri-apps-2-line', label: 'Mes applications' },
   { id: 'profile', icon: 'ri-user-settings-line', label: 'Mon profil' },

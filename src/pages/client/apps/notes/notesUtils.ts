@@ -5,6 +5,8 @@ export interface NoteVersion {
   content: string;
 }
 
+export type PeriodType = 'semester' | 'trimester' | 'year' | 'other';
+
 export interface Note {
   id: string;
   notebookId: string;
@@ -21,8 +23,13 @@ export interface Notebook {
   id: string;
   name: string;
   year: string;
-  semester: string;
+  periodType: PeriodType;
+  periodLabel: string;
   subject: string;
+  /** Carnet fermé : il reste consultable mais sort de la liste active. */
+  closed: boolean;
+  color: string;
+  createdAt: string;
 }
 
 export interface NotesState {
@@ -30,7 +37,19 @@ export interface NotesState {
   notes: Note[];
 }
 
-export function createNote(notebookId: string, title = 'Nouvelle note'): Note {
+/** État de départ volontairement vide : l'utilisateur crée son propre espace. */
+export const EMPTY_NOTES: NotesState = { notebooks: [], notes: [] };
+
+export const NOTEBOOK_COLORS = [
+  'bg-accent-100 text-accent-800',
+  'bg-secondary-100 text-secondary-900',
+  'bg-primary-100 text-primary-800',
+  'bg-background-200 text-foreground-800',
+  'bg-emerald-100 text-emerald-800',
+  'bg-amber-100 text-amber-800',
+];
+
+export function createNote(notebookId: string, title = ''): Note {
   const now = new Date().toISOString();
   return {
     id: localId('note'),
@@ -45,56 +64,38 @@ export function createNote(notebookId: string, title = 'Nouvelle note'): Note {
   };
 }
 
-export function createNotebook(name: string, year: string, semester: string, subject: string): Notebook {
-  return { id: localId('nb'), name, year, semester, subject };
+export function createNotebook(params: {
+  name: string;
+  year: string;
+  periodType: PeriodType;
+  periodLabel: string;
+  subject: string;
+}): Notebook {
+  return {
+    id: localId('nb'),
+    name: params.name,
+    year: params.year,
+    periodType: params.periodType,
+    periodLabel: params.periodLabel,
+    subject: params.subject,
+    closed: false,
+    color: NOTEBOOK_COLORS[Math.floor(Math.random() * NOTEBOOK_COLORS.length)],
+    createdAt: new Date().toISOString(),
+  };
 }
 
-export const NOTES_SEED: NotesState = {
-  notebooks: [
-    { id: 'nb_math', name: 'Mathématiques — Analyse', year: '2026–2027', semester: 'Semestre 1', subject: 'Mathématiques' },
-    { id: 'nb_phy', name: 'Physique — Mécanique', year: '2026–2027', semester: 'Semestre 1', subject: 'Physique' },
-    { id: 'nb_info', name: 'Informatique — Algorithmique', year: '2026–2027', semester: 'Semestre 1', subject: 'Informatique' },
-    { id: 'nb_stat', name: 'Statistiques appliquées', year: '2026–2027', semester: 'Semestre 2', subject: 'Statistiques' },
-  ],
-  notes: [
-    {
-      id: 'note_deriv',
-      notebookId: 'nb_math',
-      title: 'Dérivées et interprétation géométrique',
-      content:
-        "La dérivée d'une fonction f en un point a mesure la pente de la tangente à la courbe en ce point.\n\nDéfinition : f'(a) = lim (h→0) [f(a+h) − f(a)] / h.\n\nRègles utiles :\n- (u+v)' = u' + v'\n- (uv)' = u'v + uv'\n- (u/v)' = (u'v − uv') / v²\n\nApplication : une dérivée positive signifie que la fonction est croissante sur l'intervalle considéré. Une dérivée nulle indique un extremum local ou un point d'inflexion horizontal.",
-      favorite: true,
-      important: true,
-      toReview: true,
-      updatedAt: new Date(Date.now() - 1000 * 60 * 60 * 5).toISOString(),
-      versions: [],
-    },
-    {
-      id: 'note_newton',
-      notebookId: 'nb_phy',
-      title: 'Lois de Newton — synthèse',
-      content:
-        "Première loi : un corps isolé conserve son état de repos ou de mouvement rectiligne uniforme.\n\nDeuxième loi : la somme des forces appliquées est égale à la masse fois l'accélération (ΣF = m·a).\n\nTroisième loi : toute action entraîne une réaction opposée de même intensité.\n\nMéthode de résolution : choisir le système, faire le bilan des forces, projeter sur les axes, puis résoudre les équations.",
-      favorite: false,
-      important: true,
-      toReview: false,
-      updatedAt: new Date(Date.now() - 1000 * 60 * 60 * 26).toISOString(),
-      versions: [],
-    },
-    {
-      id: 'note_complex',
-      notebookId: 'nb_info',
-      title: 'Complexité algorithmique',
-      content:
-        "La complexité mesure la croissance du temps d'exécution en fonction de la taille des données.\n\nO(1) : temps constant, indépendant de la taille.\nO(log n) : recherche dichotomique.\nO(n) : parcours simple d'un tableau.\nO(n log n) : tri fusion, tri rapide en moyenne.\nO(n²) : tri par insertion, boucles imbriquées.\n\nRègle pratique : privilégier un algorithme de complexité inférieure dès que la taille des données dépasse quelques milliers d'éléments.",
-      favorite: false,
-      important: false,
-      toReview: true,
-      updatedAt: new Date(Date.now() - 1000 * 60 * 60 * 50).toISOString(),
-      versions: [],
-    },
-  ],
-};
+export function periodIcon(type: PeriodType): string {
+  switch (type) {
+    case 'semester':
+      return 'ri-calendar-2-line';
+    case 'trimester':
+      return 'ri-calendar-line';
+    case 'year':
+      return 'ri-calendar-check-line';
+    default:
+      return 'ri-price-tag-3-line';
+  }
+}
 
 export function splitSentences(text: string): string[] {
   return text
@@ -124,4 +125,9 @@ export function summarizeNotes(notes: Note[], maxPoints = 7): string[] {
     .sort((a, b) => b[1] - a[1])
     .slice(0, maxPoints)
     .map(([sentence]) => sentence);
+}
+
+/** Texte brut compact d'une note (utile pour les quiz et l'IA). */
+export function noteToPlainText(note: Note): string {
+  return `${note.title}\n${note.content}`.trim();
 }

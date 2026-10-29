@@ -7,6 +7,8 @@ import { listClientStoreAccounts, type ClientStoreAccount } from '@/lib/storeBal
 import { buildAccountQrData, parseAccountQrData } from '@/lib/accountQr';
 import QrScannerModal from '@/components/feature/QrScannerModal';
 import QrModal from '@/pages/dashboard/credit/components/QrModal';
+import InstallAppCard from '@/components/feature/InstallAppCard';
+import { CLIENT_APPS, readInstalledApps, type ClientApp } from '@/lib/clientApps';
 import type { ZifekUser } from '@/hooks/useAuth';
 
 interface CommandeRow {
@@ -24,6 +26,7 @@ interface CommandeRow {
 
 export type DashboardTab =
   | 'overview'
+  | 'etudes'
   | 'orders'
   | 'courses'
   | 'payments'
@@ -80,6 +83,7 @@ export default function OverviewTab({ user, onOpenChat, onOpenTab }: Props) {
   const [scannerOpen, setScannerOpen] = useState(false);
   const [myQrOpen, setMyQrOpen] = useState(false);
   const [scanError, setScanError] = useState('');
+  const [installedApps, setInstalledApps] = useState<ClientApp[]>([]);
 
   useEffect(() => {
     if (!user) return;
@@ -123,6 +127,22 @@ export default function OverviewTab({ user, onOpenChat, onOpenTab }: Props) {
     return () => { cancelled = true; };
   }, [user]);
 
+  useEffect(() => {
+    if (!user) return;
+    let alive = true;
+    void (async () => {
+      try {
+        const slugs = await readInstalledApps(user.id);
+        if (alive) setInstalledApps(CLIENT_APPS.filter((app) => slugs.includes(app.slug)));
+      } catch {
+        if (alive) setInstalledApps([]);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [user]);
+
   const currency = user.monaie || 'MAD';
   const { equivalence } = useDisplayCurrency(currency);
   const totalSpent = orders.reduce((sum, o) => {
@@ -138,6 +158,7 @@ export default function OverviewTab({ user, onOpenChat, onOpenTab }: Props) {
   ];
 
   const quickAccess: { icon: string; label: string; color: string; onClick: () => void }[] = [
+    { icon: 'ri-book-open-line', label: "Mon espace d'études", color: 'bg-accent-100 text-accent-700', onClick: () => onOpenTab('etudes') },
     { icon: 'ri-shopping-bag-3-line', label: 'Mes commandes', color: 'bg-accent-100 text-accent-700', onClick: () => onOpenTab('orders') },
     { icon: 'ri-wallet-3-line', label: 'Paiements', color: 'bg-primary-100 text-primary-700', onClick: () => onOpenTab('payments') },
     { icon: 'ri-download-cloud-2-line', label: 'Téléchargements', color: 'bg-secondary-100 text-secondary-700', onClick: () => onOpenTab('downloads') },
@@ -240,6 +261,62 @@ export default function OverviewTab({ user, onOpenChat, onOpenTab }: Props) {
           ))}
         </div>
       </div>
+
+      {/* Mes applications installées */}
+      <div className="bg-background-50 border border-background-200/50 rounded-lg overflow-hidden">
+        <div className="flex items-center justify-between px-5 py-3.5 border-b border-background-200/50">
+          <h2 className="text-sm font-bold font-heading text-foreground-950">Mes applications</h2>
+          <button
+            type="button"
+            onClick={() => navigate('/mon-compte/appstore')}
+            className="text-xs font-medium text-foreground-500 hover:text-foreground-900 cursor-pointer whitespace-nowrap"
+          >
+            Voir plus <i className="ri-arrow-right-s-line"></i>
+          </button>
+        </div>
+
+        {installedApps.length === 0 ? (
+          <div className="px-5 py-7 text-center">
+            <div className="w-11 h-11 rounded-full bg-background-100 flex items-center justify-center mx-auto mb-3">
+              <i className="ri-apps-2-line text-lg text-foreground-400"></i>
+            </div>
+            <p className="text-sm text-foreground-600">Aucune application installée.</p>
+            <p className="text-xs text-foreground-400 mt-1">Notes, planning, quiz… choisissez vos outils dans l&apos;App Store.</p>
+            <button
+              type="button"
+              onClick={() => navigate('/mon-compte/appstore')}
+              className="mt-4 inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-foreground-950 text-background-50 text-xs font-semibold whitespace-nowrap cursor-pointer hover:bg-foreground-800"
+            >
+              <i className="ri-store-3-line"></i>
+              Ouvrir l&apos;App Store
+            </button>
+          </div>
+        ) : (
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 p-4">
+            {installedApps.map((app) => (
+              <button
+                type="button"
+                key={app.slug}
+                onClick={() => navigate(app.route)}
+                className="flex items-center gap-2.5 p-3 rounded-lg border border-background-200/50 hover:border-foreground-300/60 transition-colors text-left cursor-pointer"
+              >
+                <span className="w-9 h-9 rounded-lg bg-secondary-100 text-secondary-900 flex items-center justify-center flex-shrink-0">
+                  <i className={`${app.icon} text-sm`}></i>
+                </span>
+                <span className="min-w-0">
+                  <span className="block text-xs font-semibold text-foreground-900 truncate">{app.name}</span>
+                  <span className="block text-[10px] text-foreground-400 truncate">
+                    {app.offline ? 'Hors ligne' : app.category}
+                  </span>
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Installation PWA discrète */}
+      <InstallAppCard variant="client" />
 
       {/* Dernières commandes */}
       <div className="bg-background-50 border border-background-200/50 rounded-lg overflow-hidden">

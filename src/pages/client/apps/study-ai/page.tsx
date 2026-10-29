@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '@/hooks/useAuth';
+import { useAppsT } from '@/lib/appsI18n';
 import AppShell from '@/pages/client/apps/components/AppShell';
-import { useAppData, localGet, localId, formatDateTime } from '@/lib/appStorage';
+import { localGet, localId, useAppData, formatDateTime } from '@/lib/appStorage';
 import { fetchDocuments } from '@/lib/documents';
+import { docHasText, extractDocText } from '@/lib/docText';
 import { supabase } from '@/lib/supabase';
 import { splitSentences, type NotesState } from '@/pages/client/apps/notes/notesUtils';
 
@@ -66,82 +68,43 @@ function rankSentences(sources: Source[], question: string) {
   return scored.sort((a, b) => b.score - a.score);
 }
 
+/** Réponse locale extractive : uniquement quand des sources sont cochées. */
 function buildLocalAnswer(sources: Source[], question: string): { content: string; references: Reference[] } {
-  if (sources.length === 0) {
-    return {
-      content:
-        "Sélectionnez au moins une note ou un document dans le panneau de gauche, puis reposez votre question. Je ne réponds qu'à partir des sources que vous autorisez.",
-      references: [],
-    };
-  }
   const ranked = rankSentences(sources, question);
-  const lower = question.toLowerCase();
-
-  if (/plan de r[ée]vision|planning|organiser/.test(lower)) {
-    const titles = Array.from(new Set(sources.map((source) => source.title))).slice(0, 5);
-    const content = [
-      'Voici un plan de révision construit à partir de vos sources :',
-      ...titles.map((title, index) => `${index + 1}. Relire « ${title} » puis réciter les points clés sans support.`),
-      `${titles.length + 1}. Faire un quiz de 10 questions sur les notions les plus fragiles.`,
-      `${titles.length + 2}. Refaire les exercices marqués comme difficiles, puis une révision espacée à J+3 et J+7.`,
-    ].join('\n');
-    return {
-      content,
-      references: sources.slice(0, 3).map((source) => ({
-        title: source.title,
-        excerpt: splitSentences(source.text)[0] || source.text.slice(0, 140),
-      })),
-    };
-  }
-
-  if (/question|quiz|interrog|test|entra[iî]nement/.test(lower)) {
-    const top = ranked.slice(0, 5);
-    const base = top.length > 0 ? top : sources.flatMap((source) => splitSentences(source.text).slice(0, 2).map((sentence) => ({ source, sentence, score: 1 })));
-    const content = [
-      'Voici des questions d’entraînement tirées de vos sources :',
-      ...base.slice(0, 5).map((item, index) => `${index + 1}. ${item.sentence.replace(/\.$/, '')} — expliquez cette notion avec vos mots.`),
-      'Corrigez-vous avec le texte source avant de valider vos réponses.',
-    ].join('\n');
-    return {
-      content,
-      references: base.slice(0, 3).map((item) => ({ title: item.source.title, excerpt: item.sentence })),
-    };
-  }
-
   if (ranked.length === 0) {
     return {
       content:
-        "Je n'ai pas trouvé d'élément dans les sources sélectionnées qui permette de répondre. Essayez de reformuler, ou sélectionnez une note ou un document supplémentaire. Je préfère le dire plutôt que d'inventer une réponse.",
+        "Je n'ai trouvé aucun passage de vos sources qui réponde à cette question. Reformulez, ou ajoutez une source. Je préfère le dire plutôt que d'inventer.",
       references: [],
     };
   }
-
   const top = ranked.slice(0, 5);
-  const content = [
-    `D’après ${Array.from(new Set(top.map((item) => item.source.title))).join(', ')} :`,
-    ...top.map((item) => `• ${item.sentence}`),
-    '',
-    'Reformulez ces points à voix haute puis vérifiez avec la source citée ci-dessous.',
-  ].join('\n');
-
   return {
-    content,
+    content: [
+      `D'après ${Array.from(new Set(top.map((item) => item.source.title))).join(', ')} :`,
+      ...top.map((item) => `• ${item.sentence}`),
+      '',
+      'Reformulez ces points à voix haute, puis vérifiez avec la source citée.',
+    ].join('\n'),
     references: top.slice(0, 3).map((item) => ({ title: item.source.title, excerpt: item.sentence })),
   };
 }
 
 export default function ZifekStudyAiPage() {
   const { user } = useAuth();
-  const storage = useAppData<StudyState>('client_study_ai', EMPTY, { scope: 'user', userId: user?.id });
+  const { t, isRtl } = useAppsT();
+  const storage = useAppData<StudyState>('client_study_ai_v2', EMPTY, { scope: 'user', userId: user?.id });
   const { data, setData, ready } = storage;
 
   const [sources, setSources] = useState<Source[]>([]);
   const [sourcesLoading, setSourcesLoading] = useState(true);
   const [selectedSourceIds, setSelectedSourceIds] = useState<string[]>([]);
-  const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
+  const [activeId, setActiveId] = useState<string | null>(null);
   const [question, setQuestion] = useState('');
   const [thinking, setThinking] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [libraryOpen, setLibraryOpen] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
   const endRef = useRef<HTMLDivElement | null>(null);
 
   const loadSources = useCallback(async () => {
@@ -149,76 +112,132 @@ export default function ZifekStudyAiPage() {
     setSourcesLoading(true);
     const collected: Source[] = [];
     try {
-      const notes = await localGet<NotesState>(`user::${user.id}:client_notes`);
+      const notes =
+        (await localGet<NotesState>(`user::${user.id}:client_notes_v2`))
+        || (await localGet<NotesState>(`user::${user.id}:client_notes`));
       (notes?.notes || []).forEach((note) => {
-        collected.push({ id: `note:${note.id}`, kind: 'note', title: note.title, text: note.content });
+        if (note.content.trim().length < 40) return;
+        collected.push({ id: `note:${note.id}`, kind: 'note', title: note.title || t('notes.untitled'), text: note.content });
       });
     } catch {
-      /* ignore */
+      /* les notes sont optionnelles */
     }
     try {
       const docs = await fetchDocuments(user.id);
-      docs.slice(0, 25).forEach((doc) => {
-        const raw = doc.content as unknown;
-        const text = typeof raw === 'string' ? raw : JSON.stringify(raw || {}).slice(0, 4000);
-        collected.push({ id: `doc:${doc.id}`, kind: 'document', title: doc.name, text });
+      docs.filter((doc) => docHasText(doc)).slice(0, 30).forEach((doc) => {
+        collected.push({ id: `doc:${doc.id}`, kind: 'document', title: doc.name, text: extractDocText(doc).slice(0, 8000) });
       });
     } catch {
       /* les documents sont optionnels */
     }
     setSources(collected);
-    setSelectedSourceIds(collected.slice(0, 3).map((source) => source.id));
     setSourcesLoading(false);
-  }, [user]);
+  }, [user, t]);
 
   useEffect(() => {
-    loadSources();
+    void loadSources();
   }, [loadSources]);
 
+  const conversations = data.conversations;
   const activeConversation = useMemo(
-    () => data.conversations.find((conversation) => conversation.id === activeConversationId) || null,
-    [data.conversations, activeConversationId],
+    () => conversations.find((conversation) => conversation.id === activeId) || null,
+    [conversations, activeId],
   );
-
-  useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [activeConversation?.messages.length, thinking]);
 
   const selectedSources = useMemo(
     () => sources.filter((source) => selectedSourceIds.includes(source.id)),
     [sources, selectedSourceIds],
   );
 
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [activeConversation?.messages.length, thinking]);
+
+  const openConversation = (conversation: Conversation) => {
+    setActiveId(conversation.id);
+    setSelectedSourceIds(conversation.sourceIds || []);
+    setSidebarOpen(false);
+    setError(null);
+  };
+
   const startConversation = () => {
     const conversation: Conversation = {
       id: localId('conv'),
-      title: 'Nouvelle conversation',
+      title: t('ai.newChat'),
       sourceIds: selectedSourceIds,
       messages: [],
       createdAt: new Date().toISOString(),
     };
     setData((prev) => ({ conversations: [conversation, ...prev.conversations] }));
-    setActiveConversationId(conversation.id);
+    setActiveId(conversation.id);
+    setSidebarOpen(false);
+    setError(null);
   };
 
   const deleteConversation = (id: string) => {
-    if (!window.confirm('Supprimer cette conversation ?')) return;
+    if (!window.confirm(`${t('ai.delete')} ?`)) return;
     setData((prev) => ({ conversations: prev.conversations.filter((conversation) => conversation.id !== id) }));
-    if (activeConversationId === id) setActiveConversationId(null);
+    if (activeId === id) setActiveId(null);
   };
 
-  const ask = async () => {
-    if (!question.trim()) return;
-    if (!activeConversation) {
-      startConversation();
-      return;
+  const toggleSource = (id: string) => {
+    setSelectedSourceIds((prev) => (prev.includes(id) ? prev.filter((value) => value !== id) : [...prev, id]));
+  };
+
+  const askRemote = async (asked: string, context: Source[]): Promise<string | null> => {
+    try {
+      const call = supabase.functions
+        .invoke('zifek-client-chat', {
+          body: {
+            message: asked,
+            context: context.map((source) => ({ title: source.title, text: source.text.slice(0, 3000) })),
+            mode: context.length > 0 ? 'study' : 'general',
+            assistant: 'study-ai',
+          },
+        })
+        .then(({ data: response, error: fnError }) => {
+          if (fnError) return null;
+          const payload = response as { reply?: string; answer?: string; message?: string } | null;
+          const text = payload?.reply || payload?.answer || payload?.message;
+          return typeof text === 'string' && text.trim().length > 0 ? text.trim() : null;
+        })
+        .catch(() => null);
+      const timeout = new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 20000));
+      return await Promise.race([call, timeout]);
+    } catch {
+      return null;
     }
+  };
+
+  const send = async () => {
     const asked = question.trim();
-    setQuestion('');
+    if (!asked || thinking) return;
+
+    let target = activeConversation;
+    if (!target) {
+      target = {
+        id: localId('conv'),
+        title: asked.slice(0, 48),
+        sourceIds: selectedSourceIds,
+        messages: [],
+        createdAt: new Date().toISOString(),
+      };
+      const created = target;
+      setData((prev) => ({ conversations: [created, ...prev.conversations] }));
+      setActiveId(created.id);
+    }
+
+    const conversationId = target.id;
     const userMessage: Message = { id: localId('msg'), role: 'user', content: asked, at: new Date().toISOString() };
+    const context = selectedSources;
+
+    setQuestion('');
+    setError(null);
+    setThinking(true);
+
     setData((prev) => ({
       conversations: prev.conversations.map((conversation) =>
-        conversation.id === activeConversation.id
+        conversation.id === conversationId
           ? {
               ...conversation,
               title: conversation.messages.length === 0 ? asked.slice(0, 48) : conversation.title,
@@ -229,32 +248,21 @@ export default function ZifekStudyAiPage() {
       ),
     }));
 
-    setThinking(true);
-    setError(null);
+    const remote = await askRemote(asked, context);
+    let answer: { content: string; references: Reference[] };
 
-    let answer = buildLocalAnswer(selectedSources, asked);
-    try {
-      const timeout = new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 12000));
-      const call = supabase.functions
-        .invoke('zifek-client-chat', {
-          body: {
-            message: asked,
-            context: selectedSources.map((source) => ({ title: source.title, text: source.text.slice(0, 3000) })),
-            mode: 'study',
-          },
-        })
-        .then(({ data: response, error: fnError }) => {
-          if (fnError) return null;
-          const text = (response as { reply?: string; answer?: string; message?: string } | null)?.reply
-            || (response as { answer?: string } | null)?.answer
-            || (response as { message?: string } | null)?.message;
-          return typeof text === 'string' && text.trim().length > 0 ? text.trim() : null;
-        })
-        .catch(() => null);
-      const remote = await Promise.race([call, timeout]);
-      if (remote) answer = { content: remote, references: answer.references };
-    } catch {
-      /* on conserve la réponse locale */
+    if (remote) {
+      answer = { content: remote, references: context.length > 0 ? buildLocalAnswer(context, asked).references : [] };
+    } else if (context.length > 0) {
+      // Hors ligne : on répond uniquement à partir des sources cochées.
+      answer = buildLocalAnswer(context, asked);
+    } else {
+      answer = {
+        content:
+          "Connexion nécessaire : en mode général, les réponses viennent du service IA de Zifek. Vérifiez votre connexion et réessayez — ou sélectionnez une source pour obtenir une réponse locale immédiate.",
+        references: [],
+      };
+      setError('Le service IA est injoignable pour le moment.');
     }
 
     const assistantMessage: Message = {
@@ -264,9 +272,10 @@ export default function ZifekStudyAiPage() {
       references: answer.references,
       at: new Date().toISOString(),
     };
+
     setData((prev) => ({
       conversations: prev.conversations.map((conversation) =>
-        conversation.id === activeConversation.id
+        conversation.id === conversationId
           ? { ...conversation, messages: [...conversation.messages, assistantMessage] }
           : conversation,
       ),
@@ -274,9 +283,9 @@ export default function ZifekStudyAiPage() {
     setThinking(false);
   };
 
-  const toggleSource = (id: string) => {
-    setSelectedSourceIds((prev) => (prev.includes(id) ? prev.filter((sourceId) => sourceId !== id) : [...prev, id]));
-  };
+  const suggestions = selectedSourceIds.length > 0
+    ? ['Résume cette leçon', 'Explique les notions importantes', 'Crée 5 questions de révision', 'Propose un plan de révision']
+    : ['Explique-moi les dérivées simplement', 'Donne-moi une méthode de révision efficace', 'Aide-moi à organiser ma semaine'];
 
   return (
     <AppShell
@@ -290,11 +299,11 @@ export default function ZifekStudyAiPage() {
       }}
       headerExtra={
         <button
-          onClick={startConversation}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-background-100 text-foreground-600 text-[11px] font-medium whitespace-nowrap cursor-pointer hover:bg-background-200/70"
+          onClick={() => setSidebarOpen((value) => !value)}
+          className="lg:hidden flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-background-100 text-foreground-600 text-[11px] font-medium whitespace-nowrap cursor-pointer"
         >
-          <i className="ri-add-line"></i>
-          Nouvelle conversation
+          <i className="ri-history-line"></i>
+          {t('ai.history')}
         </button>
       }
     >
@@ -303,103 +312,116 @@ export default function ZifekStudyAiPage() {
           <i className="ri-loader-4-line animate-spin text-2xl text-foreground-400"></i>
         </div>
       ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-[300px_1fr] gap-4 items-start">
-          {/* Sources + historique */}
-          <aside className="space-y-3">
-            <div className="bg-background-50 border border-background-200/50 rounded-xl overflow-hidden">
-              <div className="px-3.5 py-3 border-b border-background-200/50 flex items-center justify-between">
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-foreground-500">Sources autorisées</span>
-                <span className="text-[11px] text-foreground-400">{selectedSourceIds.length}/{sources.length}</span>
-              </div>
-              <div className="max-h-72 overflow-y-auto p-2 space-y-1">
-                {sources.length === 0 && (
-                  <p className="text-[11px] text-foreground-400 px-2 py-3 leading-relaxed">
-                    Aucune source disponible. Créez des notes ou des documents pour pouvoir interroger l’IA.
-                  </p>
-                )}
-                {sources.map((source) => (
-                  <label
-                    key={source.id}
-                    className={`flex items-start gap-2 px-2.5 py-2 rounded-lg cursor-pointer transition-colors ${
-                      selectedSourceIds.includes(source.id) ? 'bg-secondary-100/70' : 'hover:bg-background-100'
-                    }`}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={selectedSourceIds.includes(source.id)}
-                      onChange={() => toggleSource(source.id)}
-                      className="mt-0.5 w-3.5 h-3.5 accent-primary-600 cursor-pointer"
-                    />
-                    <span className="min-w-0">
-                      <span className="block text-[11px] font-medium text-foreground-800 truncate">{source.title}</span>
-                      <span className="block text-[10px] text-foreground-400">
-                        {source.kind === 'note' ? 'Note' : 'Document'} · {source.text.length} car.
-                      </span>
-                    </span>
-                  </label>
-                ))}
-              </div>
-              <div className="px-3 py-2 border-t border-background-200/50">
-                <button
-                  onClick={() => setSelectedSourceIds([])}
-                  className="text-[10px] text-foreground-400 hover:text-red-600 cursor-pointer"
-                >
-                  Révoquer l’accès à toutes les sources
-                </button>
-              </div>
+        <div className={`grid grid-cols-1 lg:grid-cols-[280px_1fr] gap-3 lg:gap-4 items-stretch ${isRtl ? 'text-right' : ''}`}>
+          {/* Colonne gauche : conversations */}
+          <aside
+            className={`${sidebarOpen ? 'block' : 'hidden'} lg:block bg-background-50 border border-background-200/50 rounded-2xl overflow-hidden flex-col`}
+          >
+            <div className="p-3 border-b border-background-200/50">
+              <button
+                onClick={startConversation}
+                className="w-full flex items-center justify-center gap-2 h-10 rounded-xl bg-foreground-950 text-background-50 text-xs font-semibold whitespace-nowrap cursor-pointer hover:bg-foreground-800"
+              >
+                <i className="ri-add-line"></i>
+                {t('ai.newChat')}
+              </button>
             </div>
 
-            <div className="bg-background-50 border border-background-200/50 rounded-xl overflow-hidden">
-              <div className="px-3.5 py-3 border-b border-background-200/50">
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-foreground-500">Historique</span>
-              </div>
-              <div className="max-h-64 overflow-y-auto p-2 space-y-1">
-                {data.conversations.length === 0 && (
-                  <p className="text-[11px] text-foreground-400 px-2 py-3">Aucune conversation enregistrée.</p>
-                )}
-                {data.conversations.map((conversation) => (
-                  <div
-                    key={conversation.id}
-                    onClick={() => setActiveConversationId(conversation.id)}
-                    className={`group flex items-start gap-2 px-2.5 py-2 rounded-lg cursor-pointer transition-colors ${
-                      activeConversationId === conversation.id ? 'bg-background-100' : 'hover:bg-background-100/60'
-                    }`}
-                  >
-                    <i className="ri-chat-3-line text-foreground-400 text-xs mt-0.5"></i>
-                    <div className="min-w-0 flex-1">
-                      <p className="text-[11px] font-medium text-foreground-800 truncate">{conversation.title}</p>
-                      <p className="text-[10px] text-foreground-400">{formatDateTime(conversation.createdAt)}</p>
-                    </div>
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        deleteConversation(conversation.id);
-                      }}
-                      className="opacity-0 group-hover:opacity-100 w-6 h-6 rounded flex items-center justify-center text-foreground-400 hover:text-red-600 cursor-pointer"
-                      title="Supprimer"
-                    >
-                      <i className="ri-delete-bin-line text-[11px]"></i>
-                    </button>
+            <div className="px-3 pt-3">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-foreground-400 mb-1.5">
+                {t('ai.history')}
+              </p>
+            </div>
+            <div className="max-h-56 lg:max-h-[calc(100vh-26rem)] overflow-y-auto px-2 pb-2 space-y-1">
+              {conversations.length === 0 && (
+                <p className="text-[11px] text-foreground-400 px-2 py-3">{t('ai.noConversation')}</p>
+              )}
+              {conversations.map((conversation) => (
+                <div
+                  key={conversation.id}
+                  onClick={() => openConversation(conversation)}
+                  className={`group flex items-start gap-2 px-2.5 py-2 rounded-lg cursor-pointer transition-colors ${
+                    activeId === conversation.id ? 'bg-background-100' : 'hover:bg-background-100/60'
+                  }`}
+                >
+                  <i className="ri-chat-3-line text-foreground-400 text-xs mt-0.5"></i>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[11px] font-medium text-foreground-800 truncate">{conversation.title}</p>
+                    <p className="text-[10px] text-foreground-400 truncate">
+                      {conversation.sourceIds.length > 0
+                        ? `${conversation.sourceIds.length} ${t('ai.sources').toLowerCase()}`
+                        : t('ai.noSources')}
+                      {' · '}
+                      {formatDateTime(conversation.createdAt)}
+                    </p>
                   </div>
-                ))}
-              </div>
+                  <button
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      deleteConversation(conversation.id);
+                    }}
+                    className="opacity-0 group-hover:opacity-100 w-6 h-6 rounded flex items-center justify-center text-foreground-400 hover:text-red-600 cursor-pointer"
+                    title={t('ai.delete')}
+                  >
+                    <i className="ri-delete-bin-line text-[11px]"></i>
+                  </button>
+                </div>
+              ))}
+            </div>
+
+            <div className="mt-auto p-3 border-t border-background-200/50">
+              <button
+                onClick={() => setLibraryOpen(true)}
+                className="w-full flex items-center gap-2 px-3 py-2 rounded-lg bg-background-100 text-foreground-700 text-[11px] font-medium cursor-pointer hover:bg-background-200/70"
+              >
+                <i className="ri-folder-open-line"></i>
+                <span className="flex-1 text-left truncate">{t('ai.sources')}</span>
+                <span className="px-1.5 py-0.5 rounded-full bg-background-50 text-[10px] font-bold">
+                  {selectedSourceIds.length}/{sources.length}
+                </span>
+              </button>
             </div>
           </aside>
 
-          {/* Conversation */}
-          <section className="bg-background-50 border border-background-200/50 rounded-xl flex flex-col min-h-[560px]">
-            <div className="flex-1 overflow-y-auto p-4 space-y-4 max-h-[520px]">
+          {/* Colonne droite : chat */}
+          <section className="bg-background-50 border border-background-200/50 rounded-2xl flex flex-col min-h-[520px] lg:h-[calc(100vh-9rem)] overflow-hidden">
+            <div className="flex items-center gap-2 px-4 py-3 border-b border-background-200/50 flex-shrink-0">
+              <span className="w-8 h-8 rounded-lg bg-accent-100 text-accent-800 flex items-center justify-center flex-shrink-0">
+                <i className="ri-sparkling-line"></i>
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-bold font-heading text-foreground-950 truncate">
+                  {activeConversation?.title || t('ai.title')}
+                </p>
+                <p className="text-[10px] text-foreground-500 truncate">
+                  {selectedSourceIds.length > 0 ? t('ai.studyMode') : t('ai.generalMode')}
+                </p>
+              </div>
+              <button
+                onClick={() => setLibraryOpen(true)}
+                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-[10px] font-semibold whitespace-nowrap cursor-pointer ${
+                  selectedSourceIds.length > 0
+                    ? 'bg-accent-100 text-accent-900 hover:bg-accent-200/70'
+                    : 'bg-background-100 text-foreground-600 hover:bg-background-200/70'
+                }`}
+              >
+                <i className="ri-attachment-2"></i>
+                {selectedSourceIds.length > 0
+                  ? `${selectedSourceIds.length} ${t('ai.sources').toLowerCase()}`
+                  : t('ai.noSources')}
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto px-3 md:px-5 py-4 space-y-4">
               {!activeConversation || activeConversation.messages.length === 0 ? (
-                <div className="flex flex-col items-center justify-center h-full py-10 text-center">
+                <div className="flex flex-col items-center justify-center h-full py-8 text-center">
                   <div className="w-14 h-14 rounded-2xl bg-accent-100 text-accent-800 flex items-center justify-center mb-3">
                     <i className="ri-sparkling-line text-xl"></i>
                   </div>
-                  <h3 className="text-sm font-semibold text-foreground-900">Interrogez vos propres cours</h3>
-                  <p className="text-xs text-foreground-500 mt-1 max-w-sm">
-                    Sélectionnez vos sources, puis demandez un résumé, une explication, un plan de révision ou des questions d’entraînement.
-                  </p>
+                  <h3 className="text-sm font-bold font-heading text-foreground-950">{t('ai.title')}</h3>
+                  <p className="text-xs text-foreground-500 mt-1.5 max-w-md">{t('ai.empty')}</p>
                   <div className="flex flex-wrap justify-center gap-2 mt-4">
-                    {['Résume cette leçon', 'Explique les notions importantes', 'Crée 5 questions de révision', 'Propose un plan de révision'].map((suggestion) => (
+                    {suggestions.map((suggestion) => (
                       <button
                         key={suggestion}
                         onClick={() => setQuestion(suggestion)}
@@ -409,24 +431,31 @@ export default function ZifekStudyAiPage() {
                       </button>
                     ))}
                   </div>
+                  {sources.length === 0 && (
+                    <p className="text-[11px] text-foreground-400 mt-4 max-w-sm">{t('ai.noSourcesFound')}</p>
+                  )}
                 </div>
               ) : (
                 activeConversation.messages.map((message) => (
                   <div key={message.id} className={`flex ${message.role === 'user' ? 'justify-end' : 'justify-start'}`}>
-                    <div
-                      className={`max-w-[85%] rounded-xl px-3.5 py-2.5 ${
-                        message.role === 'user'
-                          ? 'bg-foreground-950 text-background-50'
-                          : 'bg-background-100/70 text-foreground-800'
-                      }`}
-                    >
-                      <p className="text-sm whitespace-pre-line leading-relaxed">{message.content}</p>
+                    <div className="max-w-[88%] md:max-w-[80%]">
+                      <div
+                        className={`rounded-2xl px-4 py-2.5 ${
+                          message.role === 'user'
+                            ? 'bg-foreground-950 text-background-50 rounded-br-md'
+                            : 'bg-background-100/70 text-foreground-800 rounded-bl-md'
+                        }`}
+                      >
+                        <p className="text-sm whitespace-pre-line leading-relaxed">{message.content}</p>
+                      </div>
                       {message.references && message.references.length > 0 && (
-                        <div className="mt-2.5 pt-2 border-t border-background-300/40 space-y-1.5">
-                          <p className="text-[10px] font-semibold uppercase tracking-wider opacity-70">Références</p>
+                        <div className="mt-1.5 ps-1 space-y-1">
+                          <p className="text-[10px] font-semibold uppercase tracking-wider text-foreground-400">
+                            {t('ai.references')}
+                          </p>
                           {message.references.map((reference, index) => (
-                            <div key={index} className="text-[10px] opacity-80">
-                              <span className="font-semibold">{reference.title}</span> — {reference.excerpt.slice(0, 130)}…
+                            <div key={index} className="text-[10px] text-foreground-500 bg-background-50 border border-background-200/60 rounded-md px-2 py-1">
+                              <span className="font-semibold text-foreground-700">{reference.title}</span> — {reference.excerpt.slice(0, 120)}…
                             </div>
                           ))}
                         </div>
@@ -437,9 +466,9 @@ export default function ZifekStudyAiPage() {
               )}
               {thinking && (
                 <div className="flex justify-start">
-                  <div className="rounded-xl px-3.5 py-2.5 bg-background-100/70 text-foreground-500 text-sm flex items-center gap-2">
+                  <div className="rounded-2xl rounded-bl-md px-4 py-2.5 bg-background-100/70 text-foreground-500 text-sm flex items-center gap-2">
                     <i className="ri-loader-4-line animate-spin"></i>
-                    Analyse de vos sources…
+                    {t('ai.analyse')}
                   </div>
                 </div>
               )}
@@ -447,38 +476,141 @@ export default function ZifekStudyAiPage() {
             </div>
 
             {error && (
-              <div className="mx-4 mb-2 px-3 py-2 rounded-lg bg-red-50 text-red-700 text-xs">{error}</div>
+              <div className="mx-3 md:mx-4 mb-2 px-3 py-2 rounded-lg bg-red-50 border border-red-200 text-red-700 text-[11px] flex items-center gap-2">
+                <i className="ri-error-warning-line"></i>
+                <span className="flex-1">{error}</span>
+                <button onClick={() => setError(null)} className="cursor-pointer"><i className="ri-close-line"></i></button>
+              </div>
             )}
 
-            <div className="border-t border-background-200/50 p-3">
+            <div className="border-t border-background-200/50 p-3 flex-shrink-0">
               <div className="flex items-end gap-2">
+                <button
+                  onClick={() => setLibraryOpen(true)}
+                  className="w-10 h-10 rounded-full bg-background-100 text-foreground-600 flex items-center justify-center cursor-pointer hover:bg-background-200/70 flex-shrink-0"
+                  title={t('ai.sources')}
+                >
+                  <i className="ri-attachment-2"></i>
+                </button>
                 <textarea
                   value={question}
-                  onChange={(e) => setQuestion(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !e.shiftKey) {
-                      e.preventDefault();
-                      void ask();
+                  onChange={(event) => setQuestion(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' && !event.shiftKey) {
+                      event.preventDefault();
+                      void send();
                     }
                   }}
-                  rows={2}
-                  placeholder={selectedSourceIds.length === 0 ? 'Sélectionnez d’abord une source…' : 'Posez votre question…'}
-                  className="flex-1 px-3 py-2 rounded-lg border border-background-200/70 bg-background-50 text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-foreground-300 resize-none"
+                  rows={1}
+                  placeholder={selectedSourceIds.length > 0 ? t('ai.placeholderSources') : t('ai.placeholder')}
+                  className="flex-1 min-w-0 max-h-32 px-4 py-2.5 rounded-2xl border border-background-200/70 bg-background-50 text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-foreground-300 resize-none"
                 />
                 <button
-                  onClick={ask}
+                  onClick={() => void send()}
                   disabled={!question.trim() || thinking}
                   className="w-10 h-10 rounded-full bg-primary-500 text-background-50 flex items-center justify-center cursor-pointer hover:bg-primary-600 disabled:opacity-40 flex-shrink-0"
-                  title="Envoyer"
+                  title={t('ai.send')}
                 >
                   <i className={thinking ? 'ri-loader-4-line animate-spin' : 'ri-send-plane-fill'}></i>
                 </button>
               </div>
               <p className="text-[10px] text-foreground-400 mt-1.5">
-                Study AI répond uniquement à partir des sources cochées. Il indique quand la réponse ne peut pas être établie.
+                {selectedSourceIds.length > 0 ? t('ai.studyMode') : t('ai.generalMode')}
               </p>
             </div>
           </section>
+        </div>
+      )}
+
+      {/* Bibliothèque de sources */}
+      {libraryOpen && (
+        <div className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="absolute inset-0 bg-foreground-950/50" onClick={() => setLibraryOpen(false)} aria-hidden="true" />
+          <div className="relative w-full sm:max-w-lg max-h-[88vh] overflow-y-auto bg-background-50 rounded-t-2xl sm:rounded-2xl p-4 sm:p-5">
+            <div className="flex items-start justify-between gap-3 mb-3">
+              <div>
+                <h3 className="text-sm font-bold font-heading text-foreground-950">{t('ai.sources')}</h3>
+                <p className="text-[11px] text-foreground-500 mt-0.5">
+                  Choisissez ce que l’IA a le droit de lire. Aucune sélection = IA générale.
+                </p>
+              </div>
+              <button
+                onClick={() => setLibraryOpen(false)}
+                className="w-8 h-8 rounded-full flex items-center justify-center text-foreground-500 hover:bg-background-100 cursor-pointer flex-shrink-0"
+                title={t('app.close')}
+              >
+                <i className="ri-close-line"></i>
+              </button>
+            </div>
+
+            <button
+              onClick={() => {
+                setSelectedSourceIds([]);
+                setLibraryOpen(false);
+              }}
+              className={`w-full flex items-center gap-3 p-3 rounded-xl border text-left cursor-pointer transition-colors mb-2 ${
+                selectedSourceIds.length === 0
+                  ? 'border-accent-300 bg-accent-50'
+                  : 'border-background-200/70 hover:bg-background-100/60'
+              }`}
+            >
+              <span className="w-9 h-9 rounded-lg bg-primary-100 text-primary-700 flex items-center justify-center flex-shrink-0">
+                <i className="ri-global-line"></i>
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-xs font-semibold text-foreground-900">Aucune source — IA générale</span>
+                <span className="block text-[11px] text-foreground-500">L’IA répond à tous les sujets, comme un assistant classique.</span>
+              </span>
+              {selectedSourceIds.length === 0 && <i className="ri-check-line text-accent-600"></i>}
+            </button>
+
+            {sources.length === 0 ? (
+              <p className="text-[11px] text-foreground-400 px-1 py-4">{t('ai.noSourcesFound')}</p>
+            ) : (
+              <div className="rounded-xl border border-background-200/60 divide-y divide-background-200/40 max-h-72 overflow-y-auto">
+                {sources.map((source) => (
+                  <label
+                    key={source.id}
+                    className={`flex items-start gap-2.5 px-3 py-2.5 cursor-pointer ${
+                      selectedSourceIds.includes(source.id) ? 'bg-accent-50/70' : 'hover:bg-background-100/60'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={selectedSourceIds.includes(source.id)}
+                      onChange={() => toggleSource(source.id)}
+                      className="mt-0.5 w-3.5 h-3.5 accent-accent-600 cursor-pointer"
+                    />
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[11px] font-medium text-foreground-800 truncate">{source.title}</span>
+                      <span className="block text-[10px] text-foreground-400">
+                        {source.kind === 'note' ? 'Note' : 'Document'} · {source.text.length} car.
+                      </span>
+                    </span>
+                    <i className={`${source.kind === 'note' ? 'ri-sticky-note-line' : 'ri-file-text-line'} text-foreground-400 text-sm`}></i>
+                  </label>
+                ))}
+              </div>
+            )}
+
+            <div className="flex items-center gap-2 mt-4">
+              {selectedSourceIds.length > 0 && (
+                <button
+                  onClick={() => setSelectedSourceIds([])}
+                  className="text-[11px] font-medium text-foreground-400 hover:text-red-600 cursor-pointer"
+                >
+                  {t('ai.revoke')}
+                </button>
+              )}
+              <div className="flex-1"></div>
+              <button
+                onClick={() => setLibraryOpen(false)}
+                className="px-4 py-2.5 rounded-full bg-foreground-950 text-background-50 text-xs font-semibold whitespace-nowrap cursor-pointer hover:bg-foreground-800"
+              >
+                {t('app.save')} ({selectedSourceIds.length})
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </AppShell>
