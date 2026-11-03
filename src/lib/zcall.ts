@@ -311,6 +311,8 @@ export interface ShareItem {
   type: string;
   html?: string;
   pdfBase64?: string;
+  /** Diaporama interactif (présentations partagées en consultation seule). */
+  deck?: unknown;
 }
 
 export interface ShareRow {

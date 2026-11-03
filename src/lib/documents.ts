@@ -110,9 +110,22 @@ export interface ExcelSheet {
   conditionalFormats?: ConditionalFormatRule[];
 }
 
+export interface ExcelChart {
+  id: string;
+  kind: 'bar' | 'pie' | 'line';
+  title: string;
+  categories: string[];
+  series: { name: string; values: number[] }[];
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 export interface ExcelContent {
   sheets?: ExcelSheet[];
   activeSheetId?: string;
+  charts?: ExcelChart[];
   // Ancien format mono-feuille (conservé pour compatibilité)
   cells?: Record<string, string>;
   rows?: number;

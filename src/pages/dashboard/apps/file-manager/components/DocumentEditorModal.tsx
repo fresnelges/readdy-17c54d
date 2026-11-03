@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   docTypeMeta,
   getDocumentRole,
@@ -36,6 +37,8 @@ interface DocumentEditorModalProps {
   onClose: () => void;
   onDelete: () => void;
   onDuplicate: (content: Record<string, unknown>, name: string) => Promise<void> | void;
+  /** Masque le bouton « Créer un formulaire » (compte utilisateur). */
+  showFormButton?: boolean;
 }
 
 interface ExportOption {
@@ -97,6 +100,7 @@ export default function DocumentEditorModal({
   onClose,
   onDelete,
   onDuplicate,
+  showFormButton = true,
 }: DocumentEditorModalProps) {
   const [name, setName] = useState(document.name);
   const [content, setContent] = useState<Record<string, unknown>>(document.content || {});
@@ -108,6 +112,7 @@ export default function DocumentEditorModal({
   const [showShare, setShowShare] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [role, setRole] = useState<CollabRole | 'owner' | null>(null);
+  const navigate = useNavigate();
   const [dirty, setDirty] = useState(false);
   const [lastSavedAt, setLastSavedAt] = useState<string | null>(document.updated_at || null);
   const [nowTick, setNowTick] = useState(() => Date.now());
@@ -352,6 +357,19 @@ export default function DocumentEditorModal({
             <i className="ri-share-line"></i>
             <span className="hidden sm:inline">Partager</span>
           </button>
+          {document.doc_type === 'excel' && showFormButton && (
+            <button
+              onClick={() => {
+                const firstSheet = (content as ExcelContent)?.sheets?.[0]?.name || '';
+                navigate(`/dashboard/forms/new?excel=${document.id}&sheet=${encodeURIComponent(firstSheet)}`);
+              }}
+              className="flex items-center gap-1.5 px-3 py-2 rounded-full bg-accent-500 text-background-50 text-sm font-medium hover:bg-accent-600 cursor-pointer whitespace-nowrap transition-colors"
+              title="Créer un formulaire dont les réponses arrivent dans ce classeur"
+            >
+              <i className="ri-file-list-3-line"></i>
+              <span className="hidden md:inline">Créer un formulaire</span>
+            </button>
+          )}
           <button
             onClick={() => setShowHistory(true)}
             className="flex items-center gap-1.5 px-3 py-2 rounded-full border border-background-200/70 bg-white text-foreground-700 text-sm font-medium hover:bg-background-100 cursor-pointer whitespace-nowrap transition-colors"
@@ -449,6 +467,7 @@ export default function DocumentEditorModal({
             readOnly={!canEdit}
             docName={name}
             canManage={isOwner}
+            historyKey={`doc-${document.id}`}
             onSave={handleSave}
             onRename={(newName) => setName(newName)}
             onDuplicate={handleDuplicate}
@@ -469,6 +488,8 @@ export default function DocumentEditorModal({
             readOnly={!canEdit}
             docName={name}
             canManage={isOwner}
+            documentId={document.id}
+            currentUser={currentUser}
             onSave={handleSave}
             onRename={(newName) => setName(newName)}
             onDuplicate={handleDuplicate}

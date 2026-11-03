@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
 import {
   fetchDocuments,
@@ -41,6 +42,7 @@ function formatDate(dateStr: string): string {
 
 export default function DocumentsPage() {
   const { user } = useAuth();
+  const navigate = useNavigate();
   const [folders, setFolders] = useState<DocFolder[]>([]);
   const [documents, setDocuments] = useState<DocDocument[]>([]);
   const [loading, setLoading] = useState(true);
@@ -155,7 +157,7 @@ export default function DocumentsPage() {
       setShowCreateDoc(false);
       setNewDocName('');
       setNewDocType('word');
-      setActiveDocument(doc);
+      navigate(`/dashboard/documents/${doc.id}`);
     } catch (err) {
       setError('Erreur lors de la création du document');
     }
@@ -506,7 +508,7 @@ export default function DocumentsPage() {
                       className="group relative bg-background-50 border border-background-200/70 rounded-lg overflow-hidden cursor-pointer hover:border-primary-300 transition-colors"
                     >
                       <button
-                        onClick={() => setActiveDocument(doc)}
+                        onClick={() => navigate(`/dashboard/documents/${doc.id}`)}
                         className="w-full cursor-pointer"
                       >
                         <div className="aspect-square bg-white flex items-center justify-center relative">

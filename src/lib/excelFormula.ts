@@ -1,6 +1,7 @@
 import { parseCellRef, expandRange } from './excelModel';
 import type { ExcelSheet } from './documents';
 import { applyNumFormat } from './excelNumberFormat';
+import { callExcelFunction } from './excelFunctionLibrary';
 
 export type CellValue = string | number | boolean | null;
 
@@ -384,9 +385,23 @@ function evalCall(node: Extract<Node, { type: 'call' }>, ctx: EvalContext): Cell
   }
 
   const vals: CellValue[] = [];
+  const ranges: CellValue[][] = [];
+  const rangeRefs: ({ s: string; e: string } | null)[] = [];
+  const args: CellValue[] = [];
   node.args.forEach((arg) => {
-    if (arg.type === 'range') vals.push(...ctx.resolveRange(arg.s, arg.e));
-    else vals.push(evaluate(arg, ctx));
+    if (arg.type === 'range') {
+      const list = ctx.resolveRange(arg.s, arg.e);
+      ranges.push(list);
+      rangeRefs.push({ s: arg.s, e: arg.e });
+      vals.push(...list);
+      args.push(list[0] ?? null);
+    } else {
+      const value = evaluate(arg, ctx);
+      ranges.push([value]);
+      rangeRefs.push(null);
+      vals.push(value);
+      args.push(value);
+    }
   });
 
   switch (name) {
@@ -436,7 +451,7 @@ function evalCall(node: Extract<Node, { type: 'call' }>, ctx: EvalContext): Cell
     case 'POWER':
       return Math.pow(toNumber(vals[0] ?? 0), toNumber(vals[1] ?? 0));
     default:
-      return '#NOM?';
+      return callExcelFunction(name, { values: vals, args, ranges, rangeRefs }) ?? '#NOM?';
   }
 }
 

@@ -4,6 +4,7 @@ import {
   CLIENT_APPS,
   appPriority,
   isAppAvailable,
+  isAppVisibleToUsers,
   readClientAppOverrides,
   readInstalledApps,
   writeInstalledApps,
@@ -49,7 +50,7 @@ export default function ClientAppStoreTab({ user, mode = 'store' }: Props) {
   }, [load]);
 
   const availableApps = useMemo(
-    () => CLIENT_APPS.filter((app) => isAppAvailable(app, overrides)),
+    () => CLIENT_APPS.filter((app) => isAppAvailable(app, overrides) && isAppVisibleToUsers(app, overrides)),
     [overrides],
   );
 

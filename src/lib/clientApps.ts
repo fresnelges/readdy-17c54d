@@ -7,6 +7,9 @@ import { localGet, localSet, remoteGet, remoteSet } from '@/lib/appStorage';
 
 export type ClientAppCategory = 'Études' | 'Organisation' | 'Documents' | 'IA';
 
+/** À qui l'application peut être proposée. */
+export type AppAudience = 'user' | 'merchant';
+
 export interface ClientApp {
   slug: string;
   name: string;
@@ -20,6 +23,8 @@ export interface ClientApp {
   image: string;
   route: string;
   requiresInstall: boolean;
+  /** Audiences autorisées par défaut (le SuperAdmin peut ajuster). */
+  audience?: AppAudience[];
 }
 
 export const CLIENT_APPS: ClientApp[] = [
@@ -45,6 +50,7 @@ export const CLIENT_APPS: ClientApp[] = [
       'https://readdy.ai/api/search-image?query=Clean%20minimalist%20digital%20notebook%20interface%20mockup%20with%20cream%20paper%20texture%2C%20soft%20warm%20beige%20background%2C%20elegant%20typography%2C%20calm%20study%20atmosphere%2C%20editorial%20flat%20lay%20composition%2C%20no%20text%20characters%2C%20high%20detail&width=800&height=500&seq=client-app-notes-01&orientation=landscape',
     route: '/mon-compte/apps/zifek-notes',
     requiresInstall: true,
+    audience: ['user'],
   },
   {
     slug: 'zifek-documents',
@@ -68,6 +74,7 @@ export const CLIENT_APPS: ClientApp[] = [
       'https://readdy.ai/api/search-image?query=Minimalist%20personal%20document%20workspace%20with%20stacked%20white%20papers%20and%20a%20soft%20sage%20green%20background%2C%20clean%20studio%20lighting%2C%20editorial%20still%20life%2C%20no%20text%20characters%2C%20refined%20neutral%20palette%2C%20high%20detail&width=800&height=500&seq=client-app-docs-01&orientation=landscape',
     route: '/mon-compte/apps/zifek-documents',
     requiresInstall: false,
+    audience: ['user', 'merchant'],
   },
   {
     slug: 'zifek-tasks',
@@ -91,6 +98,7 @@ export const CLIENT_APPS: ClientApp[] = [
       'https://readdy.ai/api/search-image?query=Calm%20planning%20desk%20scene%20with%20blank%20weekly%20planner%2C%20wooden%20pencil%20and%20ceramic%20cup%2C%20warm%20terracotta%20and%20sand%20tones%2C%20soft%20daylight%2C%20minimalist%20editorial%20composition%2C%20no%20text%20characters%2C%20high%20detail&width=800&height=500&seq=client-app-tasks-01&orientation=landscape',
     route: '/mon-compte/apps/zifek-tasks',
     requiresInstall: true,
+    audience: ['user'],
   },
   {
     slug: 'zifek-flashcards',
@@ -114,6 +122,7 @@ export const CLIENT_APPS: ClientApp[] = [
       'https://readdy.ai/api/search-image?query=Neat%20stack%20of%20blank%20study%20cards%20on%20a%20linen%20surface%20with%20soft%20shadows%2C%20muted%20olive%20and%20cream%20palette%2C%20minimal%20editorial%20product%20photography%2C%20calm%20study%20mood%2C%20no%20text%20characters%2C%20high%20detail&width=800&height=500&seq=client-app-flash-01&orientation=landscape',
     route: '/mon-compte/apps/zifek-flashcards',
     requiresInstall: true,
+    audience: ['user'],
   },
   {
     slug: 'zifek-study-ai',
@@ -137,6 +146,7 @@ export const CLIENT_APPS: ClientApp[] = [
       'https://readdy.ai/api/search-image?query=Abstract%20warm%20gradient%20cloud%20with%20soft%20geometric%20shapes%20in%20amber%20and%20cream%2C%20subtle%20glowing%20particles%2C%20minimal%20futuristic%20study%20concept%20background%2C%20no%20text%20characters%2C%20high%20detail%2C%20elegant&width=800&height=500&seq=client-app-studyai-01&orientation=landscape',
     route: '/mon-compte/apps/zifek-study-ai',
     requiresInstall: false,
+    audience: ['user', 'merchant'],
   },
 ];
 
@@ -169,6 +179,10 @@ export async function writeInstalledApps(userId: number, slugs: string[]): Promi
 export interface ClientAppOverride {
   available: boolean;
   priority?: 'P1' | 'P2';
+  /** Visible dans l'App Store des utilisateurs normaux. */
+  showToUsers?: boolean;
+  /** Visible dans l'App Store des marchands. */
+  showToMerchants?: boolean;
 }
 
 export type ClientAppOverrides = Record<string, ClientAppOverride>;
@@ -198,6 +212,34 @@ export function isAppAvailable(app: ClientApp, overrides: ClientAppOverrides): b
   const override = overrides[app.slug];
   if (!override) return true;
   return override.available !== false;
+}
+
+/** App visible par un utilisateur normal ? */
+export function isAppVisibleToUsers(app: ClientApp, overrides: ClientAppOverrides): boolean {
+  if (!isAppAvailable(app, overrides)) return false;
+  const override = overrides[app.slug];
+  const fallback = (app.audience || ['user']).includes('user');
+  return override?.showToUsers === undefined ? fallback : override.showToUsers;
+}
+
+/** App visible dans l'espace marchand ? */
+export function isAppVisibleToMerchants(app: ClientApp, overrides: ClientAppOverrides): boolean {
+  if (!isAppAvailable(app, overrides)) return false;
+  const override = overrides[app.slug];
+  const fallback = (app.audience || ['user']).includes('merchant');
+  return override?.showToMerchants === undefined ? fallback : override.showToMerchants;
+}
+
+/** Met à jour un réglage d'audience en conservant le reste. */
+export async function writeClientAppAudience(
+  slug: string,
+  patch: Pick<ClientAppOverride, 'showToUsers' | 'showToMerchants'>,
+): Promise<ClientAppOverrides> {
+  const current = await readClientAppOverrides();
+  const next: ClientAppOverrides = { ...current, [slug]: { available: true, ...current[slug], ...patch } };
+  await localSet(`platform:::${OVERRIDE_KEY}`, next);
+  await remoteSet('platform', '', OVERRIDE_KEY, next);
+  return next;
 }
 
 export function appPriority(app: ClientApp, overrides: ClientAppOverrides): 'P1' | 'P2' {

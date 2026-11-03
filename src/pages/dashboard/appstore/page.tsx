@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
+import MerchantMiniApps from './components/MerchantMiniApps';
 
 interface AppItem {
   id: number;
@@ -346,6 +347,9 @@ export default function AppStorePage() {
           <span className="whitespace-nowrap">{apps.length} apps disponibles</span>
         </div>
       </div>
+
+      {/* Mini-applications partagées avec l'espace marchand */}
+      <MerchantMiniApps />
 
       {/* Filters */}
       <div className="flex flex-col sm:flex-row gap-3 mb-6">

@@ -31,6 +31,7 @@ export interface ExcelMenuHandlers {
   sortAsc: () => void;
   sortDesc: () => void;
   toggleFilter: () => void;
+  pivotTable: () => void;
 
   toggleBold: () => void;
   toggleItalic: () => void;
@@ -62,6 +63,8 @@ export interface ExcelMenuHandlers {
   setFreezeCols: (n: number) => void;
 
   ai: (action: DocumentAiAction) => void;
+  chat: () => void;
+  functionBrowser: () => void;
 
   notify: (msg: string) => void;
   showShortcuts: () => void;
@@ -267,12 +270,18 @@ export function buildExcelMenus(h: ExcelMenuHandlers): MenuGroup[] {
         { label: 'Trier Z → A', icon: 'ri-sort-desc', run: h.sortDesc },
         DIV,
         { label: 'Filtrer', icon: 'ri-filter-line', checked: false, run: h.toggleFilter },
+        DIV,
+        { label: 'Tableau croisé dynamique…', icon: 'ri-layout-grid-line', run: h.pivotTable },
       ],
     },
     {
       key: 'tools',
       label: 'Outils',
       entries: [
+        { label: 'Chat IA (panneau latéral)', icon: 'ri-sparkling-line', run: h.chat },
+        DIV,
+        { label: 'Tableau croisé dynamique…', icon: 'ri-layout-grid-line', run: h.pivotTable },
+        { label: 'Insérer une fonction…', icon: 'ri-function-line', run: h.functionBrowser },
         { label: 'Analyser les données', icon: 'ri-bar-chart-2-line', run: () => h.ai('summarize') },
         { label: 'Générer une formule', icon: 'ri-function-line', run: () => h.ai('write') },
         DIV,
@@ -303,6 +312,8 @@ export function buildExcelMenus(h: ExcelMenuHandlers): MenuGroup[] {
       key: 'ai',
       label: 'Assistant IA',
       entries: [
+        { label: 'Ouvrir le chat IA', icon: 'ri-sparkling-line', run: h.chat },
+        DIV,
         { label: 'Générer une formule', icon: 'ri-function-line', run: () => h.ai('write') },
         { label: 'Analyser les données', icon: 'ri-bar-chart-2-line', run: () => h.ai('summarize') },
         { label: 'Expliquer la sélection', icon: 'ri-question-answer-line', run: () => h.ai('improve') },

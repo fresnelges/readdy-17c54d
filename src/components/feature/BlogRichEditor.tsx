@@ -75,12 +75,14 @@ function videoEmbed(url: string): { type: 'iframe' | 'video'; src: string } | nu
 export default function BlogRichEditor({ value, onChange, placeholder }: BlogRichEditorProps) {
   const ref = useRef<HTMLDivElement>(null);
   const lastSent = useRef('');
+  const savedRange = useRef<Range | null>(null);
   const [mediaPanel, setMediaPanel] = useState<'image' | 'video' | null>(null);
   const [mediaUrl, setMediaUrl] = useState('');
   const [mediaSize, setMediaSize] = useState<MediaSize>('medium');
   const [mediaAlign, setMediaAlign] = useState<Align>('center');
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState('');
+  const [inserted, setInserted] = useState<string[]>([]);
   const [activeBlock, setActiveBlock] = useState<'p' | 'h2' | 'h3'>('p');
 
   // Initialise le contenu sans écraser la saisie en cours.
@@ -107,8 +109,35 @@ export default function BlogRichEditor({ value, onChange, placeholder }: BlogRic
 
   const focusEditor = () => ref.current?.focus();
 
+  // Conserve la dernière position du curseur DANS l'éditeur. Sans cela, cliquer
+  // sur la barre d'outils déplace la sélection hors de la zone de texte et
+  // l'image partirait à la fin de l'article.
+  const rememberRange = () => {
+    const el = ref.current;
+    const sel = window.getSelection();
+    if (!el || !sel || sel.rangeCount === 0) return;
+    const range = sel.getRangeAt(0);
+    if (el.contains(range.commonAncestorContainer)) {
+      savedRange.current = range.cloneRange();
+    }
+  };
+
+  const restoreRange = (): Range | null => {
+    const el = ref.current;
+    if (!el) return null;
+    const stored = savedRange.current;
+    if (stored && el.contains(stored.commonAncestorContainer)) {
+      const sel = window.getSelection();
+      sel?.removeAllRanges();
+      sel?.addRange(stored);
+      return stored;
+    }
+    return null;
+  };
+
   const exec = (command: string, arg?: string) => {
     focusEditor();
+    restoreRange();
     document.execCommand(command, false, arg);
     emit();
   };
@@ -123,20 +152,35 @@ export default function BlogRichEditor({ value, onChange, placeholder }: BlogRic
     if (!el) return;
     el.focus();
     const sel = window.getSelection();
+    let range: Range | null = null;
     if (sel && sel.rangeCount > 0 && el.contains(sel.anchorNode)) {
-      const range = sel.getRangeAt(0);
-      range.deleteContents();
-      range.insertNode(node);
-      range.collapse(false);
-      sel.removeAllRanges();
-      sel.addRange(range);
-    } else {
-      el.appendChild(node);
+      range = sel.getRangeAt(0);
+    } else if (savedRange.current && el.contains(savedRange.current.commonAncestorContainer)) {
+      range = savedRange.current;
     }
-    // Saute une ligne après le média pour continuer à écrire.
+
     const after = document.createElement('p');
     after.innerHTML = '<br>';
-    node.parentNode?.insertBefore(after, node.nextSibling);
+
+    if (range) {
+      range.deleteContents();
+      range.insertNode(node);
+      node.parentNode?.insertBefore(after, node.nextSibling);
+      range.setStart(after, 0);
+      range.collapse(true);
+      sel?.removeAllRanges();
+      sel?.addRange(range);
+      savedRange.current = range.cloneRange();
+    } else {
+      el.appendChild(node);
+      el.appendChild(after);
+      const next = document.createRange();
+      next.setStart(after, 0);
+      next.collapse(true);
+      sel?.removeAllRanges();
+      sel?.addRange(next);
+      savedRange.current = next.cloneRange();
+    }
     emit();
   };
 
@@ -153,8 +197,9 @@ export default function BlogRichEditor({ value, onChange, placeholder }: BlogRic
   const insertImage = (src: string) => {
     const alt = window.prompt('Texte alternatif de l’image (facultatif)') || '';
     insertNode(buildFigure(`<img src="${src}" alt="${escapeHtml(alt)}" />`));
-    setMediaPanel(null);
+    setInserted((prev) => [...prev, src]);
     setMediaUrl('');
+    setError('');
   };
 
   const insertVideo = () => {
@@ -172,15 +217,19 @@ export default function BlogRichEditor({ value, onChange, placeholder }: BlogRic
     setError('');
   };
 
-  const uploadImage = async (file?: File) => {
-    if (!file) return;
+  /** Envoi de plusieurs images d'un coup, insérées les unes après les autres. */
+  const uploadImages = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
     setUploading(true);
     setError('');
     try {
-      const url = await uploadMediaFile(file, 'blog');
-      insertImage(url);
+      for (const file of Array.from(files)) {
+        // eslint-disable-next-line no-await-in-loop
+        const url = await uploadMediaFile(file, 'blog');
+        insertImage(url);
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "L'image n'a pas pu être envoyée.");
+      setError(err instanceof Error ? err.message : "Une image n'a pas pu être envoyée.");
     } finally {
       setUploading(false);
     }
@@ -259,6 +308,7 @@ export default function BlogRichEditor({ value, onChange, placeholder }: BlogRic
         <button
           type="button"
           onClick={() => {
+            rememberRange();
             const url = window.prompt('Lien (https://…)');
             if (url) exec('createLink', url);
           }}
@@ -268,10 +318,20 @@ export default function BlogRichEditor({ value, onChange, placeholder }: BlogRic
           <i className="ri-link"></i>
         </button>
         <span className="w-px h-5 bg-background-300/60 mx-0.5"></span>
-        <button type="button" onClick={() => { setMediaPanel('image'); setMediaUrl(''); setError(''); }} title="Insérer une image" className={toolBtn}>
+        <button
+          type="button"
+          onClick={() => { rememberRange(); setInserted([]); setMediaPanel('image'); setMediaUrl(''); setError(''); }}
+          title="Insérer une image à la position du curseur"
+          className={toolBtn}
+        >
           <i className="ri-image-add-line"></i>
         </button>
-        <button type="button" onClick={() => { setMediaPanel('video'); setMediaUrl(''); setError(''); }} title="Insérer une vidéo" className={toolBtn}>
+        <button
+          type="button"
+          onClick={() => { rememberRange(); setMediaPanel('video'); setMediaUrl(''); setError(''); }}
+          title="Insérer une vidéo"
+          className={toolBtn}
+        >
           <i className="ri-video-add-line"></i>
         </button>
         <span className="w-px h-5 bg-background-300/60 mx-0.5"></span>
@@ -297,11 +357,21 @@ export default function BlogRichEditor({ value, onChange, placeholder }: BlogRic
         <div className="px-3 py-3 border-b border-background-200/70 bg-secondary-50/60 space-y-2">
           {mediaPanel === 'image' ? (
             <>
+              <div className="flex items-center gap-1.5 text-[11px] text-foreground-600">
+                <i className="ri-cursor-line"></i>
+                L’image sera insérée à l’endroit où vous avez placé le curseur.
+              </div>
               <div className="flex flex-col sm:flex-row gap-2">
                 <label className="flex items-center justify-center gap-2 h-9 px-3 rounded-md bg-primary-500 text-background-50 text-xs font-semibold cursor-pointer whitespace-nowrap hover:bg-primary-600 transition-colors">
                   {uploading ? <i className="ri-loader-4-line animate-spin"></i> : <i className="ri-upload-2-line"></i>}
                   {uploading ? 'Envoi…' : 'Téléverser'}
-                  <input type="file" accept="image/*" className="hidden" onChange={(e) => void uploadImage(e.target.files?.[0])} />
+                  <input
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    className="hidden"
+                    onChange={(e) => void uploadImages(e.target.files)}
+                  />
                 </label>
                 <input
                   type="url"
@@ -321,9 +391,21 @@ export default function BlogRichEditor({ value, onChange, placeholder }: BlogRic
                   Insérer
                 </button>
                 <button type="button" onClick={() => setMediaPanel(null)} className="h-9 px-3 rounded-md text-xs font-medium text-foreground-500 hover:bg-background-100 cursor-pointer whitespace-nowrap">
-                  Annuler
+                  Terminer
                 </button>
               </div>
+              {inserted.length > 0 && (
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-[10px] text-foreground-500">
+                    {inserted.length} image{inserted.length > 1 ? 's' : ''} insérée{inserted.length > 1 ? 's' : ''}
+                  </span>
+                  {inserted.map((src, index) => (
+                    <div key={`${src}-${index}`} className="w-9 h-9 rounded border border-background-200/70 overflow-hidden">
+                      <img src={src} alt="" className="w-full h-full object-cover" />
+                    </div>
+                  ))}
+                </div>
+              )}
             </>
           ) : (
             <div className="flex flex-col sm:flex-row gap-2">
@@ -355,7 +437,10 @@ export default function BlogRichEditor({ value, onChange, placeholder }: BlogRic
         aria-multiline="true"
         aria-label="Contenu de l'article"
         onInput={emit}
-        onBlur={emit}
+        onBlur={() => { rememberRange(); emit(); }}
+        onKeyUp={rememberRange}
+        onMouseUp={rememberRange}
+        onTouchEnd={rememberRange}
         data-placeholder={placeholder || 'Écrivez votre article… Utilisez la barre d’outils pour ajouter des images et des vidéos.'}
         className="blog-editor min-h-[320px] max-h-[60vh] overflow-y-auto px-4 py-3 text-sm leading-relaxed text-foreground-800 focus:outline-none"
       />

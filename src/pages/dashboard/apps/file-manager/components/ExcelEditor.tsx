@@ -1,8 +1,14 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
-import type { CellBorders, ConditionalFormatRule, ExcelContent, ExcelFormat, ExcelSheet, NumFormat } from '@/lib/documents';
+import type { CellBorders, ConditionalFormatRule, ExcelChart, ExcelContent, ExcelFormat, ExcelSheet, NumFormat } from '@/lib/documents';
 import type { DocumentAiAction } from '@/lib/documentAi';
+import type { AiChartSpec, AiTableSpec } from '@/lib/aiSheet';
 import WordMenuBar from './WordMenuBar';
 import EditorAiModal from './EditorAiModal';
+import EditorAiChatPanel from './EditorAiChatPanel';
+import ExcelChartCard from './ExcelChartCard';
+import ExcelFunctionBrowser from './ExcelFunctionBrowser';
+import ExcelPivotDialog from './ExcelPivotDialog';
+import type { PivotResult } from '@/lib/pivot';
 import { EditorShortcutsDialog, EditorAboutDialog } from './EditorHelpDialogs';
 import { WordPromptDialog } from './WordDialogs';
 import { buildExcelMenus, type ExcelMenuHandlers } from './excelMenus';
@@ -44,6 +50,8 @@ interface ExcelEditorProps {
   onShare?: () => void;
   onHistory?: () => void;
   onExport?: (format: 'xlsx' | 'pdf' | 'csv') => void;
+  /** Clé d'historique du chat IA (en général l'id du document). */
+  historyKey?: string;
 }
 
 function escapeHtml(s: string): string {
@@ -66,6 +74,7 @@ export default function ExcelEditor({
   onShare,
   onHistory,
   onExport,
+  historyKey = '',
 }: ExcelEditorProps) {
   const [init] = useState(() => {
     const s = normalizeSheets(content);
@@ -92,11 +101,16 @@ export default function ExcelEditor({
   const [customFormatOpen, setCustomFormatOpen] = useState(false);
   const [painterActive, setPainterActive] = useState(false);
   const [condFormatOpen, setCondFormatOpen] = useState(false);
+  const [functionBrowserOpen, setFunctionBrowserOpen] = useState(false);
+  const [pivotOpen, setPivotOpen] = useState(false);
+  const [chatOpen, setChatOpen] = useState(false);
+  const [charts, setCharts] = useState<ExcelChart[]>(() => content.charts || []);
   const [ai, setAi] = useState<{ open: boolean; action: DocumentAiAction | null }>({
     open: false,
     action: null,
   });
 
+  const chartsRef = useRef<ExcelChart[]>(charts);
   const sheetsRef = useRef<ExcelSheet[]>(sheets);
   const activeIdRef = useRef<string>(activeId);
   const selectionRef = useRef<Selection | null>(selection);
@@ -173,7 +187,16 @@ export default function ExcelEditor({
     activeIdRef.current = nextActive;
     setSheets(nextSheets);
     setActiveId(nextActive);
-    const built = buildContent(nextSheets, nextActive);
+    const built = { ...buildContent(nextSheets, nextActive), charts: chartsRef.current };
+    emittedRef.current = built;
+    onChange(built);
+  };
+
+  /** Les graphiques sont enregistrés avec le document. */
+  const setChartsAndEmit = (next: ExcelChart[]) => {
+    chartsRef.current = next;
+    setCharts(next);
+    const built = { ...buildContent(sheetsRef.current, activeIdRef.current), charts: next };
     emittedRef.current = built;
     onChange(built);
   };
@@ -231,6 +254,9 @@ export default function ExcelEditor({
       activeIdRef.current = active;
       setSheets(s);
       setActiveId(active);
+      const extCharts = content.charts || [];
+      chartsRef.current = extCharts;
+      setCharts(extCharts);
       emittedRef.current = content;
     }
   }, [content]);
@@ -1017,6 +1043,214 @@ export default function ExcelEditor({
     notify('Contenu inséré dans la cellule.');
   };
 
+  // ── Assistant IA conversationnel ────────────────────────────────────────
+  /** Contexte compact envoyé à l'IA : cellules non vides de la feuille active. */
+  const buildChatContext = (): string => {
+    const sh = activeSheetRef();
+    const lines: string[] = [];
+    for (let r = 0; r < Math.min(sh.rows, 60); r += 1) {
+      const row: string[] = [];
+      for (let c = 0; c < Math.min(sh.cols, 20); c += 1) {
+        const v = cellValueStr(r, c);
+        if (v !== '') row.push(`${colLabel(c)}${r + 1}=${v}`);
+      }
+      if (row.length) lines.push(row.join(' | '));
+    }
+    return `Feuille « ${sh.name} ». Cellule active : ${selectionLabel || 'A1'}.\n${lines.slice(0, 40).join('\n')}`;
+  };
+
+  /** Écrit un tableau renvoyé par l'IA à partir de la cellule sélectionnée. */
+  const writeAiTable = (table: AiTableSpec) => {
+    const sh = activeSheetRef();
+    // Sans sélection explicite, on écrit sous les données existantes.
+    let start = selectionRef.current?.focus ?? null;
+    if (!start) {
+      let lastRow = -1;
+      Object.keys(sh.cells).forEach((key) => {
+        const [r] = key.split(',').map(Number);
+        if (Number.isFinite(r) && r > lastRow) lastRow = r;
+      });
+      start = { r: lastRow + 2, c: 0 };
+    }
+    record();
+    const cells = { ...sh.cells };
+    const formats = { ...sh.formats };
+    const width = Math.max(table.headers.length, ...table.rows.map((r) => r.length), 1);
+    const height = table.rows.length + 1;
+    for (let r = start.r; r < start.r + height; r += 1) {
+      for (let c = start.c; c < start.c + width; c += 1) {
+        delete cells[cellKey(r, c)];
+      }
+    }
+    table.headers.forEach((h, i) => {
+      if (!h) return;
+      const k = cellKey(start.r, start.c + i);
+      cells[k] = h;
+      formats[k] = { ...(formats[k] || {}), bold: true, bg: '#f1f5f9' };
+    });
+    table.rows.forEach((row, ri) => {
+      row.forEach((v, ci) => {
+        if (v === '' || v === null || v === undefined) return;
+        cells[cellKey(start.r + 1 + ri, start.c + ci)] = String(v);
+      });
+    });
+    // Largeurs de colonnes lisibles pour la zone écrite.
+    const colWidths = { ...(sh.colWidths || {}) };
+    for (let c = start.c; c < start.c + width; c += 1) {
+      if (!colWidths[c]) colWidths[c] = 150;
+    }
+    applySheet({
+      ...sh,
+      cells,
+      formats,
+      colWidths,
+      rows: Math.max(sh.rows, start.r + height + 2),
+      cols: Math.max(sh.cols, start.c + width + 1),
+    });
+    updateSelection({ anchor: { r: start.r, c: start.c }, focus: { r: start.r, c: start.c } });
+    notify(`Tableau de ${table.rows.length} lignes inséré.`);
+  };
+
+  const addAiChart = (spec: AiChartSpec) => {
+    const index = chartsRef.current.length;
+    const chart: ExcelChart = {
+      id: typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `chart-${Date.now()}`,
+      kind: spec.kind,
+      title: spec.title,
+      categories: spec.categories,
+      series: spec.series,
+      x: 40 + index * 20,
+      y: 40 + index * 20,
+      w: 360,
+      h: 230,
+    };
+    setChartsAndEmit([...chartsRef.current, chart]);
+    notify('Graphique ajouté à la feuille.');
+  };
+
+  const moveChart = (id: string, x: number, y: number) => {
+    setChartsAndEmit(chartsRef.current.map((c) => (c.id === id ? { ...c, x, y } : c)));
+  };
+
+  const resizeChart = (id: string, w: number, h: number) => {
+    setChartsAndEmit(chartsRef.current.map((c) => (c.id === id ? { ...c, w, h } : c)));
+  };
+
+  const removeChart = (id: string) => {
+    setChartsAndEmit(chartsRef.current.filter((c) => c.id !== id));
+  };
+
+  const insertFunction = (name: string) => {
+    const f = selectionRef.current?.focus ?? { r: 0, c: 0 };
+    record();
+    setCellValue(f.r, f.c, `=${name}(`);
+    updateEditing({ r: f.r, c: f.c });
+    setEditSurface('cell');
+    setFunctionBrowserOpen(false);
+  };
+
+  // ── Tableau croisé dynamique ──────────────────────────────────────
+  /** Zone utilisée de la feuille active (repli quand rien n'est sélectionné). */
+  const usedRange = useMemo(() => {
+    const keys = Object.keys(activeSheet.cells);
+    if (keys.length === 0) return null;
+    let r1 = Infinity;
+    let c1 = Infinity;
+    let r2 = -1;
+    let c2 = -1;
+    keys.forEach((key) => {
+      const [r, c] = key.split(',').map(Number);
+      if (!Number.isFinite(r) || !Number.isFinite(c)) return;
+      r1 = Math.min(r1, r);
+      c1 = Math.min(c1, c);
+      r2 = Math.max(r2, r);
+      c2 = Math.max(c2, c);
+    });
+    if (r2 < 0) return null;
+    return { r1, c1, r2, c2 };
+  }, [activeSheet]);
+
+  /** Écrit le résultat du tableau croisé dans la feuille (ou une nouvelle feuille). */
+  const insertPivot = (result: PivotResult, mode: 'active' | 'sheet', title: string) => {
+    const grid: string[][] = [
+      [title],
+      result.headers,
+      ...result.rows,
+      result.totals,
+    ];
+    const width = Math.max(...grid.map((r) => r.length), 1);
+
+    if (mode === 'sheet') {
+      const sh = newSheet(title.slice(0, 28) || 'Croisé');
+      const cells: Record<string, string> = {};
+      const formats: Record<string, ExcelFormat> = {};
+      grid.forEach((row, r) => {
+        row.forEach((val, c) => {
+          if (val === '') return;
+          const k = cellKey(r, c);
+          cells[k] = val;
+          if (r === 0) formats[k] = { bold: true, fontSize: 14, bg: '#e2e8f0' };
+          else if (r === 1) formats[k] = { bold: true, bg: '#f1f5f9' };
+          else if (r === grid.length - 1) formats[k] = { bold: true, bg: '#ccfbf1' };
+          else if (c > 0) formats[k] = { align: 'right' };
+        });
+      });
+      const colWidths: Record<number, number> = {};
+      for (let c = 0; c < width; c += 1) colWidths[c] = c === 0 ? 190 : 120;
+      const created: ExcelSheet = {
+        ...sh,
+        name: (title.slice(0, 28) || 'Croisé'),
+        cells,
+        formats,
+        colWidths,
+        rows: Math.max(sh.rows, grid.length + 4),
+        cols: Math.max(sh.cols, width + 1),
+      };
+      record();
+      applyFull([...sheetsRef.current, created], created.id);
+      updateSelection({ anchor: { r: 1, c: 0 }, focus: { r: 1, c: 0 } });
+      notify('Tableau croisé créé dans une nouvelle feuille.');
+      return;
+    }
+
+    const sh = activeSheetRef();
+    const startRow = usedRange ? usedRange.r2 + 2 : 0;
+    const startCol = usedRange ? usedRange.c1 : 0;
+    record();
+    const cells = { ...sh.cells };
+    const formats = { ...sh.formats };
+    grid.forEach((row, r) => {
+      for (let c = 0; c < width; c += 1) {
+        const k = cellKey(startRow + r, startCol + c);
+        delete cells[k];
+        delete formats[k];
+      }
+      row.forEach((val, c) => {
+        if (val === '') return;
+        const k = cellKey(startRow + r, startCol + c);
+        cells[k] = val;
+        if (r === 0) formats[k] = { bold: true, fontSize: 14, bg: '#e2e8f0' };
+        else if (r === 1) formats[k] = { bold: true, bg: '#f1f5f9' };
+        else if (r === grid.length - 1) formats[k] = { bold: true, bg: '#ccfbf1' };
+        else if (c > 0) formats[k] = { align: 'right' };
+      });
+    });
+    const colWidths = { ...(sh.colWidths || {}) };
+    for (let c = startCol; c < startCol + width; c += 1) {
+      if (!colWidths[c]) colWidths[c] = c === startCol ? 190 : 120;
+    }
+    applySheet({
+      ...sh,
+      cells,
+      formats,
+      colWidths,
+      rows: Math.max(sh.rows, startRow + grid.length + 3),
+      cols: Math.max(sh.cols, startCol + width + 1),
+    });
+    updateSelection({ anchor: { r: startRow, c: startCol }, focus: { r: startRow, c: startCol } });
+    notify('Tableau croisé inséré dans la feuille.');
+  };
+
   const cellAddress = selection ? `${colLabel(selection.focus.c)}${selection.focus.r + 1}` : '';
   const focusKey = selection ? cellKey(selection.focus.r, selection.focus.c) : '';
   const selectedFmt: ExcelFormat = selection ? activeSheet.formats[focusKey] || {} : {};
@@ -1171,6 +1405,9 @@ export default function ExcelEditor({
     setFreezeCols: (n) => setFreezeCols(Math.max(0, Math.min(n, activeSheet.cols))),
 
     ai: (action) => setAi({ open: true, action }),
+    chat: () => setChatOpen(true),
+    functionBrowser: () => setFunctionBrowserOpen(true),
+    pivotTable: () => setPivotOpen(true),
 
     notify,
     showShortcuts: () => setShowShortcuts(true),
@@ -1182,11 +1419,30 @@ export default function ExcelEditor({
   );
 
   return (
-    <div className="relative flex flex-col h-full bg-white">
+    <div className="relative flex h-full bg-white">
+      <div className="relative flex flex-col flex-1 min-w-0">
       <div className="flex items-center gap-1 border-b border-background-200/70 px-2 py-1 bg-background-50">
         <WordMenuBar groups={groups} />
+        <button
+          onClick={() => setPivotOpen(true)}
+          className="ml-auto flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium cursor-pointer whitespace-nowrap transition-colors bg-background-100 text-foreground-700 hover:bg-background-200/70"
+          title="Créer un tableau croisé dynamique à partir d’une plage"
+        >
+          <i className="ri-layout-grid-line"></i>
+          Tableau croisé
+        </button>
+        <button
+          onClick={() => setChatOpen((v) => !v)}
+          className={`ml-auto flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium cursor-pointer whitespace-nowrap transition-colors ${
+            chatOpen ? 'bg-accent-500 text-background-50' : 'bg-accent-100 text-accent-700 hover:bg-accent-200/70'
+          }`}
+          title="Ouvrir ou fermer le chat IA"
+        >
+          <i className="ri-sparkling-line"></i>
+          Assistant IA
+        </button>
         {readOnly && (
-          <span className="ml-auto mr-2 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-background-100 text-[11px] font-medium text-foreground-500 whitespace-nowrap">
+          <span className="ml-2 mr-2 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-background-100 text-[11px] font-medium text-foreground-500 whitespace-nowrap">
             <i className="ri-eye-line"></i>
             Lecture seule
           </span>
@@ -1266,7 +1522,7 @@ export default function ExcelEditor({
         />
       )}
 
-      <div className="flex-1 overflow-auto">
+      <div className="relative flex-1 overflow-auto">
         <ExcelGrid
           sheet={activeSheet}
           computed={computed}
@@ -1287,6 +1543,15 @@ export default function ExcelEditor({
           onResizeColStart={onResizeColStart}
           onResizeRowStart={onResizeRowStart}
         />
+        {charts.map((chart) => (
+          <ExcelChartCard
+            key={chart.id}
+            chart={chart}
+            onMove={moveChart}
+            onResize={resizeChart}
+            onRemove={removeChart}
+          />
+        ))}
       </div>
 
       <ExcelSheetTabs
@@ -1384,6 +1649,33 @@ export default function ExcelEditor({
           {toast}
         </div>
       )}
+
+      <ExcelFunctionBrowser
+        open={functionBrowserOpen}
+        onClose={() => setFunctionBrowserOpen(false)}
+        onPick={insertFunction}
+      />
+
+      <ExcelPivotDialog
+        open={pivotOpen}
+        sheetName={activeSheet.name}
+        cells={activeSheet.cells}
+        selection={selection ? selBounds(selection) : null}
+        usedRange={usedRange}
+        onInsert={insertPivot}
+        onClose={() => setPivotOpen(false)}
+      />
+      </div>
+
+      <EditorAiChatPanel
+        open={chatOpen}
+        mode="excel"
+        onClose={() => setChatOpen(false)}
+        historyKey={historyKey}
+        getContext={buildChatContext}
+        onApplyTable={writeAiTable}
+        onApplyChart={addAiChart}
+      />
     </div>
   );
 }

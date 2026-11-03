@@ -12,6 +12,8 @@ import ForgotPasswordPage from "../pages/auth/forgot-password/page";
 import ResetPasswordPage from "../pages/auth/reset-password/page";
 import ClientDashboardPage from "../pages/client/dashboard/page";
 import ClientScanPage from "../pages/client/scan/page";
+import ClientDocumentsPage from "../pages/client/documents/page";
+import ClientDocumentDetailPage from "../pages/client/documents/detail/page";
 import ClientMissionDetailPage from "../pages/client/dashboard/missions/detail/page";
 import ClientAppHost from "../pages/client/apps/ClientAppHost";
 import DashboardPage from "../pages/dashboard/page";
@@ -75,6 +77,7 @@ import MonAssistantPage from "../pages/dashboard/apps/mon-assistant/page";
 import PayPalPage from "../pages/dashboard/apps/paypal/page";
 import FileManagerPage from "../pages/dashboard/apps/file-manager/page";
 import DocumentsPage from "../pages/dashboard/apps/documents/page";
+import DocumentDetailPage from "../pages/dashboard/apps/documents/detail/page";
 import FormsAppPage from "../pages/dashboard/apps/forms/page";
 import FormBuilderPage from "../pages/dashboard/apps/forms/new/page";
 import FormResponsesPage from "../pages/dashboard/apps/forms/responses/page";
@@ -302,6 +305,14 @@ const routes: RouteObject[] = [
   {
     path: "/mon-compte/apps/:slug",
     element: <ClientAppHost />,
+  },
+  {
+    path: "/mon-compte/documents",
+    element: <ClientDocumentsPage />,
+  },
+  {
+    path: "/mon-compte/documents/:id",
+    element: <ClientDocumentDetailPage />,
   },
   {
     path: "/mon-compte/scan",
@@ -545,6 +556,7 @@ const routes: RouteObject[] = [
       { path: "paypal", element: <PayPalPage /> },
       { path: "file-manager", element: <FileManagerPage /> },
       { path: "documents", element: <DocumentsPage /> },
+      { path: "documents/:id", element: <DocumentDetailPage /> },
       { path: "forms", element: <FormsAppPage /> },
       { path: "forms/new", element: <FormBuilderPage /> },
       { path: "forms/:id/edit", element: <FormBuilderPage /> },

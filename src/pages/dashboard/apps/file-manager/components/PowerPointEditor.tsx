@@ -1,10 +1,28 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
-import type { PowerPointContent, Slide, SlideElement } from '@/lib/documents';
-import type { DocumentAiAction } from '@/lib/documentAi';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { PowerPointContent } from '@/lib/documents';
+import type { DeckChart, DeckElement, DeckShape, DeckSlide, SlideDeck } from '@/lib/slideDeck';
+import {
+  DEFAULT_THEME,
+  LAYOUTS,
+  THEME_PRESETS,
+  buildLayout,
+  clamp,
+  deckFromContent,
+  deckToLegacySlides,
+  escapeHtml,
+  isDarkSlide,
+  textElement,
+  uid,
+} from '@/lib/slideDeck';
+import DeckSlideStatic from '@/components/feature/presentation/DeckSlideStatic';
+import DocsShareModal from '@/components/feature/DocsShareModal';
 import WordMenuBar from './WordMenuBar';
-import EditorAiModal from './EditorAiModal';
 import { EditorShortcutsDialog, EditorAboutDialog } from './EditorHelpDialogs';
 import { WordPromptDialog } from './WordDialogs';
+import SlideCanvas from './presentation/SlideCanvas';
+import SlideInspector from './presentation/SlideInspector';
+import SlideInsertDialogs, { type InsertKind } from './presentation/SlideInsertDialogs';
+import PresentationAiPanel from './presentation/PresentationAiPanel';
 import { buildPowerPointMenus, type PowerPointMenuHandlers } from './powerpointMenus';
 
 interface PowerPointEditorProps {
@@ -13,6 +31,8 @@ interface PowerPointEditorProps {
   readOnly?: boolean;
   docName?: string;
   canManage?: boolean;
+  documentId?: number;
+  currentUser?: { id: number; name: string };
   onSave?: () => void;
   onRename?: (name: string) => void;
   onDuplicate?: () => void;
@@ -23,118 +43,7 @@ interface PowerPointEditorProps {
   onExport?: (format: 'pptx' | 'pdf') => void;
 }
 
-const BG_COLORS = ['#ffffff', '#f5f5f4', '#fef3c7', '#ecfdf5', '#eff6ff', '#fdf2f8', '#1f2937'];
-
-function escapeHtml(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-}
-
-function renderSlideElement(e: SlideElement, defaultColor: string) {
-  const baseStyle: CSSProperties = {
-    position: 'absolute',
-    left: `${e.x}%`,
-    top: `${e.y}%`,
-    width: `${e.w}%`,
-    height: `${e.h}%`,
-  };
-  if (e.type === 'image') {
-    const img = (
-      <img
-        src={e.src}
-        alt=""
-        draggable={false}
-        style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block' }}
-      />
-    );
-    return (
-      <div key={e.id} style={baseStyle}>
-        {e.link ? (
-          <a href={e.link} target="_blank" rel="nofollow" style={{ display: 'block', width: '100%', height: '100%' }}>
-            {img}
-          </a>
-        ) : (
-          img
-        )}
-      </div>
-    );
-  }
-  if (e.type === 'shape') {
-    const style: CSSProperties = {
-      ...baseStyle,
-      background: e.fill || 'transparent',
-      borderRadius: e.radius ?? 0,
-    };
-    return e.link ? (
-      <a key={e.id} href={e.link} target="_blank" rel="nofollow" style={{ ...style, display: 'block' }}>
-        &nbsp;
-      </a>
-    ) : (
-      <div key={e.id} style={style} />
-    );
-  }
-  const justifyContent = e.valign === 'middle' ? 'center' : e.valign === 'bottom' ? 'flex-end' : 'flex-start';
-  return (
-    <div
-      key={e.id}
-      style={{
-        ...baseStyle,
-        background: e.fill || 'transparent',
-        display: 'flex',
-        flexDirection: 'column',
-        justifyContent,
-        textAlign: e.align || 'left',
-        overflow: 'hidden',
-        padding: '0 0.75%',
-      }}
-    >
-      <div
-        dangerouslySetInnerHTML={{ __html: e.html || '' }}
-        style={{ color: defaultColor, lineHeight: 1.2, wordBreak: 'break-word' }}
-      />
-    </div>
-  );
-}
-
-function SlideStage({ slide }: { slide: Slide }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [scale, setScale] = useState(1);
-  const canvasW = slide.canvasW || 960;
-  const canvasH = slide.canvasH || 540;
-
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const update = () => {
-      const w = el.clientWidth;
-      if (w > 0) setScale(w / canvasW);
-    };
-    update();
-    const ro = new ResizeObserver(update);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [canvasW]);
-
-  const dark = (slide.bg || '').toLowerCase() === '#1f2937';
-  const defaultColor = dark ? '#e5e7eb' : '#1f2937';
-
-  return (
-    <div ref={ref} className="w-full relative" style={{ height: 0, paddingBottom: `${(canvasH / canvasW) * 100}%` }}>
-      <div
-        className="absolute inset-0 overflow-hidden rounded-lg border border-background-200/70"
-        style={{
-          backgroundColor: slide.bg || '#ffffff',
-          backgroundImage: slide.bgImage ? `url(${slide.bgImage})` : undefined,
-          backgroundSize: 'cover',
-          backgroundPosition: 'center',
-        }}
-      >
-        <div style={{ width: canvasW, height: canvasH, transform: `scale(${scale})`, transformOrigin: 'top left' }}>
-          {(slide.elements || []).map((e) => renderSlideElement(e, defaultColor))}
-        </div>
-      </div>
-    </div>
-  );
-}
+const ZOOMS = [75, 100, 125, 150];
 
 export default function PowerPointEditor({
   content,
@@ -142,6 +51,8 @@ export default function PowerPointEditor({
   readOnly = false,
   docName = 'Présentation',
   canManage = false,
+  documentId,
+  currentUser,
   onSave,
   onRename,
   onDuplicate,
@@ -151,28 +62,25 @@ export default function PowerPointEditor({
   onHistory,
   onExport,
 }: PowerPointEditorProps) {
-  const slides: Slide[] =
-    content.slides && content.slides.length > 0
-      ? content.slides
-      : [{ id: 'initial', title: 'Titre de la diapositive', body: '' }];
-
-  const [currentId, setCurrentId] = useState<string>(slides[0].id);
+  const [deck, setDeck] = useState<SlideDeck>(() => deckFromContent(content as unknown as Record<string, unknown>));
+  const [currentId, setCurrentId] = useState<string>(() => deck.slides[0]?.id || '');
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [zoom, setZoom] = useState(100);
+  const [showInspector, setShowInspector] = useState(true);
+  const [chatOpen, setChatOpen] = useState(false);
+  const [insertKind, setInsertKind] = useState<InsertKind | null>(null);
   const [present, setPresent] = useState(false);
   const [presentIndex, setPresentIndex] = useState(0);
-  const [zoom, setZoom] = useState(100);
+  const [showNotes, setShowNotes] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [showAbout, setShowAbout] = useState(false);
-  const [ai, setAi] = useState<{ open: boolean; action: DocumentAiAction | null }>({
-    open: false,
-    action: null,
-  });
   const [renameOpen, setRenameOpen] = useState(false);
-  const toastTimer = useRef<number | null>(null);
+  const [showPublicShare, setShowPublicShare] = useState(false);
 
-  const current = slides.find((s) => s.id === currentId) || slides[0];
-  const currentIndex = slides.findIndex((s) => s.id === current.id);
-  const isRich = Boolean(current.rich && current.elements && current.elements.length > 0);
+  const emittedRef = useRef<PowerPointContent>(content);
+  const deckRef = useRef<SlideDeck>(deck);
+  const toastTimer = useRef<number | null>(null);
 
   const notify = (message: string) => {
     setToast(message);
@@ -180,69 +88,232 @@ export default function PowerPointEditor({
     toastTimer.current = window.setTimeout(() => setToast(null), 2600);
   };
 
-  const updateSlide = (id: string, patch: Partial<Slide>) => {
-    onChange({ slides: slides.map((s) => (s.id === id ? { ...s, ...patch } : s)) });
+  const commit = (next: SlideDeck) => {
+    deckRef.current = next;
+    setDeck(next);
+    const payload = { ...(content as Record<string, unknown>), deck: next, slides: deckToLegacySlides(next) } as unknown as PowerPointContent;
+    emittedRef.current = payload;
+    onChange(payload);
   };
 
-  const addSlide = () => {
-    const id = crypto.randomUUID();
-    onChange({ slides: [...slides, { id, title: 'Nouvelle diapositive', body: '', bg: current.bg }] });
-    setCurrentId(id);
+  // Synchronisation si le contenu est remplacé de l'extérieur (historique, IA…)
+  useEffect(() => {
+    if (content === emittedRef.current) return;
+    const next = deckFromContent(content as unknown as Record<string, unknown>);
+    deckRef.current = next;
+    setDeck(next);
+    setCurrentId((prev) => (next.slides.some((s) => s.id === prev) ? prev : next.slides[0]?.id || ''));
+    emittedRef.current = content;
+  }, [content]);
+
+  const slides = deck.slides;
+  const currentIndex = Math.max(0, slides.findIndex((s) => s.id === currentId));
+  const current: DeckSlide = slides[currentIndex] || slides[0];
+  const selected = current?.elements.find((e) => e.id === selectedId) || null;
+  const theme = deck.theme || DEFAULT_THEME;
+  const textColorFor = (slide: DeckSlide) => (isDarkSlide(slide) ? '#f8fafc' : theme.text);
+
+  const patchSlide = (id: string, patch: Partial<DeckSlide>) => {
+    if (readOnly) return;
+    commit({ ...deck, slides: slides.map((s) => (s.id === id ? { ...s, ...patch } : s)) });
   };
 
-  const duplicateSlide = (id: string) => {
-    const idx = slides.findIndex((s) => s.id === id);
-    const src = slides[idx];
-    const copyId = crypto.randomUUID();
+  const setElements = (slideId: string, elements: DeckElement[]) => {
+    if (readOnly) return;
+    commit({ ...deck, slides: slides.map((s) => (s.id === slideId ? { ...s, elements } : s)) });
+  };
+
+  const updateElement = (id: string, patch: Partial<DeckElement>) => {
+    if (!current) return;
+    setElements(current.id, current.elements.map((e) => (e.id === id ? { ...e, ...patch } : e)));
+  };
+
+  const addElement = (patch: Partial<DeckElement> & { type: DeckElement['type'] }) => {
+    if (!current) return;
+    const count = current.elements.length;
+    const offset = (count % 6) * 3;
+    const el: DeckElement = {
+      id: uid(patch.type),
+      x: 12 + offset,
+      y: 16 + offset,
+      w: 46,
+      h: 24,
+      rotation: 0,
+      opacity: 1,
+      fontSize: 3.2,
+      color: textColorFor(current),
+      align: 'left',
+      valign: 'top',
+      ...patch,
+    };
+    setElements(current.id, [...current.elements, el]);
+    setSelectedId(el.id);
+    setShowInspector(true);
+  };
+
+  const removeElement = (id: string) => {
+    if (!current) return;
+    setElements(current.id, current.elements.filter((e) => e.id !== id));
+    if (selectedId === id) setSelectedId(null);
+  };
+
+  const duplicateElement = () => {
+    if (!current || !selected) return;
+    const copy: DeckElement = { ...selected, id: uid(selected.type), x: clamp(selected.x + 3, 0, 96), y: clamp(selected.y + 3, 0, 96) };
+    setElements(current.id, [...current.elements, copy]);
+    setSelectedId(copy.id);
+  };
+
+  const layerAction = (action: 'front' | 'forward' | 'backward' | 'back') => {
+    if (!current || !selected) {
+      notify('Sélectionnez un élément.');
+      return;
+    }
+    const list = [...current.elements];
+    const i = list.findIndex((e) => e.id === selected.id);
+    if (i < 0) return;
+    const [el] = list.splice(i, 1);
+    if (action === 'front') list.push(el);
+    else if (action === 'back') list.unshift(el);
+    else if (action === 'forward') list.splice(Math.min(list.length, i + 1), 0, el);
+    else list.splice(Math.max(0, i - 1), 0, el);
+    setElements(current.id, list);
+  };
+
+  const alignElement = (dir: 'left' | 'center' | 'right' | 'top' | 'middle' | 'bottom') => {
+    if (!selected) return;
+    if (dir === 'left') updateElement(selected.id, { x: 0 });
+    else if (dir === 'center') updateElement(selected.id, { x: (100 - selected.w) / 2 });
+    else if (dir === 'right') updateElement(selected.id, { x: 100 - selected.w });
+    else if (dir === 'top') updateElement(selected.id, { y: 0 });
+    else if (dir === 'bottom') updateElement(selected.id, { y: 100 - selected.h });
+    else updateElement(selected.id, { y: (100 - selected.h) / 2 });
+  };
+
+  const addSlide = (layoutId?: string) => {
+    if (readOnly) return;
+    const slide = layoutId ? buildLayout(layoutId, theme, theme.background) : buildLayout('titleBody', theme, theme.background);
+    commit({ ...deck, slides: [...slides, slide] });
+    setCurrentId(slide.id);
+    setSelectedId(null);
+  };
+
+  const duplicateSlide = () => {
+    if (readOnly || !current) return;
+    const copy: DeckSlide = {
+      ...JSON.parse(JSON.stringify(current)),
+      id: uid('slide'),
+      title: `${current.title} (copie)`,
+      elements: current.elements.map((e) => ({ ...e, id: uid(e.type) })),
+    };
     const next = [...slides];
-    next.splice(idx + 1, 0, { ...src, id: copyId, title: `${src.title} (copie)` });
-    onChange({ slides: next });
-    setCurrentId(copyId);
+    next.splice(currentIndex + 1, 0, copy);
+    commit({ ...deck, slides: next });
+    setCurrentId(copy.id);
   };
 
-  const deleteSlide = (id: string) => {
-    if (slides.length <= 1) return;
-    const next = slides.filter((s) => s.id !== id);
-    onChange({ slides: next });
-    setCurrentId(next[0].id);
+  const deleteSlide = () => {
+    if (readOnly) return;
+    if (slides.length <= 1) {
+      notify('Une présentation doit conserver au moins une diapositive.');
+      return;
+    }
+    const next = slides.filter((s) => s.id !== current.id);
+    commit({ ...deck, slides: next });
+    setCurrentId(next[Math.max(0, currentIndex - 1)].id);
+    setSelectedId(null);
   };
 
-  const moveSlide = (id: string, dir: -1 | 1) => {
-    const idx = slides.findIndex((s) => s.id === id);
-    const target = idx + dir;
+  const moveSlide = (dir: -1 | 1) => {
+    if (readOnly) return;
+    const target = currentIndex + dir;
     if (target < 0 || target >= slides.length) return;
     const next = [...slides];
-    [next[idx], next[target]] = [next[target], next[idx]];
-    onChange({ slides: next });
+    [next[currentIndex], next[target]] = [next[target], next[currentIndex]];
+    commit({ ...deck, slides: next });
   };
 
-  const printPresentation = () => {
-    let html = '';
-    slides.forEach((s) => {
-      html += `<div style="page-break-after:always;padding:24px;box-sizing:border-box;">`;
-      html += `<h2 style="margin:0 0 12px;font-size:24px;color:#1f2937;">${escapeHtml(s.title || '')}</h2>`;
-      html += `<p style="font-size:14px;white-space:pre-wrap;color:#374151;">${escapeHtml(s.body || '')}</p>`;
-      html += `</div>`;
-    });
+  const insertChart = (chart: DeckChart, elementPatch: Partial<DeckElement> = {}) =>
+    addElement({ type: 'chart', x: 10, y: 20, w: 80, h: 60, chart, color: textColorFor(current), ...elementPatch });
 
+  const applyAiSlides = (newSlides: DeckSlide[], mode: 'replace' | 'append' | 'edit', targetIndex?: number) => {
+    if (readOnly) return;
+    if (mode === 'replace') {
+      commit({ ...deck, slides: newSlides });
+      setCurrentId(newSlides[0]?.id || '');
+    } else if (mode === 'edit' && targetIndex !== undefined && slides[targetIndex]) {
+      const merged = slides.map((s, i) => (i === targetIndex ? { ...s, elements: newSlides[0].elements, bg: newSlides[0].bg } : s));
+      commit({ ...deck, slides: merged });
+      setCurrentId(slides[targetIndex].id);
+    } else {
+      commit({ ...deck, slides: [...slides, ...newSlides] });
+      setCurrentId(newSlides[0]?.id || currentId);
+    }
+    setSelectedId(null);
+    notify('Présentation mise à jour par l’IA.');
+  };
+
+  const addChartToSlide = (index: number, chart: DeckChart) => {
+    const target = slides[index];
+    if (!target) {
+      notify('Diapositive introuvable.');
+      return;
+    }
+    const el: DeckElement = {
+      id: uid('chart'),
+      type: 'chart',
+      x: 8,
+      y: 18,
+      w: 84,
+      h: 62,
+      chart,
+      fill: theme.primary,
+      color: isDarkSlide(target) ? '#f8fafc' : theme.text,
+    };
+    commit({ ...deck, slides: slides.map((s, i) => (i === index ? { ...s, elements: [...s.elements, el] } : s)) });
+    setCurrentId(target.id);
+    setSelectedId(el.id);
+    notify(`Graphique ajouté à la diapositive ${index + 1}.`);
+  };
+
+  const addTextSlide = (title: string, body: string) => {
+    if (readOnly) return;
+    const slide: DeckSlide = {
+      id: uid('slide'),
+      title,
+      bg: theme.background,
+      transition: 'fade',
+      notes: '',
+      elements: [
+        textElement(`<b>${escapeHtml(title)}</b>`, { x: 7, y: 8, w: 86, h: 14, fontSize: 4.8, color: theme.primary }, theme),
+        textElement(escapeHtml(body).replace(/\n/g, '<br>'), { x: 7, y: 26, w: 86, h: 60, fontSize: 2.9 }, theme),
+      ],
+    };
+    commit({ ...deck, slides: [...slides, slide] });
+    setCurrentId(slide.id);
+  };
+
+  const printDeck = () => {
+    const html = slides
+      .map((s) => {
+        const texts = s.elements.filter((e) => e.type === 'text' || e.type === 'wordart');
+        const strip = (h: string) => h.replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
+        const title = strip(texts[0]?.html || '') || s.title;
+        const body = texts.slice(1).map((e) => strip(e.html || '')).filter(Boolean).join('\n');
+        return `<section style="page-break-after:always;padding:24px;box-sizing:border-box;"><h2 style="margin:0 0 12px;font-size:24px;">${escapeHtml(title)}</h2><p style="font-size:14px;white-space:pre-wrap;">${escapeHtml(body)}</p></section>`;
+      })
+      .join('');
     const frame = document.createElement('iframe');
-    frame.style.position = 'fixed';
-    frame.style.right = '0';
-    frame.style.bottom = '0';
-    frame.style.width = '0';
-    frame.style.height = '0';
-    frame.style.border = '0';
+    frame.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;';
     document.body.appendChild(frame);
-    const frameDoc = frame.contentWindow?.document;
-    if (!frameDoc) {
+    const doc = frame.contentWindow?.document;
+    if (!doc) {
       document.body.removeChild(frame);
       return;
     }
-    frameDoc.open();
-    frameDoc.write(
-      `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><title>${escapeHtml(docName)}</title><style>body{font-family:Arial,Helvetica,sans-serif;color:#111;padding:0;}h2{font-size:24px;}p{font-size:14px;white-space:pre-wrap;}</style></head><body>${html}</body></html>`,
-    );
-    frameDoc.close();
+    doc.open();
+    doc.write(`<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><title>${escapeHtml(docName)}</title><style>body{font-family:Arial,Helvetica,sans-serif;color:#111;}</style></head><body>${html}</body></html>`);
+    doc.close();
     window.setTimeout(() => {
       frame.contentWindow?.focus();
       frame.contentWindow?.print();
@@ -252,64 +323,74 @@ export default function PowerPointEditor({
     }, 350);
   };
 
-  const getAiText = (): string => {
-    const parts = [current.title, current.body].filter(Boolean);
-    return parts.join('\n\n');
-  };
-
-  const handleAiInsert = (text: string) => {
-    updateSlide(current.id, { body: text });
-    setAi({ open: false, action: null });
-    notify('Contenu de la diapositive mis à jour.');
-  };
-
-  const openPresent = () => {
-    setPresentIndex(currentIndex);
-    setPresent(true);
+  const applyTheme = (id: string) => {
+    const preset = THEME_PRESETS.find((t) => t.id === id);
+    if (!preset) return;
+    commit({ ...deck, theme: preset.theme, slides: slides.map((s) => ({ ...s, bg: s.bg === deck.theme.background ? preset.theme.background : s.bg })) });
+    notify(`Thème « ${preset.label} » appliqué.`);
   };
 
   const handlers: PowerPointMenuHandlers = {
-    save: () => (onSave ? onSave() : notify('Utilisez le bouton « Sauvegarder » ou Ctrl+S.')),
+    save: () => (onSave ? onSave() : notify('Utilisez Ctrl+S pour enregistrer.')),
     duplicate: () => (onDuplicate ? onDuplicate() : notify('Action indisponible ici.')),
     rename: () => (onRename ? setRenameOpen(true) : notify('Renommage indisponible ici.')),
     exportAs: (format) => (onExport ? onExport(format) : notify('Export indisponible.')),
-    print: printPresentation,
+    print: printDeck,
     share: () => (onShare ? onShare() : notify('Action indisponible ici.')),
     history: () => (onHistory ? onHistory() : notify('Action indisponible ici.')),
     close: () => (onClose ? onClose() : notify('Action indisponible ici.')),
     del: () => (onDelete ? onDelete() : notify('Action indisponible ici.')),
     canManage,
 
-    addSlide,
-    duplicateSlide: () => duplicateSlide(current.id),
-    deleteSlide: () => deleteSlide(current.id),
-    moveUp: () => moveSlide(current.id, -1),
-    moveDown: () => moveSlide(current.id, 1),
+    addSlide: () => addSlide(),
+    duplicateSlide,
+    deleteSlide,
+    moveUp: () => moveSlide(-1),
+    moveDown: () => moveSlide(1),
+    insertLayout: (id) => addSlide(id),
 
-    align: (a) => updateSlide(current.id, { align: a }),
-    setBg: (color) => updateSlide(current.id, { bg: color }),
+    insert: (kind) => setInsertKind(kind),
+    insertText: () => addElement({ type: 'text', html: 'Nouveau texte', fontSize: 3.4 }),
 
-    settings: { present, zoom },
-    togglePresent: () => (present ? setPresent(false) : openPresent()),
+    align: (a) => selected && updateElement(selected.id, { align: a }),
+    setBg: (color) => patchSlide(current.id, { bg: color }),
+    applyTheme,
+    layer: layerAction,
+    toggleNotes: () => setShowNotes((v) => !v),
+
+    settings: { present, zoom, showNotes, pageFormat: `${deck.w}x${deck.h}` },
+    togglePresent: () => (present ? setPresent(false) : (setPresentIndex(currentIndex), setPresent(true))),
     setZoom,
+    setPageFormat: (value) => {
+      const [w, h] = value.split('x').map(Number);
+      commit({ ...deck, w, h });
+    },
 
-    ai: (action) => setAi({ open: true, action }),
+    openAi: () => setChatOpen(true),
+    publicLink: () => {
+      if (!documentId || !currentUser) {
+        notify('Enregistrez le document pour créer un lien de présentation.');
+        return;
+      }
+      setShowPublicShare(true);
+    },
 
     notify,
     showShortcuts: () => setShowShortcuts(true),
     showAbout: () => setShowAbout(true),
   };
 
-  const groups = buildPowerPointMenus(handlers).filter(
-    (g) => !readOnly || ['file', 'view', 'help'].includes(g.key),
-  );
+  const groups = buildPowerPointMenus(handlers).filter((g) => !readOnly || ['file', 'view', 'help'].includes(g.key));
 
   useEffect(() => {
     if (!present) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setPresent(false);
-      else if (e.key === 'ArrowRight') setPresentIndex((i) => Math.min(slides.length - 1, i + 1));
-      else if (e.key === 'ArrowLeft') setPresentIndex((i) => Math.max(0, i - 1));
+      else if (e.key === 'ArrowRight' || e.key === ' ') {
+        e.preventDefault();
+        setPresentIndex((i) => Math.min(slides.length - 1, i + 1));
+      } else if (e.key === 'ArrowLeft') setPresentIndex((i) => Math.max(0, i - 1));
+      else if (e.key.toLowerCase() === 'n') setShowNotes((v) => !v);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -317,11 +398,13 @@ export default function PowerPointEditor({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      // F5 : lancer / quitter la présentation
       if (e.key === 'F5') {
         e.preventDefault();
         if (present) setPresent(false);
-        else openPresent();
+        else {
+          setPresentIndex(currentIndex);
+          setPresent(true);
+        }
         return;
       }
       const mod = e.ctrlKey || e.metaKey;
@@ -329,14 +412,17 @@ export default function PowerPointEditor({
       const key = e.key.toLowerCase();
       if (key === 'd') {
         e.preventDefault();
-        if (!readOnly) duplicateSlide(current.id);
+        if (!readOnly) duplicateSlide();
       } else if (key === 'm') {
         e.preventDefault();
         if (!readOnly) addSlide();
+      } else if (key === 's') {
+        e.preventDefault();
+        onSave?.();
       } else if (key === 'p') {
         e.preventDefault();
-        printPresentation();
-      } else if (key === '/' || (e.shiftKey && key === '7')) {
+        printDeck();
+      } else if (key === '/') {
         e.preventDefault();
         setShowShortcuts(true);
       }
@@ -344,69 +430,87 @@ export default function PowerPointEditor({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [present, readOnly, current.id, currentIndex, slides]);
+  }, [present, readOnly, currentIndex, slides, deck]);
+
+  const aiContext = useMemo(() => {
+    const lines = slides.map((s, i) => {
+      const texts = s.elements
+        .filter((e) => e.type === 'text' || e.type === 'wordart')
+        .map((e) => (e.html || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim())
+        .filter(Boolean)
+        .join(' | ');
+      return `Diapo ${i + 1} : ${s.title}${texts ? ` — ${texts}` : ''}`;
+    });
+    return `Présentation « ${docName} » · ${slides.length} diapositives · diapositive courante : ${currentIndex + 1}.\n${lines.join('\n').slice(0, 4000)}`;
+  }, [slides, docName, currentIndex]);
+
+  const presentationSlide = slides[presentIndex] || slides[0];
 
   return (
     <div className="relative flex flex-col h-full bg-background-100">
       <div className="flex items-center gap-1 border-b border-background-200/70 px-2 py-1 bg-background-50">
         <WordMenuBar groups={groups} />
+        <button
+          onClick={() => setChatOpen((v) => !v)}
+          className={`ml-auto flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium cursor-pointer whitespace-nowrap transition-colors ${
+            chatOpen ? 'bg-accent-500 text-background-50' : 'bg-accent-100 text-accent-700 hover:bg-accent-200/70'
+          }`}
+          title="Ouvrir ou fermer le chat IA"
+        >
+          <i className="ri-sparkling-line"></i>
+          Assistant IA
+        </button>
+        {documentId && currentUser && (
+          <button
+            onClick={() => setShowPublicShare(true)}
+            className="flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium bg-secondary-100 text-secondary-800 hover:bg-secondary-200/70 cursor-pointer whitespace-nowrap"
+            title="Créer un lien de consultation"
+          >
+            <i className="ri-link"></i>
+            Lien de présentation
+          </button>
+        )}
         {readOnly && (
-          <span className="ml-auto mr-2 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-background-100 text-[11px] font-medium text-foreground-500 whitespace-nowrap">
+          <span className="mx-2 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-background-100 text-[11px] font-medium text-foreground-500 whitespace-nowrap">
             <i className="ri-eye-line"></i>
             Lecture seule
           </span>
         )}
       </div>
 
-      <div className="flex flex-1 h-full min-h-0">
-        {/* Liste des diapositives */}
-        <div className="w-44 border-r border-background-200/70 bg-background-50 flex flex-col flex-shrink-0">
-          <div className="px-3 py-2 border-b border-background-200/70 flex items-center justify-between">
-            <span className="text-xs font-semibold text-foreground-600">Diapositives</span>
+      <div className="flex flex-1 min-h-0">
+        {/* Rail des diapositives */}
+        <div className="w-40 flex-shrink-0 border-r border-background-200/70 bg-background-50 flex flex-col">
+          <div className="px-2.5 py-2 border-b border-background-200/70 flex items-center justify-between">
+            <span className="text-[11px] font-semibold text-foreground-600">Diapositives</span>
             {!readOnly && (
-              <button
-                onClick={addSlide}
-                className="w-6 h-6 rounded hover:bg-background-100 flex items-center justify-center text-foreground-600 cursor-pointer"
-                title="Ajouter une diapositive"
-              >
+              <button onClick={() => addSlide()} className="w-6 h-6 rounded hover:bg-background-100 flex items-center justify-center text-foreground-600 cursor-pointer" title="Ajouter">
                 <i className="ri-add-line text-sm"></i>
               </button>
             )}
           </div>
-          <div className="flex-1 overflow-auto p-2 space-y-2">
+          <div className="flex-1 overflow-y-auto p-1.5 space-y-1.5">
             {slides.map((s, i) => (
-              <div
-                key={s.id}
-                onClick={() => setCurrentId(s.id)}
-                className={`relative rounded-md border p-2 cursor-pointer transition-colors ${
-                  s.id === current.id ? 'border-accent-400 bg-accent-50' : 'border-background-200/70 bg-white hover:border-background-300'
-                }`}
-              >
-                <div
-                  className="aspect-video rounded flex items-center justify-center overflow-hidden border border-background-200/70"
-                  style={{
-                    backgroundColor: s.bg || '#ffffff',
-                    backgroundImage: s.bgImage ? `url(${s.bgImage})` : undefined,
-                    backgroundSize: 'cover',
-                    backgroundPosition: 'center',
+              <div key={s.id} className="relative group">
+                <button
+                  onClick={() => {
+                    setCurrentId(s.id);
+                    setSelectedId(null);
                   }}
+                  className={`w-full block rounded border overflow-hidden cursor-pointer transition-colors ${s.id === current.id ? 'border-primary-500 ring-1 ring-primary-300' : 'border-background-200/70 hover:border-background-300'}`}
+                  title={s.title}
                 >
-                  <p
-                    className="text-[9px] font-semibold text-foreground-700 text-center px-1 w-full truncate"
-                    style={{ color: s.bg === '#1f2937' ? '#ffffff' : undefined }}
-                  >
-                    {s.title || 'Sans titre'}
-                  </p>
-                </div>
-                <span className="block text-center text-[10px] text-foreground-400 mt-1">{i + 1}</span>
-                {slides.length > 1 && !readOnly && (
+                  <DeckSlideStatic slide={s} theme={theme} />
+                </button>
+                <span className="absolute bottom-1 left-1 px-1 py-0.5 rounded bg-black/55 text-white text-[9px]">{i + 1}</span>
+                {!readOnly && slides.length > 1 && (
                   <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      deleteSlide(s.id);
+                    onClick={() => {
+                      commit({ ...deck, slides: slides.filter((x) => x.id !== s.id) });
+                      if (s.id === current.id) setCurrentId(slides[Math.max(0, i - 1)].id);
                     }}
-                    className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-red-500 text-white flex items-center justify-center hover:bg-red-600 cursor-pointer"
-                    title="Supprimer la diapositive"
+                    className="absolute top-1 right-1 w-5 h-5 rounded-full bg-white/90 text-red-600 opacity-0 group-hover:opacity-100 flex items-center justify-center cursor-pointer"
+                    title="Supprimer"
                   >
                     <i className="ri-close-line text-[10px]"></i>
                   </button>
@@ -414,227 +518,268 @@ export default function PowerPointEditor({
               </div>
             ))}
           </div>
-        </div>
-
-        {/* Édition de la diapositive courante */}
-        <div className="flex-1 flex flex-col bg-background-100 min-w-0">
-          <div className="flex items-center justify-between px-4 py-2 bg-background-50 border-b border-background-200/70 gap-2 flex-wrap">
-            <div className="flex items-center gap-2">
-              {!readOnly && (
-                <>
-                  <button
-                    onClick={() => moveSlide(current.id, -1)}
-                    disabled={currentIndex === 0}
-                    className="w-7 h-7 rounded-full bg-white border border-background-200/70 flex items-center justify-center text-foreground-600 hover:bg-background-100 disabled:opacity-40 cursor-pointer"
-                    title="Monter"
-                  >
-                    <i className="ri-arrow-up-line text-sm"></i>
-                  </button>
-                  <button
-                    onClick={() => moveSlide(current.id, 1)}
-                    disabled={currentIndex === slides.length - 1}
-                    className="w-7 h-7 rounded-full bg-white border border-background-200/70 flex items-center justify-center text-foreground-600 hover:bg-background-100 disabled:opacity-40 cursor-pointer"
-                    title="Descendre"
-                  >
-                    <i className="ri-arrow-down-line text-sm"></i>
-                  </button>
-                </>
-              )}
-              <span className="text-xs text-foreground-400 ml-1 whitespace-nowrap">
-                Diapositive {currentIndex + 1} / {slides.length}
-              </span>
-            </div>
-
-            <div className="flex items-center gap-2">
-              {!readOnly && (
-                <>
-                  <div className="flex items-center gap-1">
-                    <span className="text-[10px] text-foreground-400">Fond</span>
-                    {BG_COLORS.map((color) => (
-                      <button
-                        key={color}
-                        onClick={() => updateSlide(current.id, { bg: color })}
-                        className="w-5 h-5 rounded-full border border-background-200/70 cursor-pointer"
-                        style={{ backgroundColor: color }}
-                        title="Couleur de fond"
-                      ></button>
-                    ))}
-                  </div>
-                  <button
-                    onClick={() => duplicateSlide(current.id)}
-                    className="w-7 h-7 rounded-full bg-white border border-background-200/70 flex items-center justify-center text-foreground-600 hover:bg-background-100 cursor-pointer"
-                    title="Dupliquer la diapositive"
-                  >
-                    <i className="ri-file-copy-line text-sm"></i>
-                  </button>
-                  <button
-                    onClick={addSlide}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-primary-500 text-background-50 text-xs font-medium hover:bg-primary-600 cursor-pointer whitespace-nowrap transition-colors"
-                  >
-                    <i className="ri-add-line"></i>
-                    Nouvelle
-                  </button>
-                </>
-              )}
-            </div>
-          </div>
-
-          {/* Barre de mise en forme du texte */}
           {!readOnly && (
-            <div className="flex items-center gap-1 px-4 py-1.5 bg-background-50 border-b border-background-200/70">
-              <span className="text-[10px] text-foreground-400 mr-1">Aligner</span>
-              {(['left', 'center', 'right'] as const).map((align) => {
-                const alignIcon = align === 'left' ? 'ri-align-left' : align === 'center' ? 'ri-align-center' : 'ri-align-right';
-                return (
-                  <button
-                    key={align}
-                    onClick={() => updateSlide(current.id, { align })}
-                    title={`Aligner ${align === 'left' ? 'à gauche' : align === 'center' ? 'au centre' : 'à droite'}`}
-                    className={`w-7 h-7 rounded-md flex items-center justify-center cursor-pointer ${
-                      (current.align || 'left') === align ? 'bg-accent-100 text-accent-700' : 'text-foreground-600 hover:bg-background-100'
-                    }`}
-                  >
-                    <i className={`${alignIcon} text-sm`}></i>
-                  </button>
-                );
-              })}
+            <div className="p-1.5 border-t border-background-200/70">
+              <select
+                value=""
+                onChange={(e) => e.target.value && addSlide(e.target.value)}
+                className="w-full px-2 py-1.5 rounded-md border border-background-200/70 bg-white text-[11px] text-foreground-700 cursor-pointer"
+                title="Nouvelle diapositive avec mise en page"
+              >
+                <option value="">+ Mise en page…</option>
+                {LAYOUTS.map((l) => (
+                  <option key={l.id} value={l.id}>{l.label}</option>
+                ))}
+              </select>
             </div>
           )}
-
-          <div className="flex-1 overflow-auto p-6">
-            {isRich ? (
-              <div className="max-w-4xl mx-auto">
-                <SlideStage slide={current} />
-                {!readOnly && (
-                  <p className="mt-3 text-center text-[11px] text-foreground-400">
-                    Diapositive importée — le design, les images et les liens sont conservés. Ajoutez une nouvelle
-                    diapositive pour la modifier en texte.
-                  </p>
-                )}
-              </div>
-            ) : (
-              <div style={{ zoom: zoom / 100 }}>
-                <div
-                  className="max-w-3xl mx-auto aspect-video rounded-lg border border-background-200/70 p-6 flex flex-col"
-                  style={{ backgroundColor: current.bg || '#ffffff' }}
-                >
-                  <input
-                    value={current.title}
-                    onChange={(e) => updateSlide(current.id, { title: e.target.value })}
-                    placeholder="Titre de la diapositive"
-                    readOnly={readOnly}
-                    className="text-2xl font-heading font-bold bg-transparent focus:outline-none placeholder:text-foreground-300 w-full"
-                    style={{
-                      color: current.bg === '#1f2937' ? '#ffffff' : '#1f2937',
-                      textAlign: current.align || 'left',
-                    }}
-                  />
-                  <textarea
-                    value={current.body}
-                    onChange={(e) => updateSlide(current.id, { body: e.target.value })}
-                    placeholder="Cliquez pour ajouter du texte..."
-                    readOnly={readOnly}
-                    className="mt-3 flex-1 w-full resize-none text-sm bg-transparent focus:outline-none placeholder:text-foreground-300"
-                    style={{
-                      color: current.bg === '#1f2937' ? '#e5e7eb' : '#1f2937',
-                      textAlign: current.align || 'left',
-                    }}
-                  />
-                </div>
-              </div>
-            )}
-          </div>
         </div>
-      </div>
 
-      {/* Mode présentation */}
-      {present && (
-        <div className="fixed inset-0 z-[80] bg-foreground-950 flex flex-col">
-          <div className="flex items-center justify-between px-6 py-3 bg-foreground-950 text-background-50">
-            <span className="text-sm font-medium">
-              {docName} · Diapositive {presentIndex + 1} / {slides.length}
-            </span>
+        {/* Zone de travail */}
+        <div className="flex-1 min-w-0 flex flex-col">
+          <div className="flex items-center gap-1.5 px-3 py-1.5 bg-background-50 border-b border-background-200/70 overflow-x-auto">
+            {!readOnly && (
+              <>
+                {[
+                  { kind: 'text' as const, icon: 'ri-text', label: 'Texte' },
+                  { kind: 'wordart' as const, icon: 'ri-font-size-2', label: 'WordArt' },
+                  { kind: 'image' as const, icon: 'ri-image-line', label: 'Image' },
+                  { kind: 'shape' as const, icon: 'ri-shapes-line', label: 'Forme' },
+                  { kind: 'line' as const, icon: 'ri-subtract-line', label: 'Ligne' },
+                  { kind: 'table' as const, icon: 'ri-table-line', label: 'Tableau' },
+                  { kind: 'chart' as const, icon: 'ri-bar-chart-box-line', label: 'Graphique' },
+                  { kind: 'video' as const, icon: 'ri-video-line', label: 'Vidéo' },
+                ].map((b) => (
+                  <button
+                    key={b.kind}
+                    onClick={() => {
+                      if (b.kind === 'text') addElement({ type: 'text', html: 'Nouveau texte', fontSize: 3.4 });
+                      else if (b.kind === 'wordart') addElement({ type: 'wordart', html: 'WordArt', fontSize: 6, bold: true, color: theme.accent, align: 'center' });
+                      else if (b.kind === 'shape') addElement({ type: 'shape', shape: 'roundRect' as DeckShape, fill: theme.primary, x: 30, y: 28, w: 40, h: 30, radius: 14 });
+                      else if (b.kind === 'line') addElement({ type: 'line', x: 15, y: 45, w: 70, h: 4, stroke: theme.primary, strokeWidth: 3 });
+                      else setInsertKind(b.kind as InsertKind);
+                    }}
+                    className="flex items-center gap-1 px-2 py-1 rounded-md text-[11px] text-foreground-600 hover:bg-background-100 cursor-pointer whitespace-nowrap"
+                    title={b.label}
+                  >
+                    <i className={b.icon}></i>
+                    <span className="hidden xl:inline">{b.label}</span>
+                  </button>
+                ))}
+                <span className="w-px h-5 bg-background-200/70 mx-1"></span>
+              </>
+            )}
             <button
-              onClick={() => setPresent(false)}
-              className="w-9 h-9 rounded-full flex items-center justify-center text-background-50 hover:bg-foreground-800 cursor-pointer"
-              title="Quitter la présentation (Échap)"
+              onClick={() => (present ? setPresent(false) : (setPresentIndex(currentIndex), setPresent(true)))}
+              className="flex items-center gap-1 px-2.5 py-1 rounded-full bg-primary-500 text-background-50 text-[11px] font-medium cursor-pointer hover:bg-primary-600 whitespace-nowrap"
             >
-              <i className="ri-close-line text-lg"></i>
+              <i className="ri-play-line"></i>
+              Présenter
             </button>
-          </div>
-          <div className="flex-1 flex items-center justify-center p-8 overflow-hidden">
-            {slides[presentIndex]?.rich && slides[presentIndex]?.elements?.length ? (
-              <div className="w-full max-w-6xl">
-                <SlideStage slide={slides[presentIndex]} />
-              </div>
-            ) : (
-              <div
-                className="w-full max-w-5xl aspect-video rounded-lg p-10 flex flex-col"
-                style={{ backgroundColor: slides[presentIndex]?.bg || '#ffffff' }}
+            <button
+              onClick={() => setShowNotes((v) => !v)}
+              className={`flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium cursor-pointer whitespace-nowrap ${showNotes ? 'bg-accent-100 text-accent-800' : 'text-foreground-600 hover:bg-background-100'}`}
+            >
+              <i className="ri-sticky-note-line"></i>
+              Notes
+            </button>
+            <div className="ml-auto flex items-center gap-1">
+              <select
+                value={zoom}
+                onChange={(e) => setZoom(Number(e.target.value))}
+                className="px-1.5 py-1 rounded-md border border-background-200/70 bg-white text-[11px] text-foreground-600 cursor-pointer"
+                title="Zoom"
               >
-                <h2
-                  className="text-4xl font-heading font-bold"
-                  style={{
-                    color: slides[presentIndex]?.bg === '#1f2937' ? '#ffffff' : '#1f2937',
-                    textAlign: slides[presentIndex]?.align || 'left',
-                  }}
-                >
-                  {slides[presentIndex]?.title || ''}
-                </h2>
-                <p
-                  className="mt-6 flex-1 text-lg whitespace-pre-wrap overflow-hidden"
-                  style={{
-                    color: slides[presentIndex]?.bg === '#1f2937' ? '#e5e7eb' : '#1f2937',
-                    textAlign: slides[presentIndex]?.align || 'left',
-                  }}
-                >
-                  {slides[presentIndex]?.body || ''}
+                {ZOOMS.map((z) => (
+                  <option key={z} value={z}>{z} %</option>
+                ))}
+              </select>
+              <button
+                onClick={() => setShowInspector((v) => !v)}
+                className={`w-7 h-7 rounded-md flex items-center justify-center cursor-pointer ${showInspector ? 'bg-background-100 text-foreground-800' : 'text-foreground-500 hover:bg-background-100'}`}
+                title="Panneau de propriétés"
+              >
+                <i className="ri-side-bar-line"></i>
+              </button>
+            </div>
+          </div>
+
+          <div className="flex-1 overflow-auto bg-background-100 p-4 md:p-6">
+            <div className="mx-auto" style={{ width: `${Math.min(100, zoom)}%`, maxWidth: deck.w }}>
+              <div className="flex items-center justify-between mb-2 text-[11px] text-foreground-400">
+                <span>
+                  Diapositive {currentIndex + 1} / {slides.length}
+                </span>
+                <span>{deck.w} × {deck.h}</span>
+              </div>
+              <SlideCanvas
+                slide={current}
+                theme={theme}
+                selectedId={selectedId}
+                readOnly={readOnly}
+                onSelect={setSelectedId}
+                onUpdate={updateElement}
+                onBeginEdit={() => undefined}
+                onRemove={removeElement}
+              />
+              <div className="mt-2 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1">
+                  {!readOnly && (
+                    <>
+                      <button onClick={() => moveSlide(-1)} disabled={currentIndex === 0} className="w-7 h-7 rounded-full bg-white border border-background-200/70 flex items-center justify-center text-foreground-600 disabled:opacity-40 cursor-pointer" title="Monter la diapositive">
+                        <i className="ri-arrow-up-line text-sm"></i>
+                      </button>
+                      <button onClick={() => moveSlide(1)} disabled={currentIndex === slides.length - 1} className="w-7 h-7 rounded-full bg-white border border-background-200/70 flex items-center justify-center text-foreground-600 disabled:opacity-40 cursor-pointer" title="Descendre la diapositive">
+                        <i className="ri-arrow-down-line text-sm"></i>
+                      </button>
+                      <button onClick={duplicateSlide} className="w-7 h-7 rounded-full bg-white border border-background-200/70 flex items-center justify-center text-foreground-600 cursor-pointer" title="Dupliquer la diapositive">
+                        <i className="ri-file-copy-line text-sm"></i>
+                      </button>
+                    </>
+                  )}
+                </div>
+                <p className="text-[11px] text-foreground-400 hidden sm:block">
+                  Double-cliquez sur un texte pour le modifier · glissez pour déplacer
                 </p>
               </div>
-            )}
+
+              {showNotes && (
+                <div className="mt-3 rounded-lg border border-background-200/70 bg-background-50 p-3">
+                  <p className="text-[10px] font-semibold uppercase tracking-wide text-foreground-400 mb-1.5">Notes du présentateur</p>
+                  <textarea
+                    value={current.notes || ''}
+                    onChange={(e) => patchSlide(current.id, { notes: e.target.value })}
+                    readOnly={readOnly}
+                    rows={3}
+                    maxLength={500}
+                    placeholder="Ce que vous direz pendant cette diapositive…"
+                    className="w-full resize-none bg-transparent text-xs text-foreground-700 focus:outline-none"
+                  />
+                </div>
+              )}
+            </div>
           </div>
-          <div className="flex items-center justify-center gap-4 pb-6">
-            <button
-              onClick={() => setPresentIndex((i) => Math.max(0, i - 1))}
-              disabled={presentIndex === 0}
-              className="w-11 h-11 rounded-full border border-background-300/60 text-background-50 flex items-center justify-center hover:bg-foreground-800 disabled:opacity-40 cursor-pointer"
-              title="Diapositive précédente"
-            >
-              <i className="ri-arrow-left-line text-lg"></i>
-            </button>
-            <span className="text-sm text-foreground-300">
-              {presentIndex + 1} / {slides.length}
+        </div>
+
+        {showInspector && !readOnly && (
+          <div className="hidden lg:block">
+            <SlideInspector
+              deck={deck}
+              slide={current}
+              selected={selected}
+              readOnly={readOnly}
+              onUpdateElement={updateElement}
+              onUpdateSlide={(patch) => patchSlide(current.id, patch)}
+              onUpdateDeck={(patch) => commit({ ...deck, ...patch })}
+              onLayer={layerAction}
+              onDuplicate={duplicateElement}
+              onDelete={() => selected && removeElement(selected.id)}
+              onAlign={alignElement}
+            />
+          </div>
+        )}
+
+        <PresentationAiPanel
+          open={chatOpen}
+          theme={theme}
+          slideCount={slides.length}
+          currentSlide={currentIndex}
+          historyKey={documentId ? `deck-${documentId}` : undefined}
+          getContext={() => aiContext}
+          onClose={() => setChatOpen(false)}
+          onApplySlides={applyAiSlides}
+          onAddChart={addChartToSlide}
+          onAddTextSlide={addTextSlide}
+        />
+      </div>
+
+      <SlideInsertDialogs
+        kind={insertKind}
+        onClose={() => setInsertKind(null)}
+        onImage={(src, link) => {
+          addElement({ type: 'image', src, link, x: 22, y: 18, w: 56, h: 62 });
+          setInsertKind(null);
+        }}
+        onVideo={(url) => {
+          addElement({ type: 'video', videoUrl: url, x: 12, y: 18, w: 76, h: 62 });
+          setInsertKind(null);
+        }}
+        onTable={(table) => {
+          addElement({ type: 'table', table, x: 8, y: 20, w: 84, h: 52 });
+          setInsertKind(null);
+        }}
+        onChart={(chart) => {
+          insertChart(chart);
+          setInsertKind(null);
+        }}
+        onLink={(url, label) => {
+          addElement({ type: 'text', html: `<a href="${url}" target="_blank" rel="nofollow" style="color:#0f766e;text-decoration:underline">${escapeHtml(label)}</a>`, fontSize: 3, x: 20, y: 40, w: 60, h: 12 });
+          setInsertKind(null);
+        }}
+      />
+
+      {present && presentationSlide && (
+        <div className="fixed inset-0 z-[95] bg-foreground-950 flex flex-col">
+          <div className="flex items-center justify-between px-5 py-2.5 text-background-50">
+            <span className="text-xs font-medium">
+              {docName} · {presentIndex + 1} / {slides.length}
             </span>
-            <button
-              onClick={() => setPresentIndex((i) => Math.min(slides.length - 1, i + 1))}
-              disabled={presentIndex === slides.length - 1}
-              className="w-11 h-11 rounded-full border border-background-300/60 text-background-50 flex items-center justify-center hover:bg-foreground-800 disabled:opacity-40 cursor-pointer"
-              title="Diapositive suivante"
-            >
-              <i className="ri-arrow-right-line text-lg"></i>
+            <div className="flex items-center gap-1">
+              <button onClick={() => setShowNotes((v) => !v)} className={`px-2.5 py-1.5 rounded-full text-[11px] cursor-pointer ${showNotes ? 'bg-background-50/20' : 'hover:bg-background-50/10'}`} title="Notes du présentateur (N)">
+                <i className="ri-sticky-note-line mr-1"></i>Notes
+              </button>
+              <button onClick={() => setPresent(false)} className="w-9 h-9 rounded-full flex items-center justify-center hover:bg-foreground-800 cursor-pointer" title="Quitter (Échap)">
+                <i className="ri-close-line text-lg"></i>
+              </button>
+            </div>
+          </div>
+          <div className="flex-1 flex items-center justify-center px-4 pb-2 min-h-0">
+            <div className="w-full max-w-6xl">
+              <div key={presentationSlide.id} className="animate-fade-in">
+                <DeckSlideStatic slide={presentationSlide} theme={theme} interactive />
+              </div>
+            </div>
+          </div>
+          {showNotes && (
+            <div className="mx-auto w-full max-w-6xl px-4 pb-3">
+              <p className="text-[11px] text-background-50/80 whitespace-pre-wrap max-h-24 overflow-y-auto">
+                {presentationSlide.notes || 'Aucune note pour cette diapositive.'}
+              </p>
+            </div>
+          )}
+          <div className="flex items-center justify-center gap-3 pb-5">
+            <button onClick={() => setPresentIndex((i) => Math.max(0, i - 1))} disabled={presentIndex === 0} className="w-10 h-10 rounded-full border border-background-300/40 text-background-50 flex items-center justify-center disabled:opacity-40 cursor-pointer hover:bg-foreground-800" title="Précédent">
+              <i className="ri-arrow-left-line"></i>
+            </button>
+            <span className="text-[11px] text-foreground-300">{presentIndex + 1} / {slides.length}</span>
+            <button onClick={() => setPresentIndex((i) => Math.min(slides.length - 1, i + 1))} disabled={presentIndex === slides.length - 1} className="w-10 h-10 rounded-full border border-background-300/40 text-background-50 flex items-center justify-center disabled:opacity-40 cursor-pointer hover:bg-foreground-800" title="Suivant">
+              <i className="ri-arrow-right-line"></i>
             </button>
           </div>
         </div>
       )}
 
-      <EditorAiModal
-        open={ai.open}
-        action={ai.action}
-        title={ai.action === 'write' ? 'Générer du contenu' : undefined}
-        getText={getAiText}
-        onInsert={handleAiInsert}
-        onClose={() => setAi({ open: false, action: null })}
-      />
+      {showPublicShare && documentId && currentUser && (
+        <DocsShareModal
+          userId={currentUser.id}
+          userName={currentUser.name}
+          title={docName}
+          mode="doc"
+          initialDocIds={[documentId]}
+          onClose={() => setShowPublicShare(false)}
+        />
+      )}
 
       <EditorShortcutsDialog
         open={showShortcuts}
         onClose={() => setShowShortcuts(false)}
         shortcuts={[
-          ['Ctrl + S', 'Enregistrer le document'],
+          ['Ctrl + S', 'Enregistrer'],
           ['Ctrl + D', 'Dupliquer la diapositive'],
           ['Ctrl + M', 'Nouvelle diapositive'],
           ['Ctrl + P', 'Imprimer'],
           ['F5', 'Lancer la présentation'],
+          ['N', 'Afficher les notes en présentation'],
           ['Échap', 'Quitter la présentation'],
           ['Ctrl + /', 'Afficher les raccourcis'],
         ]}
@@ -642,14 +787,15 @@ export default function PowerPointEditor({
       <EditorAboutDialog
         open={showAbout}
         title="À propos de l'éditeur de présentations"
-        description="Cet éditeur vous permet de créer des diaporamas directement depuis votre espace de travail, avec gestion des diapositives, mise en forme et export multi-format."
+        description="Un éditeur de diaporamas par positionnement absolu : chaque élément (texte, image, forme, graphique, vidéo) possède sa position, sa taille, sa rotation et son rang dans l'axe Z."
         features={[
-          'Gestion des diapositives (ajout, duplication, suppression, réorganisation)',
-          'Couleur de fond et alignement du texte par diapositive',
+          'Diapositives avec mises en page prédéfinies et thèmes',
+          'Positionnement absolu, rotation, opacité et calques (axe Z)',
+          'Zones de texte, images, formes, lignes, tableaux, graphiques et vidéos',
+          'Transitions, animations et notes du présentateur',
           'Mode présentation plein écran',
-          'Export PowerPoint et PDF',
-          'Assistant IA pour générer et améliorer le contenu',
-          'Collaboration et historique des versions',
+          'Assistant IA pour créer ou modifier les diapositives',
+          'Lien public de consultation (sans compte, sans modification)',
         ]}
         onClose={() => setShowAbout(false)}
       />
@@ -668,7 +814,7 @@ export default function PowerPointEditor({
       />
 
       {toast && (
-        <div className="absolute bottom-6 left-1/2 -translate-x-1/2 z-[70] animate-toast-in px-4 py-2.5 rounded-lg bg-foreground-950 text-background-50 text-xs font-medium max-w-[90%] text-center">
+        <div className="absolute bottom-6 left-1/2 -translate-x-1/2 z-[96] animate-toast-in px-4 py-2.5 rounded-lg bg-foreground-950 text-background-50 text-xs font-medium max-w-[90%] text-center">
           {toast}
         </div>
       )}

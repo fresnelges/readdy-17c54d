@@ -24,6 +24,7 @@ export type ClientSidebarTab =
   | 'outfits'
   | 'closet'
   | 'files'
+  | 'documents'
   | 'downloads';
 
 interface Props {
@@ -80,6 +81,7 @@ export default function ClientSidebar({
   const spaceItems: NavItem[] = [
     { id: 'outfits', icon: 'ri-shirt-line', label: 'Mon Dressing' },
     { id: 'closet', icon: 'ri-t-shirt-line', label: 'Mon Armoire' },
+    { id: 'documents', icon: 'ri-file-text-line', label: 'Mes documents' },
     { id: 'files', icon: 'ri-folder-3-line', label: 'Mes fichiers' },
     { id: 'downloads', icon: 'ri-download-cloud-2-line', label: 'Mes téléchargements' },
   ];

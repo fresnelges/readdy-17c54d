@@ -5,6 +5,7 @@ import WordMenuBar from './WordMenuBar';
 import WordToolbar from './WordToolbar';
 import WordFindReplace from './WordFindReplace';
 import WordAiPanel from './WordAiPanel';
+import EditorAiChatPanel from './EditorAiChatPanel';
 import WordStatusBar from './WordStatusBar';
 import WordCommentsPanel from './WordCommentsPanel';
 import WordTrackChanges from './WordTrackChanges';
@@ -94,6 +95,7 @@ export default function WordEditor({
   const [showAbout, setShowAbout] = useState(false);
   const [showPrefs, setShowPrefs] = useState(false);
   const [trackChanges, setTrackChanges] = useState(false);
+  const [chatOpen, setChatOpen] = useState(false);
   const [comments, setComments] = useState<WordComment[]>(content.comments || []);
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [draftId, setDraftId] = useState<string | null>(null);
@@ -419,6 +421,20 @@ export default function WordEditor({
     notify('Contenu inséré par l\u2019assistant IA.');
   };
 
+  /** Chat latéral : insertion au curseur. */
+  const insertChatHtml = (html: string) => {
+    insertHtml(html);
+    notify('Contenu inséré par l’assistant IA.');
+  };
+
+  /** Chat latéral : remplacement de tout le document. */
+  const replaceChatHtml = (html: string) => {
+    if (readOnly || !editorRef.current) return;
+    editorRef.current.innerHTML = html;
+    sync();
+    notify('Document remplacé par l’assistant IA.');
+  };
+
   const handleAiReplace = (html: string) => {
     const range = aiRangeRef.current;
     const editor = editorRef.current;
@@ -620,6 +636,7 @@ export default function WordEditor({
     showPreferences: () => setShowPrefs(true),
     notify,
     ai: openAi,
+    chat: () => setChatOpen(true),
     trackChanges,
     toggleTrackChanges,
     acceptTrackChanges,
@@ -745,10 +762,21 @@ export default function WordEditor({
   const hasFooter = Boolean(content.footer && content.footer.trim());
 
   return (
-    <div ref={wrapperRef} className="relative flex flex-col h-full bg-white overflow-hidden">
+    <div ref={wrapperRef} className="relative flex h-full bg-white overflow-hidden">
+      <div className="relative flex flex-col flex-1 min-w-0">
       <div className="flex items-center gap-1 border-b border-background-200/70 px-2 py-1 bg-background-50">
         <WordMenuBar groups={groups} />
         <div className="ml-auto mr-1 flex items-center gap-1">
+          <button
+            onClick={() => setChatOpen((v) => !v)}
+            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium cursor-pointer whitespace-nowrap transition-colors ${
+              chatOpen ? 'bg-accent-500 text-background-50' : 'bg-accent-100 text-accent-700 hover:bg-accent-200/70'
+            }`}
+            title="Ouvrir ou fermer le chat IA"
+          >
+            <i className="ri-sparkling-line"></i>
+            Assistant IA
+          </button>
           <button
             onClick={() => setCommentsOpen((v) => !v)}
             className="flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium text-foreground-600 hover:bg-background-100 cursor-pointer whitespace-nowrap transition-colors"
@@ -945,6 +973,16 @@ export default function WordEditor({
         confirmLabel={promptState.confirmLabel}
         onConfirm={promptState.onConfirm}
         onClose={() => setPromptState((prev) => ({ ...prev, open: false }))}
+      />
+      </div>
+
+      <EditorAiChatPanel
+        open={chatOpen}
+        mode="word"
+        onClose={() => setChatOpen(false)}
+        getContext={() => htmlToPlainText(editorRef.current?.innerHTML || '')}
+        onInsertText={insertChatHtml}
+        onReplaceText={replaceChatHtml}
       />
     </div>
   );

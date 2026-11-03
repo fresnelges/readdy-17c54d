@@ -12,6 +12,7 @@ import NotificationSoundSettings from './components/NotificationSoundSettings';
 import AssistantVoiceSettings from './components/AssistantVoiceSettings';
 import SiteVisibilitySettings from './components/SiteVisibilitySettings';
 import ZifekNetworkCard from '@/components/feature/marketplace/ZifekNetworkCard';
+import { convertAccountBalance } from '@/lib/currencySwitch';
 
 // Ancienne UI « Domaine » conservée mais désactivée (remplacée par <DomainSettings />).
 const DOMAIN_LEGACY_DISABLED = false;
@@ -37,6 +38,7 @@ export default function SettingsPage() {
   const { t } = useTranslation();
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [profileError, setProfileError] = useState('');
   const [searchParams] = useSearchParams();
   const tabParam = searchParams.get('tab');
   const initialTab: SettingsTab = SETTINGS_TABS.includes(tabParam as SettingsTab)
@@ -309,7 +311,25 @@ export default function SettingsPage() {
   const handleSaveProfile = async () => {
     if (!user) return;
     setSaving(true);
+    setProfileError('');
     try {
+      // Changement de devise : on convertit d'abord le solde réel du portefeuille.
+      const previousCurrency = user.monaie || '';
+      const nextCurrency = profile.monaie;
+      let convertedBalance: number | undefined;
+
+      if (nextCurrency && previousCurrency && nextCurrency !== previousCurrency) {
+        const conversion = await convertAccountBalance(user.id, previousCurrency, nextCurrency);
+        if (!conversion.success) {
+          setProfileError(conversion.error || 'La devise n’a pas pu être modifiée.');
+          setSaving(false);
+          return;
+        }
+        if (conversion.converted && conversion.newBalance != null) {
+          convertedBalance = conversion.newBalance;
+        }
+      }
+
       const { error } = await supabase
         .from('users')
         .update({
@@ -335,12 +355,13 @@ export default function SettingsPage() {
         "Quartier": profile.quartier,
         adresse: profile.adresse,
         monaie: profile.monaie,
+        ...(convertedBalance != null ? { solde: convertedBalance } : {}),
       });
 
       setSaved(true);
       setTimeout(() => setSaved(false), 3000);
     } catch {
-      // silent
+      setProfileError('La sauvegarde du profil a échoué. Réessayez.');
     } finally {
       setSaving(false);
     }
@@ -737,6 +758,19 @@ export default function SettingsPage() {
                     </select>
                   )}
                   <p className="text-xs text-foreground-400 mt-1">La devise utilisée pour afficher les prix dans votre boutique</p>
+                  {profileError && (
+                    <p className="text-xs text-red-600 mt-1.5 flex items-start gap-1">
+                      <i className="ri-error-warning-line mt-0.5"></i>
+                      <span>{profileError}</span>
+                    </p>
+                  )}
+                  <p className="text-[11px] text-foreground-400 mt-1.5 flex items-start gap-1">
+                    <i className="ri-exchange-dollar-line mt-0.5"></i>
+                    <span>
+                      Changer de devise convertit automatiquement votre solde avec le taux du jour
+                      (ex. 5 000 FCFA ne devient pas 5 000 €).
+                    </span>
+                  </p>
                 </div>
               </div>
             </div>

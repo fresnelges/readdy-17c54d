@@ -74,7 +74,7 @@ function buildLocalAnswer(sources: Source[], question: string): { content: strin
   if (ranked.length === 0) {
     return {
       content:
-        "Je n'ai trouvé aucun passage de vos sources qui réponde à cette question. Reformulez, ou ajoutez une source. Je préfère le dire plutôt que d'inventer.",
+        "Je n'ai trouvé aucun passage de vos sources qui réponde à cette question. Reformulez, ou ajoutez une source.",
       references: [],
     };
   }
@@ -90,10 +90,59 @@ function buildLocalAnswer(sources: Source[], question: string): { content: strin
   };
 }
 
+const IMAGE_LINE = /(\/\/[^\s)]+\.(?:png|jpe?g|webp|gif|svg)(?:\?[^\s)]*)?)|(https?:\/\/[^\s)]+\.(?:png|jpe?g|webp|gif|svg)(?:\?[^\s)]*)?)/i;
+
+/** Rendu d'un message : paragraphes, puces, images markdown ou URL d'image. */
+function MessageBody({ content }: { content: string }) {
+  const lines = content.split('\n');
+  return (
+    <div className="space-y-1.5">
+      {lines.map((line, index) => {
+        const trimmed = line.trim();
+        if (!trimmed) return <div key={index} className="h-1" />;
+        const mdImage = trimmed.match(/^!\[(.*?)\]\((https?:\/\/[^\s)]+)\)$/);
+        if (mdImage) {
+          return (
+            <img
+              key={index}
+              src={mdImage[2]}
+              alt={mdImage[1] || 'Illustration'}
+              className="max-h-64 w-auto rounded-lg border border-background-200/60"
+            />
+          );
+        }
+        if (IMAGE_LINE.test(trimmed) && trimmed.split(/\s+/).length <= 2) {
+          return (
+            <img
+              key={index}
+              src={trimmed}
+              alt="Illustration"
+              className="max-h-64 w-auto rounded-lg border border-background-200/60"
+            />
+          );
+        }
+        if (/^[•\-*]\s+/.test(trimmed)) {
+          return (
+            <p key={index} className="flex gap-2 text-sm leading-relaxed">
+              <span className="text-accent-600">•</span>
+              <span>{trimmed.replace(/^[•\-*]\s+/, '')}</span>
+            </p>
+          );
+        }
+        return (
+          <p key={index} className="text-sm leading-relaxed whitespace-pre-wrap break-words">
+            {trimmed}
+          </p>
+        );
+      })}
+    </div>
+  );
+}
+
 export default function ZifekStudyAiPage() {
   const { user } = useAuth();
   const { t, isRtl } = useAppsT();
-  const storage = useAppData<StudyState>('client_study_ai_v2', EMPTY, { scope: 'user', userId: user?.id });
+  const storage = useAppData<StudyState>('client_study_ai_v3', EMPTY, { scope: 'user', userId: user?.id });
   const { data, setData, ready } = storage;
 
   const [sources, setSources] = useState<Source[]>([]);
@@ -104,11 +153,16 @@ export default function ZifekStudyAiPage() {
   const [thinking, setThinking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [libraryOpen, setLibraryOpen] = useState(false);
+  const [newChatOpen, setNewChatOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [pendingSources, setPendingSources] = useState<string[]>([]);
   const endRef = useRef<HTMLDivElement | null>(null);
 
   const loadSources = useCallback(async () => {
-    if (!user) return;
+    if (!user) {
+      setSourcesLoading(false);
+      return;
+    }
     setSourcesLoading(true);
     const collected: Source[] = [];
     try {
@@ -116,7 +170,7 @@ export default function ZifekStudyAiPage() {
         (await localGet<NotesState>(`user::${user.id}:client_notes_v2`))
         || (await localGet<NotesState>(`user::${user.id}:client_notes`));
       (notes?.notes || []).forEach((note) => {
-        if (note.content.trim().length < 40) return;
+        if ((note.content || '').trim().length < 40) return;
         collected.push({ id: `note:${note.id}`, kind: 'note', title: note.title || t('notes.untitled'), text: note.content });
       });
     } catch {
@@ -124,7 +178,7 @@ export default function ZifekStudyAiPage() {
     }
     try {
       const docs = await fetchDocuments(user.id);
-      docs.filter((doc) => docHasText(doc)).slice(0, 30).forEach((doc) => {
+      docs.filter((doc) => docHasText(doc)).slice(0, 40).forEach((doc) => {
         collected.push({ id: `doc:${doc.id}`, kind: 'document', title: doc.name, text: extractDocText(doc).slice(0, 8000) });
       });
     } catch {
@@ -138,7 +192,13 @@ export default function ZifekStudyAiPage() {
     void loadSources();
   }, [loadSources]);
 
-  const conversations = data.conversations;
+  // Sécurité : ne jamais rester bloqué sur un écran de chargement.
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSourcesLoading(false), 6000);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  const conversations = data.conversations || [];
   const activeConversation = useMemo(
     () => conversations.find((conversation) => conversation.id === activeId) || null,
     [conversations, activeId],
@@ -160,16 +220,23 @@ export default function ZifekStudyAiPage() {
     setError(null);
   };
 
-  const startConversation = () => {
+  const openNewChat = () => {
+    setPendingSources([]);
+    setNewChatOpen(true);
+  };
+
+  const createConversation = () => {
     const conversation: Conversation = {
       id: localId('conv'),
-      title: t('ai.newChat'),
-      sourceIds: selectedSourceIds,
+      title: pendingSources.length > 0 ? t('ai.newChat') : t('ai.newChat'),
+      sourceIds: pendingSources,
       messages: [],
       createdAt: new Date().toISOString(),
     };
-    setData((prev) => ({ conversations: [conversation, ...prev.conversations] }));
+    setData((prev) => ({ conversations: [conversation, ...(prev.conversations || [])] }));
     setActiveId(conversation.id);
+    setSelectedSourceIds(pendingSources);
+    setNewChatOpen(false);
     setSidebarOpen(false);
     setError(null);
   };
@@ -202,7 +269,7 @@ export default function ZifekStudyAiPage() {
           return typeof text === 'string' && text.trim().length > 0 ? text.trim() : null;
         })
         .catch(() => null);
-      const timeout = new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 20000));
+      const timeout = new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 25000));
       return await Promise.race([call, timeout]);
     } catch {
       return null;
@@ -213,23 +280,23 @@ export default function ZifekStudyAiPage() {
     const asked = question.trim();
     if (!asked || thinking) return;
 
-    let target = activeConversation;
-    if (!target) {
-      target = {
+    let conversationId = activeConversation?.id ?? null;
+    if (!conversationId) {
+      const conversation: Conversation = {
         id: localId('conv'),
         title: asked.slice(0, 48),
         sourceIds: selectedSourceIds,
         messages: [],
         createdAt: new Date().toISOString(),
       };
-      const created = target;
-      setData((prev) => ({ conversations: [created, ...prev.conversations] }));
-      setActiveId(created.id);
+      conversationId = conversation.id;
+      setData((prev) => ({ conversations: [conversation, ...(prev.conversations || [])] }));
+      setActiveId(conversation.id);
     }
 
-    const conversationId = target.id;
     const userMessage: Message = { id: localId('msg'), role: 'user', content: asked, at: new Date().toISOString() };
     const context = selectedSources;
+    const targetId = conversationId;
 
     setQuestion('');
     setError(null);
@@ -237,7 +304,7 @@ export default function ZifekStudyAiPage() {
 
     setData((prev) => ({
       conversations: prev.conversations.map((conversation) =>
-        conversation.id === conversationId
+        conversation.id === targetId
           ? {
               ...conversation,
               title: conversation.messages.length === 0 ? asked.slice(0, 48) : conversation.title,
@@ -254,12 +321,11 @@ export default function ZifekStudyAiPage() {
     if (remote) {
       answer = { content: remote, references: context.length > 0 ? buildLocalAnswer(context, asked).references : [] };
     } else if (context.length > 0) {
-      // Hors ligne : on répond uniquement à partir des sources cochées.
       answer = buildLocalAnswer(context, asked);
     } else {
       answer = {
         content:
-          "Connexion nécessaire : en mode général, les réponses viennent du service IA de Zifek. Vérifiez votre connexion et réessayez — ou sélectionnez une source pour obtenir une réponse locale immédiate.",
+          "Le service IA est momentanément injoignable. Vérifiez votre connexion et réessayez — ou sélectionnez une source pour obtenir une réponse locale immédiate.",
         references: [],
       };
       setError('Le service IA est injoignable pour le moment.');
@@ -275,7 +341,7 @@ export default function ZifekStudyAiPage() {
 
     setData((prev) => ({
       conversations: prev.conversations.map((conversation) =>
-        conversation.id === conversationId
+        conversation.id === targetId
           ? { ...conversation, messages: [...conversation.messages, assistantMessage] }
           : conversation,
       ),
@@ -287,52 +353,32 @@ export default function ZifekStudyAiPage() {
     ? ['Résume cette leçon', 'Explique les notions importantes', 'Crée 5 questions de révision', 'Propose un plan de révision']
     : ['Explique-moi les dérivées simplement', 'Donne-moi une méthode de révision efficace', 'Aide-moi à organiser ma semaine'];
 
+  const showLoader = !ready && sourcesLoading;
+
   return (
-    <AppShell
-      slug="zifek-study-ai"
-      sync={{
-        offline: storage.offline,
-        syncing: storage.syncing,
-        pending: storage.pending,
-        syncError: storage.syncError,
-        onSync: storage.forceSync,
-      }}
-      headerExtra={
-        <button
-          onClick={() => setSidebarOpen((value) => !value)}
-          className="lg:hidden flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-background-100 text-foreground-600 text-[11px] font-medium whitespace-nowrap cursor-pointer"
-        >
-          <i className="ri-history-line"></i>
-          {t('ai.history')}
-        </button>
-      }
-    >
-      {!ready || sourcesLoading ? (
+    <AppShell slug="zifek-study-ai" sync={{ offline: storage.offline, syncing: storage.syncing, pending: storage.pending, syncError: storage.syncError, onSync: storage.forceSync }}>
+      {showLoader ? (
         <div className="flex items-center justify-center py-20">
           <i className="ri-loader-4-line animate-spin text-2xl text-foreground-400"></i>
         </div>
       ) : (
-        <div className={`grid grid-cols-1 lg:grid-cols-[280px_1fr] gap-3 lg:gap-4 items-stretch ${isRtl ? 'text-right' : ''}`}>
+        <div className={`flex flex-col lg:flex-row gap-3 lg:gap-4 min-w-0 ${isRtl ? 'text-right' : ''}`} dir={isRtl ? 'rtl' : 'ltr'}>
           {/* Colonne gauche : conversations */}
-          <aside
-            className={`${sidebarOpen ? 'block' : 'hidden'} lg:block bg-background-50 border border-background-200/50 rounded-2xl overflow-hidden flex-col`}
-          >
-            <div className="p-3 border-b border-background-200/50">
+          <aside className={`${sidebarOpen ? 'flex' : 'hidden'} lg:flex flex-col w-full lg:w-[260px] xl:w-[290px] flex-shrink-0 bg-background-50 border border-background-200/50 rounded-2xl overflow-hidden max-h-[420px] lg:max-h-[calc(100dvh-9.5rem)]`}>
+            <div className="p-2.5 border-b border-background-200/50">
               <button
-                onClick={startConversation}
-                className="w-full flex items-center justify-center gap-2 h-10 rounded-xl bg-foreground-950 text-background-50 text-xs font-semibold whitespace-nowrap cursor-pointer hover:bg-foreground-800"
+                onClick={openNewChat}
+                className="w-full flex items-center justify-center gap-2 h-10 rounded-xl bg-foreground-950 text-background-50 text-xs font-semibold whitespace-nowrap cursor-pointer hover:bg-foreground-800 transition-colors"
               >
                 <i className="ri-add-line"></i>
                 {t('ai.newChat')}
               </button>
             </div>
 
-            <div className="px-3 pt-3">
-              <p className="text-[10px] font-semibold uppercase tracking-wider text-foreground-400 mb-1.5">
-                {t('ai.history')}
-              </p>
-            </div>
-            <div className="max-h-56 lg:max-h-[calc(100vh-26rem)] overflow-y-auto px-2 pb-2 space-y-1">
+            <p className="px-3 pt-3 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-foreground-400">
+              {t('ai.history')} · {conversations.length}
+            </p>
+            <div className="flex-1 min-h-0 overflow-y-auto px-1.5 pb-2 space-y-0.5">
               {conversations.length === 0 && (
                 <p className="text-[11px] text-foreground-400 px-2 py-3">{t('ai.noConversation')}</p>
               )}
@@ -369,7 +415,7 @@ export default function ZifekStudyAiPage() {
               ))}
             </div>
 
-            <div className="mt-auto p-3 border-t border-background-200/50">
+            <div className="p-2.5 border-t border-background-200/50">
               <button
                 onClick={() => setLibraryOpen(true)}
                 className="w-full flex items-center gap-2 px-3 py-2 rounded-lg bg-background-100 text-foreground-700 text-[11px] font-medium cursor-pointer hover:bg-background-200/70"
@@ -384,8 +430,15 @@ export default function ZifekStudyAiPage() {
           </aside>
 
           {/* Colonne droite : chat */}
-          <section className="bg-background-50 border border-background-200/50 rounded-2xl flex flex-col min-h-[520px] lg:h-[calc(100vh-9rem)] overflow-hidden">
-            <div className="flex items-center gap-2 px-4 py-3 border-b border-background-200/50 flex-shrink-0">
+          <section className="flex-1 min-w-0 bg-background-50 border border-background-200/50 rounded-2xl flex flex-col overflow-hidden h-[calc(100dvh-12rem)] min-h-[420px] lg:h-[calc(100dvh-9.5rem)]">
+            <div className="flex items-center gap-2 px-3 sm:px-4 py-2.5 border-b border-background-200/50 flex-shrink-0">
+              <button
+                onClick={() => setSidebarOpen((value) => !value)}
+                className="lg:hidden w-9 h-9 rounded-lg bg-background-100 text-foreground-600 flex items-center justify-center cursor-pointer flex-shrink-0"
+                title={t('ai.history')}
+              >
+                <i className="ri-history-line"></i>
+              </button>
               <span className="w-8 h-8 rounded-lg bg-accent-100 text-accent-800 flex items-center justify-center flex-shrink-0">
                 <i className="ri-sparkling-line"></i>
               </span>
@@ -406,15 +459,16 @@ export default function ZifekStudyAiPage() {
                 }`}
               >
                 <i className="ri-attachment-2"></i>
-                {selectedSourceIds.length > 0
-                  ? `${selectedSourceIds.length} ${t('ai.sources').toLowerCase()}`
-                  : t('ai.noSources')}
+                <span className="hidden sm:inline">
+                  {selectedSourceIds.length > 0 ? `${selectedSourceIds.length} ${t('ai.sources').toLowerCase()}` : t('ai.noSources')}
+                </span>
+                <span className="sm:hidden">{selectedSourceIds.length}</span>
               </button>
             </div>
 
-            <div className="flex-1 overflow-y-auto px-3 md:px-5 py-4 space-y-4">
+            <div className="flex-1 min-h-0 overflow-y-auto px-3 sm:px-5 py-4 space-y-4">
               {!activeConversation || activeConversation.messages.length === 0 ? (
-                <div className="flex flex-col items-center justify-center h-full py-8 text-center">
+                <div className="flex flex-col items-center justify-center h-full py-6 text-center">
                   <div className="w-14 h-14 rounded-2xl bg-accent-100 text-accent-800 flex items-center justify-center mb-3">
                     <i className="ri-sparkling-line text-xl"></i>
                   </div>
@@ -438,15 +492,19 @@ export default function ZifekStudyAiPage() {
               ) : (
                 activeConversation.messages.map((message) => (
                   <div key={message.id} className={`flex ${message.role === 'user' ? 'justify-end' : 'justify-start'}`}>
-                    <div className="max-w-[88%] md:max-w-[80%]">
+                    <div className="max-w-[92%] sm:max-w-[85%] min-w-0">
                       <div
-                        className={`rounded-2xl px-4 py-2.5 ${
+                        className={`rounded-2xl px-3.5 py-2.5 ${
                           message.role === 'user'
                             ? 'bg-foreground-950 text-background-50 rounded-br-md'
                             : 'bg-background-100/70 text-foreground-800 rounded-bl-md'
                         }`}
                       >
-                        <p className="text-sm whitespace-pre-line leading-relaxed">{message.content}</p>
+                        {message.role === 'user' ? (
+                          <p className="text-sm whitespace-pre-wrap break-words leading-relaxed">{message.content}</p>
+                        ) : (
+                          <MessageBody content={message.content} />
+                        )}
                       </div>
                       {message.references && message.references.length > 0 && (
                         <div className="mt-1.5 ps-1 space-y-1">
@@ -476,14 +534,14 @@ export default function ZifekStudyAiPage() {
             </div>
 
             {error && (
-              <div className="mx-3 md:mx-4 mb-2 px-3 py-2 rounded-lg bg-red-50 border border-red-200 text-red-700 text-[11px] flex items-center gap-2">
+              <div className="mx-3 mb-2 px-3 py-2 rounded-lg bg-red-50 border border-red-200 text-red-700 text-[11px] flex items-center gap-2">
                 <i className="ri-error-warning-line"></i>
                 <span className="flex-1">{error}</span>
                 <button onClick={() => setError(null)} className="cursor-pointer"><i className="ri-close-line"></i></button>
               </div>
             )}
 
-            <div className="border-t border-background-200/50 p-3 flex-shrink-0">
+            <div className="border-t border-background-200/50 p-2.5 sm:p-3 flex-shrink-0">
               <div className="flex items-end gap-2">
                 <button
                   onClick={() => setLibraryOpen(true)}
@@ -503,7 +561,7 @@ export default function ZifekStudyAiPage() {
                   }}
                   rows={1}
                   placeholder={selectedSourceIds.length > 0 ? t('ai.placeholderSources') : t('ai.placeholder')}
-                  className="flex-1 min-w-0 max-h-32 px-4 py-2.5 rounded-2xl border border-background-200/70 bg-background-50 text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-foreground-300 resize-none"
+                  className="flex-1 min-w-0 max-h-28 px-3.5 py-2.5 rounded-2xl border border-background-200/70 bg-background-50 text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-foreground-300 resize-none"
                 />
                 <button
                   onClick={() => void send()}
@@ -514,7 +572,7 @@ export default function ZifekStudyAiPage() {
                   <i className={thinking ? 'ri-loader-4-line animate-spin' : 'ri-send-plane-fill'}></i>
                 </button>
               </div>
-              <p className="text-[10px] text-foreground-400 mt-1.5">
+              <p className="text-[10px] text-foreground-400 mt-1.5 truncate">
                 {selectedSourceIds.length > 0 ? t('ai.studyMode') : t('ai.generalMode')}
               </p>
             </div>
@@ -522,7 +580,101 @@ export default function ZifekStudyAiPage() {
         </div>
       )}
 
-      {/* Bibliothèque de sources */}
+      {/* Modal : nouvelle conversation avec choix des sources */}
+      {newChatOpen && (
+        <div className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="absolute inset-0 bg-foreground-950/50" onClick={() => setNewChatOpen(false)} aria-hidden="true" />
+          <div className="relative w-full sm:max-w-lg max-h-[90vh] overflow-y-auto bg-background-50 rounded-t-2xl sm:rounded-2xl p-4 sm:p-5">
+            <div className="flex items-start justify-between gap-3 mb-3">
+              <div>
+                <h3 className="text-sm font-bold font-heading text-foreground-950">{t('ai.newChat')}</h3>
+                <p className="text-[11px] text-foreground-500 mt-0.5">
+                  Choisissez sur quoi l’IA doit s’appuyer pour cette conversation.
+                </p>
+              </div>
+              <button
+                onClick={() => setNewChatOpen(false)}
+                className="w-8 h-8 rounded-full flex items-center justify-center text-foreground-500 hover:bg-background-100 cursor-pointer flex-shrink-0"
+                title={t('app.close')}
+              >
+                <i className="ri-close-line"></i>
+              </button>
+            </div>
+
+            <button
+              onClick={() => setPendingSources([])}
+              className={`w-full flex items-center gap-3 p-3 rounded-xl border text-left cursor-pointer transition-colors mb-2 ${
+                pendingSources.length === 0 ? 'border-accent-300 bg-accent-50' : 'border-background-200/70 hover:bg-background-100/60'
+              }`}
+            >
+              <span className="w-9 h-9 rounded-lg bg-primary-100 text-primary-700 flex items-center justify-center flex-shrink-0">
+                <i className="ri-global-line"></i>
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-xs font-semibold text-foreground-900">IA générale (par défaut)</span>
+                <span className="block text-[11px] text-foreground-500">
+                  L’IA répond à tous les sujets, sans limite de sources.
+                </span>
+              </span>
+              {pendingSources.length === 0 && <i className="ri-check-line text-accent-600"></i>}
+            </button>
+
+            <p className="text-[10px] font-semibold uppercase tracking-wider text-foreground-400 mt-3 mb-1.5">
+              Ou s’appuyer sur mes fichiers
+            </p>
+            {sourcesLoading ? (
+              <div className="flex items-center gap-2 text-[11px] text-foreground-400 py-3">
+                <i className="ri-loader-4-line animate-spin"></i>Chargement de vos documents…
+              </div>
+            ) : sources.length === 0 ? (
+              <p className="text-[11px] text-foreground-400 px-1 py-3">{t('ai.noSourcesFound')}</p>
+            ) : (
+              <div className="rounded-xl border border-background-200/60 divide-y divide-background-200/40 max-h-60 overflow-y-auto">
+                {sources.map((source) => (
+                  <label
+                    key={source.id}
+                    className={`flex items-start gap-2.5 px-3 py-2.5 cursor-pointer ${
+                      pendingSources.includes(source.id) ? 'bg-accent-50/70' : 'hover:bg-background-100/60'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={pendingSources.includes(source.id)}
+                      onChange={() =>
+                        setPendingSources((prev) =>
+                          prev.includes(source.id) ? prev.filter((value) => value !== source.id) : [...prev, source.id],
+                        )
+                      }
+                      className="mt-0.5 w-3.5 h-3.5 accent-accent-600 cursor-pointer"
+                    />
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[11px] font-medium text-foreground-800 truncate">{source.title}</span>
+                      <span className="block text-[10px] text-foreground-400">
+                        {source.kind === 'note' ? 'Note' : 'Document'} · {source.text.length} car.
+                      </span>
+                    </span>
+                    <i className={`${source.kind === 'note' ? 'ri-sticky-note-line' : 'ri-file-text-line'} text-foreground-400 text-sm`}></i>
+                  </label>
+                ))}
+              </div>
+            )}
+
+            <div className="flex items-center justify-between gap-2 mt-4">
+              <span className="text-[11px] text-foreground-500">
+                {pendingSources.length === 0 ? 'Mode IA générale' : `${pendingSources.length} source(s) sélectionnée(s)`}
+              </span>
+              <button
+                onClick={createConversation}
+                className="px-4 py-2.5 rounded-full bg-foreground-950 text-background-50 text-xs font-semibold whitespace-nowrap cursor-pointer hover:bg-foreground-800"
+              >
+                Créer la conversation
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Bibliothèque de sources de la conversation en cours */}
       {libraryOpen && (
         <div className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div className="absolute inset-0 bg-foreground-950/50" onClick={() => setLibraryOpen(false)} aria-hidden="true" />
@@ -531,7 +683,7 @@ export default function ZifekStudyAiPage() {
               <div>
                 <h3 className="text-sm font-bold font-heading text-foreground-950">{t('ai.sources')}</h3>
                 <p className="text-[11px] text-foreground-500 mt-0.5">
-                  Choisissez ce que l’IA a le droit de lire. Aucune sélection = IA générale.
+                  Aucune sélection = IA générale. Chaque conversation garde ses propres sources.
                 </p>
               </div>
               <button
@@ -549,9 +701,7 @@ export default function ZifekStudyAiPage() {
                 setLibraryOpen(false);
               }}
               className={`w-full flex items-center gap-3 p-3 rounded-xl border text-left cursor-pointer transition-colors mb-2 ${
-                selectedSourceIds.length === 0
-                  ? 'border-accent-300 bg-accent-50'
-                  : 'border-background-200/70 hover:bg-background-100/60'
+                selectedSourceIds.length === 0 ? 'border-accent-300 bg-accent-50' : 'border-background-200/70 hover:bg-background-100/60'
               }`}
             >
               <span className="w-9 h-9 rounded-lg bg-primary-100 text-primary-700 flex items-center justify-center flex-shrink-0">
@@ -559,7 +709,7 @@ export default function ZifekStudyAiPage() {
               </span>
               <span className="min-w-0 flex-1">
                 <span className="block text-xs font-semibold text-foreground-900">Aucune source — IA générale</span>
-                <span className="block text-[11px] text-foreground-500">L’IA répond à tous les sujets, comme un assistant classique.</span>
+                <span className="block text-[11px] text-foreground-500">L’IA répond à tous les sujets.</span>
               </span>
               {selectedSourceIds.length === 0 && <i className="ri-check-line text-accent-600"></i>}
             </button>

@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { getShareByToken, incrementShareDownload, incrementShareView, type ShareRow } from '@/lib/zcall';
 import { md5 } from '@/lib/md5';
+import DeckViewer from '@/components/feature/presentation/DeckViewer';
+import type { SlideDeck } from '@/lib/slideDeck';
 
 const BRAND_LOGO = 'https://storage.helloreaddy.io/project_files/59392c9e-e303-496e-bac1-59ba5941cf65/07452721-5131-4b23-922e-acc73d68a0a9_compressed_zifek.webp';
 
@@ -47,6 +49,9 @@ export default function PartagePage() {
 
   const renderDoc = () => {
     if (!current) return null;
+    if (current.type === 'presentation' && current.deck) {
+      return <DeckViewer deck={current.deck as SlideDeck} title={current.name} />;
+    }
     if (current.type === 'pdf' && current.pdfBase64) {
       return (
         <iframe
@@ -199,7 +204,7 @@ export default function PartagePage() {
                   active === i ? 'bg-primary-50 text-primary-700 font-medium' : 'text-foreground-700 hover:bg-background-100'
                 }`}
               >
-                <i className={it.type === 'excel' ? 'ri-file-excel-2-line text-green-600' : it.type === 'pdf' ? 'ri-file-pdf-2-line text-red-600' : it.type === 'powerpoint' ? 'ri-file-ppt-2-line text-orange-500' : 'ri-file-word-2-line text-blue-600'}></i>
+                <i className={it.type === 'excel' ? 'ri-file-excel-2-line text-green-600' : it.type === 'pdf' ? 'ri-file-pdf-2-line text-red-600' : it.type === 'powerpoint' || it.type === 'presentation' ? 'ri-file-ppt-2-line text-orange-500' : 'ri-file-word-2-line text-teal-600'}></i>
                 <span className="text-sm truncate">{it.name}</span>
               </button>
             ))}

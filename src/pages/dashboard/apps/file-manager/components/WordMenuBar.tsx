@@ -217,9 +217,17 @@ export default function WordMenuBar({ groups }: MenuBarProps) {
   };
 
   return (
-    <div ref={barRef} className="flex items-center gap-0.5 flex-wrap px-2">
+    <div ref={barRef} className="relative flex items-center gap-0.5 flex-wrap px-2">
+      {/* Voile invisible : un clic n'importe où ferme le menu ouvert. */}
+      {openKey && (
+        <div
+          className="fixed inset-0 z-40"
+          onMouseDown={() => setOpenKey(null)}
+          onClick={() => setOpenKey(null)}
+        ></div>
+      )}
       {groups.map((group) => (
-        <div key={group.key} className="relative">
+        <div key={group.key} className="relative z-50">
           <button
             type="button"
             ref={openKey === group.key ? openTriggerRef : undefined}
@@ -239,7 +247,7 @@ export default function WordMenuBar({ groups }: MenuBarProps) {
           {openKey === group.key && (
             <div
               ref={openMenuRef}
-              className={`absolute top-full mt-0.5 z-50 bg-background-50 border border-background-200/70 rounded-lg min-w-[240px] ${
+              className={`absolute top-full mt-0.5 z-50 bg-background-50 border border-background-200/70 rounded-lg min-w-[240px] max-h-[70vh] overflow-y-auto ${
                 alignRight ? 'right-0' : 'left-0'
               }`}
             >

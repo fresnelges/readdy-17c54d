@@ -2,7 +2,10 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   CLIENT_APPS,
   isAppAvailable,
+  isAppVisibleToMerchants,
+  isAppVisibleToUsers,
   readClientAppOverrides,
+  writeClientAppAudience,
   writeClientAppOverride,
   type ClientAppOverrides,
 } from '@/lib/clientApps';
@@ -54,6 +57,30 @@ export default function ClientAppsAdminTab() {
     }
   };
 
+  const toggleAudience = async (app: (typeof CLIENT_APPS)[number], audience: 'users' | 'merchants') => {
+    setBusy(app.slug);
+    setError(null);
+    try {
+      if (audience === 'users') {
+        const next = await writeClientAppAudience(app.slug, {
+          showToUsers: !isAppVisibleToUsers(app, overrides),
+          showToMerchants: isAppVisibleToMerchants(app, overrides),
+        });
+        setOverrides(next);
+      } else {
+        const next = await writeClientAppAudience(app.slug, {
+          showToUsers: isAppVisibleToUsers(app, overrides),
+          showToMerchants: !isAppVisibleToMerchants(app, overrides),
+        });
+        setOverrides(next);
+      }
+    } catch {
+      setError('Le réglage n’a pas pu être enregistré.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
   if (loading) {
     return (
       <div className="flex items-center justify-center py-16">
@@ -84,6 +111,8 @@ export default function ClientAppsAdminTab() {
         {CLIENT_APPS.map((app) => {
           const available = isAppAvailable(app, overrides);
           const priority = overrides[app.slug]?.priority || app.priority;
+          const toUsers = isAppVisibleToUsers(app, overrides);
+          const toMerchants = isAppVisibleToMerchants(app, overrides);
           return (
             <article key={app.slug} className="bg-background-50 border border-background-200/60 rounded-lg overflow-hidden">
               <div className="flex items-start gap-3 p-4">
@@ -106,6 +135,16 @@ export default function ClientAppsAdminTab() {
                   <p className="text-[10px] text-foreground-400 mt-1">
                     {app.features.length} fonctionnalités · {app.offline ? 'hors ligne' : 'connexion requise'}
                   </p>
+                  <div className="flex items-center gap-1.5 flex-wrap mt-2">
+                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold whitespace-nowrap ${toUsers ? 'bg-accent-100 text-accent-800' : 'bg-background-100 text-foreground-400'}`}>
+                      <i className={`${toUsers ? 'ri-check-line' : 'ri-close-line'} mr-1`}></i>
+                      Utilisateur normal
+                    </span>
+                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold whitespace-nowrap ${toMerchants ? 'bg-secondary-100 text-secondary-900' : 'bg-background-100 text-foreground-400'}`}>
+                      <i className={`${toMerchants ? 'ri-check-line' : 'ri-close-line'} mr-1`}></i>
+                      Marchand
+                    </span>
+                  </div>
                 </div>
               </div>
 
@@ -138,7 +177,29 @@ export default function ClientAppsAdminTab() {
                   ) : (
                     <i className={available ? 'ri-eye-off-line' : 'ri-eye-line'}></i>
                   )}
-                  {available ? 'Masquer aux utilisateurs' : 'Publier'}
+                  {available ? 'Masquer partout' : 'Publier'}
+                </button>
+                <button
+                  onClick={() => toggleAudience(app, 'users')}
+                  disabled={busy === app.slug}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-semibold whitespace-nowrap cursor-pointer transition-colors disabled:opacity-50 ${
+                    toUsers ? 'bg-accent-500 text-background-50 hover:bg-accent-600' : 'bg-background-100 text-foreground-500 hover:bg-background-200/70'
+                  }`}
+                  title="Afficher ou masquer dans l'App Store des utilisateurs normaux"
+                >
+                  <i className={toUsers ? 'ri-user-smile-fill' : 'ri-user-smile-line'}></i>
+                  Visible utilisateur normal
+                </button>
+                <button
+                  onClick={() => toggleAudience(app, 'merchants')}
+                  disabled={busy === app.slug}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-semibold whitespace-nowrap cursor-pointer transition-colors disabled:opacity-50 ${
+                    toMerchants ? 'bg-secondary-500 text-background-50 hover:bg-secondary-600' : 'bg-background-100 text-foreground-500 hover:bg-background-200/70'
+                  }`}
+                  title="Afficher ou masquer dans l'App Store des marchands"
+                >
+                  <i className={toMerchants ? 'ri-store-2-fill' : 'ri-store-2-line'}></i>
+                  Visible marchands
                 </button>
                 <span className="text-[10px] text-foreground-400 ml-auto whitespace-nowrap">{app.slug}</span>
               </div>

@@ -26,6 +26,46 @@ export interface DocumentAiResult {
   provider: string;
 }
 
+export interface DocumentChatParams {
+  mode: 'excel' | 'word' | 'slides';
+  message: string;
+  context?: string;
+  history?: { role: 'user' | 'assistant'; content: string }[];
+}
+
+/**
+ * Chat conversationnel de l'éditeur : l'IA peut renvoyer un tableau et/ou un
+ * graphique structuré (bloc JSON) en plus de sa réponse texte.
+ */
+export async function runDocumentChat(params: DocumentChatParams): Promise<DocumentAiResult> {
+  const { data, error } = await supabase.functions.invoke('document-ai', {
+    body: {
+      action: 'chat',
+      text: params.message,
+      instruction: params.mode,
+      context: params.context || '',
+      history: params.history || [],
+    },
+  });
+  if (error) {
+    let message = error.message || "Impossible de contacter l'assistant IA";
+    try {
+      const context = (error as unknown as { context?: Response }).context;
+      if (context) {
+        const body = (await context.json()) as { error?: string };
+        if (body?.error) message = body.error;
+      }
+    } catch {
+      // message générique conservé
+    }
+    throw new Error(message);
+  }
+  const payload = data as { result?: string; provider?: string; error?: string } | null;
+  if (!payload) throw new Error("Réponse vide de l'assistant IA");
+  if (payload.error) throw new Error(payload.error);
+  return { result: payload.result || '', provider: payload.provider || 'IA' };
+}
+
 /**
  * Appelle l'assistant IA via la fonction Backend `document-ai`.
  * La clé API (Grok/xAI) reste stockée côté serveur, jamais exposée au navigateur.

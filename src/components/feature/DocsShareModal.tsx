@@ -75,7 +75,11 @@ function pptToHtml(content: Record<string, unknown>): string {
 function shareItemFromDoc(doc: DocDocument): ShareItem {
   const c = (doc.content || {}) as Record<string, unknown>;
   if (doc.doc_type === 'excel') return { name: doc.name, type: 'excel', html: excelToHtml(c) };
-  if (doc.doc_type === 'powerpoint') return { name: doc.name, type: 'powerpoint', html: pptToHtml(c) };
+  if (doc.doc_type === 'powerpoint') {
+    const deck = c.deck && typeof c.deck === 'object' ? c.deck : null;
+    if (deck) return { name: doc.name, type: 'presentation', html: pptToHtml(c), deck };
+    return { name: doc.name, type: 'powerpoint', html: pptToHtml(c) };
+  }
   if (doc.doc_type === 'pdf') {
     const pdfBase64 = typeof c.pdfBase64 === 'string' ? c.pdfBase64 : '';
     return { name: doc.name, type: 'pdf', pdfBase64 };

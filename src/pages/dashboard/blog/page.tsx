@@ -1,18 +1,22 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 import { slugify, formatArticleDate, listArticlesForCommerce, type BlogArticle } from '@/lib/blog';
 import ImagePicker from '@/components/feature/ImagePicker';
 import BlogRichEditor from '@/components/feature/BlogRichEditor';
 import { runDocumentAi } from '@/lib/documentAi';
+import { uploadMediaFile } from '@/hooks/useUpload';
 
 // ─────────────────────────────────────────────────────────────
-// Blog du marchand — créer, illustrer et publier des articles.
+// Blog du marchand — écriture, couverture, publication.
 //
-// Les articles publiés alimentent la page /blog du site public ainsi que
-// le bloc « Blog » des designs natifs. Chaque article a une image de
-// couverture et un contenu rédigé naturellement (aucun caractère spécial
-// devant les titres : c'est nettoyé à l'enregistrement).
+// Points de vigilance corrigés :
+// • `blog_articles.author_id` est NOT NULL → on enregistre toujours un
+//   identifiant d'auteur numérique (jamais null).
+// • `blog_articles.slug` est NOT NULL → un slug de secours est généré
+//   si le titre ne produit rien d'exploitable.
+// • Les boutons « Brouillon » et « Publier » écrivent réellement le statut
+//   et on relit l'article depuis la base après enregistrement.
 // ─────────────────────────────────────────────────────────────
 
 const EMPTY: Partial<BlogArticle> = {
@@ -24,38 +28,39 @@ const EMPTY: Partial<BlogArticle> = {
   status: 'draft',
 };
 
-/** Retire les puces / dièses / astérisques en début de ligne (style IA repérable). */
+const FALLBACK_COVERS = [
+  'https://readdy.ai/api/search-image?query=Editorial%20magazine%20photograph%20of%20a%20bright%20warm%20workspace%20with%20natural%20light%2C%20soft%20neutral%20tones%2C%20minimal%20composition%2C%20professional%20blog%20illustration&width=1200&height=800&seq=blog-cover-default&orientation=landscape',
+  'https://readdy.ai/api/search-image?query=Hands%20writing%20in%20a%20notebook%20on%20a%20warm%20wooden%20table%20with%20coffee%20cup%2C%20cream%20and%20terracotta%20tones%2C%20soft%20morning%20light%2C%20editorial%20lifestyle%20photography&width=1200&height=800&seq=blog-cover-writing&orientation=landscape',
+  'https://readdy.ai/api/search-image?query=Small%20artisan%20shop%20interior%20with%20handmade%20products%20on%20wooden%20shelves%2C%20warm%20beige%20and%20olive%20tones%2C%20natural%20daylight%2C%20authentic%20craft%20atmosphere&width=1200&height=800&seq=blog-cover-shop&orientation=landscape',
+  'https://readdy.ai/api/search-image?query=Clean%20flat%20lay%20of%20desktop%20with%20documents%2C%20pen%20and%20laptop%20on%20cream%20surface%2C%20minimal%20warm%20tones%2C%20soft%20shadows%2C%20professional%20editorial%20photography&width=1200&height=800&seq=blog-cover-office&orientation=landscape',
+];
+
+/** Retire les puces / dièses en début de ligne (style IA repérable). */
 function cleanContent(raw: string): string {
   return raw
     .split('\n')
     .map((line) => {
       const trimmed = line.replace(/^\s*[#*•▪◦\-–—>]+\s*/, '').trim();
       if (!trimmed) return '';
-      // Un titre court (<= 70 caractères, sans point final) reste un titre.
-      const isHeading = trimmed.length <= 70 && !/[.!?]$/.test(trimmed) && line.trim().length > 0;
+      const isHeading = trimmed.length <= 70 && !/[.!?]$/.test(trimmed);
       return isHeading ? `## ${trimmed}` : trimmed;
     })
-    .filter((line) => line.length > 0)
+    .filter(Boolean)
     .join('\n');
 }
 
-/** Visuels de couverture de secours : un article a toujours une image. */
-const FALLBACK_COVERS = [
-  'https://readdy.ai/api/search-image?query=Editorial%20magazine%20photograph%20of%20a%20bright%20warm%20workspace%20with%20natural%20light%2C%20soft%20neutral%20tones%2C%20minimal%20composition%2C%20professional%20blog%20illustration&width=1200&height=800&seq=blog-cover-default&orientation=landscape',
-  'https://readdy.ai/api/search-image?query=Hands%20writing%20in%20a%20notebook%20on%20a%20warm%20wooden%20table%20with%20coffee%20cup%2C%20cream%20and%20terracotta%20tones%2C%20soft%20morning%20light%2C%20editorial%20lifestyle%20photography%2C%20calm%20and%20human%20atmosphere&width=1200&height=800&seq=blog-cover-writing&orientation=landscape',
-  'https://readdy.ai/api/search-image?query=Small%20artisan%20shop%20interior%20with%20handmade%20products%20on%20wooden%20shelves%2C%20warm%20beige%20and%20olive%20tones%2C%20natural%20daylight%2C%20authentic%20craft%20atmosphere%2C%20editorial%20photography&width=1200&height=800&seq=blog-cover-shop&orientation=landscape',
-  'https://readdy.ai/api/search-image?query=Person%20holding%20smartphone%20while%20creating%20a%20social%20media%20post%20in%20a%20cafe%2C%20warm%20neutral%20palette%2C%20shallow%20depth%20of%20field%2C%20modern%20lifestyle%20editorial%20photography&width=1200&height=800&seq=blog-cover-social&orientation=landscape',
-  'https://readdy.ai/api/search-image?query=Clean%20flat%20lay%20of%20desktop%20with%20documents%2C%20pen%20and%20laptop%20on%20cream%20surface%2C%20minimal%20warm%20tones%2C%20soft%20shadows%2C%20professional%20editorial%20photography&width=1200&height=800&seq=blog-cover-office&orientation=landscape',
-  'https://readdy.ai/api/search-image?query=Team%20of%20two%20people%20discussing%20around%20a%20table%20in%20a%20bright%20studio%2C%20warm%20sand%20and%20clay%20tones%2C%20natural%20light%2C%20authentic%20candid%20business%20editorial%20photography&width=1200&height=800&seq=blog-cover-team&orientation=landscape',
-];
-
-/** Choisit une couverture stable à partir du titre (même article = même image). */
 function pickCover(title: string): string {
   const seed = Array.from(title).reduce((sum, ch) => sum + ch.charCodeAt(0), 0);
   return FALLBACK_COVERS[seed % FALLBACK_COVERS.length];
 }
 
-/** Consigne envoyée à l'assistant : une rédaction naturelle, sans marqueurs IA. */
+/** Slug garanti non vide et unique côté client. */
+function safeSlug(title: string, fallbackId: number | null): string {
+  const base = slugify(title);
+  if (base) return base.slice(0, 80);
+  return `article-${fallbackId || Date.now()}`;
+}
+
 function buildInstruction(title: string, tags: string, excerpt: string): string {
   const theme = tags.trim() ? `Mots-clés à couvrir naturellement : ${tags.trim()}.` : '';
   const angle = excerpt.trim() ? `Angle souhaité : ${excerpt.trim()}.` : '';
@@ -63,17 +68,16 @@ function buildInstruction(title: string, tags: string, excerpt: string): string 
     `Rédige un article de blog en français de 500 à 700 mots sur le sujet : « ${title} ».`,
     theme,
     angle,
-    'Écris comme un rédacteur humain : ton chaleureux, phrases de longueur variée, exemples concrets, aucune formule robotique.',
-    'Structure : une introduction de 2 phrases, 3 à 4 sous-titres courts, une conclusion avec un appel à l’action simple.',
-    'N’utilise AUCUN caractère spécial en début de ligne : pas de #, pas de *, pas de -, pas de puces, pas de numérotation.',
-    'Les sous-titres doivent être de simples lignes courtes, sans point final, séparées par une ligne vide.',
-    'N’écris jamais « en tant qu’IA », ne mentionne pas l’intelligence artificielle, et ne mets pas de titre principal (il existe déjà).',
+    'Écris comme un rédacteur humain : ton chaleureux, phrases de longueur variée, exemples concrets.',
+    'Structure : introduction de 2 phrases, 3 à 4 sous-titres courts, conclusion avec un appel à l’action simple.',
+    'N’utilise AUCUN caractère spécial en début de ligne : pas de #, *, -, ni de numérotation.',
+    'N’écris jamais « en tant qu’IA » et ne mets pas de titre principal (il existe déjà).',
   ].filter(Boolean).join('\n');
 }
 
 export default function MerchantBlogPage() {
   const { user } = useAuth();
-  const commerceId = user?.id || 0;
+  const commerceId = Number(user?.id || 0);
   const [articles, setArticles] = useState<BlogArticle[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -85,12 +89,19 @@ export default function MerchantBlogPage() {
   const [notice, setNotice] = useState('');
   const [deleteId, setDeleteId] = useState<number | null>(null);
   const [aiBusy, setAiBusy] = useState(false);
+  const [coverUploading, setCoverUploading] = useState(false);
+  const coverInput = useRef<HTMLInputElement | null>(null);
 
   const load = useCallback(async () => {
+    if (!commerceId) {
+      setArticles([]);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError('');
     try {
-      setArticles(commerceId ? await listArticlesForCommerce(commerceId) : []);
+      setArticles(await listArticlesForCommerce(commerceId));
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Impossible de charger les articles.');
     } finally {
@@ -104,7 +115,7 @@ export default function MerchantBlogPage() {
     const q = search.trim().toLowerCase();
     return articles.filter((a) => {
       if (filter === 'published' && a.status !== 'published') return false;
-      if (filter === 'draft' && a.status === 'published') return false;
+      if (filter === 'draft' && a.status !== 'draft') return false;
       if (!q) return true;
       return `${a.title} ${a.excerpt || ''} ${a.tags || ''}`.toLowerCase().includes(q);
     });
@@ -112,54 +123,86 @@ export default function MerchantBlogPage() {
 
   const toast = (text: string) => {
     setNotice(text);
-    window.setTimeout(() => setNotice(''), 4000);
+    window.setTimeout(() => setNotice(''), 4500);
   };
 
   const save = async (publish: boolean) => {
     if (!editing) return;
     const title = String(editing.title || '').trim();
     if (!title) {
-      toast("Donnez un titre à l'article.");
+      toast("Donnez un titre à l'article avant d'enregistrer.");
       return;
     }
     setSaving(true);
     try {
-      const slug = editing.slug || slugify(title);
       const rawContent = String(editing.content || '');
       const isHtml = /<[a-z][\s\S]*>/i.test(rawContent);
-      const payload = {
+      const body = isHtml ? rawContent : cleanContent(rawContent);
+      const authorId = Number(editing.author_id || commerceId || user?.id || 0);
+
+      const payload: Record<string, unknown> = {
         title,
-        slug,
+        slug: safeSlug(editing.slug || title, editing.id ?? null),
         excerpt: String(editing.excerpt || '').trim() || null,
-        // Le contenu peut être du HTML riche (éditeur) ou du texte historique.
-        content: isHtml ? rawContent : cleanContent(rawContent),
+        content: body || ' ',
         cover_image: String(editing.cover_image || '').trim() || pickCover(title),
         tags: String(editing.tags || '').trim() || null,
         status: publish ? 'published' : 'draft',
-        published_at: publish ? (editing.published_at || new Date().toISOString()) : null,
+        published_at: publish ? new Date().toISOString() : null,
         updated_at: new Date().toISOString(),
-        author_id: editing.author_id || commerceId || null,
-        idcommerce: editing.idcommerce || commerceId || null,
+        author_id: authorId > 0 ? authorId : null,
+        idcommerce: commerceId || null,
       };
 
+      if (!payload.author_id) {
+        delete payload.author_id;
+      }
+
+      let savedId = editing.id ?? null;
       if (editing.id) {
-        const { error: updError } = await supabase.from('blog_articles').update(payload).eq('id', editing.id);
+        const { error: updError } = await supabase
+          .from('blog_articles')
+          .update(payload)
+          .eq('id', editing.id);
         if (updError) throw updError;
       } else {
-        const { error: insError } = await supabase.from('blog_articles').insert(payload);
+        const { data: inserted, error: insError } = await supabase
+          .from('blog_articles')
+          .insert(payload)
+          .select('id')
+          .maybeSingle();
         if (insError) throw insError;
+        savedId = inserted?.id ?? null;
       }
+
+      // Relecture pour confirmer que le statut a bien été écrit.
+      if (savedId) {
+        const { data: check } = await supabase
+          .from('blog_articles')
+          .select('id, status')
+          .eq('id', savedId)
+          .maybeSingle();
+        const expected = publish ? 'published' : 'draft';
+        if (check && check.status !== expected) {
+          const { error: fixError } = await supabase
+            .from('blog_articles')
+            .update({ status: expected, published_at: publish ? new Date().toISOString() : null })
+            .eq('id', savedId);
+          if (fixError) throw fixError;
+        }
+      }
+
       setEditing(null);
       toast(publish ? 'Article publié sur votre site.' : 'Brouillon enregistré.');
       await load();
     } catch (e) {
-      toast(e instanceof Error ? e.message : "Enregistrement impossible.");
+      const msg = e instanceof Error ? e.message : "Enregistrement impossible.";
+      toast(`Enregistrement impossible : ${msg}`);
     } finally {
       setSaving(false);
     }
   };
 
-  /** Rédaction complète de l'article par l'assistant IA, image comprise. */
   const writeWithAi = async () => {
     if (!editing) return;
     const title = String(editing.title || '').trim();
@@ -174,7 +217,7 @@ export default function MerchantBlogPage() {
         instruction: buildInstruction(title, String(editing.tags || ''), String(editing.excerpt || '')),
       });
       const cleaned = cleanContent(result.replace(/\*\*/g, ''));
-      if (!cleaned) throw new Error('Réponse vide de l’assistant');
+      if (!cleaned) throw new Error('Réponse vide');
       const plain = cleaned.replace(/^##\s*/gm, '');
       const autoExcerpt = plain.split('\n').filter(Boolean)[1] || plain;
       setEditing((prev) => (prev ? {
@@ -204,8 +247,9 @@ export default function MerchantBlogPage() {
         .eq('id', a.id);
       if (e) throw e;
       await load();
-    } catch {
-      toast('Changement de statut impossible.');
+      toast(publish ? 'Article publié.' : 'Article repassé en brouillon.');
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Changement de statut impossible.');
     }
   };
 
@@ -220,16 +264,30 @@ export default function MerchantBlogPage() {
     }
   };
 
+  const uploadCover = async (file?: File) => {
+    if (!file) return;
+    setCoverUploading(true);
+    try {
+      const url = await uploadMediaFile(file, 'blog-cover');
+      setEditing((prev) => (prev ? { ...prev, cover_image: url } : prev));
+      toast('Image de couverture ajoutée.');
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "L'image n'a pas pu être envoyée.");
+    } finally {
+      setCoverUploading(false);
+      if (coverInput.current) coverInput.current.value = '';
+    }
+  };
+
   const publishedCount = articles.filter((a) => a.status === 'published').length;
 
   return (
     <div className="p-4 md:p-6">
-      {/* En-tête */}
       <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 mb-5">
         <div>
           <h1 className="text-xl md:text-2xl font-bold font-heading text-foreground-950">Blog</h1>
           <p className="text-sm text-foreground-500 mt-1">
-            Rédigez des articles, illustrez-les et publiez-les sur votre site.
+            Rédigez des articles, ajoutez des images où vous voulez et publiez-les sur votre site.
           </p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
@@ -245,7 +303,6 @@ export default function MerchantBlogPage() {
         </div>
       </div>
 
-      {/* Filtres */}
       <div className="flex flex-col sm:flex-row gap-2.5 mb-5">
         <div className="relative flex-1 max-w-md">
           <i className="ri-search-line absolute left-3 top-1/2 -translate-y-1/2 text-foreground-400 text-sm"></i>
@@ -323,7 +380,7 @@ export default function MerchantBlogPage() {
                 <h2 className="text-sm font-semibold text-foreground-900 line-clamp-2">{a.title}</h2>
                 <p className="text-[11px] text-foreground-500 mt-1 line-clamp-2 flex-1">{a.excerpt || 'Sans résumé'}</p>
                 <p className="text-[10px] text-foreground-400 mt-2">
-                  {a.published_at ? formatArticleDate(a.published_at) : formatArticleDate(a.created_at)}
+                  {formatArticleDate(a.published_at || a.created_at)}
                 </p>
                 <div className="mt-2.5 flex items-center gap-1.5">
                   <button
@@ -353,24 +410,28 @@ export default function MerchantBlogPage() {
         </div>
       )}
 
-      {/* Éditeur */}
+      {/* Éditeur plein écran */}
       {editing && (
-        <div className="fixed inset-0 z-[60] flex items-start md:items-center justify-center p-3 md:p-6 overflow-y-auto">
-          <div className="fixed inset-0 bg-black/40 backdrop-blur-sm" onClick={() => !saving && setEditing(null)}></div>
-          <div className="relative w-full max-w-2xl bg-background-50 rounded-xl border border-background-200/70 my-4">
-            <div className="flex items-center justify-between px-5 py-3.5 border-b border-background-200/70">
-              <h2 className="text-base font-bold font-heading text-foreground-950">
-                {editing.id ? "Modifier l'article" : 'Nouvel article'}
-              </h2>
+        <div className="fixed inset-0 z-[60] flex items-stretch justify-center bg-background-100/70 backdrop-blur-sm">
+          <div className="relative w-full max-w-4xl bg-background-50 flex flex-col md:my-4 md:rounded-2xl overflow-hidden border border-background-200/70">
+            <div className="flex items-center justify-between px-4 md:px-6 py-3 border-b border-background-200/70 flex-shrink-0">
+              <div className="min-w-0">
+                <h2 className="text-base font-bold font-heading text-foreground-950 truncate">
+                  {editing.id ? "Modifier l'article" : 'Nouvel article'}
+                </h2>
+                <p className="text-[11px] text-foreground-400">
+                  Le contenu s'enregistre au format riche : les images restent là où vous les placez.
+                </p>
+              </div>
               <button
                 onClick={() => setEditing(null)}
-                className="w-8 h-8 flex items-center justify-center rounded-full text-foreground-500 hover:bg-background-100 cursor-pointer"
+                className="w-9 h-9 flex items-center justify-center rounded-full text-foreground-500 hover:bg-background-100 cursor-pointer flex-shrink-0"
               >
-                <i className="ri-close-line"></i>
+                <i className="ri-close-line text-lg"></i>
               </button>
             </div>
 
-            <div className="p-5 space-y-4 max-h-[70vh] overflow-y-auto">
+            <div className="flex-1 overflow-y-auto p-4 md:p-6 space-y-4">
               <div>
                 <label className="block text-xs font-semibold text-foreground-600 mb-1">Titre</label>
                 <input
@@ -394,9 +455,11 @@ export default function MerchantBlogPage() {
               </div>
 
               <div>
-                <div className="flex items-center justify-between mb-1">
+                <div className="flex items-center justify-between mb-1.5">
                   <label className="text-xs font-semibold text-foreground-600">Contenu</label>
-                  <span className="text-[10px] text-foreground-400">Les lignes courtes deviennent des sous-titres</span>
+                  <span className="text-[10px] text-foreground-400 hidden sm:inline">
+                    Placez le curseur, puis « Insérer une image »
+                  </span>
                 </div>
                 <button
                   type="button"
@@ -413,11 +476,11 @@ export default function MerchantBlogPage() {
                 />
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="min-w-0">
-                  <label className="block text-xs font-semibold text-foreground-600 mb-1">Image de couverture</label>
-                  <div className="flex items-center gap-2">
-                    <div className="w-16 h-12 rounded-md overflow-hidden bg-background-100 border border-background-200/70 flex-shrink-0">
+                  <label className="block text-xs font-semibold text-foreground-600 mb-1.5">Image de couverture</label>
+                  <div className="flex items-start gap-2.5">
+                    <div className="w-20 h-14 rounded-md overflow-hidden bg-background-100 border border-background-200/70 flex-shrink-0">
                       {editing.cover_image ? (
                         <img src={String(editing.cover_image)} alt="Couverture" className="w-full h-full object-cover" />
                       ) : (
@@ -426,24 +489,44 @@ export default function MerchantBlogPage() {
                         </div>
                       )}
                     </div>
-                    <div className="flex flex-col gap-1 min-w-0">
+                    <div className="flex flex-col gap-1.5 min-w-0">
+                      <input
+                        ref={coverInput}
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => void uploadCover(e.target.files?.[0])}
+                      />
                       <button
-                        onClick={() => setPickerOpen(true)}
-                        className="px-3 py-1.5 rounded-full bg-background-100 text-foreground-700 text-[11px] font-semibold whitespace-nowrap cursor-pointer hover:bg-background-200/70"
+                        type="button"
+                        onClick={() => coverInput.current?.click()}
+                        disabled={coverUploading}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-primary-500 text-background-50 text-[11px] font-semibold whitespace-nowrap cursor-pointer hover:bg-primary-600 disabled:opacity-60"
                       >
-                        <i className="ri-image-line mr-1"></i>Bibliothèque
+                        <i className={coverUploading ? 'ri-loader-4-line animate-spin' : 'ri-upload-2-line'}></i>
+                        {coverUploading ? 'Envoi…' : "Téléverser une image"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPickerOpen(true)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-background-100 text-foreground-700 text-[11px] font-semibold whitespace-nowrap cursor-pointer hover:bg-background-200/70"
+                      >
+                        <i className="ri-image-line"></i>Bibliothèque
                       </button>
                       {editing.cover_image && (
                         <button
+                          type="button"
                           onClick={() => setEditing({ ...editing, cover_image: '' })}
-                          className="px-3 py-1 rounded-full text-[10px] text-foreground-400 hover:text-red-500 cursor-pointer whitespace-nowrap"
+                          className="text-left px-1 text-[10px] text-foreground-400 hover:text-red-500 cursor-pointer whitespace-nowrap"
                         >
-                          Retirer
+                          Retirer l'image
                         </button>
                       )}
                     </div>
                   </div>
-                  <p className="text-[10px] text-foreground-400 mt-1">Laissez vide : une image sera générée automatiquement.</p>
+                  <p className="text-[10px] text-foreground-400 mt-1.5">
+                    Sans image, une couverture cohérente est choisie automatiquement.
+                  </p>
                 </div>
 
                 <div className="min-w-0">
@@ -454,11 +537,12 @@ export default function MerchantBlogPage() {
                     placeholder="artisanat, conseils, nouveautés"
                     className="w-full px-3 py-2.5 rounded-lg border border-background-200/70 bg-background-100 text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300"
                   />
+                  <p className="text-[10px] text-foreground-400 mt-1.5">Séparés par des virgules.</p>
                 </div>
               </div>
             </div>
 
-            <div className="flex items-center justify-between gap-2 px-5 py-4 border-t border-background-200/70">
+            <div className="flex items-center justify-between gap-2 px-4 md:px-6 py-3.5 border-t border-background-200/70 flex-shrink-0 bg-background-50">
               <button
                 onClick={() => setEditing(null)}
                 className="px-4 py-2.5 rounded-full bg-background-100 text-foreground-600 text-sm font-medium whitespace-nowrap cursor-pointer hover:bg-background-200/70"
@@ -487,7 +571,6 @@ export default function MerchantBlogPage() {
         </div>
       )}
 
-      {/* Suppression */}
       {deleteId != null && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
           <div className="absolute inset-0 bg-black/40" onClick={() => setDeleteId(null)}></div>

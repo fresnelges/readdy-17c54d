@@ -2,10 +2,10 @@ import type { ExcelContent, ExcelSheet, MergeRange } from './documents';
 
 export const DEFAULT_ROWS = 20;
 export const DEFAULT_COLS = 8;
-export const DEFAULT_ROW_H = 22;
-export const DEFAULT_COL_W = 100;
-export const HEADER_H = 25;
-export const ROW_NUM_W = 40;
+export const DEFAULT_ROW_H = 19;
+export const DEFAULT_COL_W = 74;
+export const HEADER_H = 22;
+export const ROW_NUM_W = 34;
 
 export const cellKey = (r: number, c: number): string => `${r},${c}`;
 

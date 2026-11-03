@@ -59,6 +59,7 @@ export interface WordMenuHandlers {
   notify: (message: string) => void;
 
   ai: (action: DocumentAiAction, options?: { targetLang?: string; targetTone?: string }) => void;
+  chat: () => void;
 
   canManage: boolean;
 }
@@ -322,6 +323,8 @@ export function buildWordMenus(h: WordMenuHandlers): MenuGroup[] {
       key: 'tools',
       label: 'Outils',
       entries: [
+        { label: 'Chat IA (panneau latéral)', icon: 'ri-sparkling-line', run: h.chat },
+        DIV,
         { label: 'Orthographe et grammaire', icon: 'ri-check-double-line', checked: h.settings.spellcheck, run: () => h.toggleSetting('spellcheck') },
         { label: 'Corriger avec l\u2019IA', icon: 'ri-magic-line', run: () => h.ai('proofread') },
         DIV,
@@ -347,6 +350,8 @@ export function buildWordMenus(h: WordMenuHandlers): MenuGroup[] {
       key: 'ai',
       label: 'Assistant IA',
       entries: [
+        { label: 'Ouvrir le chat IA', icon: 'ri-sparkling-line', run: h.chat },
+        DIV,
         { label: 'Aide-moi à écrire', icon: 'ri-quill-pen-line', run: () => h.ai('write') },
         { label: 'Continuer le texte', icon: 'ri-arrow-right-line', run: () => h.ai('continue') },
         { label: 'Améliorer la rédaction', icon: 'ri-sparkling-line', run: () => h.ai('improve') },

@@ -62,6 +62,28 @@ function getProviders(): AiProvider[] {
 const BASE_RULES =
   "Tu es l'assistant IA intégré à l'éditeur de documents Word de la plateforme. Tu réponds toujours en français, de manière professionnelle. Tu ne renvoies JAMAIS de bloc de code markdown (pas de ```). Tu ne fais aucun commentaire sur ta propre réponse : tu renvoies uniquement le contenu demandé.";
 
+const CHAT_EXCEL_PROMPT = `Tu es l'assistant IA intégré au tableur de la plateforme Zifek. Tu réponds en français, de façon concise et utile.
+Tu peux remplir la feuille de calcul : lorsque la demande porte sur des données, un classement, une liste chiffrée, un budget ou une analyse, tu renvoies OBLIGATOIREMENT un bloc JSON unique dans un bloc de code \`\`\`json, avec ce format exact :
+{"note":"phrase de synthèse courte","table":{"headers":["Colonne 1","Colonne 2"],"rows":[["valeur",123]]},"chart":{"kind":"bar|pie|line","title":"Titre du graphique","categories":["A","B"],"series":[{"name":"Série","values":[10,20]}]}}
+Règles :
+- Les lignes du tableau ne contiennent que des valeurs, jamais d'en-têtes.
+- Ne renvoie "chart" que si la demande mentionne un graphique, une répartition, une comparaison visuelle ou un classement par catégorie/secteur.
+- N'invente pas de faits ; si une donnée est incertaine, indique-le dans "note".
+- Hors demande de données (question simple), réponds en texte simple, sans JSON.
+- N'utilise jamais de HTML.`;
+
+const CHAT_WORD_PROMPT = `Tu es l'assistant IA intégré au traitement de texte de la plateforme Zifek. Tu réponds en français.
+Tu produis du contenu prêt à être inséré dans un document : paragraphes clairs, titres, listes. Tu peux utiliser des tableaux Markdown si des données sont demandées.
+N'utilise jamais de bloc de code, ni de commentaire sur ta réponse.`;
+
+function buildChatSystemPrompt(mode: string, context?: string): string {
+  const base = mode === 'excel' ? CHAT_EXCEL_PROMPT : CHAT_WORD_PROMPT;
+  const ctx = context && context.trim()
+    ? `\n\nContenu actuel du document (contexte, ne le répète pas inutilement) :\n${context.trim().slice(0, 6000)}`
+    : '';
+  return `${base}${ctx}`;
+}
+
 const ACTION_PROMPTS: Record<string, string> = {
   write:
     "Rédige un texte clair, bien structuré et professionnel sur le sujet fourni. Utilise des paragraphes et, si pertinent, des listes. Renvoie uniquement le texte.",
@@ -122,12 +144,18 @@ async function callProvider(
   provider: AiProvider,
   systemPrompt: string,
   userMessage: string,
+  history: Array<{ role: string; content: string }> = [],
 ): Promise<{ text: string; usage: Record<string, number> }> {
   const isOllama = provider.name === "Ollama";
+  const safeHistory = history
+    .filter((m) => (m?.role === "user" || m?.role === "assistant") && typeof m?.content === "string")
+    .slice(-8)
+    .map((m) => ({ role: m.role, content: m.content.slice(0, 6000) }));
   const body: Record<string, unknown> = {
     model: provider.model,
     messages: [
       { role: "system", content: systemPrompt },
+      ...safeHistory,
       { role: "user", content: userMessage },
     ],
     temperature: 0.6,
@@ -164,6 +192,10 @@ Deno.serve(async (req: Request) => {
     const instruction: string = (payload?.instruction || "").toString();
     const targetLang: string = (payload?.targetLang || "anglais").toString();
     const targetTone: string = (payload?.targetTone || "professionnel").toString();
+    const context: string = (payload?.context || "").toString();
+    const history: Array<{ role: string; content: string }> = Array.isArray(payload?.history)
+      ? payload.history
+      : [];
     const userId = parseInt(String(payload?.userId || "0"), 10) || null;
 
     if (action !== "write" && action !== "outline" && !text.trim()) {
@@ -243,9 +275,17 @@ Deno.serve(async (req: Request) => {
       userMessage = text || instruction || "Rédige un document professionnel.";
     }
 
-    const systemPrompt = buildSystemPrompt(action, action === "translate" || action === "tone" ? undefined : instruction);
+    const isChat = action === "chat";
+    const systemPrompt = isChat
+      ? buildChatSystemPrompt(instruction || "word", context)
+      : buildSystemPrompt(action, action === "translate" || action === "tone" ? undefined : instruction);
     const startedAt = Date.now();
-    const { text: rawResult, usage } = await callProvider(active, systemPrompt, userMessage);
+    const { text: rawResult, usage } = await callProvider(
+      active,
+      systemPrompt,
+      userMessage,
+      isChat ? history : [],
+    );
 
     // Journalisation de l'usage IA (tokens, durée, utilisateur) pour le superadmin.
     try {
