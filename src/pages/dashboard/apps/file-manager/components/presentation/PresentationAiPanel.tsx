@@ -160,13 +160,25 @@ export default function PresentationAiPanel({
         mode: 'slides',
         message: question,
         context: getContext(),
-        history: messages.slice(-6),
+        // L'historique est volontairement tronqué : renvoyer l'intégralité des
+        // réponses JSON (très longues) faisait échouer la fonction Backend.
+        history: messages
+          .slice(-4)
+          .map((m) => ({
+            role: m.role === 'assistant' ? ('assistant' as const) : ('user' as const),
+            content: m.content.slice(0, 1200),
+          })),
       });
       const updated: EditorChatMessage[] = [...next, { role: 'assistant', content: result.result }];
       setMessages(updated);
       persist(updated);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erreur inconnue');
+      const raw = err instanceof Error ? err.message : 'Erreur inconnue';
+      setError(
+        /non-2xx|Failed to send|non-2xx status/i.test(raw)
+          ? "L'assistant n'a pas pu répondre (requête trop lourde ou service momentanément indisponible). Réessayez — la présentation sera créée même sans historique."
+          : raw,
+      );
     } finally {
       setLoading(false);
     }

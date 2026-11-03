@@ -74,18 +74,22 @@ function pptToHtml(content: Record<string, unknown>): string {
 
 function shareItemFromDoc(doc: DocDocument): ShareItem {
   const c = (doc.content || {}) as Record<string, unknown>;
-  if (doc.doc_type === 'excel') return { name: doc.name, type: 'excel', html: excelToHtml(c) };
+  if (doc.doc_type === 'excel') {
+    // `content` est conservé pour que la page publique /preview puisse rendre
+    // un vrai tableau (largeurs, formats) et pas seulement du HTML figé.
+    return { name: doc.name, type: 'excel', html: excelToHtml(c), content: c };
+  }
   if (doc.doc_type === 'powerpoint') {
     const deck = c.deck && typeof c.deck === 'object' ? c.deck : null;
-    if (deck) return { name: doc.name, type: 'presentation', html: pptToHtml(c), deck };
-    return { name: doc.name, type: 'powerpoint', html: pptToHtml(c) };
+    if (deck) return { name: doc.name, type: 'presentation', html: pptToHtml(c), deck, content: c };
+    return { name: doc.name, type: 'powerpoint', html: pptToHtml(c), content: c };
   }
   if (doc.doc_type === 'pdf') {
     const pdfBase64 = typeof c.pdfBase64 === 'string' ? c.pdfBase64 : '';
     return { name: doc.name, type: 'pdf', pdfBase64 };
   }
   const html = typeof c.html === 'string' ? c.html : '';
-  return { name: doc.name, type: 'word', html };
+  return { name: doc.name, type: 'word', html, content: c };
 }
 
 /** Ensemble d'un dossier + tous ses sous-dossiers (récursif). */

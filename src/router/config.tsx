@@ -174,6 +174,7 @@ import BookingPage from "../pages/public/BookingPage";
 import BusinessProfilePage from "../pages/public/BusinessProfilePage";
 import ZCallRoomPage from "../pages/public/ZCallRoomPage";
 import PartagePage from "../pages/public/PartagePage";
+import DocumentPreviewPage from "../pages/public/DocumentPreviewPage";
 import LookbookPage from "../pages/public/LookbookPage";
 import PlanningPage from "../pages/client/dashboard/planning/page";
 import AbonnementPage from "../pages/AbonnementPage";
@@ -444,6 +445,17 @@ const routes: RouteObject[] = [
   {
     path: "/partage/:token",
     element: <PartagePage />,
+  },
+  // ── Consultation publique d'un document partagé (sans compte Zifek) ──
+  // Formats acceptés : /preview/<token> et les anciens liens
+  // /preview/<tenant>/<id>/partage/<token> (le token est le dernier segment).
+  {
+    path: "/preview",
+    element: <DocumentPreviewPage />,
+  },
+  {
+    path: "/preview/*",
+    element: <DocumentPreviewPage />,
   },
   {
     path: "/lookbook/:outfitId",

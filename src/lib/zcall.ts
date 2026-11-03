@@ -313,6 +313,8 @@ export interface ShareItem {
   pdfBase64?: string;
   /** Diaporama interactif (présentations partagées en consultation seule). */
   deck?: unknown;
+  /** Contenu brut du document (feuilles, diapositives…) pour un aperçu fidèle. */
+  content?: Record<string, unknown>;
 }
 
 export interface ShareRow {
@@ -372,11 +374,11 @@ export async function createShare(
   }
 }
 
-/** URL absolue (domaine principal + chemin de partage). */
+/** URL absolue (domaine principal + chemin de consultation publique). */
 export function shareAbsoluteUrl(token: string): string {
   const basePath = (typeof __BASE_PATH__ !== 'undefined' ? __BASE_PATH__ : '').replace(/\/$/, '');
   const site = getMainSiteUrl();
-  return `${site}${basePath}/partage/${token}`;
+  return `${site}${basePath}/preview/${token}`;
 }
 
 /** Liste les liens de partage créés par un marchand (du plus récent au plus ancien). */

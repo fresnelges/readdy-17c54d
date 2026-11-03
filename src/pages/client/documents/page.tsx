@@ -8,7 +8,7 @@ import {
   deleteFolder,
   docTypeMeta,
   duplicateDocument,
-  fetchDocuments,
+  fetchDocumentsLite,
   fetchFolders,
   renameDocument,
   type DocDocument,
@@ -16,6 +16,7 @@ import {
   type DocType,
 } from '@/lib/documents';
 import { importDocumentFile, IMPORT_ACCEPT } from '@/lib/docImport';
+import FormLinkModal from '@/components/feature/FormLinkModal';
 
 function formatDate(dateStr: string): string {
   return new Date(dateStr).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' });
@@ -44,6 +45,8 @@ export default function ClientDocumentsPage() {
   const [confirmDelete, setConfirmDelete] = useState<{ kind: 'folder' | 'doc'; id: number; name: string } | null>(null);
   const [importing, setImporting] = useState(false);
   const importInputRef = useRef<HTMLInputElement | null>(null);
+  // Classeur relié à un formulaire public
+  const [formLinkDoc, setFormLinkDoc] = useState<DocDocument | null>(null);
 
   const loadData = useCallback(async () => {
     if (!user) {
@@ -53,7 +56,7 @@ export default function ClientDocumentsPage() {
     setLoading(true);
     setError(null);
     try {
-      const [f, d] = await Promise.all([fetchFolders(user.id), fetchDocuments(user.id)]);
+      const [f, d] = await Promise.all([fetchFolders(user.id), fetchDocumentsLite(user.id)]);
       setFolders(f);
       setDocuments(d);
     } catch {
@@ -290,23 +293,25 @@ export default function ClientDocumentsPage() {
         ) : (
           <>
             {subfolders.length > 0 && (
-              <div className="mb-6">
+              <div className="mb-5">
                 <h2 className="text-[10px] font-semibold uppercase tracking-wider text-foreground-400 mb-2">Dossiers</h2>
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
+                <div className="rounded-lg border border-background-200/70 bg-background-50 divide-y divide-background-200/60">
                   {subfolders.map((folder) => (
-                    <div key={folder.id} className="group relative bg-background-50 border border-background-200/70 rounded-lg p-3 hover:border-accent-300 transition-colors">
-                      <button onClick={() => setCurrentFolderId(folder.id)} className="w-full flex flex-col items-start gap-2 cursor-pointer">
-                        <div className="w-9 h-9 rounded-lg bg-accent-100 flex items-center justify-center">
-                          <i className="ri-folder-3-fill text-accent-600"></i>
-                        </div>
-                        <div className="w-full min-w-0 text-left">
-                          <p className="text-xs font-medium text-foreground-800 truncate">{folder.name}</p>
-                          <p className="text-[10px] text-foreground-400">{docCountInFolder(folder.id)} document(s)</p>
-                        </div>
+                    <div key={folder.id} className="group flex items-center gap-2.5 px-3 py-2 hover:bg-background-100/70 transition-colors">
+                      <span className="w-7 h-7 rounded-md bg-accent-100 flex items-center justify-center flex-shrink-0">
+                        <i className="ri-folder-3-fill text-accent-600 text-sm"></i>
+                      </span>
+                      <button
+                        onClick={() => setCurrentFolderId(folder.id)}
+                        className="flex-1 min-w-0 text-left cursor-pointer"
+                        title={folder.name}
+                      >
+                        <p className="text-xs font-medium text-foreground-800 truncate">{folder.name}</p>
+                        <p className="text-[10px] text-foreground-400">{docCountInFolder(folder.id)} document(s)</p>
                       </button>
                       <button
                         onClick={() => setConfirmDelete({ kind: 'folder', id: folder.id, name: folder.name })}
-                        className="absolute top-2 right-2 w-6 h-6 rounded-full flex items-center justify-center text-foreground-300 hover:text-red-500 hover:bg-red-50 opacity-0 group-hover:opacity-100 cursor-pointer transition-all"
+                        className="w-7 h-7 rounded-md flex items-center justify-center text-foreground-300 hover:text-red-500 hover:bg-red-50 opacity-0 group-hover:opacity-100 cursor-pointer transition-all"
                         title="Supprimer le dossier"
                       >
                         <i className="ri-delete-bin-line text-xs"></i>
@@ -334,43 +339,54 @@ export default function ClientDocumentsPage() {
                 </button>
               </div>
             ) : (
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
+              <div className="rounded-lg border border-background-200/70 bg-background-50 divide-y divide-background-200/60">
                 {currentDocuments.map((doc) => {
                   const meta = docTypeMeta[doc.doc_type] || docTypeMeta.word;
                   return (
-                    <div key={doc.id} className="group relative bg-background-50 border border-background-200/70 rounded-lg overflow-hidden hover:border-primary-300 transition-colors">
-                      <button onClick={() => navigate(`/mon-compte/documents/${doc.id}`)} className="w-full cursor-pointer">
-                        <div className="aspect-square bg-white flex items-center justify-center">
-                          <i className={`${meta.icon} text-4xl ${meta.iconClass}`}></i>
-                        </div>
-                        <div className="p-2.5 text-left">
-                          <p className="text-xs font-medium text-foreground-800 truncate">{doc.name}</p>
-                          <p className="text-[10px] text-foreground-400 mt-0.5 truncate">
-                            {meta.label} · {formatDate(doc.updated_at)}
-                          </p>
-                        </div>
+                    <div key={doc.id} className="group flex items-center gap-2.5 px-3 py-2 hover:bg-background-100/70 transition-colors">
+                      <span className="w-7 h-7 rounded-md bg-white border border-background-200/70 flex items-center justify-center flex-shrink-0">
+                        <i className={`${meta.icon} text-sm ${meta.iconClass}`}></i>
+                      </span>
+                      <button
+                        onClick={() => navigate(`/mon-compte/documents/${doc.id}`)}
+                        className="flex-1 min-w-0 text-left cursor-pointer"
+                        title={doc.name}
+                      >
+                        <p className="text-xs font-medium text-foreground-800 truncate">{doc.name}</p>
+                        <p className="text-[10px] text-foreground-400 truncate">
+                          {meta.label} · {formatDate(doc.updated_at)}
+                        </p>
                       </button>
-                      <div className="absolute top-2 right-2 flex flex-col gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                      <div className="flex items-center gap-0.5 opacity-60 group-hover:opacity-100 transition-opacity">
+                        {doc.doc_type === 'excel' && (
+                          <button
+                            onClick={() => setFormLinkDoc(doc)}
+                            className="w-7 h-7 rounded-md flex items-center justify-center text-foreground-400 hover:text-secondary-700 hover:bg-secondary-100 cursor-pointer"
+                            title="Lier un formulaire au classeur"
+                          >
+                            <i className="ri-survey-line text-xs"></i>
+                          </button>
+                        )}
                         <button
                           onClick={() => { setRenameTarget(doc); setRenameValue(doc.name); }}
-                          className="w-6 h-6 rounded-full bg-background-50/90 border border-background-200/70 flex items-center justify-center text-foreground-500 hover:text-foreground-800 cursor-pointer"
+                          className="w-7 h-7 rounded-md flex items-center justify-center text-foreground-400 hover:text-foreground-800 hover:bg-background-100 cursor-pointer"
                           title="Renommer"
                         >
-                          <i className="ri-edit-line text-[10px]"></i>
+                          <i className="ri-edit-line text-xs"></i>
                         </button>
                         <button
                           onClick={() => { void duplicateDocument(doc).then((copy) => setDocuments((prev) => [copy, ...prev])); }}
-                          className="w-6 h-6 rounded-full bg-background-50/90 border border-background-200/70 flex items-center justify-center text-foreground-500 hover:text-accent-600 cursor-pointer"
+                          className="w-7 h-7 rounded-md flex items-center justify-center text-foreground-400 hover:text-accent-600 hover:bg-accent-50 cursor-pointer"
                           title="Dupliquer"
                         >
-                          <i className="ri-file-copy-line text-[10px]"></i>
+                          <i className="ri-file-copy-line text-xs"></i>
                         </button>
                         <button
                           onClick={() => setConfirmDelete({ kind: 'doc', id: doc.id, name: doc.name })}
-                          className="w-6 h-6 rounded-full bg-background-50/90 border border-background-200/70 flex items-center justify-center text-foreground-500 hover:text-red-500 cursor-pointer"
+                          className="w-7 h-7 rounded-md flex items-center justify-center text-foreground-400 hover:text-red-500 hover:bg-red-50 cursor-pointer"
                           title="Supprimer"
                         >
-                          <i className="ri-delete-bin-line text-[10px]"></i>
+                          <i className="ri-delete-bin-line text-xs"></i>
                         </button>
                       </div>
                     </div>
@@ -512,6 +528,15 @@ export default function ClientDocumentsPage() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Formulaire relié au classeur (réponses écrites dans les lignes) */}
+      {formLinkDoc && user && (
+        <FormLinkModal
+          userId={user.id}
+          document={formLinkDoc}
+          onClose={() => setFormLinkDoc(null)}
+        />
       )}
     </div>
   );

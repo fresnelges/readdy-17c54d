@@ -243,6 +243,42 @@ export async function fetchDocuments(userId: number): Promise<DocDocument[]> {
   return list;
 }
 
+/**
+ * Version allégée de `fetchDocuments` : ne charge PAS le contenu des documents
+ * (le champ `content` peut peser plusieurs mégaoctets par fichier). À utiliser
+ * pour toutes les listes — le contenu n'est lu qu'à l'ouverture d'un document.
+ */
+export async function fetchDocumentsLite(userId: number): Promise<DocDocument[]> {
+  const uid = String(userId);
+  const columns = 'id, user_id, name, doc_type, folder_id, created_at, updated_at, last_modified_by';
+  const { data: own, error } = await supabase
+    .from('documents')
+    .select(columns)
+    .eq('user_id', uid);
+  if (error) throw error;
+
+  const { data: collabs } = await supabase
+    .from('document_collaborators')
+    .select('document_id')
+    .eq('user_id', uid);
+  const sharedIds = (collabs || []).map((c) => c.document_id);
+
+  let shared: Record<string, unknown>[] = [];
+  if (sharedIds.length > 0) {
+    const { data } = await supabase.from('documents').select(columns).in('id', sharedIds);
+    shared = (data || []) as Record<string, unknown>[];
+  }
+
+  const map = new Map<number, DocDocument>();
+  [...(own || []), ...shared].forEach((row) => {
+    const doc = { ...(row as unknown as DocDocument), content: {} };
+    map.set(doc.id, doc);
+  });
+  const list = Array.from(map.values());
+  list.sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime());
+  return list;
+}
+
 export async function createDocument(
   userId: number,
   name: string,

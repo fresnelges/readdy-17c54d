@@ -97,8 +97,10 @@ export default function ClientDocumentDetailPage() {
     );
   }
 
+  // Plein écran au-dessus du menu latéral de l'espace client (z-50) : l'éditeur
+  // ne doit jamais être recouvert par la navigation.
   return (
-    <div className="fixed inset-0 z-40 bg-white">
+    <div className="fixed inset-0 z-[70] bg-white">
       <DocumentEditorModal
         document={document}
         saving={saving}

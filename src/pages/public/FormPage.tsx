@@ -4,6 +4,7 @@ import { supabase } from '@/lib/supabase';
 import { trackEvent } from '@/lib/facebookPixel';
 import { pushNotification } from '@/lib/notifications';
 import { useThemePageTracking } from '@/hooks/useThemePageTracking';
+import { syncAnswersToSheet } from '@/lib/formSheet';
 
 interface FormFieldDef {
   id: number;
@@ -279,6 +280,25 @@ export default function PublicFormPage() {
         type: 'form',
         message: `Nouveau formulaire rempli : « ${form.title || 'Formulaire'} »${submittedEmail ? ` — ${submittedEmail}` : ''}.`,
       });
+
+      // 📊 Écriture directe dans les lignes du classeur Excel lié (si le
+      // formulaire a été créé depuis un classeur). Best-effort : un échec
+      // d'écriture ne doit jamais empêcher l'enregistrement de la réponse.
+      const sheetAnswers = fields
+        .filter((f) => f.type !== 'heading')
+        .map((f) => {
+          const val = values[`field_${f.id}`];
+          const text = Array.isArray(val)
+            ? val.join(', ')
+            : f.type === 'file'
+              ? 'Non collectable'
+              : (val as string) || '';
+          return { label: f.label, value: String(text || '').trim() };
+        })
+        .filter((a) => a.value !== '');
+      if (sheetAnswers.length > 0) {
+        void syncAnswersToSheet(formId, sheetAnswers);
+      }
 
       // Also submit to the Readdy form URL
       try {

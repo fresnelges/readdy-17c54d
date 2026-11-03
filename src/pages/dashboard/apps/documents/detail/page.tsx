@@ -99,8 +99,10 @@ export default function DocumentDetailPage() {
     );
   }
 
+  // L'éditeur occupe tout l'écran : le menu latéral du dashboard (z-50) ne
+  // doit plus passer par-dessus et voler la place de la zone d'édition.
   return (
-    <div className="fixed inset-0 z-40 bg-white">
+    <div className="fixed inset-0 z-[70] bg-white">
       <DocumentEditorModal
         document={document}
         saving={saving}
