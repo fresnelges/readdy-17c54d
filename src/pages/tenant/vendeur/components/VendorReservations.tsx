@@ -41,6 +41,7 @@ export default function VendorReservations({ vendorId }: { vendorId: number }) {
   const [serviceNames, setServiceNames] = useState<Map<number, string>>(new Map());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [selected, setSelected] = useState<Appointment | null>(null);
 
   const load = useCallback(async () => {
     if (!vendorId) {
@@ -140,6 +141,7 @@ export default function VendorReservations({ vendorId }: { vendorId: number }) {
                 <th className="px-4 py-3 text-[11px] font-semibold uppercase tracking-wider text-foreground-500">Client</th>
                 <th className="px-4 py-3 text-[11px] font-semibold uppercase tracking-wider text-foreground-500">Date</th>
                 <th className="px-4 py-3 text-[11px] font-semibold uppercase tracking-wider text-foreground-500">Statut</th>
+                <th className="px-4 py-3 text-[11px] font-semibold uppercase tracking-wider text-foreground-500 text-right">Détails</th>
               </tr>
             </thead>
             <tbody>
@@ -163,12 +165,130 @@ export default function VendorReservations({ vendorId }: { vendorId: number }) {
                       {a.status || 'En attente'}
                     </span>
                   </td>
+                  <td className="px-4 py-3 text-right">
+                    <button
+                      type="button"
+                      onClick={() => setSelected(a)}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-background-100 text-foreground-700 text-[11px] font-medium hover:bg-background-200/70 transition-colors cursor-pointer whitespace-nowrap"
+                      title="Voir les détails de la réservation"
+                    >
+                      <i className="ri-eye-line"></i>
+                      Détails
+                    </button>
+                  </td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       </div>
+
+      {selected && (
+        <div className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="absolute inset-0 bg-black/50" onClick={() => setSelected(null)} />
+          <div className="relative w-full sm:max-w-md bg-background-50 rounded-t-2xl sm:rounded-2xl border border-background-200/70 p-5 max-h-[88vh] overflow-y-auto">
+            <div className="flex items-start justify-between gap-3 mb-4">
+              <div className="min-w-0">
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-foreground-400">Réservation</p>
+                <h3 className="text-base font-bold font-heading text-foreground-950 truncate">
+                  {selected.service_id && serviceNames.get(Number(selected.service_id))
+                    ? serviceNames.get(Number(selected.service_id))
+                    : 'Service'}
+                </h3>
+              </div>
+              <button
+                onClick={() => setSelected(null)}
+                className="w-8 h-8 rounded-full flex items-center justify-center text-foreground-500 hover:bg-background-100 cursor-pointer flex-shrink-0"
+                title="Fermer"
+              >
+                <i className="ri-close-line"></i>
+              </button>
+            </div>
+
+            <span className={`inline-flex px-2.5 py-1 rounded-full text-[11px] font-semibold mb-4 ${statusStyle(selected.status)}`}>
+              {selected.status || 'En attente'}
+            </span>
+
+            <dl className="space-y-3 text-sm">
+              <div className="flex items-start gap-3">
+                <i className="ri-user-line text-foreground-400 mt-0.5"></i>
+                <div className="min-w-0">
+                  <dt className="text-[11px] text-foreground-400">Client</dt>
+                  <dd className="text-foreground-900 break-words">{selected.fullname || '—'}</dd>
+                </div>
+              </div>
+              <div className="flex items-start gap-3">
+                <i className="ri-phone-line text-foreground-400 mt-0.5"></i>
+                <div className="min-w-0">
+                  <dt className="text-[11px] text-foreground-400">Téléphone</dt>
+                  <dd className="text-foreground-900 break-words">
+                    {selected.phone ? (
+                      <a href={`tel:${selected.phone}`} className="text-primary-600 no-underline hover:underline">{selected.phone}</a>
+                    ) : '—'}
+                  </dd>
+                </div>
+              </div>
+              <div className="flex items-start gap-3">
+                <i className="ri-mail-line text-foreground-400 mt-0.5"></i>
+                <div className="min-w-0">
+                  <dt className="text-[11px] text-foreground-400">E-mail</dt>
+                  <dd className="text-foreground-900 break-words">
+                    {selected.email ? (
+                      <a href={`mailto:${selected.email}`} className="text-primary-600 no-underline hover:underline">{selected.email}</a>
+                    ) : '—'}
+                  </dd>
+                </div>
+              </div>
+              <div className="flex items-start gap-3">
+                <i className="ri-calendar-event-line text-foreground-400 mt-0.5"></i>
+                <div className="min-w-0">
+                  <dt className="text-[11px] text-foreground-400">Date et heure</dt>
+                  <dd className="text-foreground-900">
+                    {selected.date ? new Date(selected.date).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) : '—'}
+                    {selected.time ? ` · ${String(selected.time).slice(0, 5)}` : ''}
+                  </dd>
+                </div>
+              </div>
+              {selected.message && (
+                <div className="flex items-start gap-3">
+                  <i className="ri-message-3-line text-foreground-400 mt-0.5"></i>
+                  <div className="min-w-0">
+                    <dt className="text-[11px] text-foreground-400">Message du client</dt>
+                    <dd className="text-foreground-700 whitespace-pre-wrap break-words">{selected.message}</dd>
+                  </div>
+                </div>
+              )}
+              <div className="flex items-start gap-3">
+                <i className="ri-time-line text-foreground-400 mt-0.5"></i>
+                <div className="min-w-0">
+                  <dt className="text-[11px] text-foreground-400">Demande reçue</dt>
+                  <dd className="text-foreground-700">
+                    {selected.created_at ? new Date(selected.created_at).toLocaleString('fr-FR') : '—'}
+                  </dd>
+                </div>
+              </div>
+            </dl>
+
+            <div className="flex items-center gap-2 mt-5">
+              {selected.phone && (
+                <a
+                  href={`tel:${selected.phone}`}
+                  className="flex-1 h-10 rounded-full bg-primary-500 text-background-50 text-sm font-semibold flex items-center justify-center gap-1.5 no-underline hover:bg-primary-600 transition-colors whitespace-nowrap"
+                >
+                  <i className="ri-phone-line"></i>
+                  Appeler
+                </a>
+              )}
+              <button
+                onClick={() => setSelected(null)}
+                className="flex-1 h-10 rounded-full bg-background-100 text-foreground-700 text-sm font-semibold hover:bg-background-200/70 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                Fermer
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

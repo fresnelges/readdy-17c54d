@@ -446,6 +446,7 @@ export default function DocumentEditorModal({
             readOnly={!canEdit}
             docName={name}
             canManage={isOwner}
+            documentId={document.id}
             currentUser={currentUser}
             onSave={handleSave}
             onRename={(newName) => setName(newName)}

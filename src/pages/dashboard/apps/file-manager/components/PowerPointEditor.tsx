@@ -77,6 +77,7 @@ export default function PowerPointEditor({
   const [showAbout, setShowAbout] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
   const [showPublicShare, setShowPublicShare] = useState(false);
+  const [editSignal, setEditSignal] = useState(0);
 
   const emittedRef = useRef<PowerPointContent>(content);
   const deckRef = useRef<SlideDeck>(deck);
@@ -162,6 +163,20 @@ export default function PowerPointEditor({
     const copy: DeckElement = { ...selected, id: uid(selected.type), x: clamp(selected.x + 3, 0, 96), y: clamp(selected.y + 3, 0, 96) };
     setElements(current.id, [...current.elements, copy]);
     setSelectedId(copy.id);
+  };
+
+  /** Demande l'édition du texte sélectionné directement sur le canvas. */
+  const requestTextEdit = () => {
+    if (readOnly) return;
+    if (!selected) {
+      notify('Sélectionnez d\u2019abord une zone de texte.');
+      return;
+    }
+    if (selected.type !== 'text' && selected.type !== 'wordart') {
+      notify('Cet élément n\u2019est pas du texte.');
+      return;
+    }
+    setEditSignal((n) => n + 1);
   };
 
   const layerAction = (action: 'front' | 'forward' | 'backward' | 'back') => {
@@ -412,7 +427,7 @@ export default function PowerPointEditor({
       const key = e.key.toLowerCase();
       if (key === 'd') {
         e.preventDefault();
-        if (!readOnly) duplicateSlide();
+        if (!readOnly && !selectedId) duplicateSlide();
       } else if (key === 'm') {
         e.preventDefault();
         if (!readOnly) addSlide();
@@ -430,7 +445,59 @@ export default function PowerPointEditor({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [present, readOnly, currentIndex, slides, deck]);
+  }, [present, readOnly, currentIndex, slides, deck, selectedId]);
+
+  // Raccourcis d'édition de l'élément sélectionné : supprimer (Suppr / Retour),
+  // désélectionner (Échap), déplacer (flèches), dupliquer (Ctrl+D), éditer (Entrée).
+  useEffect(() => {
+    if (readOnly) return;
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      const typing = !!t && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName));
+      if (typing) return;
+      const sel = current?.elements.find((el) => el.id === selectedId) || null;
+      if (!sel) return;
+      const mod = e.ctrlKey || e.metaKey;
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        e.preventDefault();
+        removeElement(sel.id);
+        return;
+      }
+      if (e.key === 'Escape') {
+        setSelectedId(null);
+        return;
+      }
+      if (e.key === 'Enter') {
+        if (sel.type === 'text' || sel.type === 'wordart') {
+          e.preventDefault();
+          requestTextEdit();
+        }
+        return;
+      }
+      if (mod && e.key.toLowerCase() === 'd') {
+        e.preventDefault();
+        duplicateElement();
+        return;
+      }
+      const step = e.shiftKey ? 5 : 0.5;
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        updateElement(sel.id, { x: clamp(sel.x - step, 0, 100 - sel.w) });
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        updateElement(sel.id, { x: clamp(sel.x + step, 0, 100 - sel.w) });
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        updateElement(sel.id, { y: clamp(sel.y - step, 0, 100 - sel.h) });
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        updateElement(sel.id, { y: clamp(sel.y + step, 0, 100 - sel.h) });
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [readOnly, current, selectedId, deck]);
 
   const aiContext = useMemo(() => {
     const lines = slides.map((s, i) => {
@@ -477,6 +544,105 @@ export default function PowerPointEditor({
           </span>
         )}
       </div>
+
+      {/* Barre de mise en forme du texte sélectionné : taille, typographie,
+          gras/italique/souligné, alignement, couleur, édition et suppression. */}
+      {!readOnly && selected && (selected.type === 'text' || selected.type === 'wordart') && (
+        <div className="flex items-center gap-1 px-3 py-1.5 bg-accent-50/70 border-b border-background-200/70 overflow-x-auto">
+          <span className="text-[10px] font-semibold uppercase tracking-wide text-foreground-400 mr-1 whitespace-nowrap">
+            Texte
+          </span>
+          <button
+            onClick={() => updateElement(selected.id, { fontSize: Math.max(0.8, (selected.fontSize ?? 3) - 0.4) })}
+            className="w-7 h-7 rounded-md bg-white border border-background-200/70 text-foreground-600 hover:bg-background-100 cursor-pointer flex items-center justify-center"
+            title="Réduire la taille"
+          >
+            <i className="ri-subtract-line text-xs"></i>
+          </button>
+          <span className="min-w-[38px] text-center text-[11px] font-semibold text-foreground-700 tabular-nums">
+            {Math.round((selected.fontSize ?? 3) * 10) / 10}%
+          </span>
+          <button
+            onClick={() => updateElement(selected.id, { fontSize: Math.min(24, (selected.fontSize ?? 3) + 0.4) })}
+            className="w-7 h-7 rounded-md bg-white border border-background-200/70 text-foreground-600 hover:bg-background-100 cursor-pointer flex items-center justify-center"
+            title="Agrandir la taille"
+          >
+            <i className="ri-add-line text-xs"></i>
+          </button>
+          <span className="w-px h-5 bg-background-200/70 mx-1"></span>
+          <select
+            value={selected.fontFamily || 'body'}
+            onChange={(e) => updateElement(selected.id, { fontFamily: e.target.value as 'heading' | 'body' })}
+            className="h-7 px-1.5 rounded-md border border-background-200/70 bg-white text-[11px] text-foreground-700 cursor-pointer"
+            title="Typographie"
+          >
+            <option value="body">Texte</option>
+            <option value="heading">Titre</option>
+          </select>
+          {([
+            { key: 'bold', icon: 'ri-bold', label: 'Gras' },
+            { key: 'italic', icon: 'ri-italic', label: 'Italique' },
+            { key: 'underline', icon: 'ri-underline', label: 'Souligné' },
+          ] as const).map((b) => (
+            <button
+              key={b.key}
+              onClick={() => updateElement(selected.id, { [b.key]: !selected[b.key] } as Partial<DeckElement>)}
+              className={`w-7 h-7 rounded-md cursor-pointer flex items-center justify-center ${
+                selected[b.key]
+                  ? 'bg-accent-200 text-accent-900'
+                  : 'bg-white border border-background-200/70 text-foreground-600 hover:bg-background-100'
+              }`}
+              title={b.label}
+            >
+              <i className={`${b.icon} text-xs`}></i>
+            </button>
+          ))}
+          <span className="w-px h-5 bg-background-200/70 mx-1"></span>
+          {([
+            { dir: 'left', icon: 'ri-align-left' },
+            { dir: 'center', icon: 'ri-align-center' },
+            { dir: 'right', icon: 'ri-align-right' },
+          ] as const).map((a) => (
+            <button
+              key={a.dir}
+              onClick={() => updateElement(selected.id, { align: a.dir })}
+              className={`w-7 h-7 rounded-md cursor-pointer flex items-center justify-center ${
+                selected.align === a.dir
+                  ? 'bg-accent-200 text-accent-900'
+                  : 'bg-white border border-background-200/70 text-foreground-600 hover:bg-background-100'
+              }`}
+              title={`Aligner à ${a.dir === 'left' ? 'gauche' : a.dir === 'center' ? 'centrer' : 'droite'}`}
+            >
+              <i className={`${a.icon} text-xs`}></i>
+            </button>
+          ))}
+          <label className="w-7 h-7 rounded-md bg-white border border-background-200/70 overflow-hidden cursor-pointer flex items-center justify-center" title="Couleur du texte">
+            <input
+              type="color"
+              value={selected.color && /^#[0-9a-f]{6}$/i.test(selected.color) ? selected.color : '#1f2937'}
+              onChange={(e) => updateElement(selected.id, { color: e.target.value })}
+              className="w-9 h-9 border-0 bg-transparent cursor-pointer"
+            />
+          </label>
+          <span className="w-px h-5 bg-background-200/70 mx-1"></span>
+          <button
+            onClick={requestTextEdit}
+            className="flex items-center gap-1 px-2.5 h-7 rounded-md bg-primary-500 text-background-50 text-[11px] font-medium hover:bg-primary-600 cursor-pointer whitespace-nowrap"
+            title="Modifier le texte (Entrée)"
+          >
+            <i className="ri-edit-line text-xs"></i>
+            Modifier le texte
+          </button>
+          <button
+            onClick={() => removeElement(selected.id)}
+            className="flex items-center gap-1 px-2.5 h-7 rounded-md bg-white border border-red-200 text-red-600 text-[11px] font-medium hover:bg-red-50 cursor-pointer whitespace-nowrap"
+            title="Supprimer l'élément (Suppr)"
+          >
+            <i className="ri-delete-bin-line text-xs"></i>
+            Supprimer
+          </button>
+        </div>
+      )}
 
       <div className="flex flex-1 min-h-0">
         {/* Rail des diapositives */}
@@ -621,6 +787,7 @@ export default function PowerPointEditor({
                 onUpdate={updateElement}
                 onBeginEdit={() => undefined}
                 onRemove={removeElement}
+                editSignal={editSignal}
               />
               <div className="mt-2 flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1">
@@ -639,7 +806,7 @@ export default function PowerPointEditor({
                   )}
                 </div>
                 <p className="text-[11px] text-foreground-400 hidden sm:block">
-                  Double-cliquez sur un texte pour le modifier · glissez pour déplacer
+                  Double-cliquez ou appuyez sur Entrée pour modifier un texte · Suppr pour supprimer · flèches pour déplacer
                 </p>
               </div>
 
@@ -775,8 +942,12 @@ export default function PowerPointEditor({
         onClose={() => setShowShortcuts(false)}
         shortcuts={[
           ['Ctrl + S', 'Enregistrer'],
-          ['Ctrl + D', 'Dupliquer la diapositive'],
+          ['Ctrl + D', 'Dupliquer la diapositive ou l’élément sélectionné'],
           ['Ctrl + M', 'Nouvelle diapositive'],
+          ['Entrée', 'Modifier le texte sélectionné'],
+          ['Suppr / Retour', 'Supprimer l’élément sélectionné'],
+          ['Flèches', 'Déplacer l’élément (Maj = pas plus grand)'],
+          ['Échap', 'Désélectionner'],
           ['Ctrl + P', 'Imprimer'],
           ['F5', 'Lancer la présentation'],
           ['N', 'Afficher les notes en présentation'],

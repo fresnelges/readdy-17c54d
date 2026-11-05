@@ -113,8 +113,50 @@ export default function DashboardEventsPage() {
     return map;
   }, [registrations]);
 
-  const openRegistrations = async (ev: PublicEvent) => {
-    setRegModal({ event: ev, rows: [], loading: true });
+  /**
+   * Tableau de bord « Événements » : revenus encaissés et taux de remplissage.
+   * Le revenu d'une inscription payée utilise le montant réellement réglé ;
+   * sinon on retombe sur le prix de l'événement × le nombre de places.
+   */
+  const eventMetrics = useMemo(() => {
+    const priceById = new Map<number, { price: number; currency: string }>();
+    events.forEach((ev) => priceById.set(ev.id, { price: Number(ev.price) || 0, currency: ev.currency || user?.monaie || 'EUR' }));
+
+    const perEvent = new Map<number, { seats: number; registrations: number; revenue: number }>();
+    let totalRevenue = 0;
+    let totalSeats = 0;
+
+    registrations.forEach((r) => {
+      if (String(r.status || 'confirmed') === 'cancelled') return;
+      const seats = Number(r.seats) || 1;
+      const info = priceById.get(r.event_id);
+      const paid = String(r.payment_status || '') === 'paid';
+      const amount = Number(r.amount) || 0;
+      const revenue = paid && amount > 0 ? amount : (info?.price || 0) * seats;
+      const current = perEvent.get(r.event_id) || { seats: 0, registrations: 0, revenue: 0 };
+      perEvent.set(r.event_id, {
+        seats: current.seats + seats,
+        registrations: current.registrations + 1,
+        revenue: current.revenue + revenue,
+      });
+      totalRevenue += revenue;
+      totalSeats += seats;
+    });
+
+    const capacities = events
+      .map((ev) => ({ ev, cap: ev.capacity != null ? Number(ev.capacity) : null, seats: perEvent.get(ev.id)?.seats || 0, revenue: perEvent.get(ev.id)?.revenue || 0 }))
+      .filter((row) => row.seats > 0 || row.cap != null)
+      .sort((a, b) => b.revenue - a.revenue);
+
+    const cappedSeats = capacities.reduce((s, r) => s + (r.cap != null ? r.seats : 0), 0);
+    const cappedCapacity = capacities.reduce((s, r) => s + (r.cap || 0), 0);
+    const fillRate = cappedCapacity > 0 ? Math.round((cappedSeats / cappedCapacity) * 100) : 0;
+    const currency = events.find((e) => e.currency)?.currency || user?.monaie || 'EUR';
+
+    return { perEvent, totalRevenue, totalSeats, fillRate, capacities, currency };
+  }, [events, registrations, user?.monaie]);
+
+  const openRegistrations = async (ev: PublicEvent) => {    setRegModal({ event: ev, rows: [], loading: true });
     try {
       const rows = await fetchEventRegistrations(ev.id);
       setRegModal({ event: ev, rows, loading: false });
@@ -285,6 +327,75 @@ export default function DashboardEventsPage() {
           )}
         </div>
       </div>
+
+      {registrations.length > 0 && (
+        <div className="bg-background-50 border border-background-200/70 rounded-lg p-4 md:p-5 mb-5">
+          <div className="flex items-center justify-between gap-2 mb-4">
+            <h2 className="text-sm font-bold text-foreground-950 flex items-center gap-2">
+              <i className="ri-bar-chart-box-line text-primary-600"></i>Tableau de bord événements
+            </h2>
+            <span className="text-[11px] text-foreground-500 whitespace-nowrap">Revenus & remplissage</span>
+          </div>
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-4">
+            <div className="rounded-lg bg-accent-50 p-3.5">
+              <p className="text-[11px] text-foreground-500">Revenus événements</p>
+              <p className="text-lg font-bold font-heading text-accent-800 mt-0.5">
+                {eventMetrics.totalRevenue.toLocaleString('fr-FR')} {eventMetrics.currency}
+              </p>
+            </div>
+            <div className="rounded-lg bg-primary-50 p-3.5">
+              <p className="text-[11px] text-foreground-500">Places réservées</p>
+              <p className="text-lg font-bold font-heading text-primary-800 mt-0.5">{eventMetrics.totalSeats}</p>
+            </div>
+            <div className="rounded-lg bg-secondary-50 p-3.5">
+              <p className="text-[11px] text-foreground-500">Taux de remplissage</p>
+              <p className="text-lg font-bold font-heading text-secondary-900 mt-0.5">{eventMetrics.fillRate} %</p>
+            </div>
+            <div className="rounded-lg bg-background-100 p-3.5">
+              <p className="text-[11px] text-foreground-500">Événements</p>
+              <p className="text-lg font-bold font-heading text-foreground-900 mt-0.5">{events.length}</p>
+            </div>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm min-w-[560px]">
+              <thead>
+                <tr className="bg-background-100/70 text-left">
+                  <th className="px-3 py-2 text-[10px] font-semibold uppercase tracking-wide text-foreground-500">Événement</th>
+                  <th className="px-3 py-2 text-[10px] font-semibold uppercase tracking-wide text-foreground-500">Inscrits</th>
+                  <th className="px-3 py-2 text-[10px] font-semibold uppercase tracking-wide text-foreground-500">Remplissage</th>
+                  <th className="px-3 py-2 text-[10px] font-semibold uppercase tracking-wide text-foreground-500">Revenus</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-background-200/70">
+                {eventMetrics.capacities.slice(0, 6).map((row) => {
+                  const pct = row.cap && row.cap > 0 ? Math.min(100, Math.round((row.seats / row.cap) * 100)) : null;
+                  return (
+                    <tr key={row.ev.id}>
+                      <td className="px-3 py-2 font-medium text-foreground-900 truncate max-w-[220px]">{row.ev.title || 'Événement'}</td>
+                      <td className="px-3 py-2 text-foreground-700 whitespace-nowrap">{row.seats}{row.cap != null ? ` / ${row.cap}` : ''}</td>
+                      <td className="px-3 py-2">
+                        {pct == null ? (
+                          <span className="text-[11px] text-foreground-400">Illimité</span>
+                        ) : (
+                          <div className="flex items-center gap-2 min-w-[110px]">
+                            <div className="h-1.5 flex-1 rounded-full bg-background-100 overflow-hidden">
+                              <div className="h-full rounded-full bg-primary-500" style={{ width: `${pct}%` }}></div>
+                            </div>
+                            <span className="text-[11px] font-semibold text-foreground-700">{pct} %</span>
+                          </div>
+                        )}
+                      </td>
+                      <td className="px-3 py-2 font-semibold text-accent-700 whitespace-nowrap">
+                        {row.revenue.toLocaleString('fr-FR')} {eventMetrics.currency}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       <div className="flex items-center gap-1 p-1 bg-background-100 rounded-full w-fit mb-5 overflow-x-auto max-w-full">
         {([

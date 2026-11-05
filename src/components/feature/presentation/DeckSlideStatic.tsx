@@ -248,7 +248,7 @@ export default function DeckSlideStatic({ slide, theme, interactive = false }: P
             <div
               style={{
                 fontSize: `${el.fontSize ?? 3}cqw`,
-                fontFamily: isWordArt ? theme.headingFont : theme.bodyFont,
+                fontFamily: isWordArt || el.fontFamily === 'heading' ? theme.headingFont : theme.bodyFont,
                 color: el.color || theme.text,
                 fontWeight: el.bold || isWordArt ? 700 : 400,
                 fontStyle: el.italic ? 'italic' : undefined,

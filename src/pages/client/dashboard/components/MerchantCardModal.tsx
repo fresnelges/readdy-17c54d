@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useMemo, type FormEvent } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { pushNotification } from '@/lib/notifications';
 import { extractChatMedia, firstChatImage } from '@/lib/aiChatMedia';
@@ -33,7 +34,7 @@ interface Props {
   onBook: (serviceId: number, serviceName: string) => void;
 }
 
-type Tab = 'catalogue' | 'services' | 'reserver' | 'avis' | 'message';
+type Tab = 'catalogue' | 'services' | 'hebergement' | 'reserver' | 'avis' | 'message';
 
 interface MsgRow {
   id: number;
@@ -58,6 +59,8 @@ export default function MerchantCardModal({
   const [info, setInfo] = useState<MerchantInfo>(merchant);
   const [products, setProducts] = useState<ChatSearchResult[]>([]);
   const [services, setServices] = useState<ChatSearchResult[]>([]);
+  // Biens d'hébergement publiés par ce commerce (module Hébergement).
+  const [hebergements, setHebergements] = useState<ChatSearchResult[]>([]);
   const [bookingServices, setBookingServices] = useState<ChatSearchResult[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -86,12 +89,14 @@ export default function MerchantCardModal({
   const [reviewSending, setReviewSending] = useState(false);
 
   const merchantId = merchant.id;
+  // Navigation interne (fiche d'un logement) — jamais de rechargement de page.
+  const navigate = useNavigate();
 
   const loadCatalog = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const [infoRes, prodRes, svcRes, bookRes, annRes, marketRefRaw] = await Promise.all([
+      const [infoRes, prodRes, svcRes, bookRes, annRes, hebRes, marketRefRaw] = await Promise.all([
         supabase
           .from('users')
           .select('id, name, nomcommerce, user_name, telephone, Ville, Pays, image, description, monaie')
@@ -124,6 +129,15 @@ export default function MerchantCardModal({
           .in('type', ['produits', 'services'])
           .order('created', { ascending: false })
           .limit(36),
+        // Hébergements du commerce : s'il en a au moins un, un onglet dédié
+        // apparaît dans sa fiche et le client peut réserver le logement.
+        supabase
+          .from('hebergement_properties')
+          .select('id, name, type, description, city, country, price, currency, capacity, cover_image, booking_mode, published')
+          .eq('merchant_id', merchantId)
+          .eq('published', true)
+          .order('created_at', { ascending: false })
+          .limit(24),
         fetchVendorMarketplace(merchantId),
       ]);
 
@@ -212,8 +226,52 @@ export default function MerchantCardModal({
         boutique,
       }));
 
+      // 🏨 Hébergements : galerie multi-images (couverture + photos du module).
+      const hebRows = ((hebRes?.data || []) as Record<string, unknown>[]);
+      const hebIds = hebRows.map((h) => Number(h.id)).filter((n) => Number.isFinite(n) && n > 0);
+      const hebMediaMap: Record<number, string[]> = {};
+      if (hebIds.length > 0) {
+        try {
+          const { data: mediaRows } = await supabase
+            .from('hebergement_media')
+            .select('property_id, url, type, sort_order')
+            .in('property_id', hebIds)
+            .order('sort_order', { ascending: true });
+          (mediaRows || []).forEach((m: Record<string, unknown>) => {
+            const pid = Number(m.property_id);
+            const url = typeof m.url === 'string' ? m.url.trim() : '';
+            const kind = String(m.type || '').toLowerCase();
+            if (!Number.isFinite(pid) || !url || kind === 'video') return;
+            if (!hebMediaMap[pid]) hebMediaMap[pid] = [];
+            if (!hebMediaMap[pid].includes(url)) hebMediaMap[pid].push(url);
+          });
+        } catch {
+          /* galerie best-effort */
+        }
+      }
+      const hebList: ChatSearchResult[] = hebRows.map((h) => {
+        const hid = Number(h.id);
+        const cover = typeof h.cover_image === 'string' ? h.cover_image.trim() : '';
+        const media = [cover, ...(hebMediaMap[hid] || [])].filter((u, i, arr) => !!u && arr.indexOf(u) === i);
+        return {
+          type: 'hébergement',
+          id: hid,
+          name: (h.name as string) || 'Hébergement',
+          description: (h.description as string) || undefined,
+          price: Number(h.price) || 0,
+          currency: (h.currency as string) || null,
+          image: cover || media[0] || undefined,
+          media,
+          ville: (h.city as string) || undefined,
+          pays: (h.country as string) || undefined,
+          category: (h.type as string) || 'Hébergement',
+          boutique,
+        };
+      });
+
       setProducts(prodList);
       setServices(svcList);
+      setHebergements(hebList);
       setBookingServices(bookList);
 
       // Contenus marketplace (produits/services publiés dans `annonce`).
@@ -413,13 +471,22 @@ export default function MerchantCardModal({
   const gridStyle = 'grid grid-cols-2 sm:grid-cols-3 gap-3';
   const cardStyle = 'bg-background-50 border border-background-200/70 rounded-lg overflow-hidden hover:border-accent-300 transition-colors';
 
-  const tabs: { key: Tab; label: string; icon: string; count?: number }[] = useMemo(() => ([
-    { key: 'catalogue', label: 'Produits', icon: 'ri-shopping-bag-3-line', count: products.length },
-    { key: 'services', label: 'Services', icon: 'ri-service-line', count: services.length },
-    { key: 'reserver', label: 'Réserver', icon: 'ri-calendar-check-line', count: bookingServices.length },
-    { key: 'avis', label: 'Avis', icon: 'ri-star-smile-line', count: rating.count },
-    { key: 'message', label: 'Message', icon: 'ri-chat-3-line' },
-  ]), [products.length, services.length, bookingServices.length, rating.count]);
+  const tabs: { key: Tab; label: string; icon: string; count?: number }[] = useMemo(() => {
+    const list: { key: Tab; label: string; icon: string; count?: number }[] = [
+      { key: 'catalogue', label: 'Produits', icon: 'ri-shopping-bag-3-line', count: products.length },
+      { key: 'services', label: 'Services', icon: 'ri-service-line', count: services.length },
+    ];
+    // Onglet « Hébergement » uniquement si le commerce a réellement des biens.
+    if (hebergements.length > 0) {
+      list.push({ key: 'hebergement', label: 'Hébergement', icon: 'ri-hotel-bed-line', count: hebergements.length });
+    }
+    list.push(
+      { key: 'reserver', label: 'Réserver', icon: 'ri-calendar-check-line', count: bookingServices.length },
+      { key: 'avis', label: 'Avis', icon: 'ri-star-smile-line', count: rating.count },
+      { key: 'message', label: 'Message', icon: 'ri-chat-3-line' },
+    );
+    return list;
+  }, [products.length, services.length, hebergements.length, bookingServices.length, rating.count]);
 
   return (
     <div className="fixed inset-0 z-[75] flex items-center justify-center p-3 sm:p-4" role="dialog" aria-modal="true">
@@ -563,7 +630,21 @@ export default function MerchantCardModal({
                   <p className="text-sm text-foreground-600 leading-relaxed mt-3 whitespace-pre-line">{detail.description}</p>
                 )}
 
-                {detail.type === 'service' ? (
+                {detail.type === 'hébergement' ? (
+                  <div className="mt-4 space-y-2">
+                    <button
+                      type="button"
+                      onClick={() => navigate(`/hebergement/${detail.id}`)}
+                      className="w-full py-3 rounded-full bg-primary-500 text-background-50 text-sm font-bold hover:bg-primary-600 transition-colors cursor-pointer flex items-center justify-center gap-2 whitespace-nowrap"
+                    >
+                      <i className="ri-calendar-check-line"></i>
+                      Voir et réserver le logement
+                    </button>
+                    <p className="text-[11px] text-foreground-500 text-center leading-relaxed">
+                      Tarif {money(detail.price, detail.currency || merchantCurrency)} par nuit — disponibilités et réservation sur la fiche du logement.
+                    </p>
+                  </div>
+                ) : detail.type === 'service' ? (
                   <div className="mt-4 space-y-2">
                     <button
                       type="button"
@@ -664,6 +745,54 @@ export default function MerchantCardModal({
                     </span>
                   </button>
                 ))}
+              </div>
+            )
+          ) : tab === 'hebergement' ? (
+            hebergements.length === 0 ? (
+              <EmptyBlock icon="ri-hotel-bed-line" text="Aucun hébergement pour ce commerce" />
+            ) : (
+              <div className={gridStyle}>
+                {hebergements.map((h) => {
+                  const thumb = firstChatImage({ media: h.media, image: h.image });
+                  return (
+                    <button
+                      key={h.id}
+                      type="button"
+                      onClick={() => setDetail(h)}
+                      className={`${cardStyle} text-left cursor-pointer`}
+                    >
+                      <div className="relative h-32 bg-background-100 overflow-hidden">
+                        {thumb ? (
+                          <img
+                            src={thumb}
+                            alt={h.name}
+                            className="w-full h-full object-cover"
+                            onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }}
+                          />
+                        ) : (
+                          <div className="w-full h-full flex items-center justify-center">
+                            <i className="ri-hotel-bed-line text-2xl text-foreground-300"></i>
+                          </div>
+                        )}
+                        <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-black/55 text-white text-[10px] font-semibold">
+                          {h.category || 'Hébergement'}
+                        </span>
+                      </div>
+                      <div className="p-2.5">
+                        <p className="text-xs font-semibold text-foreground-900 line-clamp-2">{h.name}</p>
+                        {h.ville && (
+                          <p className="text-[10px] text-foreground-500 flex items-center gap-0.5 mt-0.5">
+                            <i className="ri-map-pin-line"></i>{h.ville}
+                          </p>
+                        )}
+                        <p className="text-sm font-bold text-primary-600 mt-1 whitespace-nowrap">
+                          {money(h.price, h.currency || merchantCurrency)}
+                          <span className="text-[10px] font-normal text-foreground-400"> / nuit</span>
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
             )
           ) : tab === 'reserver' ? (

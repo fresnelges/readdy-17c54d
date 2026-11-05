@@ -12,6 +12,8 @@ interface SlideCanvasProps {
   onUpdate: (id: string, patch: Partial<DeckElement>) => void;
   onBeginEdit: () => void;
   onRemove: (id: string) => void;
+  /** Incrémenté par le parent pour demander l'édition du texte sélectionné. */
+  editSignal?: number;
 }
 
 type Handle = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
@@ -68,11 +70,24 @@ export default function SlideCanvas({
   onUpdate,
   onBeginEdit,
   onRemove,
+  editSignal = 0,
 }: SlideCanvasProps) {
   const canvasRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<{ mode: 'move' | Handle; startX: number; startY: number; el: DeckElement } | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [hoverId, setHoverId] = useState<string | null>(null);
+
+  // Demande d'édition venant du parent (bouton « Modifier le texte »,
+  // panneau de propriétés, appui sur Entrée…).
+  useEffect(() => {
+    if (!editSignal) return;
+    const target = slide.elements.find((e) => e.id === selectedId);
+    if (target && (target.type === 'text' || target.type === 'wordart')) {
+      onBeginEdit();
+      setEditingId(target.id);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editSignal]);
 
   useEffect(() => {
     const onMove = (e: MouseEvent) => {
@@ -114,6 +129,13 @@ export default function SlideCanvas({
       window.removeEventListener('mouseup', onUp);
     };
   }, [onUpdate]);
+
+  const enterEdit = (el: DeckElement) => {
+    if (readOnly) return;
+    onSelect(el.id);
+    onBeginEdit();
+    setEditingId(el.id);
+  };
 
   const startDrag = (e: ReactMouseEvent, el: DeckElement, mode: 'move' | Handle) => {
     if (readOnly || editingId) return;
@@ -210,7 +232,7 @@ export default function SlideCanvas({
         } else {
           const textStyle: React.CSSProperties = {
             fontSize: `${el.fontSize ?? 3}cqw`,
-            fontFamily: el.type === 'wordart' ? theme.headingFont : theme.bodyFont,
+            fontFamily: el.fontFamily === 'heading' || el.type === 'wordart' ? theme.headingFont : theme.bodyFont,
             color: el.color || theme.text,
             fontWeight: el.bold || el.type === 'wordart' ? 700 : 400,
             fontStyle: el.italic ? 'italic' : undefined,
@@ -244,7 +266,16 @@ export default function SlideCanvas({
         return (
           <div
             key={el.id}
-            onMouseDown={(e) => startDrag(e, el, 'move')}
+            onMouseDown={(e) => {
+              if (isEditing) {
+                // En édition : on laisse le curseur se placer et on empêche
+                // le canvas de désélectionner l'élément (sinon l'édition
+                // s'arrêtait au premier clic).
+                e.stopPropagation();
+                return;
+              }
+              startDrag(e, el, 'move');
+            }}
             onDoubleClick={(e) => {
               if (readOnly || !textLike) return;
               e.stopPropagation();
@@ -281,6 +312,18 @@ export default function SlideCanvas({
                     style={{ cursor: hnd.cursor }}
                   />
                 ))}
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    enterEdit(el);
+                  }}
+                  className="absolute -top-3 -left-9 w-6 h-6 rounded-full bg-white border border-background-200 text-foreground-600 flex items-center justify-center cursor-pointer hover:bg-background-100"
+                  title="Modifier le texte"
+                >
+                  <i className="ri-edit-line text-xs"></i>
+                </button>
                 <button
                   type="button"
                   onMouseDown={(e) => e.stopPropagation()}

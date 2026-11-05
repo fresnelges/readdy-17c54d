@@ -21,6 +21,40 @@ export const RESTAURANT_TYPE_COMPTE = 2;
  */
 export const TYPE_COMPTE_CLIENT = 6;
 
+/**
+ * Id du type de compte « Createur de contenu » (table typecompte).
+ * On se base UNIQUEMENT sur l'ID : le libellé peut être renommé.
+ */
+export const TYPE_COMPTE_CREATEUR = 79;
+
+/**
+ * Id du type de compte « Association » (table typecompte).
+ * Un association n'a pas de boutique : elle a son propre espace de gestion.
+ */
+export const TYPE_COMPTE_ASSOCIATION = 80;
+
+/** Id du type de compte « Revendeur » (table typecompte). */
+export const TYPE_COMPTE_REVENDEUR = 47;
+
+/** Id du type de compte « Developers » (table typecompte). */
+export const TYPE_COMPTE_DEVELOPPEUR = 8;
+
+/** Vrai si le compte n'a pas de boutique marchande classique. */
+export function isSpecialAccount(typecompte: number | null | undefined): boolean {
+  const id = Number(typecompte);
+  return id === TYPE_COMPTE_REVENDEUR || id === TYPE_COMPTE_DEVELOPPEUR;
+}
+
+/** Vrai si le compte est un créateur de contenu. */
+export function isCreatorAccount(typecompte: number | null | undefined): boolean {
+  return Number(typecompte) === TYPE_COMPTE_CREATEUR;
+}
+
+/** Vrai si le compte est une association. */
+export function isAssociationAccount(typecompte: number | null | undefined): boolean {
+  return Number(typecompte) === TYPE_COMPTE_ASSOCIATION;
+}
+
 export interface StoreCapabilities {
   /** Le site public peut-il montrer des produits ? */
   products: boolean;

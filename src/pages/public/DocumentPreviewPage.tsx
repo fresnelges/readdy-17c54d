@@ -214,50 +214,142 @@ export default function DocumentPreviewPage() {
     if (active > items.length - 1) setActive(0);
   }, [items.length, active]);
 
+  /**
+   * Détecte le VRAI format d'un fichier partagé à partir de son contenu,
+   * puis de son extension. Le type enregistré au moment du partage peut être
+   * approximatif : c'est le contenu qui décide du lecteur à ouvrir.
+   */
+  const detectKind = (item: ShareItem | null): 'presentation' | 'pdf' | 'excel' | 'legacy-slides' | 'word' | 'unknown' => {
+    if (!item) return 'unknown';
+    const c = (item.content || {}) as Record<string, unknown>;
+    const deck = item.deck || c.deck;
+    if (deck && typeof deck === 'object') return 'presentation';
+    if (item.pdfBase64 || typeof c.pdfBase64 === 'string') return 'pdf';
+    if (Array.isArray(c.sheets) || (c.cells && typeof c.cells === 'object')) return 'excel';
+    if (Array.isArray(c.slides)) return 'legacy-slides';
+    const ext = (item.name || '').split('.').pop()?.toLowerCase() || '';
+    if (ext === 'pptx' || ext === 'ppt' || ext === 'key') return c.slides ? 'legacy-slides' : 'presentation';
+    if (ext === 'xlsx' || ext === 'xls' || ext === 'csv') return 'excel';
+    if (ext === 'pdf') return 'pdf';
+    if (item.html) return 'word';
+    if (item.type === 'presentation' || item.type === 'powerpoint') return 'legacy-slides';
+    if (item.type === 'excel') return 'excel';
+    if (item.type === 'pdf') return 'pdf';
+    if (item.type === 'word') return 'word';
+    return 'unknown';
+  };
+
+  const openFullscreen = (html: string) => {
+    const frame = document.createElement('iframe');
+    frame.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;border:0;background:#fff;z-index:9999;';
+    document.body.appendChild(frame);
+    const doc = frame.contentWindow?.document;
+    if (!doc) {
+      document.body.removeChild(frame);
+      return;
+    }
+    doc.open();
+    doc.write(html);
+    doc.close();
+  };
+
   const renderBody = () => {
     if (!current) return null;
-    const content = current.content;
+    const content = (current.content || {}) as Record<string, unknown>;
+    const kind = detectKind(current);
 
-    if (current.type === 'presentation' && current.deck) {
-      return <DeckViewer deck={current.deck as SlideDeck} title={current.name} />;
+    if (kind === 'presentation') {
+      const deck = (current.deck || content.deck) as SlideDeck;
+      return <DeckViewer deck={deck} title={current.name} />;
     }
 
-    if (current.type === 'pdf' && current.pdfBase64) {
+    if (kind === 'pdf') {
+      const pdfBase64 = current.pdfBase64 || String(content.pdfBase64 || '');
+      if (!pdfBase64) {
+        return (
+          <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-background-200/70 bg-background-100 py-16 text-center">
+            <i className="ri-file-pdf-2-line text-3xl text-foreground-300"></i>
+            <p className="text-sm text-foreground-600">Le fichier PDF n'a pas été joint à ce partage.</p>
+          </div>
+        );
+      }
+      const src = `data:application/pdf;base64,${pdfBase64}`;
       return (
         <div className="space-y-3">
-          <iframe
-            title={current.name}
-            src={`data:application/pdf;base64,${current.pdfBase64}`}
-            className="h-[74vh] w-full rounded-lg border border-background-200/70 bg-white"
-          />
-          <a
-            href={`data:application/pdf;base64,${current.pdfBase64}`}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 rounded-full bg-primary-500 px-4 py-2 text-xs font-semibold text-background-50 hover:bg-primary-600 whitespace-nowrap no-underline"
+          <iframe title={current.name} src={src} className="h-[74vh] w-full rounded-lg border border-background-200/70 bg-white" />
+          <button
+            onClick={() => openFullscreen(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${escapeHtml(current.name)}</title><style>html,body{margin:0;height:100%}iframe{width:100%;height:100%;border:0}</style></head><body><iframe src="${src}"></iframe></body></html>`)}
+            className="inline-flex items-center gap-1.5 rounded-full bg-primary-500 px-4 py-2 text-xs font-semibold text-background-50 hover:bg-primary-600 whitespace-nowrap cursor-pointer"
           >
             <i className="ri-fullscreen-line"></i>
             Ouvrir en plein écran
-          </a>
+          </button>
         </div>
       );
     }
 
-    if (current.type === 'excel' && content) {
-      return <ExcelPreview content={content} name={current.name} />;
+    if (kind === 'excel') {
+      return (
+        <div className="space-y-3">
+          <ExcelPreview content={content} name={current.name} />
+          <button
+            onClick={() =>
+              openFullscreen(
+                `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${escapeHtml(current.name)}</title><style>body{font-family:system-ui,Arial,sans-serif;padding:16px}table{border-collapse:collapse;font-size:12px}td,th{border:1px solid #ddd;padding:4px 6px}</style></head><body><h2>${escapeHtml(current.name)}</h2>${current.html || ''}</body></html>`,
+              )
+            }
+            className="inline-flex items-center gap-1.5 rounded-full bg-primary-500 px-4 py-2 text-xs font-semibold text-background-50 hover:bg-primary-600 whitespace-nowrap cursor-pointer"
+          >
+            <i className="ri-fullscreen-line"></i>
+            Afficher en plein écran
+          </button>
+        </div>
+      );
     }
 
-    if ((current.type === 'powerpoint' || current.type === 'presentation') && content) {
-      return <LegacySlidesPreview content={content} />;
+    if (kind === 'legacy-slides') {
+      return (
+        <div className="space-y-3">
+          <LegacySlidesPreview content={content} />
+          <button
+            onClick={() =>
+              openFullscreen(
+                `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${escapeHtml(current.name)}</title><style>body{font-family:system-ui,Arial,sans-serif;margin:0;background:#0f172a;color:#fff}section{width:100%;min-height:100vh;display:flex;flex-direction:column;justify-content:center;padding:8vh 8vw;box-sizing:border-box;page-break-after:always}h2{font-size:38px;margin:0 0 24px}p{font-size:20px;line-height:1.6;white-space:pre-wrap;margin:0}</style></head><body>${
+                  (Array.isArray(content.slides) ? (content.slides as { title?: string; body?: string }[]) : [])
+                    .map((s) => `<section><h2>${escapeHtml(s.title || '')}</h2><p>${escapeHtml(s.body || '')}</p></section>`)
+                    .join('')
+                }</body></html>`,
+              )
+            }
+            className="inline-flex items-center gap-1.5 rounded-full bg-primary-500 px-4 py-2 text-xs font-semibold text-background-50 hover:bg-primary-600 whitespace-nowrap cursor-pointer"
+          >
+            <i className="ri-fullscreen-line"></i>
+            Afficher en plein écran
+          </button>
+        </div>
+      );
     }
 
     if (current.html) {
       return (
-        <div className="rounded-xl border border-background-200/70 bg-white p-6 md:p-10">
-          <div
-            className="prose max-w-none overflow-x-auto text-sm leading-relaxed text-foreground-800"
-            dangerouslySetInnerHTML={{ __html: current.html }}
-          />
+        <div className="space-y-3">
+          <div className="rounded-xl border border-background-200/70 bg-white p-6 md:p-10">
+            <div
+              className="prose max-w-none overflow-x-auto text-sm leading-relaxed text-foreground-800"
+              dangerouslySetInnerHTML={{ __html: current.html }}
+            />
+          </div>
+          <button
+            onClick={() =>
+              openFullscreen(
+                `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${escapeHtml(current.name)}</title><style>body{font-family:Georgia,serif;max-width:820px;margin:0 auto;padding:40px 24px;line-height:1.75;color:#1f2937}table{border-collapse:collapse;width:100%}td,th{border:1px solid #ccc;padding:6px 8px}img{max-width:100%}</style></head><body>${current.html}</body></html>`,
+              )
+            }
+            className="inline-flex items-center gap-1.5 rounded-full bg-primary-500 px-4 py-2 text-xs font-semibold text-background-50 hover:bg-primary-600 whitespace-nowrap cursor-pointer"
+          >
+            <i className="ri-fullscreen-line"></i>
+            Lire en plein écran
+          </button>
         </div>
       );
     }

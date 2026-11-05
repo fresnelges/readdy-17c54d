@@ -16,6 +16,7 @@ import VendorOverview from './components/VendorOverview';
 import VendorReservations from './components/VendorReservations';
 import VendorCategoryCard from './components/VendorCategoryCard';
 import VendorSettings from './components/VendorSettings';
+import InstallAppCard from '@/components/feature/InstallAppCard';
 import {
   fetchVendorRelation,
   setVendorFeaturedAnnonce,
@@ -86,6 +87,9 @@ export default function VendeurEspacePage() {
   const { tenant } = useTenant();
 
   const [tab, setTab] = useState<Tab>('overview');
+  // Menu latéral : repliable sur ordinateur, tiroir sur mobile.
+  const [navCollapsed, setNavCollapsed] = useState(false);
+  const [navOpenMobile, setNavOpenMobile] = useState(false);
   const [relation, setRelation] = useState<VendorRelation | null>(null);
   const [relationLoading, setRelationLoading] = useState(true);
   const [produits, setProduits] = useState<AnnonceItem[]>([]);
@@ -315,10 +319,10 @@ export default function VendeurEspacePage() {
       );
     }
     return (
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 md:grid-cols-3 gap-2.5 md:gap-3">
         {list.map((p) => (
           <div key={p.id} className="bg-background-50 border border-background-200/70 rounded-lg overflow-hidden group flex flex-col">
-            <div className="aspect-[4/3] bg-background-100 relative">
+            <div className="aspect-[16/10] bg-background-100 relative">
               {p.image ? (
                 <img src={p.image} alt={p.titre} className="w-full h-full object-cover object-top" />
               ) : (
@@ -346,23 +350,23 @@ export default function VendeurEspacePage() {
                 </span>
               )}
             </div>
-            <div className="p-4 flex flex-col flex-1">
-              <h3 className="text-sm font-semibold text-foreground-900 truncate mb-1">{p.titre}</h3>
-              <div className="flex items-center justify-between mb-3">
-                <span className="text-sm font-bold text-primary-600">
+            <div className="p-2.5 md:p-3 flex flex-col flex-1">
+              <h3 className="text-xs md:text-sm font-semibold text-foreground-900 truncate mb-1">{p.titre}</h3>
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-xs md:text-sm font-bold text-primary-600">
                   {p.prix ? `${Number(p.prix).toLocaleString()} ${currency}` : '—'}
                 </span>
                 {p.ville && (
-                  <span className="text-[11px] text-foreground-400 flex items-center gap-1">
+                  <span className="hidden sm:flex text-[10px] text-foreground-400 items-center gap-1">
                     <i className="ri-map-pin-line"></i>
                     {p.ville}
                   </span>
                 )}
               </div>
-              <div className="flex items-center gap-1.5 mt-auto">
+              <div className="flex items-center gap-1 mt-auto flex-wrap">
                 <button
                   onClick={() => openEdit(p)}
-                  className="flex-1 h-8 rounded-md bg-background-100 hover:bg-background-200/70 text-[11px] font-medium text-foreground-700 transition-colors cursor-pointer flex items-center justify-center gap-1"
+                  className="flex-1 h-7 rounded-md bg-background-100 hover:bg-background-200/70 text-[10px] font-medium text-foreground-700 transition-colors cursor-pointer flex items-center justify-center gap-1"
                 >
                   <i className="ri-edit-line"></i>Modifier
                 </button>
@@ -490,34 +494,64 @@ export default function VendeurEspacePage() {
           </div>
         )}
 
-        <div className="flex flex-col lg:flex-row gap-6">
-          {/* Barre latérale */}
-          <aside className="lg:w-60 flex-shrink-0">
-            <nav className="flex lg:flex-col gap-1 overflow-x-auto lg:overflow-visible pb-2 lg:pb-0">
-              {NAV.map((item) => (
+        <div className="flex flex-col lg:flex-row gap-4 lg:gap-6">
+          {/* Barre latérale : repliable sur ordinateur, tiroir sur mobile */}
+          <aside className={`flex-shrink-0 w-full ${navCollapsed ? 'lg:w-[68px]' : 'lg:w-60'}`}>
+            <div className="lg:sticky lg:top-4 rounded-xl border border-background-200/70 bg-background-50 p-2">
+              <div className="flex items-center justify-between gap-2 px-1.5 pb-2 mb-1.5 border-b border-background-200/70">
+                <span className={`text-[10px] font-semibold uppercase tracking-wider text-foreground-400 ${navCollapsed ? 'lg:hidden' : ''}`}>
+                  Navigation
+                </span>
                 <button
-                  key={item.key}
-                  onClick={() => setTab(item.key)}
-                  className={`flex items-center gap-2.5 px-3.5 py-2.5 rounded-lg text-sm font-medium whitespace-nowrap transition-colors cursor-pointer ${
-                    tab === item.key
-                      ? 'bg-primary-500 text-background-50'
-                      : 'text-foreground-600 hover:bg-background-100'
-                  }`}
+                  type="button"
+                  onClick={() => setNavCollapsed((v) => !v)}
+                  className="hidden lg:flex w-8 h-8 rounded-lg items-center justify-center text-foreground-600 hover:bg-background-100 transition-colors cursor-pointer"
+                  title={navCollapsed ? 'Déplier le menu' : 'Plier le menu'}
                 >
-                  <i className={`${item.icon} text-base`}></i>
-                  {item.label}
-                  {item.key === 'reservations' && reservationCount > 0 && (
-                    <span
-                      className={`ml-auto min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-bold flex items-center justify-center ${
-                        tab === item.key ? 'bg-background-50 text-primary-600' : 'bg-primary-500 text-background-50'
-                      }`}
-                    >
-                      {reservationCount > 99 ? '99+' : reservationCount}
-                    </span>
-                  )}
+                  <i className={navCollapsed ? 'ri-menu-unfold-line' : 'ri-menu-fold-line'}></i>
                 </button>
-              ))}
-            </nav>
+                <button
+                  type="button"
+                  onClick={() => setNavOpenMobile((v) => !v)}
+                  className="lg:hidden flex items-center gap-1.5 h-9 px-3 rounded-lg bg-background-100 text-foreground-700 text-xs font-semibold cursor-pointer whitespace-nowrap"
+                  title="Afficher le menu"
+                >
+                  <i className={navOpenMobile ? 'ri-close-line' : 'ri-menu-line'}></i>
+                  {NAV.find((n) => n.key === tab)?.label || 'Menu'}
+                </button>
+              </div>
+              <nav className={`flex-col gap-1 ${navOpenMobile ? 'flex' : 'hidden'} lg:flex`}>
+                {NAV.map((item) => (
+                  <button
+                    key={item.key}
+                    onClick={() => {
+                      setTab(item.key);
+                      setNavOpenMobile(false);
+                    }}
+                    title={item.label}
+                    className={`flex items-center gap-2.5 rounded-lg text-sm font-medium whitespace-nowrap transition-colors cursor-pointer py-2.5 ${
+                      navCollapsed ? 'lg:justify-center lg:px-0 lg:h-10' : 'px-3.5'
+                    } ${
+                      tab === item.key
+                        ? 'bg-primary-500 text-background-50'
+                        : 'text-foreground-600 hover:bg-background-100'
+                    }`}
+                  >
+                    <i className={`${item.icon} text-base`}></i>
+                    <span className={navCollapsed ? 'lg:hidden' : ''}>{item.label}</span>
+                    {item.key === 'reservations' && reservationCount > 0 && (
+                      <span
+                        className={`ml-auto min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-bold flex items-center justify-center ${
+                          tab === item.key ? 'bg-background-50 text-primary-600' : 'bg-primary-500 text-background-50'
+                        } ${navCollapsed ? 'lg:hidden' : ''}`}
+                      >
+                        {reservationCount > 99 ? '99+' : reservationCount}
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </nav>
+            </div>
           </aside>
 
           {/* Contenu */}
@@ -617,21 +651,25 @@ function ContentSwitch({
   switch (tab) {
     case 'overview':
       return (
-        <VendorOverview
-          counts={{
-            produits: produits.length,
-            services: services.length,
-            annonces: annonces.length,
-            publies: publishedCount,
-          }}
-          vendorId={user.id}
-          commandes={commandes}
-          reservations={reservationStats}
-          currency={currency}
-          pendingCount={commandes.filter((c) => orderStatusOf(c) === 'En attente').length}
-          onGoto={onGoto as (t: 'produits' | 'services' | 'annonces' | 'reservations' | 'categorie') => void}
-          onNewAnnonce={onNew}
-        />
+        <div className="space-y-5">
+          <VendorOverview
+            counts={{
+              produits: produits.length,
+              services: services.length,
+              annonces: annonces.length,
+              publies: publishedCount,
+            }}
+            vendorId={user.id}
+            commandes={commandes}
+            reservations={reservationStats}
+            currency={currency}
+            pendingCount={commandes.filter((c) => orderStatusOf(c) === 'En attente').length}
+            onGoto={onGoto as (t: 'produits' | 'services' | 'annonces' | 'reservations' | 'categorie') => void}
+            onNewAnnonce={onNew}
+          />
+          {/* Installation de l'application (PWA) sur mobile et ordinateur */}
+          <InstallAppCard variant="merchant" />
+        </div>
       );
 
     case 'produits':

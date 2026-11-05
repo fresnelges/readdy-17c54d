@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
-import { TYPE_COMPTE_CLIENT } from '@/lib/accountType';
+import { TYPE_COMPTE_CLIENT, isAssociationAccount, isCreatorAccount } from '@/lib/accountType';
 
 /**
  * Ancienne page « Missions » séparée : elle est remplacée par l'onglet
@@ -17,6 +17,15 @@ export default function MissionsPage() {
     if (loading) return;
     if (!user) {
       navigate('/login?redirect=/mon-compte/missions', { replace: true });
+      return;
+    }
+    // Créateurs de contenu : espace Missions & collaborations dédié.
+    if (isCreatorAccount(user.typecompte)) {
+      navigate('/createur/missions', { replace: true });
+      return;
+    }
+    if (isAssociationAccount(user.typecompte)) {
+      navigate('/association/projets', { replace: true });
       return;
     }
     const isClient = Number(user.typecompte) === TYPE_COMPTE_CLIENT;

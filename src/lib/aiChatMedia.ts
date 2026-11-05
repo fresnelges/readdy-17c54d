@@ -39,15 +39,25 @@ function parseMaybeJsonArray(value: unknown): unknown[] {
   if (Array.isArray(value)) return value;
   if (typeof value === 'string') {
     const trimmed = value.trim();
+    if (!trimmed) return [];
     if (trimmed.startsWith('[')) {
       try {
         const parsed = JSON.parse(trimmed);
         if (Array.isArray(parsed)) return parsed;
       } catch {
-        /* pas du JSON : on prend la chaîne telle quelle */
+        /* pas du JSON : on traite la chaîne ci-dessous */
       }
     }
-    if (trimmed) return [trimmed];
+    // Plusieurs URLs peuvent être stockées dans une seule chaîne, séparées
+    // par « | » (c'est le format des images de services). On les éclate pour
+    // que la galerie puisse réellement faire défiler les visuels.
+    if (trimmed.includes('|')) {
+      return trimmed
+        .split('|')
+        .map((part) => part.trim())
+        .filter(Boolean);
+    }
+    return [trimmed];
   }
   return [];
 }

@@ -98,6 +98,7 @@ export default function PresentationAiPanel({
   const [sessions, setSessions] = useState<EditorChatSession[]>([]);
   const [sessionId, setSessionId] = useState(() => makeSessionId());
   const [chartTarget, setChartTarget] = useState(currentSlide + 1);
+  const [deckTarget, setDeckTarget] = useState(currentSlide + 1);
   const [appliedKey, setAppliedKey] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const resizingRef = useRef(false);
@@ -108,6 +109,7 @@ export default function PresentationAiPanel({
 
   useEffect(() => {
     setChartTarget(currentSlide + 1);
+    setDeckTarget(currentSlide + 1);
   }, [currentSlide]);
 
   useEffect(() => {
@@ -388,17 +390,36 @@ export default function PresentationAiPanel({
                             : 'Ajouter à la présentation'}
                       </button>
                       {slideCount > 0 && (
-                        <button
-                          onClick={() => {
-                            const target = (parsed.target ?? currentSlide);
-                            onApplySlides(parsed.slides, 'edit', target);
-                            setAppliedKey(`${keyBase}-edit`);
-                          }}
-                          className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-md border border-background-200/70 bg-background-50 text-foreground-700 text-[11px] font-medium hover:bg-background-100 cursor-pointer"
-                        >
-                          <i className="ri-edit-line"></i>
-                          Remplacer la diapositive {Math.min(slideCount, (parsed.target ?? currentSlide) + 1)}
-                        </button>
+                        <div className="space-y-1.5">
+                          <div className="flex items-center gap-2">
+                            <label className="text-[10px] text-foreground-500 whitespace-nowrap" htmlFor={`deck-target-${keyBase}`}>
+                              Diapositive cible
+                            </label>
+                            <input
+                              id={`deck-target-${keyBase}`}
+                              type="number"
+                              min={1}
+                              max={Math.max(1, slideCount)}
+                              value={deckTarget}
+                              onChange={(e) => setDeckTarget(Number(e.target.value) || 1)}
+                              className="w-16 px-2 py-1 rounded-md border border-background-200/70 text-xs"
+                            />
+                            <span className="text-[10px] text-foreground-400">sur {slideCount}</span>
+                          </div>
+                          <button
+                            onClick={() => {
+                              const target = Math.min(Math.max(1, deckTarget), Math.max(1, slideCount)) - 1;
+                              onApplySlides(parsed.slides, 'edit', parsed.target ?? target);
+                              setAppliedKey(`${keyBase}-edit`);
+                            }}
+                            className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-md border border-background-200/70 bg-background-50 text-foreground-700 text-[11px] font-medium hover:bg-background-100 cursor-pointer"
+                          >
+                            <i className={appliedKey === `${keyBase}-edit` ? 'ri-check-line' : 'ri-edit-line'}></i>
+                            {appliedKey === `${keyBase}-edit`
+                              ? 'Diapositive mise à jour'
+                              : `Remplacer la diapositive ${Math.min(Math.max(1, deckTarget), Math.max(1, slideCount))}`}
+                          </button>
+                        </div>
                       )}
                     </div>
                   )}

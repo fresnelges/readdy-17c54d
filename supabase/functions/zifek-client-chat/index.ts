@@ -570,14 +570,22 @@ async function searchServices(supabase: any, terms: string[], location?: string)
       if (placed && !svcVille.includes(loc) && !svcPays.includes(loc) && !ownerVille.includes(loc)) continue;
     }
 
+    // 🖼️ `product_image` peut contenir plusieurs URLs séparées par « | » :
+    // on les éclate pour que le chat IA affiche une vraie galerie.
+    const svcImages = String(svc.product_image || "")
+      .split("|")
+      .map((u) => u.trim())
+      .filter(Boolean);
+
     results.push({
       type: "service",
       id: svc.id,
       name: svc.titre,
       description: svc.description,
       price: svc.prix,
-      image: svc.product_image,
-      media: svc.product_image,
+      currency: svc.currency || null,
+      image: svcImages[0] || null,
+      media: svcImages,
       videos: svc.video,
       ville: svc.ville,
       pays: svc.pays,
@@ -1158,7 +1166,7 @@ async function searchHebergements(supabase: any, terms: string[], location?: str
   try {
     let query = supabase
       .from('hebergement_properties')
-      .select('id, name, type, description, city, country, price, currency, cover_image, capacity')
+      .select('id, name, type, description, city, country, price, currency, cover_image, capacity, merchant_id, owner_id, booking_mode')
       .eq('published', true);
     const filter = buildOrFilter(terms, ['name', 'description', 'city']);
     if (filter) query = query.or(filter);
@@ -1166,23 +1174,81 @@ async function searchHebergements(supabase: any, terms: string[], location?: str
     const rows = (data || []) as Array<Record<string, unknown>>;
     if (rows.length === 0) return [];
     const loc = location ? normLoc(location) : '';
-    return rows
-      .filter((h) => !loc || !h.city || normLoc(h.city).includes(loc) || normLoc(h.country).includes(loc))
-      .map((h) => ({
+    const kept = rows.filter((h) => !loc || !h.city || normLoc(h.city).includes(loc) || normLoc(h.country).includes(loc));
+    if (kept.length === 0) return [];
+
+    // 🖼️ Galerie : les photos additionnelles d'un logement vivent dans
+    // `hebergement_media`. On les charge en un seul lot pour que le chat IA
+    // affiche un vrai diaporama (et non une seule image de couverture).
+    const propIds = kept.map((h) => Number(h.id)).filter((n) => Number.isFinite(n) && n > 0);
+    const mediaMap: Record<number, string[]> = {};
+    if (propIds.length > 0) {
+      const { data: mediaRows } = await supabase
+        .from('hebergement_media')
+        .select('property_id, url, type, sort_order, is_cover')
+        .in('property_id', propIds)
+        .order('sort_order', { ascending: true });
+      ((mediaRows || []) as Array<Record<string, unknown>>).forEach((m) => {
+        const pid = Number(m.property_id);
+        const url = typeof m.url === 'string' ? m.url.trim() : '';
+        const kind = String(m.type || '').toLowerCase();
+        if (!Number.isFinite(pid) || !url || kind === 'video') return;
+        if (!mediaMap[pid]) mediaMap[pid] = [];
+        if (!mediaMap[pid].includes(url)) mediaMap[pid].push(url);
+      });
+    }
+
+    // 🏪 Propriétaire du logement : permet d'ouvrir la fiche commerce
+    // (produits, services, hébergements) directement depuis le chat.
+    const ownerIds = Array.from(new Set(
+      kept.map((h) => Number(h.merchant_id || h.owner_id)).filter((n) => Number.isFinite(n) && n > 0),
+    ));
+    const ownerMap: Record<number, Record<string, unknown>> = {};
+    if (ownerIds.length > 0) {
+      const { data: owners } = await supabase
+        .from('users')
+        .select('id, name, nomcommerce, user_name, telephone, Ville, Pays, monaie, image')
+        .in('id', ownerIds);
+      (owners || []).forEach((o: Record<string, unknown>) => { ownerMap[o.id as number] = o; });
+    }
+
+    return kept.map((h) => {
+      const pid = Number(h.id);
+      const gallery = mediaMap[pid] || [];
+      const cover = typeof h.cover_image === 'string' ? h.cover_image.trim() : '';
+      const media = [cover, ...gallery].filter((u, i, arr) => !!u && arr.indexOf(u) === i);
+      const owner = ownerMap[Number(h.merchant_id || h.owner_id)] || null;
+      return {
         type: 'service',
         id: h.id,
         name: h.name,
         description: h.description,
         price: h.price,
         currency: h.currency,
-        image: h.cover_image,
+        image: cover || media[0] || null,
+        media,
+        videos: null,
         ville: h.city,
         pays: h.country,
+        capacity: h.capacity ?? null,
+        duration: null,
         category: h.type || 'Hébergement',
         source: 'hebergement',
+        booking_enabled: true,
         href: `/hebergement/${h.id}`,
-        boutique: null,
-      }));
+        boutique: owner ? {
+          id: owner.id,
+          name: owner.nomcommerce || owner.name,
+          user_name: owner.user_name,
+          telephone: owner.telephone,
+          ville: owner.Ville,
+          pays: owner.Pays,
+          image: owner.image,
+          currency: (owner.monaie as string) || null,
+          url: `https://${owner.user_name}.zifek.fr`,
+        } : null,
+      };
+    });
   } catch {
     return [];
   }

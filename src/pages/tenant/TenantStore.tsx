@@ -42,6 +42,7 @@ import VendeurEspacePage from './vendeur/page';
 import VendorAppHost from './vendeur/VendorAppHost';
 import FacebookPixel from '@/components/feature/FacebookPixel';
 import TenantVisitTracker, { ProductViewTracker } from '@/components/feature/TenantVisitTracker';
+import CreatorRefTracker from '@/components/feature/CreatorRefTracker';
 import { getStoreCapabilities } from '@/lib/accountType';
 import CustomPage from '@/pages/public/CustomPage';
 import MyLinksPage from './MyLinksPage';
@@ -170,6 +171,9 @@ export default function TenantStore() {
 
         {/* Comptage des visites du site public (alimente les statistiques du marchand) */}
         <TenantVisitTracker />
+
+        {/* Liens & codes promo des créateurs : clic réel via ?ref=CODE */}
+        <CreatorRefTracker />
 
         <TenantSiteGate>
           <TenantThemeShell>

@@ -476,6 +476,13 @@ export function TenantProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     resolveTenant();
+    // ⏱️ Délai maximal : si la résolution du domaine traîne (réseau lent),
+    // on libère l'affichage au lieu de laisser l'écran bloqué sur le
+    // chargement. L'application (ou le site public) s'affiche alors.
+    const guard = setTimeout(() => {
+      setState((prev) => (prev.loading ? { ...prev, loading: false } : prev));
+    }, 12000);
+    return () => clearTimeout(guard);
   }, [resolveTenant]);
 
   const value: TenantContextType = {

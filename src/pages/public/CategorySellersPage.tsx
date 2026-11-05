@@ -307,8 +307,13 @@ export default function CategorySellersPage() {
                   return (
                     <div
                       key={s.userId}
-                      className="bg-background-50 border border-background-200/70 rounded-lg p-5 hover:border-background-300/60 transition-colors"
+                      className="bg-background-50 border border-background-200/70 rounded-lg overflow-hidden hover:border-background-300/60 transition-colors"
                     >
+                      <Link
+                        to={`/boutique/${s.userId}`}
+                        className="block p-5 pb-3 no-underline hover:bg-background-100/50 transition-colors"
+                        title={`Ouvrir la boutique ${s.nomcommerce}`}
+                      >
                       <div className="flex items-center gap-3 mb-3">
                         <div className="w-12 h-12 rounded-full bg-background-100 overflow-hidden flex items-center justify-center flex-shrink-0">
                           {img ? (
@@ -350,17 +355,18 @@ export default function CategorySellersPage() {
                       {s.description && (
                         <p className="text-xs text-foreground-500 line-clamp-2 mb-3">{s.description}</p>
                       )}
-                      <div className="flex items-center justify-between gap-3 pt-3 border-t border-background-200/70">
+                      </Link>
+                      <div className="flex items-center justify-between gap-3 px-5 pb-4 pt-3 border-t border-background-200/70">
                         <span className="text-[11px] text-foreground-400">
                           {count} contenu{count > 1 ? 's' : ''}
                         </span>
                         <div className="flex items-center gap-1.5">
                           <Link
                             to={`/boutique/${s.userId}`}
-                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-[11px] font-medium bg-background-100 text-foreground-700 hover:bg-background-200/70 transition-colors no-underline whitespace-nowrap"
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-[11px] font-semibold bg-primary-500 text-background-50 hover:bg-primary-600 transition-colors no-underline whitespace-nowrap"
                           >
                             <i className="ri-store-2-line"></i>
-                            Boutique
+                            Voir la boutique
                           </Link>
                           {s.telephone && (
                             <a

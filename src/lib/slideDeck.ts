@@ -42,6 +42,8 @@ export interface DeckElement {
   color?: string;
   /** Taille de police en % de la largeur du canvas (ex. 4 = 4 %). */
   fontSize?: number;
+  /** Police de l'élément : 'heading' (titres) ou 'body' (texte courant). */
+  fontFamily?: 'heading' | 'body';
   bold?: boolean;
   italic?: boolean;
   underline?: boolean;
@@ -333,6 +335,7 @@ export function normalizeElement(el: DeckElement, theme: DeckTheme): DeckElement
     radius: el.radius,
     color: el.color || theme.text,
     fontSize: el.fontSize || 3,
+    fontFamily: el.fontFamily === 'heading' ? 'heading' : 'body',
     bold: el.bold,
     italic: el.italic,
     underline: el.underline,
@@ -360,6 +363,81 @@ export function deckToLegacySlides(deck: SlideDeck): { id: string; title: string
       .join('\n');
     return { id: s.id, title, body, bg: s.bg };
   });
+}
+
+const DECOR_BACKGROUNDS = ['#ffffff', '#fbf7f0', '#f1f5f9', '#ecfdf5', '#fff7ed', '#fefce8'];
+
+/**
+ * Habillage automatique d'une diapositive générée :
+ *  • fond teinté (palette de la présentation) si aucun fond n'est défini ;
+ *  • bandeau d'accent en haut de la diapositive (forme) ;
+ *  • filet d'accent sous le titre ;
+ *  • titre coloré (couleur primaire) et typographie de titre.
+ * L'habillage ne s'applique que si la diapositive n'a pas déjà de formes,
+ * pour ne jamais écraser une mise en page voulue par l'IA ou l'utilisateur.
+ */
+export function decorateSlide(slide: DeckSlide, theme: DeckTheme, index = 0): DeckSlide {
+  const elements = slide.elements.map((el) => ({ ...el }));
+  const hasShape = elements.some((el) => el.type === 'shape');
+  const bg = !slide.bg || slide.bg.toLowerCase() === '#ffffff'
+    ? DECOR_BACKGROUNDS[index % DECOR_BACKGROUNDS.length]
+    : slide.bg;
+
+  const titleEl = elements.find((el) => el.type === 'text' || el.type === 'wordart');
+  if (titleEl) {
+    titleEl.fontFamily = titleEl.fontFamily || 'heading';
+    titleEl.bold = true;
+    if (!titleEl.color || titleEl.color === '#1f2937') titleEl.color = theme.primary;
+  }
+
+  // Typographie : les autres textes restent en corps de texte.
+  elements.forEach((el) => {
+    if ((el.type === 'text' || el.type === 'wordart') && el !== titleEl) {
+      el.fontFamily = el.fontFamily || 'body';
+    }
+  });
+
+  if (!hasShape) {
+    elements.unshift(
+      {
+        id: uid('shape'),
+        type: 'shape',
+        x: 0,
+        y: 0,
+        w: 100,
+        h: 1.4,
+        fill: theme.primary,
+        shape: 'rect',
+        opacity: 1,
+      },
+      {
+        id: uid('shape'),
+        type: 'shape',
+        x: 6,
+        y: 0,
+        w: 16,
+        h: 2.6,
+        fill: theme.accent,
+        shape: 'rect',
+        opacity: 1,
+      },
+    );
+    if (titleEl) {
+      elements.push({
+        id: uid('shape'),
+        type: 'shape',
+        x: 7,
+        y: Math.min(94, titleEl.y + titleEl.h + 1),
+        w: 12,
+        h: 0.9,
+        fill: theme.accent,
+        shape: 'rect',
+        opacity: 1,
+      });
+    }
+  }
+
+  return { ...slide, bg, elements };
 }
 
 export function escapeHtml(value: string): string {
@@ -423,14 +501,20 @@ export function parseDeckFromAi(raw: unknown): DeckSlide[] {
       }
       elements.push(base);
     });
-    slides.push({
-      id: uid('slide'),
-      title: String(slide.title || `Diapositive ${index + 1}`),
-      bg: String(slide.bg || theme.background),
-      transition: 'fade',
-      notes: String(slide.notes || ''),
-      elements: elements.length ? elements : buildLayout('titleBody', theme, theme.background).elements,
-    });
+    slides.push(
+      decorateSlide(
+        {
+          id: uid('slide'),
+          title: String(slide.title || `Diapositive ${index + 1}`),
+          bg: String(slide.bg || ''),
+          transition: 'fade',
+          notes: String(slide.notes || ''),
+          elements: elements.length ? elements : buildLayout('titleBody', theme, theme.background).elements,
+        },
+        theme,
+        index,
+      ),
+    );
   });
   return slides;
 }
@@ -457,15 +541,19 @@ export function slidesFromPlainText(text: string, theme: DeckTheme): DeckSlide[]
         elements: [textElement(`<b>${escapeHtml(title)}</b>`, { x: 10, y: 36, w: 80, h: 20, fontSize: 8, align: 'center' }, theme)],
       };
     }
-    return {
-      id: uid('slide'),
-      title,
-      bg: theme.background,
-      transition: 'fade',
-      elements: [
-        textElement(`<b>${escapeHtml(title)}</b>`, { x: 7, y: 8, w: 86, h: 14, fontSize: isHeading ? 4.8 : 4, color: theme.primary }, theme),
-        textElement(escapeHtml(body || '').replace(/\n/g, '<br>'), { x: 7, y: 26, w: 86, h: 60, fontSize: 2.9 }, theme),
-      ],
-    };
+    return decorateSlide(
+      {
+        id: uid('slide'),
+        title,
+        bg: '',
+        transition: 'fade',
+        elements: [
+          textElement(`<b>${escapeHtml(title)}</b>`, { x: 7, y: 8, w: 86, h: 14, fontSize: isHeading ? 4.8 : 4, color: theme.primary, fontFamily: 'heading' }, theme),
+          textElement(escapeHtml(body || '').replace(/\n/g, '<br>'), { x: 7, y: 26, w: 86, h: 60, fontSize: 2.9, fontFamily: 'body' }, theme),
+        ],
+      },
+      theme,
+      index,
+    );
   });
 }

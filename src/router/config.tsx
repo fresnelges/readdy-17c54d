@@ -16,7 +16,16 @@ import ClientDocumentsPage from "../pages/client/documents/page";
 import ClientDocumentDetailPage from "../pages/client/documents/detail/page";
 import ClientMissionDetailPage from "../pages/client/dashboard/missions/detail/page";
 import ClientAppHost from "../pages/client/apps/ClientAppHost";
-import DashboardPage from "../pages/dashboard/page";
+import DashboardHome from "../pages/dashboard/DashboardHome";
+import CreatorLayout from "../pages/creator/CreatorLayout";
+import CreatorHomePage from "../pages/creator/page";
+import CreatorMissionsPage from "../pages/creator/missions/page";
+import CreatorStatsPage from "../pages/creator/stats/page";
+import CreatorLinksPage from "../pages/creator/liens/page";
+import CreatorProfessionalsPage from "../pages/creator/professionnels/page";
+import CreatorProfilePage from "../pages/creator/profil/page";
+import AssociationLayout from "../pages/association/AssociationLayout";
+import AssociationPage from "../pages/association/page";
 import DashboardLayout from "../components/feature/DashboardLayout";
 import ProductsPage from "../pages/dashboard/products/page";
 import NewProductPage from "../pages/dashboard/products/new/page";
@@ -469,11 +478,33 @@ const routes: RouteObject[] = [
     path: "/missions-campagnes",
     element: <MissionsCampagnesPage />,
   },
+  // ── Espace « Createur de contenu » (typecompte 79) ─────────
+  {
+    path: "/createur",
+    element: <CreatorLayout />,
+    children: [
+      { index: true, element: <CreatorHomePage /> },
+      { path: "missions", element: <CreatorMissionsPage /> },
+      { path: "stats", element: <CreatorStatsPage /> },
+      { path: "liens", element: <CreatorLinksPage /> },
+      { path: "professionnels", element: <CreatorProfessionalsPage /> },
+      { path: "profil", element: <CreatorProfilePage /> },
+    ],
+  },
+  // ── Espace « Association » (typecompte 80) ─────────────────
+  {
+    path: "/association",
+    element: <AssociationLayout />,
+    children: [
+      { index: true, element: <AssociationPage /> },
+      { path: ":section", element: <AssociationPage /> },
+    ],
+  },
   {
     path: "/dashboard",
     element: <DashboardLayout />,
     children: [
-      { index: true, element: <DashboardPage /> },
+      { index: true, element: <DashboardHome /> },
       { path: "restaurant", element: <RestaurantDashboardPage /> },
       { path: "core", element: <DashboardCorePage /> },
       { path: "users", element: <DashboardUsersPage /> },

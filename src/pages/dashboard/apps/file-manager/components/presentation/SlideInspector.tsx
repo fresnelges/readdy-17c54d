@@ -67,7 +67,7 @@ export default function SlideInspector({
             <span className="text-xs font-semibold text-foreground-800">
               {selected.type === 'text' ? 'Zone de texte' : selected.type === 'wordart' ? 'WordArt' : selected.type === 'shape' ? 'Forme' : selected.type === 'image' ? 'Image' : selected.type === 'chart' ? 'Graphique' : selected.type === 'table' ? 'Tableau' : selected.type === 'video' ? 'Vidéo' : 'Ligne'}
             </span>
-            <span className="text-[10px] text-foreground-400">#{deck.slides.length ? '1' : '1'}</span>
+            <span className="text-[10px] text-foreground-400">{deck.slides.length} diapo</span>
           </div>
 
           <div className="grid grid-cols-2 gap-2">
@@ -134,16 +134,53 @@ export default function SlideInspector({
 
           {['text', 'wordart', 'table', 'chart'].includes(selected.type) && (
             <>
-              <Field label={`Taille du texte (${selected.fontSize ?? 3})`}>
-                <input
-                  type="range"
-                  min={1.2}
-                  max={12}
-                  step={0.2}
-                  value={selected.fontSize ?? 3}
-                  onChange={(e) => set({ fontSize: Number(e.target.value) })}
-                  className="w-full accent-primary-500 cursor-pointer"
-                />
+              <div className="grid grid-cols-2 gap-2">
+                <Field label="Taille du texte">
+                  <NumberInput
+                    value={selected.fontSize ?? 3}
+                    suffix="%"
+                    onChange={(v) => set({ fontSize: Math.min(24, Math.max(0.8, v)) })}
+                  />
+                </Field>
+                <Field label="Typographie">
+                  <select
+                    value={selected.fontFamily || 'body'}
+                    onChange={(e) => set({ fontFamily: e.target.value as 'heading' | 'body' })}
+                    className="w-full h-[30px] px-2 rounded-md border border-background-200/70 bg-white text-xs text-foreground-800 cursor-pointer"
+                  >
+                    <option value="heading">Titre (serif)</option>
+                    <option value="body">Texte (sans serif)</option>
+                  </select>
+                </Field>
+              </div>
+              <Field label="Réglage fin de la taille">
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => set({ fontSize: Math.max(0.8, (selected.fontSize ?? 3) - 0.4) })}
+                    className="w-6 h-6 rounded-md bg-white border border-background-200/70 text-foreground-600 hover:bg-background-100 cursor-pointer"
+                    title="Réduire"
+                  >
+                    <i className="ri-subtract-line text-xs"></i>
+                  </button>
+                  <input
+                    type="range"
+                    min={1}
+                    max={16}
+                    step={0.2}
+                    value={selected.fontSize ?? 3}
+                    onChange={(e) => set({ fontSize: Number(e.target.value) })}
+                    className="flex-1 accent-primary-500 cursor-pointer"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => set({ fontSize: Math.min(24, (selected.fontSize ?? 3) + 0.4) })}
+                    className="w-6 h-6 rounded-md bg-white border border-background-200/70 text-foreground-600 hover:bg-background-100 cursor-pointer"
+                    title="Agrandir"
+                  >
+                    <i className="ri-add-line text-xs"></i>
+                  </button>
+                </div>
               </Field>
               <div className="flex items-center gap-1">
                 {[

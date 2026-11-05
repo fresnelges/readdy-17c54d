@@ -115,24 +115,31 @@ export async function fetchVendorStats(
   const stats: VendorStats = { ...EMPTY_VENDOR_STATS };
 
   try {
-    // ── Visites de la vitrine ──
+    // ── Visites de la vitrine (boutique + site public du marchand) ──
     if (vendorId) {
-      const [cur, prev] = await Promise.all([
+      const [cur, prev, siteCur, sitePrev] = await Promise.all([
         countWithRange('visiteboutique', 'boutique_id', vendorId, range.from, range.to),
         countWithRange('visiteboutique', 'boutique_id', vendorId, range.prevFrom, range.prevTo),
+        countWithRange('visitesiteweb', 'boutique_id', vendorId, range.from, range.to),
+        countWithRange('visitesiteweb', 'boutique_id', vendorId, range.prevFrom, range.prevTo),
       ]);
-      stats.shopVisits = { value: cur, previous: prev };
+      stats.shopVisits = { value: cur + siteCur, previous: prev + sitePrev };
     }
 
-    // ── Vues des annonces (produits + services) ──
+    // ── Vues des annonces / produits / services (site public + annonces) ──
     if (ids.length > 0) {
-      const [prodCur, prodPrev, servCur, servPrev] = await Promise.all([
+      const [prodCur, prodPrev, siteProdCur, siteProdPrev, servCur, servPrev] = await Promise.all([
         countWithRange('visiteproduit', 'id_produit', ids, range.from, range.to),
         countWithRange('visiteproduit', 'id_produit', ids, range.prevFrom, range.prevTo),
+        countWithRange('visiteproduitsiteweb', 'id_produit', ids, range.from, range.to),
+        countWithRange('visiteproduitsiteweb', 'id_produit', ids, range.prevFrom, range.prevTo),
         countWithRange('visiteservicesiteweb', 'id_produit', ids, range.from, range.to),
         countWithRange('visiteservicesiteweb', 'id_produit', ids, range.prevFrom, range.prevTo),
       ]);
-      stats.contentViews = { value: prodCur + servCur, previous: prodPrev + servPrev };
+      stats.contentViews = {
+        value: prodCur + siteProdCur + servCur,
+        previous: prodPrev + siteProdPrev + servPrev,
+      };
     }
 
     // ── Commandes + revenus ──

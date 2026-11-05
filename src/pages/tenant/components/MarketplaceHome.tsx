@@ -9,6 +9,7 @@ import { htmlToText, resolveStoreName } from '@/lib/display';
 import { resolveMediaUrl } from '@/lib/mediaUrl';
 import { getOpenState, hasOpeningHours } from '@/lib/restaurantHours';
 import AnnonceCard from '@/components/feature/marketplace/AnnonceCard';
+import MarketplaceBlogSection from '@/components/feature/marketplace/MarketplaceBlogSection';
 import VendorRatingBadge from '@/components/feature/marketplace/VendorRatingBadge';
 import { fetchVendorRatings, type VendorRating } from '@/lib/vendorReviews';
 import {
@@ -483,6 +484,9 @@ export default function MarketplaceHome() {
       </section>,
     );
   }
+
+  // 9. Blog (3 derniers articles, le reste sur /blog)
+  blocks.push(<MarketplaceBlogSection key="blog" />);
 
   return <div className="min-h-screen bg-background-50">{blocks}</div>;
 }

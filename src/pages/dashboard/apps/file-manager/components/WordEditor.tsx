@@ -9,6 +9,7 @@ import EditorAiChatPanel from './EditorAiChatPanel';
 import WordStatusBar from './WordStatusBar';
 import WordCommentsPanel from './WordCommentsPanel';
 import WordTrackChanges from './WordTrackChanges';
+import DocsShareModal from '@/components/feature/DocsShareModal';
 import {
   WordStatsDialog,
   WordShortcutsDialog,
@@ -26,6 +27,7 @@ interface WordEditorProps {
   readOnly?: boolean;
   docName?: string;
   canManage?: boolean;
+  documentId?: number;
   currentUser?: { id: number; name: string };
   onSave?: () => void;
   onRename?: (name: string) => void;
@@ -59,6 +61,7 @@ export default function WordEditor({
   readOnly = false,
   docName = 'Document',
   canManage = false,
+  documentId,
   currentUser,
   onSave,
   onRename,
@@ -96,6 +99,7 @@ export default function WordEditor({
   const [showPrefs, setShowPrefs] = useState(false);
   const [trackChanges, setTrackChanges] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
+  const [showPublicShare, setShowPublicShare] = useState(false);
   const [comments, setComments] = useState<WordComment[]>(content.comments || []);
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [draftId, setDraftId] = useState<string | null>(null);
@@ -778,6 +782,17 @@ export default function WordEditor({
             Assistant IA
           </button>
           <button
+            onClick={() => {
+              if (documentId && currentUser) setShowPublicShare(true);
+              else onShare?.();
+            }}
+            className="flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-secondary-100 text-secondary-800 hover:bg-secondary-200/70 cursor-pointer whitespace-nowrap transition-colors"
+            title="Créer un lien public de consultation (sans compte, sans modification)"
+          >
+            <i className="ri-link"></i>
+            Lien public
+          </button>
+          <button
             onClick={() => setCommentsOpen((v) => !v)}
             className="flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium text-foreground-600 hover:bg-background-100 cursor-pointer whitespace-nowrap transition-colors"
             title={commentsOpen ? 'Masquer les commentaires' : 'Afficher les commentaires'}
@@ -980,10 +995,22 @@ export default function WordEditor({
         open={chatOpen}
         mode="word"
         onClose={() => setChatOpen(false)}
+        historyKey={documentId ? `doc-${documentId}` : undefined}
         getContext={() => htmlToPlainText(editorRef.current?.innerHTML || '')}
-        onInsertText={insertChatHtml}
+        onInsertText={(html) => insertChatHtml(html)}
         onReplaceText={replaceChatHtml}
       />
+
+      {showPublicShare && documentId && currentUser && (
+        <DocsShareModal
+          userId={currentUser.id}
+          userName={currentUser.name}
+          title={docName}
+          mode="doc"
+          initialDocIds={[documentId]}
+          onClose={() => setShowPublicShare(false)}
+        />
+      )}
     </div>
   );
 }

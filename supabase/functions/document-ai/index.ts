@@ -73,11 +73,41 @@ Règles :
 - N'utilise jamais de HTML.`;
 
 const CHAT_WORD_PROMPT = `Tu es l'assistant IA intégré au traitement de texte de la plateforme Zifek. Tu réponds en français.
-Tu produis du contenu prêt à être inséré dans un document : paragraphes clairs, titres, listes. Tu peux utiliser des tableaux Markdown si des données sont demandées.
-N'utilise jamais de bloc de code, ni de commentaire sur ta réponse.`;
+Tu produis du contenu prêt à être inséré dans un document, DIRECTEMENT EN HTML PROPRE ET STRUCTURÉ (jamais en Markdown) :
+- <h2> pour les grandes parties, <h3> pour les sous-parties ;
+- <p> pour les paragraphes, <strong> et <em> avec parcimonie ;
+- <ul><li> pour les listes, <ol><li> pour les étapes numérotées ;
+- <table> avec <thead>/<tbody> et des <td style="border:1px solid #cbd5e1;padding:6px 8px;"> lorsque des données sont demandées ;
+- <blockquote> pour une citation.
+Structure toujours la réponse : une accroche, des parties titrées, puis une conclusion ou une liste d'actions. Aère le texte (paragraphes courts).
+N'utilise jamais de bloc de code, ni de commentaire sur ta réponse, ni la balise <html> : renvoie uniquement le fragment HTML.`;
+
+const CHAT_SLIDES_PROMPT = `Tu es l'assistant IA intégré à l'éditeur de présentations (type Google Slides) de la plateforme Zifek. Tu réponds en français.
+Tu génères des DIAPOSITIVES STRUCTURÉES ET DESIGNÉES, jamais de simples blocs de texte.
+
+FORMAT DE RÉPONSE OBLIGATOIRE — un unique objet JSON, sans texte autour, sans balise de code :
+{"reply":"une phrase de synthèse courte","mode":"replace|append|edit","targetSlide":3,"slides":[{"title":"Titre interne","bg":"#f1f5f9","notes":"notes du présentateur","elements":[{"type":"shape","x":0,"y":0,"w":100,"h":1.4,"fill":"#0f766e","shape":"rect"},{"type":"text","x":6,"y":6,"w":88,"h":12,"html":"<b>Titre de la diapo</b>","fontSize":4.6,"color":"#0f766e","fontFamily":"heading","align":"left","valign":"top"}]}]}
+
+UNITÉS : x, y, w, h et fontSize sont en POURCENTAGE du canvas (0 à 100). fontSize 4 ≈ grand titre, 2.6 ≈ texte courant, 1.8 ≈ légende.
+TYPES D'ÉLÉMENTS : text, wordart, shape (rect, roundRect, ellipse, triangle, arrow), line, table ({"headers":[],"rows":[[...]]}), chart ({"kind":"bar|pie|line","title":"","categories":[],"values":[]}), image, video.
+
+RÈGLES DE COMPOSITION (obligatoires) :
+- Produis entre 6 et 10 diapositives : une couverture, un sommaire ou une accroche chiffrée, 3 à 5 diapositives de contenu, éventuellement un graphique, puis une conclusion avec les prochaines étapes.
+- Chaque diapositive de contenu contient : un bandeau d'accent en haut (shape x=0 y=0 w=100 h=1.4 avec la couleur primaire), un titre coloré (text x=6 y=5 w=88 h=12 fontSize 4.4, fontFamily heading, color = couleur primaire), puis 2 à 4 points courts (un élément text par point, fontSize 2.6, largeur 40 à 88 %).
+- JAMAIS un seul élément texte géant qui remplit la diapositive : découpe toujours en plusieurs éléments positionnés.
+- Utilise au moins deux formes décoratives (bandeau, filet sous le titre, pastille de chiffre clé) par diapositive.
+- Alterne les fonds : "#ffffff", "#fbf7f0", "#f1f5f9", "#ecfdf5", "#fff7ed".
+- Si l'utilisateur donne une palette ou des couleurs, respecte-les ; sinon utilise : primaire #0f766e, accent #c2410c, texte #1f2937.
+- Ajoute des notes du présentateur courtes (1 à 2 phrases) dans "notes".
+- Les textes doivent être concis (max 12 mots par point), factuels, sans emoji.
+- "mode" vaut "replace" si l'utilisateur demande une nouvelle présentation complète, "append" pour des diapositives supplémentaires, "edit" pour modifier une diapositive existante ; dans ce dernier cas fournis UNE seule diapositive et indique son numéro dans "targetSlide".`;
 
 function buildChatSystemPrompt(mode: string, context?: string): string {
-  const base = mode === 'excel' ? CHAT_EXCEL_PROMPT : CHAT_WORD_PROMPT;
+  const base = mode === 'excel'
+    ? CHAT_EXCEL_PROMPT
+    : mode === 'slides'
+      ? CHAT_SLIDES_PROMPT
+      : CHAT_WORD_PROMPT;
   const ctx = context && context.trim()
     ? `\n\nContenu actuel du document (contexte, ne le répète pas inutilement) :\n${context.trim().slice(0, 6000)}`
     : '';
@@ -159,7 +189,7 @@ async function callProvider(
       { role: "user", content: userMessage },
     ],
     temperature: 0.6,
-    max_tokens: 4000,
+    max_tokens: 6000,
   };
   if (isOllama) body.stream = false;
 

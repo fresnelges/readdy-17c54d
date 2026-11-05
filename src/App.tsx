@@ -20,6 +20,7 @@ import TenantSeoHead from "./components/feature/TenantSeoHead";
 import GoogleAnalytics, { RouteChangeTracker } from "./components/feature/GoogleAnalytics";
 import TenantStore from "./pages/tenant/TenantStore";
 import TenantNotFound from "./pages/tenant/TenantNotFound";
+import CreatorRefTracker from "./components/feature/CreatorRefTracker";
 import { loadAccountCapabilities } from "@/lib/accountCapabilities";
 
 // Chemins qui doivent toujours ouvrir l'application (dashboard marchand /
@@ -28,7 +29,7 @@ import { loadAccountCapabilities } from "@/lib/accountCapabilities";
 // ⚠️ Les routes `/login-client` et `/register-client` sont VOLONTAIREMENT
 // exclues : sur un sous-domaine / domaine de boutique, elles sont servies par
 // le site public du tenant afin que le client reste SUR la marketplace.
-const APP_PATH_RE = /^\/(admin|client|dashboard|superadmin|developpeur|mon-compte|mon-planning|abonnement|credit|mot-de-passe-oublie|reinitialiser-mot-de-passe|zcall|call|partage)(\/|$)/;
+const APP_PATH_RE = /^\/(admin|client|dashboard|superadmin|developpeur|mon-compte|mon-planning|abonnement|credit|createur|association|mot-de-passe-oublie|reinitialiser-mot-de-passe|zcall|call|partage)(\/|$)/;
 
 function AppShell() {
   const { isTenant, loading, unknownDomain } = useTenant();
@@ -67,6 +68,8 @@ function AppShell() {
           <CoreSettingsProvider>
             <BrowserRouter basename={__BASE_PATH__}>
               <RouteChangeTracker />
+              {/* Liens & codes promo des créateurs : clic réel via ?ref=CODE */}
+              <CreatorRefTracker />
               <PwaEntryRedirect />
               <AppRoutes />
             </BrowserRouter>
@@ -85,21 +88,26 @@ function App() {
   }, []);
   return (
     <I18nextProvider i18n={i18n}>
-      <PlatformErrorReporter />
-      <GoogleAnalytics />
-      <PwaManifestSync />
-      <AuthProvider>
-        <TenantProvider>
-          <TenantSeoHead />
-          <CartProvider>
-            <PwaProvider>
-              <ErrorBoundary>
-                <AppShell />
-              </ErrorBoundary>
-            </PwaProvider>
-          </CartProvider>
-        </TenantProvider>
-      </AuthProvider>
+      {/* Filet de sécurité racine : si un fournisseur (auth, tenant, panier,
+          PWA) échoue, on affiche un message de reprise au lieu d'un écran
+          entièrement blanc. */}
+      <ErrorBoundary scope="L'application">
+        <PlatformErrorReporter />
+        <GoogleAnalytics />
+        <PwaManifestSync />
+        <AuthProvider>
+          <TenantProvider>
+            <TenantSeoHead />
+            <CartProvider>
+              <PwaProvider>
+                <ErrorBoundary>
+                  <AppShell />
+                </ErrorBoundary>
+              </PwaProvider>
+            </CartProvider>
+          </TenantProvider>
+        </AuthProvider>
+      </ErrorBoundary>
     </I18nextProvider>
   );
 }
