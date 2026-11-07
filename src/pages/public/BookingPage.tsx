@@ -26,6 +26,11 @@ interface BookingService {
   description: string;
   price?: number | null;
   currency?: string | null;
+  // Lien éventuel vers une ressource réservable de Zifek Core
+  // (restaurant / guide / transport) : les réservations faites par
+  // l'agent IA bloquent alors les mêmes créneaux.
+  core_resource_type?: string | null;
+  core_resource_id?: number | null;
 }
 
 interface Availability {
@@ -226,6 +231,27 @@ export default function BookingPage() {
           ]);
           if (cancelled) return;
 
+          // Réservations déjà prises par l'agent IA sur la ressource Core liée :
+          // elles doivent bloquer les mêmes créneaux côté réservation en ligne.
+          let coreAppointments: Appointment[] = [];
+          if (svc.core_resource_type && svc.core_resource_id) {
+            const { data: coreRows } = await supabase
+              .from('core_resource_bookings')
+              .select('id, booking_date, booking_time, status, created_at')
+              .eq('resource_type', svc.core_resource_type)
+              .eq('resource_id', Number(svc.core_resource_id))
+              .neq('status', 'cancelled');
+            coreAppointments = ((coreRows || []) as Record<string, unknown>[]).map((r) => ({
+              id: -Number(r.id),
+              date: String(r.booking_date || ''),
+              time: String(r.booking_time || '00:00').slice(0, 5),
+              status: 'confirmed',
+              payment_status: 'paid',
+              created_at: (r.created_at as string) || null,
+            }));
+            if (cancelled) return;
+          }
+
           // Merge: per-service overrides global (by day_of_week for avail, by key for breaks/holidays)
           const mergedAvail = new Map<string, Availability>();
           (avGlobalRes.data || []).forEach((a: any) => mergedAvail.set(a.day_of_week, a));
@@ -242,7 +268,7 @@ export default function BookingPage() {
           setAvailabilities(Array.from(mergedAvail.values()) as Availability[]);
           setBreaks(Array.from(mergedBr.values()) as BreakSlot[]);
           setHolidays(Array.from(mergedHol.values()) as Holiday[]);
-          setAppointments(((apRes.data || []) as Appointment[]).filter(isHoldingSlot));
+          setAppointments([...((apRes.data || []) as Appointment[]).filter(isHoldingSlot), ...coreAppointments]);
         } else {
           setAvailabilities([]);
           setBreaks([]);

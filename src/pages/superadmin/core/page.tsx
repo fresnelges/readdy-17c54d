@@ -36,6 +36,7 @@ import RolesPanel from './components/RolesPanel';
 import DepartmentsPanel from './components/DepartmentsPanel';
 import EmployeesPanel from './components/EmployeesPanel';
 import OrgChartPanel from './components/OrgChartPanel';
+import AgentGrantsPanel from '@/pages/dashboard/socle/components/AgentGrantsPanel';
 
 type Tab =
   | 'organizations'
@@ -48,11 +49,13 @@ type Tab =
   | 'departments'
   | 'employees'
   | 'orgchart'
+  | 'agentaccess'
   | 'addresses';
 
 const TABS: { key: Tab; label: string; icon: string }[] = [
   { key: 'organizations', label: 'Organisations', icon: 'ri-building-2-line' },
   { key: 'orgchart', label: 'Organigramme', icon: 'ri-organization-chart' },
+  { key: 'agentaccess', label: 'Accès agent IA', icon: 'ri-shield-keyhole-line' },
   { key: 'locations', label: 'Établissements', icon: 'ri-store-2-line' },
   { key: 'memberships', label: 'Membres', icon: 'ri-group-line' },
   { key: 'departments', label: 'Départements', icon: 'ri-node-tree' },
@@ -80,6 +83,7 @@ export default function SuperAdminCorePage() {
   const [users, setUsers] = useState<Record<number, UserLabel>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [grantOrgId, setGrantOrgId] = useState<number | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -127,6 +131,17 @@ export default function SuperAdminCorePage() {
   }, []);
 
   useEffect(() => { load(); }, [load]);
+
+  // Sélection par défaut de l'organisation pour la matrice d'accès de l'agent.
+  useEffect(() => {
+    if (organizations.length === 0) return;
+    setGrantOrgId((prev) => (prev && organizations.some((o) => o.id === prev) ? prev : organizations[0].id));
+  }, [organizations]);
+
+  const grantOrganization = useMemo(
+    () => organizations.find((o) => o.id === grantOrgId) || null,
+    [organizations, grantOrgId],
+  );
 
   const tenantNameById = useMemo(() => {
     const map: Record<number, string> = {};
@@ -260,6 +275,36 @@ export default function SuperAdminCorePage() {
               employees={employees}
               users={users}
             />
+          )}
+          {tab === 'agentaccess' && (
+            <div className="space-y-4">
+              <div className="bg-background-50 border border-background-200/70 rounded-lg p-4 flex flex-col sm:flex-row sm:items-center gap-3">
+                <label htmlFor="grant-org" className="text-xs font-medium text-foreground-600 whitespace-nowrap">
+                  Organisation
+                </label>
+                <select
+                  id="grant-org"
+                  value={grantOrgId ?? ''}
+                  onChange={(e) => setGrantOrgId(Number(e.target.value) || null)}
+                  className="w-full sm:w-80 px-3 py-2 rounded-md border border-background-200/70 bg-background-50 text-sm text-foreground-800 cursor-pointer focus:outline-none focus:ring-2 focus:ring-primary-300"
+                >
+                  {organizations.length === 0 && <option value="">Aucune organisation</option>}
+                  {organizations.map((o) => (
+                    <option key={o.id} value={o.id}>
+                      {o.commercial_name || o.legal_name || `Org #${o.id}`}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {grantOrganization ? (
+                <AgentGrantsPanel org={grantOrganization} />
+              ) : (
+                <div className="flex flex-col items-center justify-center py-16 bg-background-50 border border-background-200/70 rounded-lg text-center px-6">
+                  <i className="ri-building-2-line text-3xl text-foreground-300"></i>
+                  <p className="text-sm text-foreground-500 mt-2">Créez ou sélectionnez une organisation pour configurer les accès de l’agent.</p>
+                </div>
+              )}
+            </div>
           )}
           {tab === 'locations' && <LocationsPanel locations={locations} />}
           {tab === 'memberships' && <MembershipsPanel memberships={memberships} users={users} />}

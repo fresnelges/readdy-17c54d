@@ -8,6 +8,7 @@ import TagsTab from './components/TagsTab';
 import DocumentsTab from './components/DocumentsTab';
 import MediaTab from './components/MediaTab';
 import CalendarTab from './components/CalendarTab';
+import ResourceCalendarsTab from './components/ResourceCalendarsTab';
 import AvailabilityTab from './components/AvailabilityTab';
 import StatusesTab from './components/StatusesTab';
 import NumberingTab from './components/NumberingTab';
@@ -60,16 +61,19 @@ import CustomerContextTab from './components/CustomerContextTab';
 import ScenariosTab from './components/ScenariosTab';
 import AiSecurityTab from './components/AiSecurityTab';
 import FoundationTab from './components/FoundationTab';
+import AgentEcosystemTab from './components/AgentEcosystemTab';
 
-type Tab = 'dashboard' | 'categories' | 'tags' | 'documents' | 'media' | 'calendar' | 'availability' | 'statuses' | 'numbering' | 'currencies' | 'countries' | 'languages' | 'timezone' | 'notifications' | 'communication' | 'timeline' | 'notes' | 'customfields' | 'relations' | 'roles' | 'api' | 'events' | 'workflows' | 'audit' | 'trash' | 'search' | 'aigateway' | 'actionlayer' | 'idempotence' | 'concurrency' | 'storage' | 'settings' | 'onboarding' | 'businessprofile' | 'verification' | 'reviews' | 'favorites' | 'consents' | 'privacy' | 'modules' | 'featureflags' | 'apiversions' | 'ratelimits' | 'cache' | 'performance' | 'observability' | 'backup' | 'integrity' | 'transactions' | 'migrations' | 'seed' | 'schema' | 'boundaries' | 'customercontext' | 'scenarios' | 'aisecurity' | 'foundation';
+type Tab = 'dashboard' | 'agenteco' | 'resources' | 'categories' | 'tags' | 'documents' | 'media' | 'calendar' | 'availability' | 'statuses' | 'numbering' | 'currencies' | 'countries' | 'languages' | 'timezone' | 'notifications' | 'communication' | 'timeline' | 'notes' | 'customfields' | 'relations' | 'roles' | 'api' | 'events' | 'workflows' | 'audit' | 'trash' | 'search' | 'aigateway' | 'actionlayer' | 'idempotence' | 'concurrency' | 'storage' | 'settings' | 'onboarding' | 'businessprofile' | 'verification' | 'reviews' | 'favorites' | 'consents' | 'privacy' | 'modules' | 'featureflags' | 'apiversions' | 'ratelimits' | 'cache' | 'performance' | 'observability' | 'backup' | 'integrity' | 'transactions' | 'migrations' | 'seed' | 'schema' | 'boundaries' | 'customercontext' | 'scenarios' | 'aisecurity' | 'foundation';
 
 const TABS: { key: Tab; label: string; icon: string }[] = [
   { key: 'dashboard', label: 'Tableau de bord', icon: 'ri-dashboard-line' },
+  { key: 'agenteco', label: 'Écosystème IA', icon: 'ri-brain-line' },
   { key: 'categories', label: 'Catégories', icon: 'ri-price-tag-3-line' },
   { key: 'tags', label: 'Tags', icon: 'ri-hashtag' },
   { key: 'documents', label: 'Documents', icon: 'ri-file-text-line' },
   { key: 'media', label: 'Média', icon: 'ri-image-2-line' },
   { key: 'calendar', label: 'Calendrier', icon: 'ri-calendar-2-line' },
+  { key: 'resources', label: 'Ressources réservables', icon: 'ri-calendar-schedule-line' },
   { key: 'availability', label: 'Disponibilités', icon: 'ri-time-line' },
   { key: 'statuses', label: 'Statuts', icon: 'ri-shield-check-line' },
   { key: 'numbering', label: 'Numérotation', icon: 'ri-hashtag' },
@@ -160,7 +164,7 @@ export default function DashboardSoclePage() {
             Socle central
           </h2>
           <p className="text-sm text-foreground-500 mt-1">
-            Les briques communes réutilisées par tous vos modules : catégories, tags, documents, médias et calendrier.
+            Les briques communes réutilisées par tous vos modules : catégories, tags, documents, médias, calendrier et ressources réservables.
           </p>
         </div>
         <button
@@ -217,6 +221,7 @@ export default function DashboardSoclePage() {
           {commerceId && tab === 'documents' && <DocumentsTab commerceId={commerceId} org={org} />}
           {commerceId && tab === 'media' && <MediaTab commerceId={commerceId} org={org} />}
           {commerceId && tab === 'calendar' && <CalendarTab commerceId={commerceId} org={org} />}
+          {commerceId && tab === 'resources' && <ResourceCalendarsTab commerceId={commerceId} org={org} />}
           {commerceId && tab === 'availability' && <AvailabilityTab commerceId={commerceId} org={org} />}
           {commerceId && tab === 'statuses' && <StatusesTab commerceId={commerceId} org={org} />}
           {commerceId && tab === 'numbering' && <NumberingTab commerceId={commerceId} org={org} />}
@@ -247,6 +252,7 @@ export default function DashboardSoclePage() {
           {commerceId && tab === 'businessprofile' && <BusinessProfileTab commerceId={commerceId} org={org} />}
           {commerceId && tab === 'verification' && <VerificationTab commerceId={commerceId} org={org} />}
           {commerceId && tab === 'dashboard' && <CoreDashboardTab commerceId={commerceId} org={org} />}
+          {commerceId && tab === 'agenteco' && <AgentEcosystemTab commerceId={commerceId} org={org} />}
           {commerceId && tab === 'reviews' && <ReviewsTab commerceId={commerceId} org={org} />}
           {commerceId && tab === 'favorites' && <FavoritesTab commerceId={commerceId} org={org} />}
           {commerceId && tab === 'consents' && <ConsentsTab commerceId={commerceId} org={org} />}
