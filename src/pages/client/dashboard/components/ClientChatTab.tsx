@@ -90,6 +90,8 @@ function actionLabel(type: string): string {
   if (type === 'service_réservation') return 'Réserver';
   if (type === 'produit') return 'Commander';
   if (type === 'service') return 'Voir le service';
+  if (type === 'hebergement') return 'Voir la fiche';
+  if (type === 'evenement') return 'Voir l\'événement';
   return 'Ouvrir la boutique';
 }
 
@@ -97,6 +99,11 @@ function resultIcon(type: string): string {
   if (type === 'produit') return 'ri-shopping-bag-3-line';
   if (type === 'service_réservation') return 'ri-calendar-check-line';
   if (type === 'boutique') return 'ri-store-2-line';
+  if (type === 'hebergement') return 'ri-hotel-line';
+  if (type === 'evenement') return 'ri-calendar-event-line';
+  if (type === 'restaurant') return 'ri-restaurant-2-line';
+  if (type === 'guide') return 'ri-road-map-line';
+  if (type === 'transport') return 'ri-car-line';
   return 'ri-service-line';
 }
 
@@ -360,6 +367,9 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
   const [chatCurrency, setChatCurrency] = useState<string>(() => getDisplayCurrency());
   // Moteur du chat : agent AnythingLLM (défaut) ou ancien moteur en secours.
   const [engineMode, setEngineMode] = useState<ChatEngineMode>(() => getChatEngine());
+  // En mode agent, les actions transactionnelles (réservation, commande, pack)
+  // sont désactivées : l'assistant consulte les données vérifiées, sans écrire.
+  const agentMode = engineMode === 'agent';
   const [currencyOpen, setCurrencyOpen] = useState(false);
   // Notes moyennes des boutiques affichées : rend le classement visible sur
   // les cartes du chat IA (note + volume d'avis).
@@ -778,7 +788,7 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
     // ── Voyage / week-end : l'assistant compose un PACK COMPLET. ──
     // Hébergement + guide + chauffeur + table locale, dans le budget cité,
     // puis réservation de toutes les prestations en un clic.
-    if (isTravelPackRequest(text)) {
+    if (!agentMode && isTravelPackRequest(text)) {
       const handled = await handleTravelPack(text);
       if (handled) {
         setLoading(false);
@@ -789,7 +799,7 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
     // ── Prise de rendez-vous par l'IA (« réserve-moi un dentiste mardi 17h30 »). ──
     // L'IA trouve le meilleur prestataire, vérifie son calendrier ZCalendar et
     // réserve le créneau demandé — ou propose le plus proche.
-    if (isBookingRequest(text)) {
+    if (!agentMode && isBookingRequest(text)) {
       try {
         const { date, time } = parseRequestedWhen(text);
 
@@ -970,7 +980,7 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
     // ── Demande de passage de commande : tout se passe DANS le chat. ──
     // On prend les articles du panier, on crée la commande (Circuit du Core)
     // et on confirme dans le fil. Aucune redirection hors du chat.
-    if (isOrderRequest(text)) {
+    if (!agentMode && isOrderRequest(text)) {
       if (items.length === 0) {
         // Panier vide : le message désigne peut-être une offre précise
         // (« passe la commande du service Assurance maladie d'informaplus »).
@@ -1053,7 +1063,7 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
       // 🛒 Commande directe désignant une offre précise
       // (« commande-moi le service Assurance maladie d'informaplus ») :
       // on l'ajoute réellement au panier puis on demande confirmation.
-      if (isDirectOrderRequest(text)) {
+      if (!agentMode && isDirectOrderRequest(text)) {
         const target = resolveOrderTarget(text, results);
         if (target) {
           await startOrderWithTarget(target, results);
@@ -1071,7 +1081,7 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
       // 🛒 Si le client demande explicitement de mettre un produit au panier,
       // on l'ajoute RÉELLEMENT (au lieu de laisser l'IA prétendre l'avoir fait).
       const inStockProducts = productResults.filter((r) => !isOutOfStock(r));
-      if (isAddToCartRequest(text) && inStockProducts.length > 0) {
+      if (!agentMode && isAddToCartRequest(text) && inStockProducts.length > 0) {
         const target = inStockProducts[0];
         const added = await addProductToCart(target);
         if (added) {
@@ -1097,7 +1107,7 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
       }]);
     }
     setLoading(false);
-  }, [input, loading, user, messages, items, subtotal, currency, chatCurrency, clearCart, pushAssistant, addProductToCart, resolveOrderTarget, startOrderWithTarget, handleTravelPack]);
+  }, [input, loading, user, messages, items, subtotal, currency, chatCurrency, clearCart, pushAssistant, addProductToCart, resolveOrderTarget, startOrderWithTarget, handleTravelPack, engineMode, agentMode]);
 
   // Confirmation finale : c'est ici (et seulement ici) que la commande du chat
   // IA est réellement créée, après validation du récapitulatif par le client.
@@ -1608,6 +1618,31 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
                             {result.category && (
                               <span className="text-[10px] text-foreground-500 bg-background-100 px-1.5 py-0.5 rounded">{result.category}</span>
                             )}
+                            {result.availability?.status === 'available' && (
+                              <span className="inline-flex items-center gap-1 text-[10px] text-primary-700 bg-primary-50 px-1.5 py-0.5 rounded">
+                                <i className="ri-checkbox-circle-line text-xs"></i>Disponible
+                              </span>
+                            )}
+                            {result.availability?.status === 'unavailable' && (
+                              <span className="inline-flex items-center gap-1 text-[10px] text-red-600 bg-red-50 px-1.5 py-0.5 rounded">
+                                <i className="ri-close-circle-line text-xs"></i>Indisponible
+                              </span>
+                            )}
+                            {result.image_count ? (
+                              <span className="inline-flex items-center gap-1 text-[10px] text-foreground-500">
+                                <i className="ri-image-line text-xs"></i>{result.image_count}
+                              </span>
+                            ) : null}
+                            {result.video_count ? (
+                              <span className="inline-flex items-center gap-1 text-[10px] text-foreground-500">
+                                <i className="ri-video-line text-xs"></i>{result.video_count}
+                              </span>
+                            ) : null}
+                            {result.capacity != null && (
+                              <span className="inline-flex items-center gap-1 text-[10px] text-foreground-500">
+                                <i className="ri-group-line text-xs"></i>{result.capacity}
+                              </span>
+                            )}
                           </div>
 
                           {result.boutique && (
@@ -1660,7 +1695,7 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
                         </div>
                       </div>
                       <div className="mt-2 flex flex-wrap items-center gap-2">
-                        {result.type === 'service_réservation' && (
+                        {!agentMode && result.type === 'service_réservation' && (
                           <button
                             type="button"
                             onClick={(e) => {
@@ -1674,7 +1709,7 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
                             Voir les disponibilités
                           </button>
                         )}
-                        {result.type === 'service' && (
+                        {!agentMode && result.type === 'service' && (
                           <button
                             type="button"
                             onClick={async (e) => {

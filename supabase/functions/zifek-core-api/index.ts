@@ -53,6 +53,58 @@ function contains(haystack, needle) {
   return norm(haystack).includes(norm(needle));
 }
 
+/* ---------------------------------------------------------------
+   RECHERCHE TEXTUELLE SOUPLE
+
+   Un agent envoie rarement un seul mot : « montre-moi des logements
+   a Fes pour 2 personnes » ne doit pas exiger que cette phrase existe
+   telle quelle dans une fiche. On compare donc des TOKENS utiles
+   (prefixe de 5 lettres) pour tolerer pluriels et variantes :
+   coiffeuse / coiffure, artisanaux / artisanat, logements / logement.
+   Au moins un token doit correspondre (OU), ce qui evite les faux
+   « aucun resultat » dus a un filtrage trop strict.
+---------------------------------------------------------------- */
+
+const QUERY_STOPWORDS = new Set([
+  'le', 'la', 'les', 'de', 'des', 'du', 'un', 'une', 'et', 'ou', 'avec', 'pour', 'par',
+  'dans', 'sur', 'au', 'aux', 'a', 'en', 'd', 'l', 'mon', 'ma', 'mes', 'ton', 'ta', 'tes',
+  'son', 'sa', 'ses', 'ce', 'cet', 'cette', 'ces', 'quel', 'quelle', 'quels', 'quelles',
+  'je', 'tu', 'il', 'elle', 'nous', 'vous', 'ils', 'elles', 'me', 'moi', 'toi', 'lui',
+  'est', 'sont', 'ai', 'as', 'avons', 'avez', 'ont', 'veux', 'voudrais', 'souhaite',
+  'cherche', 'chercher', 'trouve', 'trouver', 'montre', 'montrer', 'affiche', 'afficher',
+  'propose', 'proposer', 'donne', 'donner', 'svp', 'merci', 'bonjour', 'salut', 'peux',
+  'pouvez', 'pourrais', 'pourriez', 'faire', 'aussi', 'plus', 'moins', 'tres', 'bien',
+  'personne', 'personnes', 'voyageur', 'voyageurs', 'adulte', 'adultes', 'pax', 'invite',
+  'invites', 'nuit', 'nuits', 'jour', 'jours', 'demain', 'aujourd', 'hui', 'week', 'end',
+  'weekend', 'samedi', 'dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi',
+]);
+
+function queryTokens(query: unknown): string[] {
+  const clean = norm(query).replace(/[^a-z0-9\s]/g, ' ');
+  return clean.split(/\s+/)
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 3)
+    .filter((t) => !QUERY_STOPWORDS.has(t))
+    .filter((t) => !/^\d+$/.test(t));
+}
+
+const tokenStem = (t: string) => (t.length > 5 ? t.slice(0, 5) : t);
+
+/** Vrai si au moins un token utile de la requete apparait dans le texte. */
+function matchesQuery(text: unknown, query: unknown): boolean {
+  const tokens = queryTokens(query);
+  if (tokens.length === 0) return true;
+  const hay = norm(text);
+  const stems = new Set(
+    hay.replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter(Boolean).map(tokenStem),
+  );
+  return tokens.some((t) => {
+    const stem = tokenStem(t);
+    if (stems.has(stem)) return true;
+    return hay.includes(t) || (stem.length >= 4 && hay.includes(stem));
+  });
+}
+
 function pickNumber(params, keys) {
   for (const k of keys) {
     if (params.has(k)) {
@@ -241,7 +293,7 @@ async function searchAccommodations(admin, params) {
   const filtered = rows.filter((r) => {
     if (city && !contains(r.city, city) && !contains(r.region, city) && !contains(r.country, city)) return false;
     if (category && !contains(r.category, category)) return false;
-    if (query && !contains([r.name, r.description, r.city, r.region, r.category].join(' '), query)) return false;
+    if (query && !matchesQuery([r.name, r.description, r.city, r.region, r.category].join(' '), query)) return false;
     if (guests != null && r.capacity != null && r.capacity < guests) return false;
     if (minPrice != null && (r.price == null || r.price < minPrice)) return false;
     if (maxPrice != null && (r.price == null || r.price > maxPrice)) return false;
@@ -463,7 +515,7 @@ async function searchBusinesses(admin, params) {
   const rows = (data || []).filter((r) => {
     if (city && !contains(r.city, city)) return false;
     if (category && !contains(r.category, category)) return false;
-    if (query && !contains([r.name, r.description, r.category, r.city].join(' '), query)) return false;
+    if (query && !matchesQuery([r.name, r.description, r.category, r.city].join(' '), query)) return false;
     return true;
   });
   return { rows: rows.slice(page.offset, page.offset + page.limit), total: rows.length, limit: page.limit, offset: page.offset };
@@ -500,7 +552,7 @@ async function searchProducts(admin, params) {
     };
   }).filter((r) => {
     if (city && !contains(r.city, city)) return false;
-    if (query && !contains([r.name, r.description, r.city].join(' '), query)) return false;
+    if (query && !matchesQuery([r.name, r.description, r.city].join(' '), query)) return false;
     if (maxPrice != null && (r.price == null || r.price > maxPrice)) return false;
     return true;
   });
@@ -522,7 +574,7 @@ async function searchServices(admin, params) {
 
   const rows = (data || []).filter((r) => {
     if (city && !contains(r.ville, city)) return false;
-    if (query && !contains([r.titre, r.description, r.ville].join(' '), query)) return false;
+    if (query && !matchesQuery([r.titre, r.description, r.ville].join(' '), query)) return false;
     if (maxPrice != null && Number(r.prix == null ? 0 : r.prix) > maxPrice) return false;
     return true;
   });
@@ -617,7 +669,7 @@ async function searchServiceCatalog(admin, params) {
 
   const filtered = rows.filter((r) => {
     if (city && !contains(r.ville, city)) return false;
-    if (query && !contains([r.titre, r.description, r.ville, r.typeservice].join(' '), query)) return false;
+    if (query && !matchesQuery([r.titre, r.description, r.ville, r.typeservice].join(' '), query)) return false;
     if (maxPrice != null && Number(r.prix == null ? 0 : r.prix) > maxPrice) return false;
     return true;
   });
@@ -641,7 +693,7 @@ async function searchResourceProfiles(admin, type, params) {
 
   const rows = (data || []).filter((r) => {
     if (city && !contains(r.city, city)) return false;
-    if (query && !contains([r.name, r.description, r.city, r.cuisine].join(' '), query)) return false;
+    if (query && !matchesQuery([r.name, r.description, r.city, r.cuisine].join(' '), query)) return false;
     if (maxPrice != null && Number(r.price == null ? 0 : r.price) > maxPrice) return false;
     return true;
   });
@@ -666,7 +718,7 @@ async function searchEvents(admin, params) {
 
   const rows = (data || []).filter((r) => {
     if (city && !contains(r.location, city)) return false;
-    if (query && !contains([r.title, r.description, r.location].join(' '), query)) return false;
+    if (query && !matchesQuery([r.title, r.description, r.location].join(' '), query)) return false;
     return true;
   });
   return { rows: rows.slice(page.offset, page.offset + page.limit), total: rows.length, limit: page.limit, offset: page.offset };

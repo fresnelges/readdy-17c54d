@@ -40,8 +40,33 @@ export interface ChatSearchResult {
   videos?: Array<{ url?: string } | string> | string | null;
   category?: string;
   /** Origine du contenu : catalogue classique ou marketplace (table annonce). */
-  source?: 'marketplace' | 'classique';
+  source?: 'marketplace' | 'classique' | 'zifek_core';
   boutique?: ChatBoutique | null;
+  /** Type réel côté Zifek Core (product, accommodation, event…). */
+  resource_type?: string;
+  /** Lien réel de la fiche, fourni par le backend (jamais fabriqué). */
+  href?: string | null;
+  /** Capacité maximale vérifiée (hébergements). */
+  capacity?: number | null;
+  /** Un prix nul n'est pas un prix : il est marqué non configuré. */
+  price_available?: boolean;
+  price_unit?: string | null;
+  image_count?: number;
+  video_count?: number;
+  availability_checked?: boolean;
+  availability?: {
+    status?: 'available' | 'unavailable' | 'availability_unknown';
+    reliable?: boolean;
+    requested?: boolean;
+    check_in?: string | null;
+    check_out?: string | null;
+    nights?: number | null;
+    guests?: number | null;
+    capacity?: number | null;
+    estimated_total?: number | null;
+    currency?: string | null;
+    reason?: string | null;
+  } | null;
 }
 
 /**
