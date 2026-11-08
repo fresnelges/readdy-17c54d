@@ -82,6 +82,31 @@ export async function uploadCourseVideo(file: File): Promise<string> {
   return uploadToSeaweedFS(uint8, file.name, file.type || 'video/mp4', 'formations/videos');
 }
 
+// Vidéos d'événements (bandes-annonces, captations) : limite plus large car
+// elles ne sont pas compressées côté navigateur.
+const MAX_EVENT_VIDEO_BYTES = 120 * 1024 * 1024;
+export const EVENT_MEDIA_LIMITS = {
+  image: { maxBytes: MAX_IMAGE_BYTES, label: '6 Mo', accept: 'image/jpeg,image/png,image/webp,image/gif' },
+  video: { maxBytes: MAX_EVENT_VIDEO_BYTES, label: '120 Mo', accept: 'video/mp4,video/webm,video/quicktime' },
+};
+
+/**
+ * Téléverse une vidéo d'événement (affiche, galerie) dans `events/videos`.
+ * Le fichier est envoyé tel quel : aucune ré-encodage côté navigateur.
+ */
+export async function uploadEventVideo(file: File): Promise<string> {
+  if (!file.type.startsWith('video/') && !/\.(mp4|webm|mov|m4v|ogv)$/i.test(file.name)) {
+    throw new Error("Le fichier sélectionné n'est pas une vidéo.");
+  }
+  if (file.size > MAX_EVENT_VIDEO_BYTES) {
+    throw new Error(`La vidéo dépasse la limite de ${EVENT_MEDIA_LIMITS.video.label} (${formatFileSize(file.size)}).`);
+  }
+  const arrayBuffer = await file.arrayBuffer();
+  const uint8 = new Uint8Array(arrayBuffer);
+  const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(-80) || 'video.mp4';
+  return uploadToSeaweedFS(uint8, safeName, file.type || 'video/mp4', scopedFolder('events/videos'));
+}
+
 export { formatFileSize } from '@/lib/seaweedfs';
 
 export const DIGITAL_FILE_LIMIT_LABEL = '200 Mo';

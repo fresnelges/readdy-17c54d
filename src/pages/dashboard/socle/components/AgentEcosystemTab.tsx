@@ -13,6 +13,15 @@ import {
 } from '@/lib/coreAgentCatalog';
 import { downloadOpenApiSpec, openApiJson, anythingLlmIntegrationGuide } from '@/lib/coreOpenApi';
 import {
+  agentPackFiles,
+  downloadAgentPack,
+  downloadTextDoc,
+  downloadToolDocsBundle,
+  downloadToolDocsMarkdown,
+  toolDocsBundle,
+  toolDocsMarkdown,
+} from '@/lib/coreAgentDocs';
+import {
   AGENT_CHANNELS,
   agentTokenMeta,
   buildAgentManifest,
@@ -24,6 +33,7 @@ import {
   type AgentToken,
 } from '@/lib/coreAnythingLlm';
 import AgentGrantsPanel from './AgentGrantsPanel';
+import SignedMediaTestPanel from './SignedMediaTestPanel';
 
 interface Props {
   commerceId: number;
@@ -39,7 +49,7 @@ const METHOD_CLASS: Record<string, string> = {
   DELETE: 'bg-red-100 text-red-800',
 };
 
-type View = 'catalogue' | 'api' | 'anythingllm' | 'grants' | 'tokens' | 'test';
+type View = 'catalogue' | 'api' | 'docs' | 'anythingllm' | 'grants' | 'tokens' | 'signed' | 'test';
 
 export default function AgentEcosystemTab({ org }: Props) {
   const { user } = useAuth();
@@ -66,6 +76,11 @@ export default function AgentEcosystemTab({ org }: Props) {
   const [testing, setTesting] = useState(false);
 
   const counts = useMemo(() => countByDomain(), []);
+
+  // Génération lourde (plusieurs centaines de Ko) : uniquement à l'ouverture
+  // de l'onglet Documentation, puis mémorisée.
+  const packFiles = useMemo(() => (view === 'docs' ? agentPackFiles() : []), [view]);
+  const docsPreview = useMemo(() => (view === 'docs' ? toolDocsMarkdown().slice(0, 6000) : ''), [view]);
 
   const loadTokens = useCallback(async () => {
     setTokensLoading(true);
@@ -181,7 +196,9 @@ export default function AgentEcosystemTab({ org }: Props) {
           {[
             { key: 'catalogue' as View, label: 'Catalogue', icon: 'ri-tools-line' },
             { key: 'api' as View, label: 'API & OpenAPI', icon: 'ri-code-s-slash-line' },
+            { key: 'docs' as View, label: 'Documentation', icon: 'ri-file-text-line' },
             { key: 'grants' as View, label: 'Accès des outils', icon: 'ri-shield-keyhole-line' },
+            { key: 'signed' as View, label: 'Lien signé', icon: 'ri-lock-2-line' },
             { key: 'anythingllm' as View, label: 'AnythingLLM', icon: 'ri-brain-line' },
             { key: 'tokens' as View, label: 'Jetons d’agent', icon: 'ri-key-2-line' },
             { key: 'test' as View, label: 'Tester', icon: 'ri-play-circle-line' },
@@ -352,7 +369,135 @@ Réponse:
         </div>
       )}
 
+      {view === 'docs' && (
+        <div className="space-y-3">
+          <div className="bg-background-50 border border-background-200/70 rounded-lg p-4">
+            <div className="flex flex-wrap items-start gap-2 justify-between">
+              <div className="min-w-0">
+                <h4 className="text-sm font-semibold text-foreground-900 flex items-center gap-2">
+                  <i className="ri-file-text-line text-primary-600"></i>
+                  Documentation de tous les outils
+                </h4>
+                <p className="text-xs text-foreground-500 mt-1 max-w-xl">
+                  Générée depuis le catalogue réel : {AGENT_TOOLS.length} outils, {AGENT_DOMAINS.length} domaines.
+                  Le pack ZIP contient le plugin, le handler, l’OpenAPI et les règles — prêt à déposer dans un autre agent.
+                </p>
+              </div>
+              <span className="text-[10px] px-2 py-1 rounded-full bg-accent-100 text-accent-900 font-semibold whitespace-nowrap">
+                catalogue vérifié
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-3">
+              <button
+                onClick={downloadToolDocsMarkdown}
+                className="flex items-center justify-center gap-2 px-3 py-2.5 rounded-md bg-primary-500 text-background-50 text-xs font-semibold hover:bg-primary-600 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <i className="ri-markdown-line"></i> Documentation complète (.md)
+              </button>
+              <button
+                onClick={downloadAgentPack}
+                className="flex items-center justify-center gap-2 px-3 py-2.5 rounded-md bg-accent-500 text-background-50 text-xs font-semibold hover:bg-accent-600 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <i className="ri-download-cloud-2-line"></i> Pack agent complet (.zip)
+              </button>
+              <button
+                onClick={downloadToolDocsBundle}
+                className="flex items-center justify-center gap-2 px-3 py-2.5 rounded-md bg-background-100 text-foreground-700 text-xs font-semibold hover:bg-background-200/70 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <i className="ri-braces-line"></i> Catalogue + contrats (.json)
+              </button>
+              <button
+                onClick={downloadOpenApiSpec}
+                className="flex items-center justify-center gap-2 px-3 py-2.5 rounded-md bg-background-100 text-foreground-700 text-xs font-semibold hover:bg-background-200/70 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <i className="ri-code-s-slash-line"></i> OpenAPI 3.1 (.json)
+              </button>
+            </div>
+          </div>
+
+          <div className="bg-background-50 border border-background-200/70 rounded-lg p-4">
+            <h4 className="text-sm font-semibold text-foreground-900 mb-2 flex items-center gap-2">
+              <i className="ri-folder-zip-line text-foreground-500"></i>
+              Contenu du pack agent
+            </h4>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              {packFiles.map((f) => (
+                <button
+                  key={f.name}
+                  onClick={() => downloadTextDoc(f.name, f.content, f.name.endsWith('.json') ? 'application/json' : 'text/plain;charset=utf-8')}
+                  className="flex items-center gap-2 px-2.5 py-2 rounded-md border border-background-200/70 bg-background-100/50 text-[11px] text-foreground-700 hover:bg-background-200/60 transition-colors cursor-pointer text-left"
+                >
+                  <i className="ri-download-2-line text-foreground-400 flex-shrink-0"></i>
+                  <span className="truncate">{f.name}</span>
+                </button>
+              ))}
+            </div>
+            <p className="text-[10px] text-foreground-400 mt-2">
+              Chaque fichier est téléchargeable séparément si vous ne voulez que la documentation.
+            </p>
+          </div>
+
+          <div className="bg-background-50 border border-background-200/70 rounded-lg p-4">
+            <div className="flex flex-wrap items-center gap-2 justify-between mb-2">
+              <h4 className="text-sm font-semibold text-foreground-900 flex items-center gap-2">
+                <i className="ri-shield-check-line text-primary-600"></i>
+                Contrat de vérité et sécurité
+              </h4>
+              <div className="flex gap-2">
+                <button
+                  onClick={() => copy(JSON.stringify(toolDocsBundle().truth_contract, null, 2), 'truth')}
+                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-background-100 text-foreground-700 text-[11px] font-semibold hover:bg-background-200/70 transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <i className={copied === 'truth' ? 'ri-check-line' : 'ri-file-copy-line'}></i>
+                  {copied === 'truth' ? 'Copié' : 'Copier'}
+                </button>
+                <button
+                  onClick={() => copy(anythingLlmIntegrationGuide(), 'guide')}
+                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-background-100 text-foreground-700 text-[11px] font-semibold hover:bg-background-200/70 transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <i className={copied === 'guide' ? 'ri-check-line' : 'ri-book-open-line'}></i>
+                  {copied === 'guide' ? 'Guide copié' : 'Guide d’intégration'}
+                </button>
+              </div>
+            </div>
+            <ul className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px] text-foreground-600">
+              {[
+                'Une recherche ne confirme jamais une disponibilité',
+                'Une disponibilité n’est pas une réservation',
+                'Un devis non validé n’est pas un prix payable',
+                'price_available = false interdit tout montant',
+                'quotable = false interdit un devis finalisé',
+                'preview_ready = false interdit une pré-réservation',
+                'intent_ref = null interdit toute référence inventée',
+                'Aucun user_id transmis par le modèle (résolu par le jeton)',
+                'Médias privés : URL signée temporaire, jamais de clé exposée',
+                'Isolation stricte entre organisations et commerces',
+              ].map((r) => (
+                <li key={r} className="flex items-start gap-1.5">
+                  <i className="ri-checkbox-circle-line text-primary-600 mt-0.5"></i>
+                  <span>{r}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+
+          <details className="bg-background-50 border border-background-200/70 rounded-lg overflow-hidden">
+            <summary className="px-4 py-3 cursor-pointer text-xs font-semibold text-foreground-800 flex items-center gap-2">
+              <i className="ri-eye-line text-foreground-400"></i>
+              Aperçu de la documentation générée
+            </summary>
+            <pre className="px-4 pb-4 text-[11px] leading-relaxed text-foreground-700 max-h-[420px] overflow-auto whitespace-pre-wrap break-words">
+{docsPreview}
+{'\n\n… document complet disponible au téléchargement.'}
+            </pre>
+          </details>
+        </div>
+      )}
+
       {view === 'grants' && <AgentGrantsPanel org={org} />}
+
+      {view === 'signed' && <SignedMediaTestPanel />}
 
       {view === 'anythingllm' && (
         <div className="space-y-3">
@@ -378,6 +523,10 @@ Réponse:
                 À importer dans AnythingLLM (Custom Agent Skills) : {AGENT_TOOLS.length} outils, identité imposée par jeton.
               </p>
               <div className="flex flex-wrap gap-2">
+                <button onClick={downloadAgentPack} className="flex items-center gap-2 px-3 py-2 rounded-md bg-accent-500 text-background-50 text-xs font-semibold hover:bg-accent-600 transition-colors cursor-pointer whitespace-nowrap">
+                  <i className="ri-download-cloud-2-line"></i>
+                  Télécharger le pack (.zip)
+                </button>
                 <button onClick={() => copy(JSON.stringify(buildAgentManifest(), null, 2), 'manifest')} className="flex items-center gap-2 px-3 py-2 rounded-md bg-primary-500 text-background-50 text-xs font-semibold hover:bg-primary-600 transition-colors cursor-pointer whitespace-nowrap">
                   <i className={copied === 'manifest' ? 'ri-check-line' : 'ri-file-copy-line'}></i>
                   {copied === 'manifest' ? 'Manifeste copié' : 'Copier le manifeste'}

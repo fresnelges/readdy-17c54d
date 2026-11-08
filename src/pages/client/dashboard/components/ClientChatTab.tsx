@@ -4,6 +4,7 @@ import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 import { useBrand } from '@/hooks/useBrand';
 import { loadClientAiConversation } from '@/lib/coreClientChat';
+import { sendChatMessage, getChatEngine, setChatEngine, type ChatEngineMode } from '@/lib/agentEngine';
 import { useCart } from '@/hooks/useCart';
 import { placeOrderFromCart, fetchClientOrders, type ClientOrderRow } from '@/lib/chatOrder';
 import { getBalance } from '@/lib/wallet';
@@ -357,6 +358,8 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
   // Devise d'affichage choisie dans le chat : on part de la devise d'affichage
   // globale du visiteur ('', = monnaie du produit/vendeur par défaut).
   const [chatCurrency, setChatCurrency] = useState<string>(() => getDisplayCurrency());
+  // Moteur du chat : agent AnythingLLM (défaut) ou ancien moteur en secours.
+  const [engineMode, setEngineMode] = useState<ChatEngineMode>(() => getChatEngine());
   const [currencyOpen, setCurrencyOpen] = useState(false);
   // Notes moyennes des boutiques affichées : rend le classement visible sur
   // les cartes du chat IA (note + volume d'avis).
@@ -1014,21 +1017,23 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
 
     try {
       const voiceAudioUrl = await ensureVoiceUrl();
-      const { data, error } = await supabase.functions.invoke('zifek-client-chat', {
-        body: {
-          message: text,
-          userId: user.id,
-          history: historyPayload,
-          userCity: user["Ville"] || '',
-          userCountry: user["Pays"] || '',
-          audio: voiceAudioUrl ? { url: voiceAudioUrl, duration: audio?.duration ?? 0, mime: audio?.mime ?? null } : undefined,
-        },
+      // 🔌 Moteur du chat : AnythingLLM en mode agent (l'interface ne change pas).
+      // En cas de défaillance du moteur agent, l'ancien moteur prend le relais.
+      const agentReply = await sendChatMessage({
+        message: text,
+        userId: user.id,
+        history: historyPayload,
+        userCity: user["Ville"] || '',
+        userCountry: user["Pays"] || '',
+        audio: voiceAudioUrl ? { url: voiceAudioUrl, duration: audio?.duration ?? 0, mime: audio?.mime ?? null } : undefined,
       });
 
-      if (error) throw error;
-
-      const reply = data?.reply || "Désolé, je n'ai pas pu analyser votre demande.";
-      const results = (data?.results || []) as SearchResult[];
+      const reply = agentReply.reply || "Désolé, je n'ai pas pu analyser votre demande.";
+      const results = agentReply.results as SearchResult[];
+      if (agentReply.agentError) {
+        // Bascule silencieuse sur le moteur classique : on le signale une fois.
+        console.warn('[chat] moteur agent indisponible :', agentReply.agentError);
+      }
 
       // 📊 Statistiques marchand : on journalise l'affichage des produits
       // du chat IA (avec l'id du client qui a fait la recherche).
@@ -1310,7 +1315,28 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
     <div className="flex flex-col h-full min-h-0">
       {/* Barre mince : localisation à gauche, sélecteur de devise à droite. */}
       <div className="flex items-center justify-between gap-2 px-1 pb-2 flex-shrink-0">
-        <ChatLocationBadge />
+        <div className="flex items-center gap-2 min-w-0">
+          <ChatLocationBadge />
+          <button
+            type="button"
+            onClick={() => {
+              const next: ChatEngineMode = engineMode === 'agent' ? 'legacy' : 'agent';
+              setChatEngine(next);
+              setEngineMode(next);
+            }}
+            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-full border text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+              engineMode === 'agent'
+                ? 'border-accent-300 bg-accent-50 text-accent-700'
+                : 'border-background-200/70 text-foreground-500 hover:bg-background-100'
+            }`}
+            title={engineMode === 'agent'
+              ? 'Moteur agent AnythingLLM actif. Cliquez pour revenir au moteur classique (secours).'
+              : 'Moteur classique actif. Cliquez pour réactiver le moteur agent AnythingLLM.'}
+          >
+            <i className={engineMode === 'agent' ? 'ri-robot-2-line' : 'ri-robot-line'}></i>
+            {engineMode === 'agent' ? 'Agent Zifek' : 'Moteur classique'}
+          </button>
+        </div>
         <div className="relative flex-shrink-0" ref={currencyRef}>
           <button
             type="button"

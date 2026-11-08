@@ -2,7 +2,14 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
-import { uploadMediaFile } from '@/hooks/useUpload';
+import {
+  eventCoverImage,
+  normalizeEventImages,
+  normalizeEventVideos,
+  type EventImage,
+  type EventVideo,
+} from '@/lib/eventMedia';
+import EventMediaEditor from '@/pages/dashboard/events/components/EventMediaEditor';
 import { eventImage, eventDateLabel, isEventPast, isEventPaid, type PublicEvent } from '@/lib/publicEvents';
 import { fetchEventRegistrations, type EventRegistration } from '@/lib/eventRegistrations';
 import { buildSubdomain } from '@/lib/domain';
@@ -15,7 +22,9 @@ interface FormState {
   description: string;
   start: string;
   end: string;
-  image: string;
+  cover: string;
+  images: EventImage[];
+  videos: EventVideo[];
   published: boolean;
   /** Nombre total de places (vide = illimité). */
   capacity: string;
@@ -32,7 +41,9 @@ const EMPTY_FORM: FormState = {
   description: '',
   start: '',
   end: '',
-  image: '',
+  cover: '',
+  images: [],
+  videos: [],
   published: true,
   capacity: '',
   price: '',
@@ -59,7 +70,6 @@ export default function DashboardEventsPage() {
   const [form, setForm] = useState<FormState | null>(null);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState('');
-  const [imageBusy, setImageBusy] = useState(false);
   const [deleting, setDeleting] = useState<PublicEvent | null>(null);
   const [feedback, setFeedback] = useState('');
   const [registrations, setRegistrations] = useState<EventRegistration[]>([]);
@@ -72,7 +82,7 @@ export default function DashboardEventsPage() {
     try {
       const { data, error: err } = await supabase
         .from('events')
-        .select('id, title, description, start_datetime, end_datetime, status, id_user, code, id_haut, id_milieu, id_bas, capacity, registration_open, price, currency, location')
+        .select('id, title, description, start_datetime, end_datetime, status, id_user, code, id_haut, id_milieu, id_bas, capacity, registration_open, price, currency, location, cover_image, images, videos')
         .eq('id_user', String(user.id))
         .order('start_datetime', { ascending: false });
       if (err) throw err;
@@ -204,27 +214,15 @@ export default function DashboardEventsPage() {
       description: ev.description || '',
       start: toInputValue(ev.start_datetime),
       end: toInputValue(ev.end_datetime),
-      image: eventImage(ev),
+      cover: eventCoverImage(ev),
+      images: normalizeEventImages(ev.images),
+      videos: normalizeEventVideos(ev.videos),
       published: ev.status == null || Number(ev.status) === 1,
       capacity: ev.capacity != null ? String(ev.capacity) : '',
       price: ev.price != null && Number(ev.price) > 0 ? String(ev.price) : '',
       currency: ev.currency || user?.monaie || 'EUR',
       location: ev.location || '',
     });
-  };
-
-  const handleImage = async (file: File | undefined) => {
-    if (!file || !form) return;
-    setImageBusy(true);
-    setFormError('');
-    try {
-      const url = await uploadMediaFile(file, 'events');
-      setForm((prev) => (prev ? { ...prev, image: url } : prev));
-    } catch (err) {
-      setFormError(err instanceof Error ? err.message : "L'image n'a pas pu être envoyée.");
-    } finally {
-      setImageBusy(false);
-    }
   };
 
   const save = async () => {
@@ -243,7 +241,12 @@ export default function DashboardEventsPage() {
         end_datetime: form.end || form.start,
         status: form.published ? 1 : 0,
         id_user: String(user.id),
-        id_haut: form.image || '',
+        // Nouvelles colonnes média officielles.
+        cover_image: form.cover || null,
+        images: form.images,
+        videos: form.videos,
+        // Repli historique conservé : les anciens écrans lisent id_haut.
+        id_haut: form.cover || '',
         id_milieu: '',
         id_bas: '',
         code: '',
@@ -661,31 +664,14 @@ export default function DashboardEventsPage() {
                 />
               </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-foreground-600 mb-1.5">Image de l&apos;événement</label>
-                {form.image ? (
-                  <div className="flex items-center gap-3">
-                    <img src={form.image} alt="Visuel" className="w-20 h-14 rounded-md object-cover object-top flex-shrink-0" />
-                    <button
-                      onClick={() => setForm({ ...form, image: '' })}
-                      className="px-3 py-1.5 rounded-full bg-background-100 border border-background-200/70 text-xs font-medium text-foreground-700 hover:bg-background-200/70 cursor-pointer whitespace-nowrap"
-                    >
-                      <i className="ri-delete-bin-line mr-1"></i>Retirer
-                    </button>
-                  </div>
-                ) : (
-                  <label className="flex items-center justify-center gap-2 h-11 rounded-lg border border-dashed border-background-300 bg-background-50 text-xs font-medium text-foreground-600 hover:bg-background-100 cursor-pointer transition-colors">
-                    {imageBusy ? <i className="ri-loader-4-line animate-spin"></i> : <i className="ri-image-add-line text-base"></i>}
-                    {imageBusy ? 'Envoi…' : 'Choisir une image'}
-                    <input
-                      type="file"
-                      accept="image/*"
-                      className="hidden"
-                      onChange={(e) => void handleImage(e.target.files?.[0])}
-                    />
-                  </label>
-                )}
-              </div>
+              <EventMediaEditor
+                cover={form.cover}
+                images={form.images}
+                videos={form.videos}
+                onCoverChange={(url) => setForm({ ...form, cover: url })}
+                onImagesChange={(images) => setForm({ ...form, images })}
+                onVideosChange={(videos) => setForm({ ...form, videos })}
+              />
 
               <div>
                 <label className="block text-xs font-semibold text-foreground-600 mb-1.5">Description</label>

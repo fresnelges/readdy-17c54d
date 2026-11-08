@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useTenant } from '@/hooks/useTenant';
+import { eventCoverImage } from '@/lib/eventMedia';
 
 interface EventsTagProps {
   limit?: number;
@@ -14,6 +15,9 @@ interface EventRow {
   start_datetime: string | null;
   end_datetime: string | null;
   status: number | null;
+  cover_image?: string | null;
+  images?: unknown;
+  id_haut?: string | null;
 }
 
 function formatDate(value: string | null): string {
@@ -53,7 +57,7 @@ export default function EventsTag({ limit }: EventsTagProps) {
       try {
         let query = supabase
           .from('events')
-          .select('id, title, description, start_datetime, end_datetime, status')
+          .select('id, title, description, start_datetime, end_datetime, status, cover_image, images, id_haut')
           .eq('id_user', String(merchantId))
           .order('start_datetime', { ascending: true });
         if (limit && limit > 0) query = query.limit(limit);
@@ -93,7 +97,18 @@ export default function EventsTag({ limit }: EventsTagProps) {
             const date = formatDate(ev.start_datetime);
             const time = formatTime(ev.start_datetime);
             return (
-              <article key={ev.id} className="bg-background-50 border border-background-200/70 rounded-lg p-5 flex flex-col">
+              <article key={ev.id} className="bg-background-50 border border-background-200/70 rounded-lg overflow-hidden flex flex-col">
+                {eventCoverImage(ev) && (
+                  <div className="h-32 bg-background-100 overflow-hidden">
+                    <img
+                      src={eventCoverImage(ev)}
+                      alt={ev.title || 'Événement'}
+                      title={`${ev.title || 'Événement'} — affiche`}
+                      className="w-full h-full object-cover object-top"
+                    />
+                  </div>
+                )}
+                <div className="p-5 flex flex-col flex-1">
                 <div className="flex items-center gap-2 text-[11px] font-medium text-accent-800 bg-accent-50 px-2.5 py-1 rounded-full w-fit mb-3">
                   <i className="ri-calendar-line"></i>
                   {date || 'Date à venir'}
@@ -114,6 +129,7 @@ export default function EventsTag({ limit }: EventsTagProps) {
                 >
                   Voir l&apos;événement <i className="ri-arrow-right-s-line"></i>
                 </Link>
+                </div>
               </article>
             );
           })}

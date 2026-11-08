@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import { Link } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 import { buildSubdomain } from '@/lib/domain';
@@ -15,6 +16,8 @@ interface BookingService {
   statut: number;
   price?: number | null;
   currency?: string | null;
+  core_resource_type?: string | null;
+  core_resource_id?: number | null;
 }
 
 interface Availability {
@@ -1348,6 +1351,21 @@ function ServicesTab({
                       <span className="text-xs text-foreground-400 bg-background-100 px-2 py-0.5 rounded-full font-medium">Gratuit</span>
                     )}
                     {svc.location && <span className="text-xs text-foreground-500 truncate"><i className="ri-map-pin-line mr-0.5"></i>{svc.location}</span>}
+                    {svc.core_resource_id ? (
+                      <Link
+                        to={`/dashboard/socle?tab=resources&resource=${svc.core_resource_type}:${svc.core_resource_id}`}
+                        className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-primary-100 text-primary-900 hover:bg-primary-200/70 transition-colors whitespace-nowrap"
+                        title="Service publié depuis Zifek Core — ouvrir la ressource d’origine"
+                      >
+                        <i className="ri-shield-check-line"></i>
+                        Vient de Zifek Core
+                      </Link>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-background-100 text-foreground-500 whitespace-nowrap" title="Service créé directement dans ZCalendar">
+                        <i className="ri-calendar-line"></i>
+                        Créé dans ZCalendar
+                      </span>
+                    )}
                   </div>
                 </div>
               </div>

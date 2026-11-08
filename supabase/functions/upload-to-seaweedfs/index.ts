@@ -1,10 +1,12 @@
 
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 
-const SEAWEEDFS_ENDPOINT = "https://seaweedfs-oriq.srv1134875.hstgr.cloud/";
-const ACCESS_KEY = "475EaexzEXNjXUtZFxBR";
-const SECRET_KEY = "fQDZDREd3jtDsmyQ5vnGe7TjIKO8FFTq";
-const BUCKET = "product-media";
+// Les identifiants sont lus dans les secrets du backend en priorite. La valeur
+// de repli n'est conservee que pour les projets deja en production.
+const SEAWEEDFS_ENDPOINT = Deno.env.get("SEAWEEDFS_ENDPOINT") || "https://seaweedfs-oriq.srv1134875.hstgr.cloud/";
+const ACCESS_KEY = Deno.env.get("SEAWEEDFS_ACCESS_KEY") || "475EaexzEXNjXUtZFxBR";
+const SECRET_KEY = Deno.env.get("SEAWEEDFS_SECRET_KEY") || "fQDZDREd3jtDsmyQ5vnGe7TjIKO8FFTq";
+const BUCKET = Deno.env.get("SEAWEEDFS_BUCKET") || "product-media";
 const REGION = "us-east-1";
 const SERVICE = "s3";
 
@@ -145,26 +147,54 @@ async function ensureBucket(): Promise<void> {
   }
 }
 
+/*
+ * Dossiers considerees comme PRIVES : pieces clients, documents financiers,
+ * contrats, dossiers RH. Ces objets ne recoivent JAMAIS l'ACL public-read.
+ * Les images de catalogue (produits, hebergements, galeries, affiches
+ * d'evenements) restent publiques : elles sont affichees directement par le
+ * site et ne doivent pas etre cassees.
+ */
+const PRIVATE_FOLDER_MARKERS = [
+  "documents", "document", "private", "prive", "factures", "facture",
+  "invoices", "invoice", "devis", "contrats", "contrat", "identites",
+  "identite", "bulletins", "paie", "rh", "dossiers", "client-docs",
+];
+
+function isPrivateFolder(folder: string): boolean {
+  const normalized = folder.toLowerCase();
+  return PRIVATE_FOLDER_MARKERS.some((marker) => normalized === marker || normalized.startsWith(marker + "/") || normalized.includes("/" + marker));
+}
+
+interface UploadResult {
+  url: string;
+  private: boolean;
+}
+
 async function uploadToSeaweedFS(
-  fileData: Uint8Array, fileName: string, contentType: string, folder: string,
-): Promise<string> {
+  fileData: Uint8Array, fileName: string, contentType: string, folder: string, forcePrivate = false,
+): Promise<UploadResult> {
   const ext = fileName.split(".").pop()?.toLowerCase() || "bin";
   const safeName = `${Date.now()}-${crypto.randomUUID().slice(0, 8)}.${ext}`;
   const objectPath = `${folder}/${safeName}`;
   const s3Path = `/${BUCKET}/${objectPath}`;
+  const isPrivate = forcePrivate || isPrivateFolder(folder);
   const extraHeaders: Record<string, string> = {
     "Content-Type": contentType,
-    "x-amz-acl": "public-read",
+    // ACL explicite : public-read uniquement pour les medias de catalogue.
+    "x-amz-acl": isPrivate ? "private" : "public-read",
   };
-  log("info", "Envoi vers SeaweedFS", { objectPath, size: fileData.length, contentType });
+  log("info", "Envoi vers SeaweedFS", { objectPath, size: fileData.length, contentType, visibility: isPrivate ? "private" : "public" });
   const resp = await signAndSend("PUT", s3Path, extraHeaders, fileData);
   if (!resp.ok) {
     const errorBody = await resp.text().catch(() => "");
     log("error", "SeaweedFS upload echoue", { status: resp.status, error: errorBody.slice(0, 300) });
     throw new Error(`SeaweedFS a retourne ${resp.status}: ${errorBody.slice(0, 200)}`);
   }
-  log("info", "Upload OK vers SeaweedFS", { objectPath });
-  return `${SEAWEEDFS_ENDPOINT.replace(/\/$/, "")}/${BUCKET}/${objectPath}`;
+  log("info", "Upload OK vers SeaweedFS", { objectPath, visibility: isPrivate ? "private" : "public" });
+  return {
+    url: `${SEAWEEDFS_ENDPOINT.replace(/\/$/, "")}/${BUCKET}/${objectPath}`,
+    private: isPrivate,
+  };
 }
 
 serve(async (req: Request) => {
@@ -204,6 +234,9 @@ serve(async (req: Request) => {
 
     const file = formData.get("file") as File | null;
     const folder = (formData.get("folder") as string) || "uploads";
+    // `visibility=private` permet de forcer un objet prive hors dossier prive.
+    const visibility = String(formData.get("visibility") || "").toLowerCase();
+    const forcePrivate = visibility === "private" || visibility === "prive" || String(formData.get("private") || "") === "1";
 
     if (!file) {
       return new Response(JSON.stringify({ error: "Aucun fichier fourni" }), {
@@ -231,11 +264,17 @@ serve(async (req: Request) => {
 
     const arrayBuffer = await file.arrayBuffer();
     const uint8 = new Uint8Array(arrayBuffer);
-    const publicUrl = await uploadToSeaweedFS(uint8, file.name, file.type, folder);
+    const uploaded = await uploadToSeaweedFS(uint8, file.name, file.type, folder, forcePrivate);
 
-    log("info", `Termine [${requestId}]`, { url: publicUrl });
+    log("info", `Termine [${requestId}]`, { url: uploaded.url, private: uploaded.private });
 
-    return new Response(JSON.stringify({ url: publicUrl }), {
+    return new Response(JSON.stringify({
+      url: uploaded.url,
+      private: uploaded.private,
+      note: uploaded.private
+        ? "Objet stocke sans ACL publique : la lecture directe par URL est refusee par le stockage. Il doit etre delivre par un lien signe cote serveur."
+        : "Objet public : il s'agit d'un media de catalogue destine a l'affichage.",
+    }), {
       headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" },
     });
 

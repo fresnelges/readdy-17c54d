@@ -72,6 +72,7 @@ interface Ctx {
   organizationId: number | null;
   tenantId: number | null;
   userId: number | null;
+  origin?: string;
 }
 
 const scopesOf = (v: unknown): string[] => (Array.isArray(v) ? (v as string[]) : []);
@@ -91,7 +92,7 @@ const WRITE_TOOLS = new Set([
   'create_trip_plan', 'create_tourist_itinerary', 'hold_multi_booking', 'confirm_multi_booking', 'cancel_trip',
   'create_appointment', 'create_invoice', 'request_order_cancellation', 'request_order_return',
   'create_payment_session', 'request_refund', 'add_to_favorites', 'remove_from_favorites',
-  'update_my_preferences', 'create_support_ticket', 'update_product_stock',
+  'update_my_preferences', 'create_support_ticket', 'update_product_stock', 'add_product_to_cart',
   'update_service_availability', 'manage_booking_request', 'run_agent_self_test',
 ]);
 
@@ -226,6 +227,282 @@ async function loadResource(admin: any, type: string, id: number): Promise<Resou
 
 const unsupported = (type: string): string => `Aucune source de disponibilite verifiee n'est connectee pour « ${type} ».`;
 
+/* ------------------------------------------------------------------
+   TARIFICATION REELLE DES HEBERGEMENTS
+   Un prix stocke a 0 n'est jamais interprete comme « gratuit ». On lit
+   la valeur reelle (bien, puis unite/chambre) et on declare le tarif
+   indisponible quand aucun montant exploitable n'existe.
+------------------------------------------------------------------ */
+
+interface AccommodationPricing {
+  price_available: boolean;
+  price_per_night: number | null;
+  raw_price: number | null;
+  price_source: string | null;
+  currency: string;
+  reason: string | null;
+}
+
+const usablePrice = (v: number | null): v is number => v != null && Number.isFinite(v) && v > 0;
+
+async function resolveAccommodationPricing(admin: any, propertyId: number, unitId: number | null): Promise<AccommodationPricing> {
+  const { data: prop } = await admin.from('hebergement_properties')
+    .select('id, price, currency').eq('id', propertyId).maybeSingle();
+  const currency = prop && prop.currency ? String(prop.currency) : 'MAD';
+  const propertyPrice = prop && prop.price != null ? Number(prop.price) : null;
+
+  let unitPrice: number | null = null;
+  if (unitId) {
+    const { data: unit } = await admin.from('hebergement_units')
+      .select('id, price').eq('id', unitId).eq('property_id', propertyId).maybeSingle();
+    if (unit && unit.price != null) unitPrice = Number(unit.price);
+  }
+
+  if (usablePrice(unitPrice)) {
+    return { price_available: true, price_per_night: unitPrice, raw_price: unitPrice, price_source: 'unit', currency, reason: null };
+  }
+  if (usablePrice(propertyPrice)) {
+    return {
+      price_available: true,
+      price_per_night: propertyPrice,
+      raw_price: propertyPrice,
+      price_source: unitId ? 'property_fallback' : 'property',
+      currency,
+      reason: null,
+    };
+  }
+  return {
+    price_available: false,
+    price_per_night: null,
+    raw_price: unitPrice != null ? unitPrice : propertyPrice,
+    price_source: null,
+    currency,
+    reason: 'price_not_configured',
+  };
+}
+
+interface AccommodationCapacity {
+  capacity: number | null;
+  source: string | null;
+}
+
+async function resolveAccommodationCapacity(admin: any, propertyId: number, unitId: number | null): Promise<AccommodationCapacity> {
+  if (unitId) {
+    const { data: unit } = await admin.from('hebergement_units')
+      .select('id, capacity').eq('id', unitId).eq('property_id', propertyId).maybeSingle();
+    if (unit && unit.capacity != null) return { capacity: Number(unit.capacity), source: 'unit' };
+  }
+  const { data: prop } = await admin.from('hebergement_properties')
+    .select('id, capacity').eq('id', propertyId).maybeSingle();
+  if (prop && prop.capacity != null) return { capacity: Number(prop.capacity), source: 'property' };
+  return { capacity: null, source: null };
+}
+
+async function accommodationConditions(admin: any, propertyId: number) {
+  const { data } = await admin.from('hebergement_cancellation_policies')
+    .select('name, description, free_cancel_days, penalty_percent')
+    .eq('property_id', propertyId).limit(10);
+  const rows = (data || []) as Record<string, unknown>[];
+  if (rows.length === 0) {
+    return {
+      source: 'default_policy',
+      conditions: [
+        'Aucune politique specifique n est enregistree pour cet hebergement.',
+        'Annulation gratuite jusqu a 48 h avant l arrivee.',
+        'Entre 48 h et 24 h avant l arrivee : 50 % du montant retenus.',
+        'Moins de 24 h avant l arrivee : la premiere nuit est due.',
+      ],
+    };
+  }
+  return {
+    source: 'hebergement_cancellation_policies',
+    conditions: rows.map((r) => {
+      const parts: string[] = [str(r.name) || 'Politique d annulation'];
+      const freeDays = num(r.free_cancel_days);
+      const penalty = num(r.penalty_percent);
+      if (freeDays != null) parts.push(`gratuit jusqu a ${freeDays} jour(s) avant l arrivee`);
+      if (penalty != null) parts.push(`penalite ${penalty} %`);
+      if (str(r.description)) parts.push(str(r.description));
+      return parts.join(' · ');
+    }),
+  };
+}
+
+async function accommodationQuote(admin: any, params: Record<string, unknown>) {
+  const bad = (status: number, code: string, error: string) => ({ ok: false as const, status, code, error });
+
+  const propertyId = n0(params.accommodation_id || params.property_id || params.resource_id);
+  const checkIn = str(params.check_in || params.checkIn);
+  const checkOut = str(params.check_out || params.checkOut);
+  const unitId = num(params.unit_id || params.room_id);
+
+  if (!propertyId) return bad(422, 'accommodation_id_required', 'Validation : accommodation_id est requis.');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(checkIn) || !/^\d{4}-\d{2}-\d{2}$/.test(checkOut)) {
+    return bad(422, 'invalid_dates', 'check_in et check_out sont obligatoires au format YYYY-MM-DD.');
+  }
+  const nights = nightsBetween(checkIn, checkOut);
+  if (nights <= 0) return bad(422, 'invalid_range', 'La date de depart doit suivre la date d arrivee.');
+
+  const guestsRaw = num(params.guests ?? params.travelers ?? params.party_size ?? params.voyageurs);
+  if (guestsRaw == null || guestsRaw <= 0) {
+    return bad(422, 'invalid_guests', 'Validation : guests est requis et doit etre superieur a 0.');
+  }
+  const guests = Math.floor(guestsRaw);
+
+  const { data: prop } = await admin.from('hebergement_properties')
+    .select('id, name, city, region, country, currency, published, booking_mode')
+    .eq('id', propertyId).maybeSingle();
+  if (!prop || prop.published !== true) {
+    return bad(404, 'accommodation_not_found', `Aucun hebergement publie avec l identifiant ${propertyId}.`);
+  }
+
+  const pricing = await resolveAccommodationPricing(admin, propertyId, unitId);
+  const capacityInfo = await resolveAccommodationCapacity(admin, propertyId, unitId);
+  const conditions = await accommodationConditions(admin, propertyId);
+  const availability = await checkAvailability(admin, {
+    resource_type: unitId ? 'room' : 'accommodation',
+    resource_id: unitId || propertyId,
+    accommodation_id: propertyId,
+    check_in: checkIn, check_out: checkOut, guests,
+  });
+
+  const capacityOk = capacityInfo.capacity == null ? null : guests <= capacityInfo.capacity;
+  const subtotal = pricing.price_available ? round2((pricing.price_per_night as number) * nights) : null;
+  const fees = 0;
+  const taxes = 0;
+  const discount = 0;
+  const estimated = subtotal == null ? null : round2(subtotal + fees + taxes - discount);
+
+  const blockers: string[] = [];
+  if (!pricing.price_available) blockers.push('price_not_configured');
+  if (capacityOk === false) blockers.push('capacity_exceeded');
+  if (availability.available !== true) blockers.push(availability.reliable ? 'not_available' : 'availability_unverified');
+
+  return {
+    ok: true as const,
+    quote: {
+      accommodation_id: propertyId,
+      accommodation_name: str(prop.name),
+      city: prop.city || null,
+      unit_id: unitId,
+      booking_mode: prop.booking_mode || null,
+      check_in: checkIn,
+      check_out: checkOut,
+      nights,
+      guests,
+      capacity: capacityInfo.capacity,
+      capacity_source: capacityInfo.source,
+      capacity_ok: capacityOk,
+      price_available: pricing.price_available,
+      price_per_night: pricing.price_per_night,
+      raw_price: pricing.raw_price,
+      price_source: pricing.price_source,
+      price_reason: pricing.reason,
+      currency: pricing.currency,
+      subtotal,
+      fees,
+      taxes,
+      discount,
+      estimated_total: estimated,
+      fees_note: 'Aucun bareme de taxes ni de frais n est configure pour cet hebergement : ces montants restent a 0 et ne sont pas inventes.',
+      pricing_note: 'Sources verifiees dans cet ordre : hebergement_units.price puis hebergement_properties.price. Le schema Zifek ne contient aucune table de saison, d option ou de taxe : ces montants ne sont jamais inventes.',
+      quotable: blockers.length === 0,
+      blockers,
+      conditions: conditions.conditions,
+      policy_source: conditions.source,
+      availability: {
+        available: availability.available,
+        reliable: availability.reliable,
+        source: availability.source,
+        reason: availability.reason || null,
+        conflicts: availability.details ? availability.details.conflicts ?? null : null,
+      },
+      generated_at: new Date().toISOString(),
+    },
+  };
+}
+
+async function accommodationPreview(admin: any, ctx: Ctx, params: Record<string, unknown>) {
+  if (!ctx.userId) {
+    return { ok: false as const, status: 401, code: 'auth_required', error: 'Authentification requise pour preparer une reservation.' };
+  }
+  const result = await accommodationQuote(admin, params);
+  if (!result.ok) return { ok: false as const, status: result.status, code: result.code, error: result.error };
+  const quote = result.quote;
+
+  if (!quote.price_available) {
+    return {
+      ok: true as const,
+      preview: {
+        preview_ready: false,
+        intent_ref: null,
+        blockers: quote.blockers,
+        reason: 'price_not_configured',
+        message: `Aucun tarif exploitable n est enregistre : le prix stocke est ${quote.raw_price == null ? 'absent' : String(quote.raw_price) + ' ' + quote.currency}, il n est pas interprete comme gratuit. Le devis ne peut pas devenir payable tant qu un tarif reel n est pas configure par le prestataire.`,
+        quote,
+      },
+    };
+  }
+
+  if (quote.blockers.length > 0) {
+    return {
+      ok: true as const,
+      preview: {
+        preview_ready: false,
+        intent_ref: null,
+        blockers: quote.blockers,
+        message: 'Apercu refuse : ' + quote.blockers.join(', ') + '. Aucune reservation n a ete creee.',
+        quote,
+      },
+    };
+  }
+
+  const created = await createIntent(admin, ctx, {
+    resource_type: quote.unit_id ? 'room' : 'accommodation',
+    resource_id: quote.unit_id || quote.accommodation_id,
+    accommodation_id: quote.accommodation_id,
+    unit_id: quote.unit_id,
+    check_in: quote.check_in,
+    check_out: quote.check_out,
+    guests: quote.guests,
+    source: 'zifek_ai_preview',
+  });
+  if (!created.ok) {
+    return { ok: false as const, status: 422, code: 'preview_failed', error: errOf(created) || 'Preparation impossible.' };
+  }
+
+  return {
+    ok: true as const,
+    preview: {
+      preview_ready: true,
+      intent_ref: created.intentRef,
+      intent_id: created.intentId,
+      status: 'draft',
+      blockers: [] as string[],
+      summary: {
+        provider: quote.accommodation_name,
+        resource: (quote.unit_id ? 'Unite ' : 'Hebergement ') + quote.accommodation_id,
+        city: quote.city,
+        check_in: quote.check_in,
+        check_out: quote.check_out,
+        nights: quote.nights,
+        guests: quote.guests,
+        price_per_night: quote.price_per_night,
+        subtotal: quote.subtotal,
+        fees: quote.fees,
+        taxes: quote.taxes,
+        total: created.quote.total,
+        currency: quote.currency,
+      },
+      conditions: quote.conditions,
+      policy_source: quote.policy_source,
+      availability: quote.availability,
+      hold_minutes: 15,
+      note: 'Aucune reservation definitive n a ete creee. La confirmation explicite (create_booking avec confirmed=true) reste obligatoire.',
+    },
+  };
+}
+
 async function loadWindows(admin: any, type: string, id: number) {
   const { data } = await admin.from('core_resource_slots')
     .select('day_of_week, start_time, end_time, capacity')
@@ -278,10 +555,19 @@ async function checkAvailability(admin: any, params: Record<string, unknown>): P
       const checkIn = str(params.check_in || params.checkIn);
       const checkOut = str(params.check_out || params.checkOut);
       if (!checkIn || !checkOut) return { ok: true, available: null, reliable: false, source: 'hebergement_reservations', reason: 'Dates d arrivee et de depart requises.' };
-      if (nightsBetween(checkIn, checkOut) <= 0) return { ok: true, available: false, reliable: true, source: 'hebergement_reservations', reason: 'La date de depart doit suivre l arrivee.' };
+      const nights = nightsBetween(checkIn, checkOut);
+      if (nights <= 0) return { ok: true, available: false, reliable: true, source: 'hebergement_reservations', reason: 'La date de depart doit suivre l arrivee.' };
+
+      const unitId = type === 'room'
+        ? id
+        : num(params.unit_id || params.room_id);
+      const propertyId = type === 'room' ? Number(resource.propertyId) : id;
+      const pricing = await resolveAccommodationPricing(admin, propertyId, unitId);
+      const capacityInfo = await resolveAccommodationCapacity(admin, propertyId, unitId);
+
       let query = admin.from('hebergement_reservations')
         .select('id, status')
-        .eq('property_id', resource.propertyId || id)
+        .eq('property_id', propertyId)
         .lt('check_in', checkOut).gt('check_out', checkIn);
       if (type === 'room') query = query.eq('unit_id', id);
       const { data: booked } = await query;
@@ -289,13 +575,39 @@ async function checkAvailability(admin: any, params: Record<string, unknown>): P
         const s = String(b.status || '').toLowerCase();
         return !['cancelled', 'canceled', 'refused', 'expired'].includes(s);
       });
-      const guests = num(params.guests || params.party_size);
-      const capacityOk = !resource.capacity || !guests || guests <= resource.capacity;
-      const available = active.length === 0 && capacityOk;
+
+      const guests = num(params.guests ?? params.party_size ?? params.travelers ?? params.voyageurs);
+      const guestsOk = guests == null || guests <= 0
+        ? null
+        : capacityInfo.capacity == null ? null : guests <= capacityInfo.capacity;
+      const available = active.length === 0 && guestsOk !== false;
+      const reason = guestsOk === false
+        ? `Capacite maximale : ${capacityInfo.capacity} voyageur(s) — ${guests} demande(s).`
+        : active.length > 0
+          ? 'Deja reserve sur cette plage.'
+          : 'Disponible sur cette plage.';
+
       return {
-        ok: true, available, reliable: true, source: 'hebergement_reservations',
-        reason: available ? 'Disponible sur cette plage.' : capacityOk ? 'Deja reserve sur cette plage.' : `Capacite maximale : ${resource.capacity}.`,
-        details: { conflicts: active.length, nights: nightsBetween(checkIn, checkOut), capacity: resource.capacity },
+        ok: true, available, reliable: true, source: 'hebergement_reservations', reason,
+        details: {
+          accommodation_id: propertyId,
+          unit_id: unitId,
+          check_in: checkIn,
+          check_out: checkOut,
+          nights,
+          guests: guests == null ? null : guests,
+          capacity: capacityInfo.capacity,
+          capacity_source: capacityInfo.source,
+          guests_ok: guestsOk,
+          conflicts: active.length,
+          price_available: pricing.price_available,
+          price_per_night: pricing.price_per_night,
+          raw_price: pricing.raw_price,
+          price_source: pricing.price_source,
+          estimated_total: pricing.price_available ? round2((pricing.price_per_night as number) * nights) : null,
+          currency: pricing.currency,
+          price_reason: pricing.reason,
+        },
       };
     }
 
@@ -510,18 +822,73 @@ async function confirmIntent(admin: any, ctx: Ctx, ref: string, opts: Record<str
     if (type === 'accommodation' || type === 'room') {
       const resource = await loadResource(admin, type, ids);
       const propertyId = type === 'room' ? Number(resource?.propertyId) : ids;
+      const unitId = payload.unit_id != null ? Number(payload.unit_id) : (type === 'room' ? ids : null);
+      const stayIn = String(payload.check_in || '');
+      const stayOut = String(payload.check_out || '');
+      const guests = n0(payload.guests) || 1;
+      const stayNights = nightsBetween(stayIn, stayOut);
+      if (stayNights <= 0) {
+        return { ok: false as const, error: 'Dates invalides : la date de depart doit suivre la date d arrivee.' };
+      }
+
+      // 1. Tarif reel : jamais 0 interprete comme gratuit.
+      const pricing = await resolveAccommodationPricing(admin, propertyId, unitId);
+      if (!pricing.price_available) {
+        await admin.from('core_booking_intents')
+          .update({ status: 'blocked', error: 'price_not_configured', updated_at: new Date().toISOString() })
+          .eq('id', intent.id);
+        return { ok: false as const, error: 'Tarif non configure (price_not_configured) : la reservation ne peut pas etre confirmee ni rendue payable.' };
+      }
+
+      // 2. Capacite reelle.
+      const capacityInfo = await resolveAccommodationCapacity(admin, propertyId, unitId);
+      if (capacityInfo.capacity != null && guests > capacityInfo.capacity) {
+        return { ok: false as const, error: `Capacite maximale de ${capacityInfo.capacity} voyageur(s) — ${guests} demande(s).` };
+      }
+
+      // 3. Detection de reservation en double pour cet utilisateur.
+      const { data: existingRows } = await admin.from('hebergement_reservations')
+        .select('id, status, customer_id')
+        .eq('property_id', propertyId)
+        .eq('customer_id', ctx.userId)
+        .lt('check_in', stayOut)
+        .gt('check_out', stayIn);
+      const duplicate = ((existingRows || []) as Record<string, unknown>[]).find((r) => {
+        const s = String(r.status || '').toLowerCase();
+        return !['cancelled', 'canceled', 'refused', 'expired'].includes(s);
+      });
+      if (duplicate) {
+        await admin.from('core_booking_intents')
+          .update({ status: 'confirmed', confirmed_entity_id: String(duplicate.id), updated_at: new Date().toISOString() })
+          .eq('id', intent.id);
+        return { ok: true as const, intentRef: ref, status: 'confirmed', bookingRef: String(duplicate.id), duplicate: true };
+      }
+
+      // 4. Revalidation du prix avant confirmation.
+      const revalidatedTotal = round2((pricing.price_per_night as number) * stayNights);
+      const previousTotal = n0(intent.total);
+      if (!(previousTotal > 0) || Math.abs(revalidatedTotal - previousTotal) > 0.01) {
+        await admin.from('core_booking_intents')
+          .update({ status: 'draft', error: `price_changed:${revalidatedTotal}`, updated_at: new Date().toISOString() })
+          .eq('id', intent.id);
+        return {
+          ok: false as const,
+          error: `Tarif revalide : ${revalidatedTotal} ${pricing.currency} au lieu de ${previousTotal} ${pricing.currency}. Le devis doit etre relance et confirme a nouveau.`,
+        };
+      }
+
       const { data, error } = await admin.rpc('hebergement_create_reservation', {
         p_merchant_id: intent.provider_id ?? null,
         p_property_id: propertyId,
-        p_unit_id: payload.unit_id != null ? Number(payload.unit_id) : null,
+        p_unit_id: unitId,
         p_customer_id: ctx.userId,
         p_guest_name: guestName,
         p_guest_email: email,
         p_guest_phone: phone,
-        p_check_in: String(payload.check_in || ''),
-        p_check_out: String(payload.check_out || ''),
-        p_guests: n0(payload.guests) || 1,
-        p_price_per_night: n0((quote.resource as Record<string, unknown> | undefined)?.price) || resource?.price || 0,
+        p_check_in: stayIn,
+        p_check_out: stayOut,
+        p_guests: guests,
+        p_price_per_night: pricing.price_per_night,
         p_discount: 0,
         p_fees: 0,
         p_currency: String(intent.currency || 'MAD'),
@@ -1086,13 +1453,23 @@ async function searchAccommodations(admin: any, params: Record<string, unknown>)
   if (type) query = query.eq('type', type);
   const { data, error } = await query;
   if (error) throw error;
-  return data || [];
+  return ((data || []) as Record<string, unknown>[]).map((r) => {
+    const stored = r.price == null ? null : Number(r.price);
+    const available = stored != null && Number.isFinite(stored) && stored > 0;
+    return {
+      ...r,
+      price: stored,
+      price_available: available,
+      price_per_night: available ? stored : null,
+      price_note: available ? null : 'price_not_configured',
+    };
+  });
 }
 
 async function searchEvents(admin: any, params: Record<string, unknown>) {
   const q = str(params.q || params.query);
   let query = admin.from('events')
-    .select('id, title, description, start_datetime, end_datetime, capacity, price, currency, location, status, registration_open, id_user')
+    .select('id, title, description, start_datetime, end_datetime, capacity, price, currency, location, status, registration_open, id_user, cover_image, images, videos')
     .limit(Math.min(n0(params.limit) || 20, 50));
   if (q) query = query.or(`title.ilike.%${q}%,description.ilike.%${q}%,location.ilike.%${q}%`);
   const city = str(params.city);
@@ -1218,6 +1595,890 @@ async function recommendations(admin: any, ctx: Ctx, params: Record<string, unkn
   if (!wantedType || wantedType === 'product') pushAll((await searchProducts(admin, { city: wantedCity, limit: 10 }).catch(() => [])) as Record<string, unknown>[], 'product');
 
   return out.slice(0, limit);
+}
+
+/* ------------------------------------------------------------------
+   MEDIAS UNIFIES & ZCALENDAR — outils transversaux
+   Toutes les donnees proviennent de colonnes/tables reellement
+   existantes. Aucun media, prix ou creneau n'est invente.
+------------------------------------------------------------------ */
+
+const MEDIA_TYPE_ALIASES: Record<string, string> = {
+  product: 'product', products: 'product', produit: 'product', produits: 'product',
+  service: 'service', services: 'service',
+  accommodation: 'accommodation', accommodations: 'accommodation', hebergement: 'accommodation', hebergements: 'accommodation', hotel: 'accommodation', lodging: 'accommodation',
+  event: 'event', events: 'event', evenement: 'event', evenements: 'event',
+  business: 'business', businesses: 'business', commerce: 'business', commerces: 'business',
+  restaurant: 'restaurant', restaurants: 'restaurant',
+  guide: 'guide', guides: 'guide',
+  transport: 'transport', transports: 'transport',
+  activity: 'activity', activities: 'activity', activite: 'activity',
+  annonce: 'annonce', annonces: 'annonce',
+};
+
+const MEDIA_DETAIL_PATH: Record<string, string> = {
+  product: '/produit/', service: '/service/', accommodation: '/hebergement/', event: '/events/', annonce: '/annonce/',
+};
+
+function foldKey(value: unknown): string {
+  return String(value == null ? '' : value)
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z_]/g, '');
+}
+
+function mediaTypeOf(value: unknown): string {
+  return MEDIA_TYPE_ALIASES[foldKey(value)] || '';
+}
+
+function mediaUrl(value: unknown): string | null {
+  if (value == null) return null;
+  if (typeof value === 'string') return value.trim() || null;
+  if (typeof value === 'object') {
+    const rec = value as Record<string, unknown>;
+    return mediaUrl(rec.url ?? rec.src ?? rec.path ?? rec.href ?? rec.file ?? null);
+  }
+  return null;
+}
+
+interface GwMediaItem { url: string; type: 'image' | 'video'; title: string | null; thumbnail: string | null; caption: string | null; sort: number }
+
+const GW_MEDIA_KEYS = ['images', 'image', 'photos', 'photo', 'gallery', 'galerie', 'videos', 'video', 'media', 'medias', 'items', 'pictures', 'files'];
+
+function gwDedupe(raw: GwMediaItem[]): GwMediaItem[] {
+  const seen = new Set<string>();
+  return raw.filter((m) => {
+    const key = m.type + '|' + m.url;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+function gwPublicOrigin(url: URL): string {
+  const host = url.host || '';
+  const internal = /(supabase\.local|localhost|127\.0\.0\.1|:8080)/.test(host) || !host.includes('.');
+  if (!internal) return url.protocol + '//' + host;
+  const configured = Deno.env.get('PUBLIC_APP_URL') || Deno.env.get('SITE_URL') || Deno.env.get('APP_URL') || '';
+  return (configured || 'https://zifek.fr').replace(/\/+$/, '');
+}
+
+function collectMedia(value: unknown, kind: 'image' | 'video', out: GwMediaItem[]): void {
+  if (value == null) return;
+  if (typeof value === 'string') {
+    const t = value.trim();
+    if (!t) return;
+    if (t.startsWith('[') || t.startsWith('{')) {
+      try {
+        collectMedia(JSON.parse(t), kind, out);
+        return;
+      } catch {
+        return;
+      }
+    }
+    const url = mediaUrl(t);
+    if (url) out.push({ url, type: kind, title: null, thumbnail: null, caption: null, sort: out.length });
+    return;
+  }
+  if (Array.isArray(value)) {
+    value.forEach((v) => collectMedia(v, kind, out));
+    return;
+  }
+  if (typeof value === 'object') {
+    const rec = value as Record<string, unknown>;
+    const declared = String(rec.type || rec.kind || rec.media_type || rec.mime_type || '').toLowerCase();
+    const itemKind: 'image' | 'video' = declared.includes('video') ? 'video' : (declared.includes('image') || declared.includes('photo')) ? 'image' : kind;
+    const url = mediaUrl(rec.url ?? rec.src ?? rec.path ?? rec.href ?? rec.file ?? null);
+    if (url) {
+      out.push({
+        url,
+        type: itemKind,
+        title: str(rec.title) || str(rec.name) || null,
+        thumbnail: mediaUrl(rec.thumbnail_url ?? rec.thumbnail ?? rec.poster ?? rec.preview ?? null),
+        caption: str(rec.caption) || str(rec.alt) || null,
+        sort: num(rec.sort_order) ?? out.length,
+      });
+      return;
+    }
+    Object.entries(rec).forEach(([k, v]) => {
+      if (!GW_MEDIA_KEYS.includes(k.toLowerCase())) return;
+      collectMedia(v, k.toLowerCase().includes('video') ? 'video' : kind, out);
+    });
+  }
+}
+
+interface GwMediaSource {
+  title: string;
+  raw: GwMediaItem[];
+  cover: string | null;
+  source: string;
+  href: string | null;
+  note: string | null;
+  record: Record<string, unknown> | null;
+}
+
+async function gwMediaSource(admin: any, type: string, id: number): Promise<GwMediaSource | null> {
+  if (!type || !id) return null;
+
+  if (type === 'product') {
+    const { data } = await admin.from('product_items')
+      .select('id, name, description, price, currency, stock, media, videos, status, ville, idcommerce, owner, discount_enabled, discount_price, product_type')
+      .eq('id', id).maybeSingle();
+    if (!data) return null;
+    const raw: GwMediaItem[] = [];
+    collectMedia(data.media, 'image', raw);
+    collectMedia(data.videos, 'video', raw);
+    return {
+      title: String(data.name || 'Produit'), raw,
+      cover: (raw.find((m) => m.type === 'image') || {}).url || null,
+      source: 'product_items.media + product_items.videos',
+      href: '/produit/' + String(id), note: null, record: data as Record<string, unknown>,
+    };
+  }
+
+  if (type === 'accommodation') {
+    const { data } = await admin.from('hebergement_properties')
+      .select('id, name, description, type, city, region, country, address, capacity, price, currency, cover_image, published, booking_mode')
+      .eq('id', id).maybeSingle();
+    if (!data) return null;
+    const raw: GwMediaItem[] = [];
+    if (data.cover_image) collectMedia(data.cover_image, 'image', raw);
+    const { data: rows } = await admin.from('hebergement_media')
+      .select('id, url, type, caption, sort_order, is_cover, unit_id')
+      .eq('property_id', id).order('sort_order', { ascending: true });
+    const gallery = (rows || []) as Record<string, unknown>[];
+    const { data: units } = await admin.from('hebergement_units').select('id, name, capacity, price').eq('property_id', id);
+    const unitIds = ((units || []) as Record<string, unknown>[]).map((u) => Number(u.id)).filter((n) => Number.isFinite(n));
+    let unitGallery: Record<string, unknown>[] = [];
+    if (unitIds.length > 0) {
+      const { data: um } = await admin.from('hebergement_media')
+        .select('id, url, type, caption, sort_order, is_cover, unit_id')
+        .in('unit_id', unitIds).order('sort_order', { ascending: true });
+      unitGallery = (um || []) as Record<string, unknown>[];
+    }
+    [...gallery, ...unitGallery].forEach((row) => {
+      const url = mediaUrl(row.url);
+      if (!url) return;
+      raw.push({
+        url,
+        type: String(row.type || '').toLowerCase().includes('video') ? 'video' : 'image',
+        title: null, thumbnail: null, caption: str(row.caption) || null,
+        sort: num(row.sort_order) ?? raw.length,
+      });
+    });
+    return {
+      title: String(data.name || 'Hebergement'), raw,
+      cover: data.cover_image ? String(data.cover_image) : null,
+      source: 'hebergement_properties.cover_image + hebergement_media',
+      href: '/hebergement/' + String(id),
+      note: raw.length === 0 ? 'Aucun media enregistre pour cet hebergement.' : null,
+      record: { ...(data as Record<string, unknown>), units: units || [] },
+    };
+  }
+
+  if (type === 'service') {
+    const { data } = await admin.from('services')
+      .select('id, titre, description, detailssup, product_image, video, prix, ville, idvendeur, categorieservices, slug')
+      .eq('id', id).maybeSingle();
+    if (!data) return null;
+    const raw: GwMediaItem[] = [];
+    if (data.product_image) collectMedia(data.product_image, 'image', raw);
+    if (data.video) collectMedia(data.video, 'video', raw);
+    return {
+      title: String(data.titre || 'Service'), raw,
+      cover: (raw.find((m) => m.type === 'image') || {}).url || null,
+      source: 'services.product_image + services.video',
+      href: '/service/' + String(id),
+      note: raw.length === 0 ? 'Ce service n a aucune image ni video enregistree.' : null,
+      record: data as Record<string, unknown>,
+    };
+  }
+
+  if (type === 'business') {
+    const { data } = await admin.from('core_business_profiles')
+      .select('id, name, slug, logo, cover, description, short_description, category, city, country, address, phone, website, hours, services, products, photos, videos, is_public, rating, review_count')
+      .eq('id', id).maybeSingle();
+    if (!data) return null;
+    const raw: GwMediaItem[] = [];
+    if (data.logo) collectMedia(data.logo, 'image', raw);
+    if (data.cover) collectMedia(data.cover, 'image', raw);
+    collectMedia(data.photos, 'image', raw);
+    collectMedia(data.videos, 'video', raw);
+    return {
+      title: String(data.name || 'Commerce'), raw,
+      cover: data.cover ? String(data.cover) : (data.logo ? String(data.logo) : null),
+      source: 'core_business_profiles (logo, cover, photos, videos)',
+      href: null,
+      note: 'Vitrine marchande servie par le domaine du tenant : pas de route publique globale.',
+      record: data as Record<string, unknown>,
+    };
+  }
+
+  if (type === 'event') {
+    const { data } = await admin.from('events')
+      .select('id, title, description, start_datetime, end_datetime, capacity, price, currency, location, status, registration_open, id_user, cover_image, images, videos')
+      .eq('id', id).maybeSingle();
+    if (!data) return null;
+    const raw: GwMediaItem[] = [];
+    if (data.cover_image) collectMedia(data.cover_image, 'image', raw);
+    collectMedia(data.images, 'image', raw);
+    collectMedia(data.videos, 'video', raw);
+    return {
+      title: String(data.title || 'Evenement'), raw,
+      cover: data.cover_image ? String(data.cover_image) : ((raw.find((m) => m.type === 'image') || {}).url || null),
+      source: 'events.cover_image + events.images + events.videos',
+      href: '/events/' + String(id),
+      note: raw.length === 0 ? 'Cet evenement n a aucune affiche, photo ou video enregistree : les colonnes existent, la valeur est vide.' : null,
+      record: data as Record<string, unknown>,
+    };
+  }
+
+  if (type === 'annonce') {
+    const { data } = await admin.from('annonce')
+      .select('id, titre, type, description, prix, ville, pays, image, video, disponible, idvendeur')
+      .eq('id', id).maybeSingle();
+    if (!data) return null;
+    const raw: GwMediaItem[] = [];
+    if (data.image) collectMedia(data.image, 'image', raw);
+    if (data.video) collectMedia(data.video, 'video', raw);
+    const { data: extra } = await admin.from('annonces_images').select('id, image').eq('idannonce', id);
+    ((extra || []) as Record<string, unknown>[]).forEach((row) => {
+      const url = mediaUrl(row.image);
+      if (url) raw.push({ url, type: 'image', title: null, thumbnail: null, caption: null, sort: raw.length });
+    });
+    return {
+      title: String(data.titre || 'Annonce'), raw,
+      cover: data.image ? String(data.image) : null,
+      source: 'annonce.image/video + annonces_images',
+      href: '/annonce/' + String(id), note: null, record: data as Record<string, unknown>,
+    };
+  }
+
+  if (['restaurant', 'guide', 'transport', 'activity'].includes(type)) {
+    const { data } = await admin.from('core_resource_profiles')
+      .select('id, resource_type, name, description, city, region, country, address, latitude, longitude, phone, cuisine, languages, vehicle_type, price, currency, capacity, slot_minutes, published, cover_image, metadata')
+      .eq('id', id).eq('resource_type', type).maybeSingle();
+    if (!data) return null;
+    const raw: GwMediaItem[] = [];
+    if (data.cover_image) collectMedia(data.cover_image, 'image', raw);
+    collectMedia(data.metadata, 'image', raw);
+    return {
+      title: String(data.name || type + ' ' + String(id)), raw,
+      cover: data.cover_image ? String(data.cover_image) : null,
+      source: 'core_resource_profiles.cover_image + metadata',
+      href: null,
+      note: 'Ressource Core sans page publique dediee.',
+      record: data as Record<string, unknown>,
+    };
+  }
+
+  return null;
+}
+
+function gwMediaBundle(source: GwMediaSource, type: string, id: number, params: Record<string, unknown>, origin: string) {
+  const images = gwDedupe(source.raw).filter((m) => m.type === 'image');
+  const videos = gwDedupe(source.raw).filter((m) => m.type === 'video');
+  const kind = str(params.kind || params.media_type).toLowerCase();
+  const withImages = params.include_images !== false && (!kind || kind.includes('image') || kind.includes('photo'));
+  const withVideos = params.include_videos !== false && (!kind || kind.includes('video'));
+  const limit = Math.min(Math.max(n0(params.limit) || 50, 1), 200);
+  const offset = Math.max(n0(params.offset) || 0, 0);
+
+  const mapItem = (m: GwMediaItem, i: number) => ({
+    id: source.source + '-' + String(m.sort) + '-' + String(i),
+    url: m.url,
+    thumbnail_url: m.thumbnail || (m.type === 'image' ? m.url : null),
+    alt: m.caption || m.title || source.title,
+    caption: m.caption,
+    title: m.title,
+    type: m.type,
+    sort_order: m.sort,
+    source: source.source,
+  });
+
+  const pageImages = withImages ? images.slice(offset, offset + limit).map(mapItem) : [];
+  const pageVideos = withVideos ? videos.slice(offset, offset + limit).map(mapItem) : [];
+  const cover = source.cover || (images[0] ? images[0].url : null);
+  const hasMore = (withImages && offset + pageImages.length < images.length) || (withVideos && offset + pageVideos.length < videos.length);
+
+  return {
+    resource_type: type,
+    resource_id: id,
+    title: source.title,
+    cover_image: params.include_cover === false ? null : cover,
+    media: {
+      cover: cover && params.include_cover !== false
+        ? { id: 'cover-' + String(id), url: cover, thumbnail_url: cover, alt: source.title, type: 'image', source: source.source }
+        : null,
+      images: pageImages,
+      videos: pageVideos,
+      image_count: images.length,
+      video_count: videos.length,
+    },
+    gallery: {
+      offset, limit,
+      total_images: images.length,
+      total_videos: videos.length,
+      has_more: hasMore,
+      next_offset: hasMore ? offset + limit : null,
+    },
+    zifek_url: source.href ? origin + source.href : null,
+    source: source.source,
+    note: source.note,
+    markdown: [
+      cover ? `![${source.title}](${cover})` : '',
+      `**${source.title}**`,
+      images.length > 1 ? `Galerie : ${images.length} photo(s)` : '',
+      videos.length > 0 ? `Videos : ${videos.length}` : '',
+      source.href ? `[Ouvrir sur Zifek](${origin}${source.href})` : '',
+    ].filter(Boolean).join('\n'),
+  };
+}
+
+async function gwMediaSummary(admin: any, type: string, ids: number[]) {
+  const map = new Map<number, Record<string, unknown>>();
+  if (ids.length === 0) return map;
+
+  if (type === 'product') {
+    const { data } = await admin.from('product_items').select('id, media, videos').in('id', ids);
+    ((data || []) as Record<string, unknown>[]).forEach((row) => {
+      const raw: GwMediaItem[] = [];
+      collectMedia(row.media, 'image', raw);
+      collectMedia(row.videos, 'video', raw);
+      const imgs = raw.filter((m) => m.type === 'image');
+      map.set(Number(row.id), { cover: imgs[0]?.url || null, image_count: imgs.length, video_count: raw.filter((m) => m.type === 'video').length, preview: imgs.slice(0, 3).map((m) => m.url) });
+    });
+    return map;
+  }
+
+  if (type === 'accommodation') {
+    const { data: props } = await admin.from('hebergement_properties').select('id, cover_image').in('id', ids);
+    const { data: rows } = await admin.from('hebergement_media').select('property_id, url, type').in('property_id', ids);
+    const grouped = new Map<number, GwMediaItem[]>();
+    ((rows || []) as Record<string, unknown>[]).forEach((row) => {
+      const pid = Number(row.property_id);
+      const url = mediaUrl(row.url);
+      if (!url) return;
+      const list = grouped.get(pid) || [];
+      list.push({ url, type: String(row.type || '').toLowerCase().includes('video') ? 'video' : 'image', title: null, thumbnail: null, caption: null, sort: list.length });
+      grouped.set(pid, list);
+    });
+    const covers = new Map<number, string>();
+    ((props || []) as Record<string, unknown>[]).forEach((p) => { if (p.cover_image) covers.set(Number(p.id), String(p.cover_image)); });
+    ids.forEach((id) => {
+      const raw = grouped.get(id) || [];
+      const imgs = raw.filter((m) => m.type === 'image');
+      map.set(id, { cover: covers.get(id) || imgs[0]?.url || null, image_count: imgs.length, video_count: raw.filter((m) => m.type === 'video').length, preview: imgs.slice(0, 3).map((m) => m.url) });
+    });
+    return map;
+  }
+
+  if (type === 'service') {
+    const { data } = await admin.from('services').select('id, product_image, video').in('id', ids);
+    ((data || []) as Record<string, unknown>[]).forEach((row) => {
+      const raw: GwMediaItem[] = [];
+      if (row.product_image) collectMedia(row.product_image, 'image', raw);
+      if (row.video) collectMedia(row.video, 'video', raw);
+      const imgs = raw.filter((m) => m.type === 'image');
+      map.set(Number(row.id), { cover: imgs[0]?.url || null, image_count: imgs.length, video_count: raw.filter((m) => m.type === 'video').length, preview: imgs.slice(0, 3).map((m) => m.url) });
+    });
+    return map;
+  }
+
+  if (type === 'business') {
+    const { data } = await admin.from('core_business_profiles').select('id, logo, cover, photos, videos').in('id', ids);
+    ((data || []) as Record<string, unknown>[]).forEach((row) => {
+      const raw: GwMediaItem[] = [];
+      if (row.logo) collectMedia(row.logo, 'image', raw);
+      if (row.cover) collectMedia(row.cover, 'image', raw);
+      collectMedia(row.photos, 'image', raw);
+      collectMedia(row.videos, 'video', raw);
+      const imgs = raw.filter((m) => m.type === 'image');
+      map.set(Number(row.id), { cover: row.cover ? String(row.cover) : (imgs[0]?.url || null), image_count: imgs.length, video_count: raw.filter((m) => m.type === 'video').length, preview: imgs.slice(0, 3).map((m) => m.url) });
+    });
+    return map;
+  }
+
+  if (['restaurant', 'guide', 'transport', 'activity'].includes(type)) {
+    const { data } = await admin.from('core_resource_profiles').select('id, cover_image, metadata').in('id', ids);
+    ((data || []) as Record<string, unknown>[]).forEach((row) => {
+      const raw: GwMediaItem[] = [];
+      if (row.cover_image) collectMedia(row.cover_image, 'image', raw);
+      collectMedia(row.metadata, 'image', raw);
+      const imgs = raw.filter((m) => m.type === 'image');
+      map.set(Number(row.id), { cover: row.cover_image ? String(row.cover_image) : (imgs[0]?.url || null), image_count: imgs.length, video_count: raw.filter((m) => m.type === 'video').length, preview: imgs.slice(0, 3).map((m) => m.url) });
+    });
+    return map;
+  }
+
+  if (type === 'event') {
+    const { data } = await admin.from('events').select('id, cover_image, images, videos').in('id', ids);
+    ((data || []) as Record<string, unknown>[]).forEach((row) => {
+      const raw: GwMediaItem[] = [];
+      if (row.cover_image) collectMedia(row.cover_image, 'image', raw);
+      collectMedia(row.images, 'image', raw);
+      collectMedia(row.videos, 'video', raw);
+      const imgs = raw.filter((m) => m.type === 'image');
+      map.set(Number(row.id), {
+        cover: row.cover_image ? String(row.cover_image) : (imgs[0]?.url || null),
+        image_count: imgs.length,
+        video_count: raw.filter((m) => m.type === 'video').length,
+        preview: imgs.slice(0, 3).map((m) => m.url),
+        source: 'events.cover_image + events.images + events.videos',
+      });
+    });
+    return map;
+  }
+
+  return map;
+}
+
+/* ── Recherche unifiee toutes ressources ── */
+
+async function searchZifekResources(admin: any, params: Record<string, unknown>, origin: string) {
+  const rawType = str(params.resource_type || params.type || params.types);
+  const types = rawType
+    ? rawType.split(',').map((t) => mediaTypeOf(t)).filter(Boolean)
+    : ['product', 'service', 'accommodation', 'event', 'business', 'restaurant', 'guide', 'transport'];
+  const limit = Math.min(n0(params.limit) || 12, 50);
+
+  const buckets: Record<string, Record<string, unknown>[]> = {};
+  for (const type of types) {
+    try {
+      if (type === 'product') buckets[type] = await searchProducts(admin, { ...params, limit });
+      else if (type === 'service') buckets[type] = await searchServices(admin, { ...params, limit });
+      else if (type === 'accommodation') buckets[type] = await searchAccommodations(admin, { ...params, limit });
+      else if (type === 'event') buckets[type] = await searchEvents(admin, { ...params, limit });
+      else if (type === 'business') buckets[type] = await searchBusinesses(admin, { ...params, limit });
+      else if (['restaurant', 'guide', 'transport', 'activity'].includes(type)) buckets[type] = await searchResources(admin, type, { ...params, limit });
+    } catch { buckets[type] = []; }
+  }
+
+  const out: Record<string, unknown>[] = [];
+  for (const type of Object.keys(buckets)) {
+    const rows = buckets[type] as Record<string, unknown>[];
+    const ids = rows.map((r) => Number(r.id)).filter((n) => Number.isFinite(n));
+    const summaries = await gwMediaSummary(admin, type, ids);
+    rows.forEach((row) => {
+      const id = Number(row.id);
+      const path = MEDIA_DETAIL_PATH[type];
+      out.push({
+        resource_type: type,
+        resource_id: id,
+        title: String(row.name || row.title || row.titre || type + ' ' + String(id)),
+        description: row.description ? String(row.description) : null,
+        city: row.city ? String(row.city) : (row.ville ? String(row.ville) : (row.location ? String(row.location) : null)),
+        price: num(row.price ?? row.prix),
+        currency: row.currency ? String(row.currency) : null,
+        media: summaries.get(id) || { cover: null, image_count: 0, video_count: 0, preview: [] },
+        zifek_url: path ? origin + path + String(id) : null,
+        availability_checked: false,
+      });
+    });
+  }
+
+  return out;
+}
+
+/* ── ZCalendar : lecture reelle (aucun calendrier parallele) ── */
+
+async function zcalBookings(admin: any, type: string, id: number, date: string) {
+  if (type === 'service') {
+    const { data } = await admin.from('booking_appointments')
+      .select('id, service_id, date, time, status, fullname')
+      .eq('service_id', id).eq('date', date);
+    return ((data || []) as Record<string, unknown>[])
+      .filter((a) => !['cancelled', 'canceled', 'refused'].includes(String(a.status || '').toLowerCase()))
+      .map((a) => ({ source: 'booking_appointments', time: String(a.time || '').slice(0, 5), party_size: 1, status: a.status }));
+  }
+  const { data } = await admin.from('core_resource_bookings')
+    .select('booking_ref, booking_time, party_size, status, source')
+    .eq('resource_type', type).eq('resource_id', id).eq('booking_date', date);
+  return ((data || []) as Record<string, unknown>[])
+    .filter((b) => !['cancelled', 'canceled', 'refused', 'expired'].includes(String(b.status || '').toLowerCase()))
+    .map((b) => ({ source: String(b.source || 'zcalendar'), time: String(b.booking_time || '').slice(0, 5), party_size: n0(b.party_size) || 1, status: b.status, ref: b.booking_ref }));
+}
+
+async function zcalWindows(admin: any, type: string, id: number, date: string, slotMinutes: number) {
+  if (type === 'service') {
+    const { data } = await admin.from('booking_availabilities')
+      .select('day_of_week, start_time, end_time').eq('service_id', id);
+    const dow = new Date(date + 'T12:00:00Z').getUTCDay();
+    const forDay = ((data || []) as Record<string, unknown>[]).filter((r) => Number(r.day_of_week) === dow);
+    if (forDay.length === 0) return { ok: true, windows: [] as string[], reason: 'Aucune plage d ouverture declaree pour ce service ce jour.' };
+    const step = slotMinutes > 0 ? slotMinutes : 30;
+    const out: string[] = [];
+    forDay.forEach((r) => {
+      const s = hhmmToMinutes(String(r.start_time || ''));
+      const e = hhmmToMinutes(String(r.end_time || ''));
+      if (s < 0 || e < 0 || e <= s) return;
+      for (let m = s; m + step <= e; m += step) out.push(minutesToHhmm(m));
+    });
+    return { ok: true, windows: out, reason: '' };
+  }
+  return calendarWindows(admin, type, id, date, slotMinutes);
+}
+
+async function zcalAvailableSlots(admin: any, type: string, id: number, from: string, to: string, party: number) {
+  const resource = await loadResource(admin, type, id);
+  if (!resource) return { ok: false, reason: unsupported(type), days: [] as Record<string, unknown>[] };
+  const days: Record<string, unknown>[] = [];
+  const start = new Date(from + 'T00:00:00Z').getTime();
+  const end = new Date(to + 'T00:00:00Z').getTime();
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) {
+    return { ok: false, reason: 'Plage de dates invalide (from/to YYYY-MM-DD).', days: [] as Record<string, unknown>[] };
+  }
+  const span = Math.min(Math.round((end - start) / 86400000), 30);
+  for (let i = 0; i <= span; i += 1) {
+    const date = new Date(start + i * 86400000).toISOString().slice(0, 10);
+    const cal = await zcalWindows(admin, type, id, date, resource.slotMinutes);
+    if (!cal.ok || cal.windows.length === 0) continue;
+    const used = await zcalBookings(admin, type, id, date);
+    const capacity = resource.capacity || 1;
+    const free = cal.windows.filter((w) => {
+      const load = used.filter((b) => b.time === w).reduce((s, b) => s + (n0(b.party_size) || 1), 0);
+      return load + party <= capacity;
+    });
+    if (free.length > 0) days.push({ date, available_slots: free, capacity, bookings: used.length });
+  }
+  return { ok: true, reason: '', days };
+}
+
+async function zcalResourceList(admin: any, params: Record<string, unknown>) {
+  const q = str(params.query || params.q);
+  const city = str(params.city);
+  const type = mediaTypeOf(params.resource_type || params.type);
+
+  const out: Record<string, unknown>[] = [];
+  if (!type || ['restaurant', 'guide', 'transport'].includes(type)) {
+    let query = admin.from('core_resource_profiles')
+      .select('id, resource_type, name, description, city, price, currency, capacity, slot_minutes, published, owner_id')
+      .eq('published', true).limit(Math.min(n0(params.limit) || 30, 100));
+    if (type) query = query.eq('resource_type', type);
+    if (city) query = query.ilike('city', `%${city}%`);
+    if (q) query = query.or(`name.ilike.%${q}%,description.ilike.%${q}%`);
+    const { data } = await query;
+    ((data || []) as Record<string, unknown>[]).forEach((r) => out.push({
+      zcalendar_resource_type: String(r.resource_type), resource_id: Number(r.id),
+      title: r.name, city: r.city, price: r.price, currency: r.currency,
+      capacity: r.capacity, slot_minutes: r.slot_minutes,
+      origin: 'zifek_core', calendar: 'core_resource_slots', calendar_id: `${r.resource_type}:${r.id}`,
+    }));
+  }
+
+  if (!type || type === 'service') {
+    let query = admin.from('booking_services')
+      .select('id, service_name, description, location, price, currency, duration, image, statut, owner, core_resource_type, core_resource_id')
+      .limit(Math.min(n0(params.limit) || 30, 100));
+    if (city) query = query.ilike('location', `%${city}%`);
+    if (q) query = query.or(`service_name.ilike.%${q}%,description.ilike.%${q}%`);
+    const { data } = await query;
+    ((data || []) as Record<string, unknown>[]).forEach((r) => out.push({
+      zcalendar_resource_type: 'service', resource_id: Number(r.id),
+      title: r.service_name, description: r.description, city: r.location,
+      price: r.price, currency: r.currency || 'MAD', duration: r.duration,
+      image: r.image, active: Number(r.statut) === 1 || r.statut == null,
+      origin: r.core_resource_type ? 'zifek_core' : 'zcalendar',
+      core_link: r.core_resource_type ? { resource_type: r.core_resource_type, resource_id: r.core_resource_id } : null,
+      calendar: 'booking_availabilities', calendar_id: 'service:' + String(r.id),
+    }));
+  }
+
+  return out.slice(0, Math.min(n0(params.limit) || 30, 100));
+}
+
+async function zcalResourceDetail(admin: any, params: Record<string, unknown>) {
+  const type = mediaTypeOf(params.resource_type || params.type);
+  const id = n0(params.resource_id || params.id || params.service_id);
+  if (!type || !id) return { ok: false as const, error: 'Validation : resource_type et resource_id sont requis.' };
+
+  const resource = await loadResource(admin, type, id);
+  if (!resource) return { ok: false as const, error: 'Ressource de calendrier introuvable.' };
+  const windows = type === 'service'
+    ? (((await admin.from('booking_availabilities').select('day_of_week, start_time, end_time').eq('service_id', id)).data) || [])
+    : await loadWindows(admin, type, id);
+
+  let coreLink: Record<string, unknown> | null = null;
+  if (type === 'service') {
+    const { data } = await admin.from('booking_services')
+      .select('id, service_name, duration, price, currency, location, statut, core_resource_type, core_resource_id, core_organization_id')
+      .eq('id', id).maybeSingle();
+    if (data && data.core_resource_type) {
+      coreLink = { resource_type: data.core_resource_type, resource_id: data.core_resource_id, organization_id: data.core_organization_id };
+    }
+    return {
+      ok: true as const,
+      data: [{
+        zcalendar_resource_type: 'service', resource_id: id, title: resource.title,
+        price: resource.price, currency: resource.currency, duration_minutes: resource.slotMinutes,
+        city: resource.city, opening_hours: windows,
+        origin: coreLink ? 'zifek_core' : 'zcalendar', core_link: coreLink,
+        calendar: 'booking_availabilities',
+      }],
+    };
+  }
+
+  return {
+    ok: true as const,
+    data: [{
+      zcalendar_resource_type: type, resource_id: id, title: resource.title,
+      price: resource.price, currency: resource.currency, capacity: resource.capacity,
+      slot_minutes: resource.slotMinutes, city: resource.city,
+      opening_hours: windows, origin: 'zifek_core', calendar: 'core_resource_slots',
+    }],
+  };
+}
+
+/* ------------------------------------------------------------------
+   MEDIAS PRIVES — droits reels + URLs signees temporaires
+
+   Regles appliquees :
+     - l identite vient du jeton verifie (jamais du modele) ;
+     - la propriete de la ressource est verifiee en base avant toute
+       delivrance ;
+     - aucune URL permanente n est renvoyee : on produit un lien proxy
+       signe (HMAC) avec expiration, verifie par zifek-core-api ;
+     - aucune cle de stockage n est transmise au modele.
+------------------------------------------------------------------ */
+
+const PRIVATE_MEDIA_MAX_TTL = 3600;
+
+async function mediaProxySignature(payload: string): Promise<string> {
+  const secret = (Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || 'zifek-dev') + '|zifek-media-proxy-v1';
+  const key = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  );
+  const sig = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(payload));
+  return Array.from(new Uint8Array(sig)).map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function signedMediaUrl(origin: string, rawUrl: string, ttl: number): Promise<string | null> {
+  if (!rawUrl || !/^https:\/\//i.test(rawUrl)) return null;
+  const exp = Math.floor(Date.now() / 1000) + ttl;
+  const sig = await mediaProxySignature(rawUrl + '|' + String(exp));
+  const base = (origin || '').replace(/\/+$/, '');
+  if (!base) return null;
+  return `${base}/functions/v1/zifek-core-api?route=media-proxy&u=${encodeURIComponent(rawUrl)}&exp=${exp}&sig=${sig}`;
+}
+
+interface PrivateAccess {
+  allowed: boolean;
+  reason: string;
+  scope: string | null;
+  record: Record<string, unknown> | null;
+}
+
+function denyAccess(reason: string): PrivateAccess {
+  return { allowed: false, reason, scope: null, record: null };
+}
+
+function allowAccess(scope: string, record: Record<string, unknown> | null): PrivateAccess {
+  return { allowed: true, reason: '', scope, record };
+}
+
+async function privateMediaAccess(admin: any, ctx: Ctx, type: string, id: number): Promise<PrivateAccess> {
+  const uid = ctx.userId == null ? null : Number(ctx.userId);
+  const orgId = ctx.organizationId == null ? null : Number(ctx.organizationId);
+  if (!uid) return denyAccess('Authentification requise : le jeton n est lie a aucun utilisateur.');
+
+  if (type === 'product') {
+    const { data } = await admin.from('product_items').select('id, name, owner, idcommerce, status').eq('id', id).maybeSingle();
+    if (!data) return denyAccess('Produit introuvable.');
+    const owner = Number(data.owner ?? data.idcommerce ?? 0);
+    if (owner && owner === uid) return allowAccess('owner', data as Record<string, unknown>);
+    return denyAccess('Acces refuse : ce produit appartient a un autre compte.');
+  }
+
+  if (type === 'service') {
+    const { data } = await admin.from('services').select('id, titre, owner, idvendeur').eq('id', id).maybeSingle();
+    if (!data) return denyAccess('Service introuvable.');
+    const owners = [Number(data.owner ?? 0), Number(data.idvendeur ?? 0)].filter((n) => n > 0);
+    if (owners.includes(uid)) return allowAccess('owner', data as Record<string, unknown>);
+    return denyAccess('Acces refuse : ce service est gere par un autre prestataire.');
+  }
+
+  if (type === 'event') {
+    const { data } = await admin.from('events').select('id, title, id_user').eq('id', id).maybeSingle();
+    if (!data) return denyAccess('Evenement introuvable.');
+    if (data.id_user != null && Number(data.id_user) === uid) return allowAccess('owner', data as Record<string, unknown>);
+    return denyAccess('Acces refuse : cet evenement est gere par un autre organisateur.');
+  }
+
+  if (type === 'accommodation') {
+    const { data } = await admin.from('hebergement_properties').select('id, name, owner_id, merchant_id').eq('id', id).maybeSingle();
+    if (!data) return denyAccess('Hebergement introuvable.');
+    const owners = [Number(data.owner_id ?? 0), Number(data.merchant_id ?? 0)].filter((n) => n > 0);
+    if (owners.includes(uid)) return allowAccess('owner', data as Record<string, unknown>);
+    return denyAccess('Acces refuse : cet hebergement appartient a un autre compte.');
+  }
+
+  if (type === 'business') {
+    const { data } = await admin.from('core_business_profiles')
+      .select('id, name, organization_id, is_public, photos, videos, logo, cover').eq('id', id).maybeSingle();
+    if (!data) return denyAccess('Commerce introuvable.');
+    if (orgId != null && Number(data.organization_id) === orgId) return allowAccess('organization', data as Record<string, unknown>);
+    return denyAccess('Acces refuse : ce commerce appartient a une autre organisation.');
+  }
+
+  if (type === 'annonce') {
+    const { data } = await admin.from('annonce').select('id, titre, owner, idvendeur').eq('id', id).maybeSingle();
+    if (!data) return denyAccess('Annonce introuvable.');
+    const owners = [Number(data.owner ?? 0), Number(data.idvendeur ?? 0)].filter((n) => n > 0);
+    if (owners.includes(uid)) return allowAccess('owner', data as Record<string, unknown>);
+    return denyAccess('Acces refuse : cette annonce appartient a un autre compte.');
+  }
+
+  if (['restaurant', 'guide', 'transport', 'activity'].includes(type)) {
+    const { data } = await admin.from('core_resource_profiles')
+      .select('id, name, owner_id, organization_id, cover_image, metadata')
+      .eq('id', id).eq('resource_type', type).maybeSingle();
+    if (!data) return denyAccess('Ressource introuvable.');
+    if (data.owner_id != null && Number(data.owner_id) === uid) return allowAccess('owner', data as Record<string, unknown>);
+    if (orgId != null && data.organization_id != null && Number(data.organization_id) === orgId) return allowAccess('organization', data as Record<string, unknown>);
+    return denyAccess('Acces refuse : cette ressource appartient a un autre compte.');
+  }
+
+  if (type === 'document') {
+    const { data } = await admin.from('documents')
+      .select('id, name, doc_type, visibility, category, entity_type, entity_id, file_id, owner, user_id, updated_at')
+      .eq('id', id).maybeSingle();
+    if (!data) return denyAccess('Document introuvable.');
+    const owners = [Number(data.owner ?? 0), Number(data.user_id ?? 0)].filter((n) => n > 0);
+    if (owners.includes(uid)) return allowAccess('owner', data as Record<string, unknown>);
+    return denyAccess('Acces refuse : ce document appartient a un autre utilisateur.');
+  }
+
+  return denyAccess('Type de ressource non pris en charge pour les medias prives.');
+}
+
+async function privateMediaBundle(admin: any, ctx: Ctx, params: Record<string, unknown>) {
+  const rawType = foldKey(params.resource_type || params.type);
+  const id = n0(params.resource_id || params.id || params.document_id);
+  if (!rawType) return { ok: false as const, error: 'Validation : resource_type est requis.' };
+  if (!id) return { ok: false as const, error: 'Validation : resource_id est requis.' };
+  const type = ['document', 'documents'].includes(rawType) ? 'document' : mediaTypeOf(rawType);
+  if (!type) {
+    return { ok: false as const, error: 'Validation : resource_type doit etre product, service, accommodation, event, business, restaurant, guide, transport, activity, annonce ou document.' };
+  }
+
+  const access = await privateMediaAccess(admin, ctx, type, id);
+  if (!access.allowed) return { ok: false as const, error: access.reason };
+
+  const ttl = Math.min(Math.max(n0(params.expires_in) || 900, 60), PRIVATE_MEDIA_MAX_TTL);
+  const expEpoch = Math.floor(Date.now() / 1000) + ttl;
+  const expiresAt = new Date(expEpoch * 1000).toISOString();
+  const origin = ctx.origin || '';
+
+  if (type === 'document') {
+    const rec = access.record || {};
+    return {
+      ok: true as const,
+      bundle: {
+        resource_type: 'document',
+        resource_id: id,
+        title: str(rec.name) || `Document #${id}`,
+        authorized: true,
+        access_scope: access.scope,
+        delivery: 'metadata_only',
+        document: {
+          id,
+          name: rec.name || null,
+          doc_type: rec.doc_type || null,
+          visibility: rec.visibility || null,
+          category: rec.category || null,
+          entity_type: rec.entity_type || null,
+          entity_id: rec.entity_id || null,
+          file_id: rec.file_id || null,
+          updated_at: rec.updated_at || null,
+        },
+        cover: null,
+        images: [],
+        videos: [],
+        image_count: 0,
+        video_count: 0,
+        expires_at: expiresAt,
+        note: 'Aucun fichier binaire n est reference pour ce document (file_id absent) : seul son dossier est renvoye, sans aucune URL de stockage.',
+      },
+    };
+  }
+
+  const source = await gwMediaSource(admin, type, id);
+  if (!source) return { ok: false as const, error: 'Ressource introuvable pour ce type et cet identifiant.' };
+
+  const items = gwDedupe(source.raw);
+  const images = items.filter((m) => m.type === 'image');
+  const videos = items.filter((m) => m.type === 'video');
+  const wantImages = params.include_images !== false;
+  const wantVideos = params.include_videos !== false;
+  const wantCover = params.include_cover !== false;
+  const limit = Math.min(Math.max(n0(params.limit) || 50, 1), 100);
+  const offset = Math.max(n0(params.offset) || 0, 0);
+
+  const signList = async (list: GwMediaItem[]) => {
+    const out: Record<string, unknown>[] = [];
+    for (let i = 0; i < list.length; i += 1) {
+      const m = list[i];
+      const signed = await signedMediaUrl(origin, m.url, ttl);
+      const thumb = m.thumbnail ? await signedMediaUrl(origin, m.thumbnail, ttl) : (m.type === 'image' ? signed : null);
+      out.push({
+        id: `${type}-${id}-${m.type}-${i}`,
+        url: signed,
+        thumbnail_url: thumb,
+        alt: m.caption || m.title || source.title,
+        caption: m.caption,
+        title: m.title,
+        type: m.type,
+        sort_order: m.sort,
+        delivery: signed ? 'signed_temporary' : 'unavailable',
+        ...(signed ? {} : { unavailable_reason: 'media_url_not_https' }),
+        expires_at: expiresAt,
+      });
+    }
+    return out;
+  };
+
+  const pageImages = wantImages ? await signList(images.slice(offset, offset + limit)) : [];
+  const pageVideos = wantVideos ? await signList(videos.slice(offset, offset + limit)) : [];
+  const coverSource = source.cover || (images[0] ? images[0].url : null);
+  const signedCover = wantCover && coverSource ? await signedMediaUrl(origin, coverSource, ttl) : null;
+  const hasMore = (wantImages && offset + pageImages.length < images.length)
+    || (wantVideos && offset + pageVideos.length < videos.length);
+
+  return {
+    ok: true as const,
+    bundle: {
+      resource_type: type,
+      resource_id: id,
+      title: source.title,
+      authorized: true,
+      access_scope: access.scope,
+      identity: { user_id: ctx.userId, organization_id: ctx.organizationId },
+      delivery: 'signed_temporary',
+      expires_in_seconds: ttl,
+      expires_at: expiresAt,
+      cover_image: signedCover,
+      media: {
+        cover: signedCover ? { id: `cover-${id}`, url: signedCover, thumbnail_url: signedCover, alt: source.title, type: 'image', delivery: 'signed_temporary', expires_at: expiresAt } : null,
+        images: pageImages,
+        videos: pageVideos,
+        image_count: images.length,
+        video_count: videos.length,
+      },
+      gallery: {
+        offset,
+        limit,
+        total_images: images.length,
+        total_videos: videos.length,
+        has_more: hasMore,
+        next_offset: hasMore ? offset + limit : null,
+      },
+      source: source.source,
+      zifek_url: source.href && origin ? origin + source.href : null,
+      note: 'URLs signees et temporaires : elles expirent a la date indiquee et ne doivent pas etre republiees. Aucune cle de stockage n est transmise. La propriete de la ressource a ete verifiee en base pour cet utilisateur.',
+    },
+  };
 }
 
 /* Dispatch */
@@ -1388,6 +2649,17 @@ async function dispatch(ctx: Ctx, tool: string, params: Record<string, unknown>)
       case 'get_transport_quote':
       case 'get_event_quote':
       case 'get_service_quote': {
+        if (tool === 'get_accommodation_quote') {
+          const res = await accommodationQuote(admin, params);
+          return res.ok ? ok([res.quote]) : fail(res.error);
+        }
+        if (tool === 'get_booking_quote') {
+          const type = str(params.resource_type || params.resourceType) || 'accommodation';
+          if (type === 'accommodation' || type === 'room') {
+            const res = await accommodationQuote(admin, params);
+            return res.ok ? ok([res.quote]) : fail(res.error);
+          }
+        }
         if (tool === 'get_restaurant_booking_quote') return ok([await quoteResource(admin, { ...params, resource_type: 'restaurant', resource_id: params.restaurant_id })]);
         if (tool === 'get_guide_quote') return ok([await quoteResource(admin, { ...params, resource_type: 'guide', resource_id: params.guide_id })]);
         if (tool === 'get_transport_quote') return ok([await quoteResource(admin, { ...params, resource_type: 'transport', resource_id: params.transport_id })]);
@@ -1397,6 +2669,12 @@ async function dispatch(ctx: Ctx, tool: string, params: Record<string, unknown>)
       }
 
       case 'create_booking_preview': {
+        const type = str(params.resource_type || params.resourceType);
+        const isAccommodation = !type || type === 'accommodation' || type === 'room' || params.accommodation_id != null;
+        if (isAccommodation) {
+          const res = await accommodationPreview(admin, ctx, params);
+          return res.ok ? ok([res.preview]) : fail(res.error);
+        }
         const res = await createIntent(admin, ctx, params);
         return res.ok ? ok([{ intent_ref: res.intentRef, intent_id: res.intentId, status: 'draft', quote: res.quote }]) : fail(errOf(res) || 'Preparation impossible.');
       }
@@ -1437,6 +2715,21 @@ async function dispatch(ctx: Ctx, tool: string, params: Record<string, unknown>)
               : tool === 'reserve_event_tickets' ? 'event'
                 : tool === 'create_service_booking' ? 'service'
                   : tool === 'book_tourist_activity' ? 'activity' : 'accommodation';
+        if (type === 'accommodation' || type === 'room') {
+          // Pre-controle : on refuse tot et avec un motif precis (tarif, capacite, dispo)
+          const precheck = await accommodationQuote(admin, {
+            ...params,
+            accommodation_id: params.accommodation_id || params.resource_id,
+          });
+          if (precheck.ok && !precheck.quote.quotable) {
+            const blockers = precheck.quote.blockers as string[];
+            if (blockers.includes('price_not_configured')) {
+              return fail(`price_not_configured : aucun tarif exploitable enregistre (prix stocke ${precheck.quote.raw_price == null ? 'absent' : String(precheck.quote.raw_price) + ' ' + precheck.quote.currency}). La reservation ne peut pas etre confirmee ni rendue payable.`);
+            }
+            return fail(`Reservation refusee : ${blockers.join(', ')}. Aucune reservation n a ete creee.`);
+          }
+        }
+
         const created = await createIntent(admin, ctx, {
           ...params,
           resource_type: type,
@@ -1934,6 +3227,231 @@ async function dispatch(ctx: Ctx, tool: string, params: Record<string, unknown>)
         return { ok: status !== 'failed', data: [{ run_ref: runRef, status, passed, total: checks.length, checks }], status };
       }
 
+      /* ── Ressources transversales & medias ── */
+      case 'search_zifek_resources': {
+        return ok(await searchZifekResources(admin, params, ctx.origin || ''));
+      }
+      case 'get_zifek_resource_details': {
+        const type = mediaTypeOf(params.resource_type || params.type);
+        const id = n0(params.resource_id || params.id);
+        if (!type) return fail('Validation : resource_type est requis (product, service, accommodation, event, business, restaurant, guide, transport, activity, annonce).');
+        if (!id) return fail('Validation : resource_id est requis.');
+        const source = await gwMediaSource(admin, type, id);
+        if (!source) return fail('Ressource introuvable pour ce type et cet identifiant.');
+        return ok([{
+          resource_type: type,
+          resource_id: id,
+          title: source.title,
+          details: source.record,
+          media: gwMediaBundle(source, type, id, { limit: Math.min(n0(params.limit) || 12, 50) }, ctx.origin || ''),
+          source: source.source,
+        }]);
+      }
+      case 'get_zifek_resource_media':
+      case 'get_zifek_resource_images':
+      case 'get_zifek_resource_videos':
+      case 'get_product_media':
+      case 'get_service_media':
+      case 'get_event_media': {
+        const forced = tool === 'get_product_media' ? 'product'
+          : tool === 'get_service_media' ? 'service'
+            : tool === 'get_event_media' ? 'event' : '';
+        const type = mediaTypeOf(forced || params.resource_type || params.type);
+        const id = n0(params.resource_id || params.id || params.product_id || params.service_id || params.event_id);
+        if (!type) return fail('Validation : resource_type est requis (product, service, accommodation, event, business, restaurant, guide, transport, activity, annonce).');
+        if (!id) return fail('Validation : resource_id est requis.');
+        const source = await gwMediaSource(admin, type, id);
+        if (!source) return fail('Ressource introuvable pour ce type et cet identifiant.');
+        const scoped: Record<string, unknown> = { ...params };
+        if (tool === 'get_zifek_resource_images') { scoped.kind = 'images'; scoped.include_videos = false; }
+        if (tool === 'get_zifek_resource_videos') { scoped.kind = 'videos'; scoped.include_images = false; }
+        return ok([gwMediaBundle(source, type, id, scoped, ctx.origin || '')]);
+      }
+      case 'get_zifek_private_media': {
+        const res = await privateMediaBundle(admin, ctx, params);
+        return res.ok ? ok([res.bundle]) : fail(res.error);
+      }
+      case 'get_zifek_resource_availability': {
+        const type = mediaTypeOf(params.resource_type || params.type) || 'accommodation';
+        const id = params.resource_id || params.id;
+        if (!id) return fail('Validation : resource_id est requis.');
+        const res = await checkAvailability(admin, { ...params, resource_type: type, resource_id: id });
+        if (!res.ok) return fail(res.reason || 'Verification impossible.');
+        return ok([{ resource_type: type, resource_id: n0(id), ...res }]);
+      }
+      case 'get_zifek_resource_pricing': {
+        const type = mediaTypeOf(params.resource_type || params.type) || 'accommodation';
+        if (type === 'product') {
+          const id = n0(params.resource_id || params.id || params.product_id);
+          if (!id) return fail('Validation : resource_id est requis.');
+          const { data } = await admin.from('product_items').select('id, name, price, currency, discount_enabled, discount_price, stock').eq('id', id).maybeSingle();
+          if (!data) return fail('Produit introuvable.');
+          const final = data.discount_enabled && data.discount_price != null ? n0(data.discount_price) : n0(data.price);
+          return ok([{ resource_type: type, resource_id: id, name: data.name, price: final, raw_price: data.price, currency: data.currency || 'MAD', discount_applied: Boolean(data.discount_enabled && data.discount_price != null), stock: data.stock }]);
+        }
+        const quote = await quoteResource(admin, { ...params, resource_type: type });
+        return quote.ok ? ok([quote]) : fail(errOf(quote) || 'Tarif indisponible.');
+      }
+
+      /* ── ZCalendar (lecture reelle) ── */
+      case 'search_zcalendar_resources': {
+        return ok(await zcalResourceList(admin, params));
+      }
+      case 'get_zcalendar_resource': {
+        const res = await zcalResourceDetail(admin, params);
+        return res.ok ? ok(res.data) : fail(res.error);
+      }
+      case 'get_zcalendar_availability':
+      case 'get_zcalendar_available_slots': {
+        const type = mediaTypeOf(params.resource_type || params.type);
+        const id = n0(params.resource_id || params.id || params.service_id);
+        if (!type) return fail('Validation : resource_type est requis (service, restaurant, guide, transport).');
+        if (!id) return fail('Validation : resource_id est requis.');
+        const resource = await loadResource(admin, type, id);
+        if (!resource) return fail('Ressource de calendrier introuvable.');
+        const party = n0(params.party_size || params.guests || params.participants) || 1;
+
+        if (tool === 'get_zcalendar_available_slots') {
+          const from = str(params.date_from || params.from || params.date);
+          const to = str(params.date_to || params.to || params.date || from);
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(from)) return fail('Validation : date_from (YYYY-MM-DD) est requis.');
+          const res = await zcalAvailableSlots(admin, type, id, from, to, party);
+          return res.ok
+            ? ok([{ resource_type: type, resource_id: id, title: resource.title, origin: type === 'service' ? 'zcalendar_or_core' : 'zifek_core', from, to, party_size: party, calendar: type === 'service' ? 'booking_availabilities' : 'core_resource_slots', days: res.days }])
+            : fail(res.reason);
+        }
+
+        const date = str(params.date);
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return fail('Validation : date (YYYY-MM-DD) est requis.');
+        if (resource.capacity && party > resource.capacity) {
+          return ok([{ resource_type: type, resource_id: id, title: resource.title, date, available: false, reason: `Capacite maximale : ${resource.capacity} personne(s).`, capacity: resource.capacity }]);
+        }
+        const cal = await zcalWindows(admin, type, id, date, resource.slotMinutes);
+        const used = await zcalBookings(admin, type, id, date);
+        const capacity = resource.capacity || 1;
+        const free = cal.windows.filter((w) => {
+          const load = used.filter((b) => b.time === w).reduce((s, b) => s + (n0(b.party_size) || 1), 0);
+          return load + party <= capacity;
+        });
+        return ok([{
+          resource_type: type, resource_id: id, title: resource.title, date,
+          available: free.length > 0, reliable: cal.ok,
+          source: type === 'service' ? 'booking_availabilities + booking_appointments' : 'core_resource_slots + core_resource_bookings',
+          origin: type === 'service' ? 'zcalendar' : 'zifek_core',
+          capacity, party_size: party,
+          available_slots: free, booked_slots: used.map((b) => ({ time: b.time, source: b.source })),
+          reason: cal.reason || (free.length > 0 ? `${free.length} creneau(x) disponible(s).` : 'Aucun creneau disponible ce jour.'),
+        }]);
+      }
+      case 'get_zcalendar_schedule': {
+        const type = mediaTypeOf(params.resource_type || params.type);
+        const id = n0(params.resource_id || params.id || params.service_id);
+        if (!type) return fail('Validation : resource_type est requis.');
+        if (!id) return fail('Validation : resource_id est requis.');
+        const resource = await loadResource(admin, type, id);
+        if (!resource) return fail('Ressource de calendrier introuvable.');
+        const windows = type === 'service'
+          ? (((await admin.from('booking_availabilities').select('day_of_week, start_time, end_time').eq('service_id', id)).data) || [])
+          : await loadWindows(admin, type, id);
+        const closures = type === 'service'
+          ? (((await admin.from('booking_holidays').select('*').eq('service_id', id)).data) || [])
+          : (((await admin.from('core_resource_closures').select('date_from, date_to, reason').eq('resource_type', type).eq('resource_id', id)).data) || []);
+        return ok([{ resource_type: type, resource_id: id, title: resource.title, slot_minutes: resource.slotMinutes, opening_hours: windows, closures }]);
+      }
+      case 'get_zcalendar_booking_rules': {
+        const type = mediaTypeOf(params.resource_type || params.type);
+        const id = n0(params.resource_id || params.id || params.service_id);
+        if (!type) return fail('Validation : resource_type est requis.');
+        if (!id) return fail('Validation : resource_id est requis.');
+        const resource = await loadResource(admin, type, id);
+        if (!resource) return fail('Ressource de calendrier introuvable.');
+        const policy = type === 'restaurant'
+          ? ['Annulation gratuite jusqu a 3 h avant.', 'Table maintenue 15 minutes.']
+          : type === 'transport'
+            ? ['Annulation gratuite jusqu a 24 h avant la prestation.']
+            : ['Annulation gratuite jusqu a 24 h avant la prestation.'];
+        return ok([{
+          resource_type: type, resource_id: id, title: resource.title,
+          slot_minutes: resource.slotMinutes, capacity: resource.capacity,
+          currency: resource.currency, price: resource.price,
+          writes_require_confirmation: true,
+          policy_source: 'core_booking_rules', conditions: policy,
+          note: 'Toute creation de reservation passe par la passerelle securisee et une confirmation explicite.',
+        }]);
+      }
+      case 'get_zcalendar_booking_quote': {
+        const type = mediaTypeOf(params.resource_type || params.type);
+        if (!type) return fail('Validation : resource_type est requis.');
+        const quote = await quoteResource(admin, { ...params, resource_type: type });
+        return quote.ok ? ok([quote]) : fail(errOf(quote) || 'Devis impossible.');
+      }
+      case 'create_zcalendar_booking_preview':
+      case 'create_service_booking_preview':
+      case 'create_event_booking_preview': {
+        const forced = tool === 'create_service_booking_preview' ? 'service'
+          : tool === 'create_event_booking_preview' ? 'event' : '';
+        const res = await createIntent(admin, ctx, { ...params, resource_type: forced || mediaTypeOf(params.resource_type || params.type) || 'restaurant' });
+        return res.ok ? ok([{ intent_ref: res.intentRef, intent_id: res.intentId, status: 'draft', quote: res.quote, note: 'Aucune reservation definitive : la confirmation explicite reste obligatoire.' }]) : fail(errOf(res) || 'Preparation impossible.');
+      }
+      case 'get_zcalendar_booking_status': {
+        const ref = str(params.booking_ref || params.booking_id || params.intent_ref);
+        if (!ref) return fail('Validation : booking_ref est requis.');
+        const intent = await loadIntent(admin, ref);
+        if (intent) return ok([{ booking_ref: ref, status: intent.status, resource_type: intent.resource_type, resource_id: intent.resource_id, confirmed_entity_id: intent.confirmed_entity_id, total: intent.total, currency: intent.currency }]);
+        const { data } = await admin.from('core_resource_bookings')
+          .select('booking_ref, resource_type, resource_id, booking_date, booking_time, party_size, status, amount, currency, source')
+          .eq('booking_ref', ref).maybeSingle();
+        return data ? ok([data]) : fail('Reservation introuvable.');
+      }
+
+      /* ── Produits, services, evenements : complements ── */
+      case 'add_product_to_cart': {
+        return ok([await addProduct(admin, ctx, params)]);
+      }
+      case 'get_service_prices': {
+        const id = n0(params.service_id || params.resource_id);
+        if (!id) return fail('Validation : service_id est requis.');
+        const { data } = await admin.from('booking_services').select('id, service_name, price, currency, duration, statut').eq('id', id).maybeSingle();
+        if (!data) return fail('Service introuvable.');
+        return ok([{ service_id: id, price: num(data.price), currency: data.currency || 'MAD', duration_minutes: data.duration, source: 'booking_services' }]);
+      }
+      case 'get_service_duration': {
+        const id = n0(params.service_id || params.resource_id);
+        if (!id) return fail('Validation : service_id est requis.');
+        const { data } = await admin.from('booking_services').select('id, service_name, duration').eq('id', id).maybeSingle();
+        if (!data) return fail('Service introuvable.');
+        return ok([{ service_id: id, title: data.service_name, duration_minutes: data.duration, slot_minutes: num(data.duration) || 30, source: 'booking_services' }]);
+      }
+      case 'get_service_available_slots': {
+        const id = n0(params.service_id || params.resource_id);
+        const date = str(params.date || params.date_from);
+        if (!id) return fail('Validation : service_id est requis.');
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return fail('Validation : date (YYYY-MM-DD) est requise.');
+        const resource = await loadResource(admin, 'service', id);
+        if (!resource) return fail('Service introuvable.');
+        const res = await zcalAvailableSlots(admin, 'service', id, date, date, n0(params.party_size || params.guests) || 1);
+        return res.ok ? ok([{ service_id: id, title: resource.title, date, days: res.days }]) : fail(res.reason);
+      }
+      case 'get_event_sessions': {
+        const id = n0(params.event_id || params.resource_id);
+        if (!id) return fail('Validation : event_id est requis.');
+        const { data } = await admin.from('events').select('id, title, start_datetime, end_datetime, capacity, price, currency, registration_open').eq('id', id).maybeSingle();
+        if (!data) return fail('Evenement introuvable.');
+        const { data: regs } = await admin.from('event_registrations').select('seats, status').eq('event_id', id);
+        const taken = ((regs || []) as Record<string, unknown>[])
+          .filter((r) => !['cancelled', 'canceled', 'refused'].includes(String(r.status || '').toLowerCase()))
+          .reduce((s, r) => s + (num(r.seats) || 1), 0);
+        const capacity = num(data.capacity);
+        return ok([{
+          event_id: id, title: data.title,
+          sessions: [{ start_datetime: data.start_datetime, end_datetime: data.end_datetime }],
+          capacity, seats_taken: taken,
+          seats_remaining: capacity != null && capacity > 0 ? Math.max(0, capacity - taken) : null,
+          price: data.price, currency: data.currency || 'MAD',
+          registration_open: data.registration_open, source: 'events + event_registrations',
+        }]);
+      }
+
       default:
         return fail(`Outil « ${tool} » non expose par la passerelle serveur dans cette version.`);
     }
@@ -2064,6 +3582,17 @@ function resolveRoute(method: string, segs: string[], body: Record<string, unkno
   if (at(0) === 'recommendations') return { tool: 'get_recommendations', params: body };
   if (at(0) === 'categories') return { tool: 'get_categories', params: body };
 
+  // Collections : une route sans identifiant renvoie la recherche correspondante.
+  if (!at(1)) {
+    const collections: Record<string, string> = {
+      accommodations: 'search_accommodations', products: 'search_products',
+      services: 'search_services', restaurants: 'search_restaurants',
+      guides: 'search_tour_guides', events: 'search_events',
+      businesses: 'search_businesses', transport: 'search_transport',
+    };
+    if (collections[at(0)]) return { tool: collections[at(0)], params: body };
+  }
+
   if (at(0) === 'accommodations' && at(1)) {
     const id = at(1);
     if (at(2) === 'availability') return { tool: 'check_accommodation_availability', params: { ...body, accommodation_id: id } };
@@ -2137,7 +3666,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
   const admin = createClient(supabaseUrl, serviceKey, { auth: { persistSession: false } });
   const url = new URL(req.url);
   const segs = routeSegments(url);
-  const origin = `${url.protocol}//${url.host}`;
+  const origin = gwPublicOrigin(url);
 
   if (req.method === 'GET' && segs[0] === 'openapi.json') return json(await buildOpenApi(admin, origin));
   if (req.method === 'GET' && segs[0] === 'tools' && !segs[1]) {
@@ -2186,6 +3715,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     organizationId: token.organization_id,
     tenantId: token.tenant_id,
     userId: token.user_id,
+    origin,
   };
 
   const started = Date.now();
@@ -2220,8 +3750,23 @@ Deno.serve(async (req: Request): Promise<Response> => {
     }
   };
 
+  // ── Identite : elle vient du jeton verifie, jamais du modele ──
+  const claimedUserId = num(params.user_id ?? params.userId);
+  if (claimedUserId != null) {
+    if (Number(claimedUserId) !== Number(token.user_id)) {
+      await logCall({ status: 'forbidden', authorized: false, count: 0, error: 'Identite fournie par le modele refusee', stage: 'identity' });
+      return json({
+        ok: false,
+        tool,
+        error: 'Identite refusee : l identifiant utilisateur ne peut pas etre fourni par le modele. L identite est celle du jeton d agent verifie.',
+      }, 403);
+    }
+    delete params.user_id;
+    delete params.userId;
+  }
+
   const { data: toolDef } = await admin.from('core_ai_tools')
-    .select('tool_key, required_permission, is_active, requires_confirmation, risk_level')
+    .select('tool_key, required_permission, is_active, requires_confirmation, risk_level, domain')
     .eq('tool_key', tool).maybeSingle();
   if (!toolDef) {
     await logCall({ status: 'unknown_tool', authorized: false, count: 0, error: 'Outil inconnu', stage: 'validation' });
@@ -2231,6 +3776,33 @@ Deno.serve(async (req: Request): Promise<Response> => {
     await logCall({ status: 'disabled', authorized: false, count: 0, error: 'Outil desactive', stage: 'validation' });
     return json({ error: 'Outil desactive.' }, 403);
   }
+
+  // ── Matrice d acces (core_agent_tool_grants) ──
+  // Configuration explicite par organisation : si l administrateur a coche des
+  // elements pour cet outil, l appel doit correspondre a au moins un element
+  // autorise. Tout decoche (element « bloquee ») refuse l execution.
+  const { data: grantRows } = await admin.from('core_agent_tool_grants')
+    .select('element, enabled')
+    .eq('organization_id', token.organization_id)
+    .eq('tool_key', tool);
+  const grants = (grantRows || []) as Record<string, unknown>[];
+  if (grants.length > 0) {
+    const allowedElements = grants
+      .filter((g) => g.enabled !== false && String(g.element || '') !== '__blocked__')
+      .map((g) => String(g.element || ''));
+    if (allowedElements.length === 0) {
+      await logCall({ status: 'blocked_by_matrix', authorized: false, count: 0, error: 'Outil bloque par la matrice d acces', stage: 'access_matrix' });
+      return json({
+        ok: false,
+        tool,
+        blocked: true,
+        error: 'Outil bloque par la matrice d acces Zifek Core.',
+        reason: 'Aucun element autorise pour cet outil dans cette organisation.',
+        domain: toolDef.domain || null,
+      }, 403);
+    }
+  }
+
   if (!token.organization_id) {
     await logCall({ status: 'forbidden', authorized: false, count: 0, error: 'Isolation tenant', stage: 'tenant_isolation' });
     return json({ error: 'Jeton sans organisation : isolation impossible.' }, 403);

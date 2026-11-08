@@ -19,6 +19,7 @@ import {
   fetchMerchantEvent, fetchMerchantEvents, eventImage, eventDateLabel, eventEndLabel,
   eventTimeLabel, eventTotal, isEventPast, isEventPaid, type PublicEvent,
 } from '@/lib/publicEvents';
+import EventMediaGallery from '@/pages/public/events/components/EventMediaGallery';
 
 interface RegisterForm {
   fullname: string;
@@ -350,6 +351,8 @@ export default function DetailEventPage() {
                 </div>
               </div>
             )}
+
+            <EventMediaGallery event={event} title={event.title} />
 
             <div className="mt-6 flex flex-wrap items-center gap-2">
               {!closed ? (

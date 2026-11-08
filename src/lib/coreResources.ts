@@ -281,6 +281,109 @@ export function linkKey(type: string, id: number): string {
   return `${type}:${id}`;
 }
 
+export interface ResourceSlotDemand {
+  time: string;
+  count: number;
+}
+
+export interface ResourceBookingStat {
+  upcoming: number;
+  total: number;
+  nextDate: string | null;
+  topSlots: ResourceSlotDemand[];
+}
+
+const INACTIVE_STATUSES = ['cancelled', 'canceled', 'refused', 'expired', 'failed'];
+
+/**
+ * Activité réelle d'une ressource : réservations à venir et créneaux les plus demandés.
+ * Fusionne deux sources, exactement celles utilisées par la disponibilité :
+ *  • core_resource_bookings (réservations prises par le chat IA / l'agent)
+ *  • booking_appointments des services ZCalendar reliés à la ressource
+ */
+export async function listResourceBookingStats(
+  resources: CoreResource[],
+  links: Record<string, ResourceLink>,
+): Promise<Record<string, ResourceBookingStat>> {
+  const stats: Record<string, ResourceBookingStat> = {};
+  resources.forEach((r) => {
+    stats[linkKey(r.resource_type, r.id)] = { upcoming: 0, total: 0, nextDate: null, topSlots: [] };
+  });
+  if (resources.length === 0) return stats;
+
+  const today = new Date().toISOString().slice(0, 10);
+  const ids = resources.map((r) => Number(r.id)).filter((n) => Number.isFinite(n));
+  const serviceToKey: Record<number, string> = {};
+  Object.entries(links).forEach(([key, link]) => {
+    if (link.serviceId > 0) serviceToKey[link.serviceId] = key;
+  });
+  const serviceIds = Object.keys(serviceToKey).map(Number);
+
+  const [coreRows, apptRows] = await Promise.all([
+    (async () => {
+      if (ids.length === 0) return [] as Record<string, unknown>[];
+      const { data, error } = await supabase
+        .from('core_resource_bookings')
+        .select('resource_type, resource_id, booking_date, booking_time, status')
+        .in('resource_id', ids)
+        .limit(2000);
+      if (error) return [] as Record<string, unknown>[];
+      return (data || []) as Record<string, unknown>[];
+    })(),
+    (async () => {
+      if (serviceIds.length === 0) return [] as Record<string, unknown>[];
+      const { data, error } = await supabase
+        .from('booking_appointments')
+        .select('service_id, date, time, status')
+        .in('service_id', serviceIds)
+        .limit(2000);
+      if (error) return [] as Record<string, unknown>[];
+      return (data || []) as Record<string, unknown>[];
+    })(),
+  ]);
+
+  const slots: Record<string, Record<string, number>> = {};
+
+  const register = (key: string, date: string, time: string) => {
+    const stat = stats[key];
+    if (!stat) return;
+    stat.total += 1;
+    if (date && date >= today) {
+      stat.upcoming += 1;
+      if (!stat.nextDate || date < stat.nextDate) stat.nextDate = date;
+    }
+    const hhmm = time ? time.slice(0, 5) : '';
+    if (!hhmm) return;
+    if (!slots[key]) slots[key] = {};
+    slots[key][hhmm] = (slots[key][hhmm] || 0) + 1;
+  };
+
+  coreRows.forEach((row) => {
+    const status = String(row.status || '').toLowerCase();
+    if (INACTIVE_STATUSES.includes(status)) return;
+    const key = linkKey(String(row.resource_type || ''), Number(row.resource_id));
+    register(key, String(row.booking_date || ''), String(row.booking_time || ''));
+  });
+
+  apptRows.forEach((row) => {
+    const status = String(row.status || '').toLowerCase();
+    if (INACTIVE_STATUSES.includes(status)) return;
+    const key = serviceToKey[Number(row.service_id)];
+    if (!key) return;
+    register(key, String(row.date || ''), String(row.time || ''));
+  });
+
+  Object.keys(stats).forEach((key) => {
+    const bySlot = slots[key] || {};
+    stats[key].topSlots = Object.entries(bySlot)
+      .map(([time, count]) => ({ time, count }))
+      .sort((a, b) => b.count - a.count || a.time.localeCompare(b.time))
+      .slice(0, 3);
+  });
+
+  return stats;
+}
+
 /* ── Écriture ── */
 
 function profilePayload(draft: ResourceDraft, commerceId: number, orgId: number | null, tenantId: number | null) {

@@ -1,4 +1,5 @@
 import { supabase } from '@/lib/supabase';
+import { eventCoverImage, normalizeEventVideos, type EventVideo } from '@/lib/eventMedia';
 
 /** Événement publié par un commerce (table `events`). */
 export interface PublicEvent {
@@ -23,9 +24,15 @@ export interface PublicEvent {
   currency?: string | null;
   /** Lieu de l'événement (facultatif). */
   location?: string | null;
+  /** Affiche officielle (colonne dédiée). */
+  cover_image?: string | null;
+  /** Galerie de photos réelles. */
+  images?: unknown;
+  /** Vidéos réelles (url, thumbnail_url, title…). */
+  videos?: unknown;
 }
 
-const EVENT_COLUMNS = 'id, title, description, start_datetime, end_datetime, status, id_user, code, id_haut, id_milieu, id_bas, capacity, registration_open, price, currency, location';
+const EVENT_COLUMNS = 'id, title, description, start_datetime, end_datetime, status, id_user, code, id_haut, id_milieu, id_bas, capacity, registration_open, price, currency, location, cover_image, images, videos';
 
 /** Vrai si l'événement est payant. */
 export function isEventPaid(ev: PublicEvent): boolean {
@@ -44,11 +51,17 @@ export function isHttpUrl(value: string | null | undefined): boolean {
   return /^https?:\/\//i.test(value.trim());
 }
 
-/** Image de l'événement : première colonne contenant une vraie URL. */
+/**
+ * Image de l'événement : affiche officielle (`cover_image`), puis première
+ * photo de la galerie, puis les anciennes colonnes historiques.
+ */
 export function eventImage(ev: PublicEvent): string {
-  const candidates = [ev.id_haut, ev.id_milieu, ev.id_bas, ev.code];
-  const found = candidates.find((c) => isHttpUrl(c));
-  return found ? String(found).trim() : '';
+  return eventCoverImage(ev);
+}
+
+/** Vraies vidéos associées à l'événement. */
+export function eventVideos(ev: PublicEvent): EventVideo[] {
+  return normalizeEventVideos(ev.videos);
 }
 
 export function eventDateLabel(value: string | null): string {

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import type { CoreOrganization } from '@/lib/zifekCore';
 import {
   RESOURCE_TYPES,
@@ -6,9 +7,11 @@ import {
   linkKey,
   listNetworkResources,
   listOwnedResources,
+  listResourceBookingStats,
   listResourceLinks,
   resourceTypeMeta,
   type CoreResource,
+  type ResourceBookingStat,
   type ResourceLink,
   type ResourceType,
 } from '@/lib/coreResources';
@@ -20,8 +23,12 @@ interface Props {
 }
 
 export default function ResourceCalendarsTab({ commerceId, org }: Props) {
+  const [searchParams] = useSearchParams();
+  const focusKey = searchParams.get('resource') || '';
+
   const [resources, setResources] = useState<CoreResource[]>([]);
   const [links, setLinks] = useState<Record<string, ResourceLink>>({});
+  const [stats, setStats] = useState<Record<string, ResourceBookingStat>>({});
   const [network, setNetwork] = useState<CoreResource[]>([]);
   const [showNetwork, setShowNetwork] = useState(false);
   const [filter, setFilter] = useState<ResourceType | 'all'>('all');
@@ -41,6 +48,9 @@ export default function ResourceCalendarsTab({ commerceId, org }: Props) {
       ]);
       setResources(owned);
       setLinks(allLinks);
+      listResourceBookingStats(owned, allLinks)
+        .then(setStats)
+        .catch(() => setStats({}));
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Chargement des ressources impossible.');
     } finally {
@@ -49,6 +59,13 @@ export default function ResourceCalendarsTab({ commerceId, org }: Props) {
   }, [commerceId]);
 
   useEffect(() => { load(); }, [load]);
+
+  // Lien retour « Vient de Zifek Core » depuis ZCalendar : /dashboard/socle?tab=resources&resource=restaurant:12
+  useEffect(() => {
+    if (!focusKey || resources.length === 0) return;
+    const target = resources.find((r) => linkKey(r.resource_type, r.id) === focusKey);
+    if (target) setEditing(target);
+  }, [focusKey, resources]);
 
   useEffect(() => {
     if (!showNetwork) return;
@@ -197,6 +214,7 @@ export default function ResourceCalendarsTab({ commerceId, org }: Props) {
           {filtered.map((r) => {
             const meta = resourceTypeMeta(r.resource_type);
             const link = links[linkKey(r.resource_type, r.id)];
+            const stat = stats[linkKey(r.resource_type, r.id)];
             return (
               <div key={r.id} className="rounded-lg border border-background-200/70 bg-background-50 p-4 flex flex-col">
                 <div className="flex items-start gap-2.5">
@@ -238,6 +256,26 @@ export default function ResourceCalendarsTab({ commerceId, org }: Props) {
                       <i className="ri-link-unlink"></i>
                       Non relié à ZCalendar
                     </span>
+                  )}
+                </div>
+
+                <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                  <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-full bg-primary-100 text-primary-900 font-semibold whitespace-nowrap">
+                    <i className="ri-calendar-check-line"></i>
+                    {stat?.upcoming || 0} à venir
+                  </span>
+                  {(stat?.topSlots || []).slice(0, 2).map((slot) => (
+                    <span
+                      key={slot.time}
+                      className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-full bg-background-100 text-foreground-600 whitespace-nowrap"
+                      title={`${slot.count} demande(s) sur ce créneau`}
+                    >
+                      <i className="ri-time-line"></i>
+                      {slot.time} · {slot.count}
+                    </span>
+                  ))}
+                  {(!stat || (stat.upcoming === 0 && (stat.topSlots || []).length === 0)) && (
+                    <span className="text-[10px] text-foreground-400">Aucune réservation enregistrée</span>
                   )}
                 </div>
 
