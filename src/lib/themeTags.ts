@@ -57,6 +57,10 @@ export const THEME_TAGS: ThemeTagDef[] = [
   { name: 'default_form', category: 'block', usage: '{{default_form}}', description: "Formulaire par défaut du commerçant (celui créé dans Formulaires) avec bouton « Remplir le formulaire »" },
   { name: 'hero_banners', category: 'block', usage: '{{hero_banners}}', description: "Bannières d'accueil du marchand (slider automatique si plusieurs, ou simple image). Cible une bannière précise avec index=\"N\" (position) ou banner=\"ID\".", supportsLimit: true, extraAttrs: ['index', 'banner'] },
 
+  // ── Balises natives de barre de navigation ──
+  { name: 'account_button', category: 'block', usage: '{{account_button}}', description: "Bouton compte NATIF dans la barre de navigation : affiche le NOM D'UTILISATEUR connecté (avec avatar et lien vers l'espace compte) et le bouton « Connexion » uniquement lorsque la session est fermée. À utiliser à la place d'un bouton « Se connecter » codé en dur." },
+  { name: 'cart_button', category: 'block', usage: '{{cart_button}}', description: 'Bouton panier natif avec compteur d’articles en temps réel, dans la barre de navigation.' },
+
   // ── Balises Marketplace ──
   { name: 'marketplace_products', category: 'marketplace', usage: '{{marketplace_products}}', description: 'Toutes les annonces de la marketplace', supportsLimit: true },
   { name: 'marketplace_sellers', category: 'marketplace', usage: '{{marketplace_sellers limit="8"}}', description: 'Vitrine des vendeurs de la marketplace', supportsLimit: true },

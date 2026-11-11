@@ -82,9 +82,12 @@ export default function NewPortfolioPage() {
       if (url) {
         setFormData((prev) => ({ ...prev, product_image: url }));
         setImageTaille(file.size);
+      } else {
+        setMsg({ type: 'error', text: "L'image n'a pas pu être envoyée (réponse vide du stockage)." });
       }
-    } catch {
-      // silent
+    } catch (err: unknown) {
+      const e = err as { message?: string } | null;
+      setMsg({ type: 'error', text: `Échec de l'envoi de l'image : ${e?.message || 'vérifiez le format et la taille du fichier.'}` });
     } finally {
       setImageUploading(false);
     }
@@ -118,7 +121,27 @@ export default function NewPortfolioPage() {
       setMsg({ type: 'success', text: 'Projet ajouté avec succès !' });
       setTimeout(() => navigate('/dashboard/services/portfolio'), 1000);
     } catch (err: unknown) {
-      setMsg({ type: 'error', text: err instanceof Error ? err.message : 'Erreur lors de la création' });
+      // Les erreurs de base de données ne sont pas toujours des objets Error :
+      // elles arrivent souvent sous forme { message, details, hint, code }.
+      // On lit donc TOUS ces champs pour ne plus masquer la cause réelle.
+      const e = err as {
+        message?: string;
+        details?: string;
+        hint?: string;
+        code?: string;
+        error_description?: string;
+      } | null;
+      const base =
+        (typeof err === 'string' ? err : '') ||
+        e?.message ||
+        e?.error_description ||
+        'Erreur inconnue lors de la création du projet';
+      const extra = [
+        e?.details,
+        e?.hint,
+        e?.code ? `code ${e.code}` : '',
+      ].filter(Boolean).join(' · ');
+      setMsg({ type: 'error', text: extra ? `${base} (${extra})` : base });
     } finally {
       setSaving(false);
     }

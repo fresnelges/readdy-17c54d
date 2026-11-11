@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
@@ -23,6 +23,23 @@ import {
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { activateNativeDesign } from '@/lib/themeActivation';
+import { buildDemoDocument, normalizeDemoBundle, type ThemeDemoBundle } from '@/lib/themeDemo';
+
+const THEME_DEMO_DEVICES = [
+  { key: 'desktop', label: 'Bureau', icon: 'ri-computer-line', width: 1280 },
+  { key: 'tablet', label: 'Tablette', icon: 'ri-tablet-line', width: 834 },
+  { key: 'mobile', label: 'Mobile', icon: 'ri-smartphone-line', width: 420 },
+] as const;
+
+/** Construit le document HTML autonome d'une démo de thème (ou chaîne vide). */
+function demoDocumentOf(demo: ThemeDemoBundle | null): string {
+  if (!demo) return '';
+  try {
+    return buildDemoDocument(demo);
+  } catch {
+    return '';
+  }
+}
 
 interface ThemeItem {
   id: number;
@@ -37,6 +54,8 @@ interface ThemeItem {
   typetheme: string;
   active: number;
   modedev: number;
+  demo_files?: unknown;
+  demo_entry?: string | null;
 }
 
 interface ActiveTheme {
@@ -1166,11 +1185,16 @@ interface ThemePreviewModalProps {
   actionLoading: number | null;
   contenu: ThemeContenu | null;
   parametre: ThemeParamettre | null;
+  demo: ThemeDemoBundle | null;
   onApply: () => void;
   onClose: () => void;
 }
 
-function ThemePreviewModal({ theme, isActive, isFree, actionLoading, contenu, parametre, onApply, onClose }: ThemePreviewModalProps) {
+function ThemePreviewModal({ theme, isActive, isFree, actionLoading, contenu, parametre, demo, onApply, onClose }: ThemePreviewModalProps) {
+  const [tab, setTab] = useState<'demo' | 'cover'>(demo ? 'demo' : 'cover');
+  const [device, setDevice] = useState<(typeof THEME_DEMO_DEVICES)[number]['key']>('desktop');
+  const demoDocument = useMemo(() => demoDocumentOf(demo), [demo]);
+  const activeDevice = THEME_DEMO_DEVICES.find((d) => d.key === device) || THEME_DEMO_DEVICES[0];
   const getTypeLabel = (type: string) => {
     const labels: Record<string, string> = {
       business: 'Business', ecommerce: 'E-commerce', portfolio: 'Portfolio',
@@ -1184,47 +1208,127 @@ function ThemePreviewModal({ theme, isActive, isFree, actionLoading, contenu, pa
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm" onClick={onClose}>
       <div
-        className="bg-background-50 rounded-xl w-full max-w-3xl max-h-[90vh] overflow-y-auto shadow-lg"
+        className="bg-background-50 rounded-xl w-full max-w-3xl max-h-[90vh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Header Image */}
-        <div className="relative h-64 bg-background-100 overflow-hidden rounded-t-xl">
-          <img
-            src={previewImage}
-            alt={theme.titre}
-            className="w-full h-full object-cover object-top"
-          />
-          <button
-            onClick={onClose}
-            className="absolute top-4 right-4 w-10 h-10 rounded-full bg-background-50/90 backdrop-blur-sm flex items-center justify-center text-foreground-700 hover:text-foreground-950 transition-colors cursor-pointer"
-          >
-            <i className="ri-close-line text-lg"></i>
-          </button>
-          <div className="absolute top-4 left-4 flex gap-2 flex-wrap">
-            <span className="px-3 py-1 rounded-full text-xs font-medium bg-background-50/90 text-foreground-700 backdrop-blur-sm">
-              {getTypeLabel(theme.typetheme)}
-            </span>
-            <span className="px-3 py-1 rounded-full text-xs font-medium bg-background-50/90 text-foreground-600 backdrop-blur-sm">
-              v{theme.version}
-            </span>
-            {isActive && (
-              <span className="px-3 py-1 rounded-full text-xs font-bold bg-accent-100 text-accent-700 backdrop-blur-sm">
-                Thème actif
-              </span>
-            )}
+        {/* Démo réelle du thème, ou visuel de couverture */}
+        <div className="border-b border-background-200/70 rounded-t-xl overflow-hidden">
+          <div className="flex items-center justify-between gap-2 px-3 sm:px-4 py-2 bg-background-100/80 flex-wrap">
+            <div className="flex items-center gap-0.5 bg-background-50 rounded-full p-0.5">
+              {demo && (
+                <button
+                  onClick={() => setTab('demo')}
+                  className={`px-3 py-1.5 rounded-full text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer flex items-center gap-1 ${
+                    tab === 'demo' ? 'bg-background-50 text-foreground-900' : 'text-foreground-500 hover:text-foreground-700'
+                  }`}
+                >
+                  <i className="ri-window-line"></i>
+                  Démo du thème
+                </button>
+              )}
+              <button
+                onClick={() => setTab('cover')}
+                className={`px-3 py-1.5 rounded-full text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer flex items-center gap-1 ${
+                  tab === 'cover' ? 'bg-background-50 text-foreground-900' : 'text-foreground-500 hover:text-foreground-700'
+                }`}
+              >
+                <i className="ri-image-line"></i>
+                Visuel
+              </button>
+            </div>
+
+            <div className="flex items-center gap-2">
+              {demo && tab === 'demo' && (
+                <div className="flex items-center gap-0.5 bg-background-50 rounded-full p-0.5">
+                  {THEME_DEMO_DEVICES.map((d) => (
+                    <button
+                      key={d.key}
+                      onClick={() => setDevice(d.key)}
+                      title={d.label}
+                      className={`w-7 h-7 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
+                        device === d.key ? 'bg-background-100 text-foreground-900' : 'text-foreground-400 hover:text-foreground-700'
+                      }`}
+                    >
+                      <i className={`${d.icon} text-[13px]`}></i>
+                    </button>
+                  ))}
+                </div>
+              )}
+              <button
+                onClick={onClose}
+                className="w-8 h-8 rounded-full flex items-center justify-center hover:bg-background-200/70 transition-colors cursor-pointer"
+              >
+                <i className="ri-close-line text-foreground-500"></i>
+              </button>
+            </div>
           </div>
-          {!isFree && (
-            <div className="absolute top-4 right-20">
-              <span className="px-3 py-1 rounded-md text-sm font-bold bg-primary-500 text-background-50 shadow-sm">
-                {parseInt(theme.prix).toLocaleString()} MAD
-              </span>
+
+          {demo && tab === 'demo' ? (
+            <div className="bg-background-200/50 p-3">
+              {demoDocument ? (
+                <div
+                  className="mx-auto bg-white rounded-md overflow-hidden border border-background-300/50"
+                  style={{ maxWidth: activeDevice.width }}
+                >
+                  <div className="flex items-center gap-2 px-3 py-1.5 bg-background-100 border-b border-background-200/70">
+                    <span className="flex gap-1">
+                      <span className="w-2 h-2 rounded-full bg-red-400"></span>
+                      <span className="w-2 h-2 rounded-full bg-yellow-400"></span>
+                      <span className="w-2 h-2 rounded-full bg-green-400"></span>
+                    </span>
+                    <span className="text-[10px] text-foreground-500 font-mono truncate">demo/{demo.entry}</span>
+                    <span className="ml-auto text-[10px] text-foreground-400 whitespace-nowrap">
+                      {demo.count} fichier(s)
+                    </span>
+                  </div>
+                  <iframe
+                    title={`Démo ${theme.titre}`}
+                    srcDoc={demoDocument}
+                    sandbox="allow-scripts allow-popups"
+                    className="w-full border-0 bg-white"
+                    style={{ height: '52vh' }}
+                  />
+                </div>
+              ) : (
+                <p className="text-xs text-foreground-500 text-center py-10">
+                  La démo de ce thème est vide ou illisible.
+                </p>
+              )}
+            </div>
+          ) : (
+            <div className="relative h-56 bg-background-100 overflow-hidden">
+              <img
+                src={previewImage}
+                alt={theme.titre}
+                className="w-full h-full object-cover object-top"
+              />
+              <div className="absolute top-3 left-3 flex gap-2 flex-wrap max-w-[70%]">
+                <span className="px-3 py-1 rounded-full text-xs font-medium bg-background-50/90 text-foreground-700 backdrop-blur-sm">
+                  {getTypeLabel(theme.typetheme)}
+                </span>
+                <span className="px-3 py-1 rounded-full text-xs font-medium bg-background-50/90 text-foreground-600 backdrop-blur-sm">
+                  v{theme.version}
+                </span>
+                {isActive && (
+                  <span className="px-3 py-1 rounded-full text-xs font-bold bg-accent-100 text-accent-700 backdrop-blur-sm">
+                    Thème actif
+                  </span>
+                )}
+              </div>
+              {!isFree && (
+                <div className="absolute top-3 right-3">
+                  <span className="px-3 py-1 rounded-md text-sm font-bold bg-primary-500 text-background-50">
+                    {parseInt(theme.prix).toLocaleString()} MAD
+                  </span>
+                </div>
+              )}
+              <div className="absolute bottom-0 left-0 right-0 h-16 bg-gradient-to-t from-background-50/80 to-transparent"></div>
             </div>
           )}
-          <div className="absolute bottom-0 left-0 right-0 h-16 bg-gradient-to-t from-background-50/80 to-transparent"></div>
         </div>
 
         {/* Content */}
-        <div className="p-6 -mt-4 relative z-10">
+        <div className="p-6">
           <div className="flex items-start justify-between mb-4">
             <div>
               <h3 className="text-lg font-bold font-heading text-foreground-950">{theme.titre}</h3>
@@ -1802,6 +1906,7 @@ export default function ThemeStorePage() {
           {filteredThemes.map((theme) => {
             const free = isFree(theme);
             const active = isActive(theme.id);
+            const demo = normalizeDemoBundle(theme.demo_files);
 
             return (
               <div
@@ -1828,6 +1933,16 @@ export default function ThemeStorePage() {
                       <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-accent-100 text-accent-700 backdrop-blur-sm">
                         Actif
                       </span>
+                    )}
+                    {demo && (
+                      <button
+                        onClick={() => setPreviewTheme(theme)}
+                        className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-secondary-100 text-secondary-800 backdrop-blur-sm inline-flex items-center gap-1 whitespace-nowrap cursor-pointer hover:bg-secondary-200 transition-colors"
+                        title="Ouvrir la démo dans l'aperçu"
+                      >
+                        <i className="ri-window-line text-[10px]"></i>
+                        Démo
+                      </button>
                     )}
                   </div>
                   {!free && (
@@ -1866,7 +1981,7 @@ export default function ThemeStorePage() {
 
                   {/* Actions */}
                   <div className="flex flex-col gap-2">
-                    <div className="flex flex-col sm:flex-row gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                     <Link
                       to={`/dashboard/theme-blocks?theme=${theme.id}`}
                       className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-full text-xs font-medium whitespace-nowrap no-underline cursor-pointer bg-primary-50 text-primary-700 hover:bg-primary-100 transition-all"
@@ -1875,6 +1990,12 @@ export default function ThemeStorePage() {
                       <i className="ri-settings-3-line"></i>
                       Paramètres
                     </Link>
+                    {demo && (
+                      <span className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-full text-xs font-medium text-secondary-700 bg-secondary-50 whitespace-nowrap cursor-default" title="La démo s'ouvre dans l'aperçu">
+                        <i className="ri-window-line"></i>
+                        Démo incluse
+                      </span>
+                    )}
                     <button
                       onClick={() => setPreviewTheme(theme)}
                       className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-full text-xs font-medium whitespace-nowrap cursor-pointer bg-background-100 text-foreground-600 hover:bg-background-200/70 transition-all"
@@ -1936,6 +2057,7 @@ export default function ThemeStorePage() {
           actionLoading={actionLoading}
           contenu={contenus[previewTheme.id] || contenusTemplate[previewTheme.id] || null}
           parametre={parametres[previewTheme.id] || parametresTemplate[previewTheme.id] || null}
+          demo={normalizeDemoBundle(previewTheme.demo_files)}
           onApply={() => handleApplyTheme(previewTheme)}
           onClose={() => setPreviewTheme(null)}
         />

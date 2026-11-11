@@ -104,6 +104,7 @@ import ContentStudioMediaPage from "../pages/dashboard/apps/content-studio/media
 import ContentStudioCalendarPage from "../pages/dashboard/apps/content-studio/calendar/page";
 import ContentStudioSeriesPage from "../pages/dashboard/apps/content-studio/series/page";
 import ContentStudioVoicePage from "../pages/dashboard/apps/content-studio/voice/page";
+import ContentStudioCodeVideoPage from "../pages/dashboard/apps/content-studio/code-video/page";
 import ZStudioHomePage from "../pages/dashboard/apps/zstudio/page";
 import ZStudioWizardPage from "../pages/dashboard/apps/zstudio/wizard/page";
 import ZStudioCreationsPage from "../pages/dashboard/apps/zstudio/creations/page";
@@ -617,6 +618,7 @@ const routes: RouteObject[] = [
       { path: "content-studio/calendar", element: <ContentStudioCalendarPage /> },
       { path: "content-studio/series", element: <ContentStudioSeriesPage /> },
       { path: "content-studio/voice", element: <ContentStudioVoicePage /> },
+      { path: "content-studio/code", element: <ContentStudioCodeVideoPage /> },
       { path: "content-studio/project/:id", element: <ContentStudioProjectPage /> },
       { path: "zstudio", element: <ZStudioHomePage /> },
       { path: "zstudio/wizard", element: <ZStudioWizardPage /> },

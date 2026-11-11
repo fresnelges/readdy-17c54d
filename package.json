@@ -6,6 +6,7 @@
     "@ffmpeg/ffmpeg": "0.12.15",
     "@ffmpeg/util": "0.12.1",
     "@imgly/background-removal": "^1.7.0",
+    "@remotion/player": "4.0.541",
     "@stripe/react-stripe-js": "4.0.2",
     "@supabase/supabase-js": "2.57.4",
     "bcryptjs": "^2.4.3",
@@ -28,6 +29,7 @@
     "react-router-dom": "^7.6.3",
     "react-sdk-feexpay": "^1.0.4",
     "recharts": "3.2.0",
+    "remotion": "4.0.541",
     "xlsx": "0.18.5"
   },
   "devDependencies": {

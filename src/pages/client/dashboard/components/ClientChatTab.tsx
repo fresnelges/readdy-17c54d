@@ -4,7 +4,7 @@ import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 import { useBrand } from '@/hooks/useBrand';
 import { loadClientAiConversation } from '@/lib/coreClientChat';
-import { sendChatMessage, getChatEngine, setChatEngine, type ChatEngineMode } from '@/lib/agentEngine';
+import { sendChatMessage, getChatEngine, setChatEngine, type ChatEngineMode, type ChatEngineDiagnostics } from '@/lib/agentEngine';
 import { useCart } from '@/hooks/useCart';
 import { placeOrderFromCart, fetchClientOrders, type ClientOrderRow } from '@/lib/chatOrder';
 import { getBalance } from '@/lib/wallet';
@@ -70,6 +70,10 @@ interface ChatMessage {
   packReserved?: boolean;
   /** Note vocale : le message s'affiche comme un audio (réécoutable). */
   audio?: { url: string; duration: number };
+  /** Moteur qui a réellement produit cette réponse. */
+  engine?: ChatEngineMode;
+  /** Diagnostics du moteur (traçabilité des appels d'outils). */
+  diagnostics?: ChatEngineDiagnostics;
 }
 
 type SearchResult = ChatSearchResult;
@@ -437,6 +441,49 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
 
   const pushAssistant = useCallback((content: string) => {
     setMessages((prev) => [...prev, { role: 'assistant', content }]);
+  }, []);
+
+  // ── Diagnostic des réponses ───────────────────────────────────────────
+  // Permet de copier en un clic le moteur utilisé, les appels d'outils
+  // réellement exécutés et les ressources vérifiées, pour analyser une
+  // réponse côté administrateur.
+  const [diagCopied, setDiagCopied] = useState<number | null>(null);
+  const copyDiagnostic = useCallback(async (msg: ChatMessage, index: number) => {
+    const payload = {
+      request_id: msg.diagnostics?.request_id ?? null,
+      engine: msg.engine ?? null,
+      engine_requested: msg.diagnostics?.engine_requested ?? null,
+      engine_used: msg.diagnostics?.engine_used ?? null,
+      fallback_used: msg.diagnostics?.fallback_used ?? null,
+      agent_invoked: msg.diagnostics?.agent_invoked ?? null,
+      workspace: msg.diagnostics?.workspace ?? null,
+      http_status: msg.diagnostics?.http_status ?? null,
+      elapsed_ms: msg.diagnostics?.elapsed_ms ?? null,
+      error_code: msg.diagnostics?.error_code ?? null,
+      tools: msg.diagnostics?.cited_resources ?? [],
+      sources: msg.diagnostics?.anythingllm_sources ?? [],
+      message: msg.content,
+      resources: (msg.results || []).map((r) => ({
+        type: r.type, id: r.id, name: r.name, href: r.href ?? null,
+        price: r.price ?? null, currency: r.currency ?? null,
+        availability: r.availability?.status ?? null,
+      })),
+    };
+    const text = JSON.stringify(payload, null, 2);
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch { /* copie non disponible */ }
+    }
+    setDiagCopied(index);
+    window.setTimeout(() => setDiagCopied(null), 1800);
   }, []);
 
   // Solde du portefeuille : sert à proposer (ou non) le paiement par solde.
@@ -1029,7 +1076,9 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
       const voiceAudioUrl = await ensureVoiceUrl();
       // 🔌 Moteur du chat : AnythingLLM en mode agent (l'interface ne change pas).
       // En cas de défaillance du moteur agent, l'ancien moteur prend le relais.
-      const agentReply = await sendChatMessage({
+      // 🔌 AnythingLLM est le moteur : sa réponse est affichée telle quelle.
+      // Aucune bascule automatique vers l'ancien moteur (choix manuel uniquement).
+      const engineReply = await sendChatMessage({
         message: text,
         userId: user.id,
         history: historyPayload,
@@ -1038,12 +1087,8 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
         audio: voiceAudioUrl ? { url: voiceAudioUrl, duration: audio?.duration ?? 0, mime: audio?.mime ?? null } : undefined,
       });
 
-      const reply = agentReply.reply || "Désolé, je n'ai pas pu analyser votre demande.";
-      const results = agentReply.results as SearchResult[];
-      if (agentReply.agentError) {
-        // Bascule silencieuse sur le moteur classique : on le signale une fois.
-        console.warn('[chat] moteur agent indisponible :', agentReply.agentError);
-      }
+      const reply = engineReply.reply || "Le moteur IA n'a renvoyé aucune réponse.";
+      const results = engineReply.results as SearchResult[];
 
       // 📊 Statistiques marchand : on journalise l'affichage des produits
       // du chat IA (avec l'id du client qui a fait la recherche).
@@ -1098,12 +1143,23 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
           setMessages((prev) => [...prev, { role: 'assistant', content: reply, results }]);
         }
       } else {
-        setMessages((prev) => [...prev, { role: 'assistant', content: reply, results }]);
+        setMessages((prev) => [...prev, {
+          role: 'assistant',
+          content: reply,
+          results,
+          engine: engineReply.engine,
+          diagnostics: engineReply.diagnostics,
+        }]);
       }
-    } catch {
+    } catch (err) {
+      // L'erreur réelle est affichée : on ne masque jamais un problème du moteur
+      // par une réponse inventée ni par une bascule silencieuse.
+      const detail = err instanceof Error ? err.message : '';
       setMessages((prev) => [...prev, {
         role: 'assistant',
-        content: '❌ Désolé, une erreur est survenue. Veuillez réessayer.',
+        content: detail
+          ? `⚠️ Le moteur AnythingLLM n'a pas pu répondre : ${detail}\n\nAucune réponse n'a été inventée. Vous pouvez réessayer, ou activer « Moteur classique » dans la barre du haut pour revenir temporairement à l'ancien moteur.`
+          : "⚠️ Le moteur AnythingLLM n'a pas pu répondre. Aucune réponse n'a été inventée. Réessayez, ou activez « Moteur classique » dans la barre du haut.",
       }]);
     }
     setLoading(false);
@@ -1230,10 +1286,12 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
   // Ouverture d'un résultat depuis le chat → stat « consultation » ou fiche commerce.
   // Le marchand n'est notifié QUE maintenant (clic réel), plus à l'affichage.
   const openResult = useCallback((r: SearchResult) => {
-    // Résultat porteur d'un lien direct (ex. hébergement → fiche du logement) :
-    // on ouvre la page concernée plutôt que la fiche générique du commerce.
+    // Résultat porteur d'un lien direct : on ouvre la page concernée plutôt que
+    // la fiche générique du commerce. Exception : un hébergement s'affiche dans
+    // le modal de détail (comme un produit), sans quitter le chat.
     const direct = (r as { href?: string }).href;
-    if (direct) { navigate(direct); return; }
+    const isStay = r.type === 'hebergement' || r.type === 'hébergement';
+    if (direct && !isStay) { navigate(direct); return; }
     if (r.type === 'produit') {
       trackAiChatEvent({
         clientUserId: user?.id ?? null,
@@ -1491,7 +1549,13 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
                 </button>
                 <button
                   type="button"
-                  onClick={() => { setCartOpen(false); handleSend('passe ma commande'); }}
+                  onClick={() => {
+                    // Le panier reste géré localement : on n'envoie pas la commande
+                    // au moteur agent, qui n'a aucune action transactionnelle.
+                    setCartOpen(false);
+                    setCheckoutOpen(true);
+                    pushAssistant("🧾 Voici le récapitulatif de votre panier. Vérifiez les articles, ajoutez votre adresse de livraison si besoin, puis cliquez sur « Confirmer la commande » ci-dessous.");
+                  }}
                   className="flex items-center gap-2 px-4 py-2 bg-primary-500 text-background-50 rounded-full text-sm font-semibold whitespace-nowrap hover:bg-primary-600 transition-colors cursor-pointer"
                 >
                   <i className="ri-check-double-line"></i>
@@ -1528,8 +1592,33 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
                     <div style={{ whiteSpace: 'pre-wrap' }}>{msg.content}</div>
                   )}
                   {msg.role === 'assistant' && (
-                    <div className="mt-1.5 flex items-center justify-end">
-                      <SpeakButton text={msg.content} lang="fr" label="Écouter" />
+                    <div className="mt-1.5 flex items-center justify-between gap-2 flex-wrap">
+                      {msg.engine ? (
+                        <span
+                          className={`inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-full ${
+                            msg.engine === 'agent'
+                              ? 'text-accent-700 bg-accent-50'
+                              : 'text-foreground-500 bg-background-200/60'
+                          }`}
+                        >
+                          <i className={msg.engine === 'agent' ? 'ri-robot-2-line' : 'ri-robot-line'}></i>
+                          {msg.engine === 'agent' ? 'Répondu par AnythingLLM' : 'Répondu par le moteur classique'}
+                        </span>
+                      ) : <span />}
+                      <div className="flex items-center gap-2">
+                        {(msg.diagnostics || (msg.results && msg.results.length > 0)) && (
+                          <button
+                            type="button"
+                            onClick={() => void copyDiagnostic(msg, i)}
+                            className="inline-flex items-center gap-1 text-[10px] text-foreground-400 hover:text-primary-600 transition-colors cursor-pointer whitespace-nowrap"
+                            title="Copier les appels d'outils et les résultats vérifiés"
+                          >
+                            <i className={diagCopied === i ? 'ri-check-line' : 'ri-file-copy-line'}></i>
+                            {diagCopied === i ? 'Copié' : 'Copier le diagnostic'}
+                          </button>
+                        )}
+                        <SpeakButton text={msg.content} lang="fr" label="Écouter" />
+                      </div>
                     </div>
                   )}
                 </div>
@@ -2099,7 +2188,76 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
                 </button>
               )}
 
-              {selected.type === 'service_réservation' ? (
+              {selected.type === 'hebergement' || selected.type === 'hébergement' ? (
+                /* Fiche hébergement complète DANS le modal : pas de redirection. */
+                <div className="space-y-2">
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="rounded-lg bg-background-100 px-3 py-2">
+                      <p className="text-[10px] text-foreground-400">Type</p>
+                      <p className="text-xs font-semibold text-foreground-800 flex items-center gap-1">
+                        <i className="ri-hotel-bed-line text-accent-500"></i>{selected.category || 'Hébergement'}
+                      </p>
+                    </div>
+                    <div className="rounded-lg bg-background-100 px-3 py-2">
+                      <p className="text-[10px] text-foreground-400">Ville</p>
+                      <p className="text-xs font-semibold text-foreground-800 flex items-center gap-1">
+                        <i className="ri-map-pin-line text-accent-500"></i>{selected.ville || '—'}{selected.pays ? `, ${selected.pays}` : ''}
+                      </p>
+                    </div>
+                    <div className="rounded-lg bg-background-100 px-3 py-2">
+                      <p className="text-[10px] text-foreground-400">Capacité</p>
+                      <p className="text-xs font-semibold text-foreground-800 flex items-center gap-1">
+                        <i className="ri-group-line text-accent-500"></i>
+                        {selected.capacity != null ? `${selected.capacity} voyageur${selected.capacity > 1 ? 's' : ''}` : 'Non précisée'}
+                      </p>
+                    </div>
+                    <div className="rounded-lg bg-background-100 px-3 py-2">
+                      <p className="text-[10px] text-foreground-400">Tarif / nuit</p>
+                      <p className="text-xs font-semibold text-foreground-800 flex items-center gap-1">
+                        <i className="ri-coins-line text-accent-500"></i>
+                        {selected.price_available === false || !selected.price
+                          ? 'Non configuré'
+                          : `${Number(selected.price).toLocaleString('fr-FR')} ${selected.currency || 'MAD'}`}
+                      </p>
+                    </div>
+                  </div>
+                  <p className="text-[11px] text-foreground-500 leading-relaxed bg-background-100 rounded-lg px-3 py-2">
+                    <i className="ri-information-line mr-1"></i>
+                    Disponibilité et réservation gérées par le commerce. Aucune disponibilité n'est affichée comme vérifiée sans contrôle réel.
+                  </p>
+                  {selected.boutique && (
+                    <button
+                      type="button"
+                      onClick={() => { setSelected(null); setMerchant(selected.boutique!); }}
+                      className="w-full py-3 bg-primary-500 text-background-50 rounded-full text-sm font-bold hover:bg-primary-600 transition-colors cursor-pointer flex items-center justify-center gap-2 whitespace-nowrap"
+                    >
+                      <i className="ri-chat-3-line"></i>
+                      Contacter le commerce
+                    </button>
+                  )}
+                </div>
+              ) : agentMode ? (
+                <div className="space-y-2">
+                  <p className="text-xs text-foreground-500 leading-relaxed bg-background-100 rounded-lg px-3 py-2">
+                    Mode agent : consultation uniquement. Aucune réservation, commande ou paiement n'est possible ici.
+                    Un tarif ou une disponibilité n'est affiché comme vérifié que si l'agent l'a réellement contrôlé.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const href = (selected as { href?: string }).href;
+                      setSelected(null);
+                      if (href) { navigate(href); return; }
+                      if (selected.boutique) { setMerchant(selected.boutique); return; }
+                      handleNotWhatISearch(selected);
+                    }}
+                    className="w-full py-3 bg-primary-500 text-background-50 rounded-full text-sm font-bold hover:bg-primary-600 transition-colors cursor-pointer flex items-center justify-center gap-2 whitespace-nowrap"
+                  >
+                    <i className="ri-external-link-line"></i>
+                    {selected.href ? 'Ouvrir la fiche Zifek' : (selected.boutique ? 'Voir la boutique' : 'Voir sur Zifek')}
+                  </button>
+                </div>
+              ) : selected.type === 'service_réservation' ? (
                 <div className="space-y-2">
                   <button
                     onClick={() => { setBooking({ id: selected.id, name: selected.name }); setSelected(null); }}

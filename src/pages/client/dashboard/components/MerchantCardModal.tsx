@@ -1,5 +1,4 @@
 import { useState, useEffect, useCallback, useMemo, type FormEvent } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { pushNotification } from '@/lib/notifications';
 import { extractChatMedia, firstChatImage } from '@/lib/aiChatMedia';
@@ -47,6 +46,12 @@ interface MsgRow {
 const money = (value: number | null | undefined, cur: string | null | undefined) =>
   `${(Number(value) || 0).toLocaleString('fr-FR')} ${cur || 'MAD'}`;
 
+/** Nombre de vidéos d'un résultat (indicateur de la fiche hébergement). */
+function countVideos(r: ChatSearchResult): number {
+  return extractChatMedia({ media: r.media, image: r.image, videos: r.videos })
+    .filter((m) => m.type === 'video').length;
+}
+
 /**
  * Fiche commerce ouverte DEPUIS le chat IA, sans quitter l'espace personnel.
  * On y retrouve le reste du catalogue du marchand (produits, services,
@@ -89,8 +94,6 @@ export default function MerchantCardModal({
   const [reviewSending, setReviewSending] = useState(false);
 
   const merchantId = merchant.id;
-  // Navigation interne (fiche d'un logement) — jamais de rechargement de page.
-  const navigate = useNavigate();
 
   const loadCatalog = useCallback(async () => {
     setLoading(true);
@@ -253,13 +256,17 @@ export default function MerchantCardModal({
         const hid = Number(h.id);
         const cover = typeof h.cover_image === 'string' ? h.cover_image.trim() : '';
         const media = [cover, ...(hebMediaMap[hid] || [])].filter((u, i, arr) => !!u && arr.indexOf(u) === i);
+        const priceVal = Number(h.price) || 0;
         return {
           type: 'hébergement',
           id: hid,
           name: (h.name as string) || 'Hébergement',
           description: (h.description as string) || undefined,
-          price: Number(h.price) || 0,
+          price: priceVal,
+          price_available: priceVal > 0,
+          price_unit: 'nuit',
           currency: (h.currency as string) || null,
+          capacity: h.capacity != null ? Number(h.capacity) : null,
           image: cover || media[0] || undefined,
           media,
           ville: (h.city as string) || undefined,
@@ -631,18 +638,71 @@ export default function MerchantCardModal({
                 )}
 
                 {detail.type === 'hébergement' ? (
-                  <div className="mt-4 space-y-2">
+                  <div className="mt-4 space-y-3">
+                    {/* Fiche hébergement complète, affichée ICI dans le modal :
+                        aucune redirection vers une page externe. */}
+                    <div className="grid grid-cols-2 gap-2">
+                      <div className="rounded-lg bg-background-100 px-3 py-2">
+                        <p className="text-[10px] text-foreground-400">Type</p>
+                        <p className="text-xs font-semibold text-foreground-800 flex items-center gap-1">
+                          <i className="ri-hotel-bed-line text-accent-500"></i>{detail.category || 'Hébergement'}
+                        </p>
+                      </div>
+                      <div className="rounded-lg bg-background-100 px-3 py-2">
+                        <p className="text-[10px] text-foreground-400">Ville</p>
+                        <p className="text-xs font-semibold text-foreground-800 flex items-center gap-1">
+                          <i className="ri-map-pin-line text-accent-500"></i>{detail.ville || '—'}{detail.pays ? `, ${detail.pays}` : ''}
+                        </p>
+                      </div>
+                      <div className="rounded-lg bg-background-100 px-3 py-2">
+                        <p className="text-[10px] text-foreground-400">Capacité</p>
+                        <p className="text-xs font-semibold text-foreground-800 flex items-center gap-1">
+                          <i className="ri-group-line text-accent-500"></i>
+                          {detail.capacity != null ? `${detail.capacity} voyageur${detail.capacity > 1 ? 's' : ''}` : 'Non précisée'}
+                        </p>
+                      </div>
+                      <div className="rounded-lg bg-background-100 px-3 py-2">
+                        <p className="text-[10px] text-foreground-400">Tarif / nuit</p>
+                        <p className="text-xs font-semibold text-foreground-800 flex items-center gap-1">
+                          <i className="ri-coins-line text-accent-500"></i>
+                          {detail.price_available === false || !detail.price
+                            ? 'Non configuré'
+                            : money(detail.price, detail.currency || merchantCurrency)}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      {Array.isArray(detail.media) && detail.media.length > 0 && (
+                        <span className="inline-flex items-center gap-1 text-[11px] text-foreground-500 bg-background-100 px-2 py-1 rounded-full">
+                          <i className="ri-image-line"></i>{detail.media.length} photo{detail.media.length > 1 ? 's' : ''}
+                        </span>
+                      )}
+                      {countVideos(detail) > 0 && (
+                        <span className="inline-flex items-center gap-1 text-[11px] text-foreground-500 bg-background-100 px-2 py-1 rounded-full">
+                          <i className="ri-video-line"></i>{countVideos(detail)} vidéo{countVideos(detail) > 1 ? 's' : ''}
+                        </span>
+                      )}
+                    </div>
+
+                    <p className="text-[11px] text-foreground-500 leading-relaxed bg-background-100 rounded-lg px-3 py-2">
+                      <i className="ri-information-line mr-1"></i>
+                      La disponibilité et la réservation en ligne sont gérées par le commerce. Aucune disponibilité n'est affichée comme vérifiée sans contrôle réel.
+                    </p>
+
                     <button
                       type="button"
-                      onClick={() => navigate(`/hebergement/${detail.id}`)}
+                      onClick={() => {
+                        // Demande de disponibilité envoyée au commerce, sans quitter le modal.
+                        setMsgInput(`Bonjour, je souhaite connaître la disponibilité de « ${detail.name} » pour mes dates. Merci de me confirmer les créneaux libres.`);
+                        setTab('message');
+                        setDetail(null);
+                      }}
                       className="w-full py-3 rounded-full bg-primary-500 text-background-50 text-sm font-bold hover:bg-primary-600 transition-colors cursor-pointer flex items-center justify-center gap-2 whitespace-nowrap"
                     >
                       <i className="ri-calendar-check-line"></i>
-                      Voir et réserver le logement
+                      Demander la disponibilité
                     </button>
-                    <p className="text-[11px] text-foreground-500 text-center leading-relaxed">
-                      Tarif {money(detail.price, detail.currency || merchantCurrency)} par nuit — disponibilités et réservation sur la fiche du logement.
-                    </p>
                   </div>
                 ) : detail.type === 'service' ? (
                   <div className="mt-4 space-y-2">

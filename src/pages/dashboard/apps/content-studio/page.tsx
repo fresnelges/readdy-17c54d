@@ -136,6 +136,13 @@ export default function ContentStudioHomePage() {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Link
+            to="/dashboard/content-studio/code"
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-primary-500 text-background-50 text-sm font-semibold whitespace-nowrap hover:bg-primary-600 transition-colors cursor-pointer no-underline"
+          >
+            <i className="ri-code-box-line"></i>
+            Vidéo codée
+          </Link>
+          <Link
             to="/dashboard/content-studio/voice"
             className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-accent-500 text-background-50 text-sm font-semibold whitespace-nowrap hover:bg-accent-600 transition-colors cursor-pointer no-underline"
           >

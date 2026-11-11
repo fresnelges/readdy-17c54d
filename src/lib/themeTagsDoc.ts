@@ -11,8 +11,8 @@ import { THEME_TAGS } from '@/lib/themeTags';
 
 export const MANDATORY_PAGES = [
   { key: 'head', role: '<title>, <meta>, SEO, Google Fonts, <link rel="stylesheet" href="/style.css">', tags: 'site_name, site_description, site_url' },
-  { key: 'header', role: 'En-tête : logo + navigation', tags: 'site_logo, site_name' },
-  { key: 'navmenu', role: 'Menu de navigation détaillé', tags: '(liens)' },
+  { key: 'header', role: 'En-tête : logo + navigation', tags: 'site_logo, site_name, account_button, cart_button' },
+  { key: 'navmenu', role: 'Menu de navigation détaillé', tags: 'account_button, cart_button + liens' },
   { key: 'footer', role: 'Pied de page : coordonnées, liens, copyright', tags: 'site_logo, site_name, site_description, site_phone, site_email, site_address, year' },
 ];
 

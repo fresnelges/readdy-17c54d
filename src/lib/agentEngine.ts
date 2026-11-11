@@ -3,11 +3,11 @@
 //
 // Le chat existant garde son interface. Seul le MOTEUR change :
 //   • « agent »  → AnythingLLM (via la fonction backend zifek-agent-chat)
-//   • « legacy » → ancien moteur (zifek-client-chat)
+//   • « legacy » → ancien moteur (zifek-client-chat), choisi MANUELLEMENT
 //
-// Le mode de secours est mémorisé localement (préférence d'interface
-// uniquement) : il permet de revenir instantanément à l'ancien moteur
-// sans supprimer aucune conversation.
+// Aucune bascule automatique : si AnythingLLM échoue, l'erreur réelle est
+// remontée et affichée dans la conversation. Cela évite qu'un secours
+// silencieux masque un problème de la compétence zifek-core.
 //
 // Aucune clé AnythingLLM ne transite ici : l'appel passe par le backend.
 // ─────────────────────────────────────────────────────────────
@@ -46,6 +46,24 @@ export interface ChatEngineInput {
   userCity?: string;
   userCountry?: string;
   audio?: { url: string; duration: number; mime?: string | null };
+  /** Demande de diagnostics (réservés aux administrateurs côté serveur). */
+  debug?: boolean;
+  /** Vide le contexte de la session AnythingLLM de cette conversation. */
+  reset?: boolean;
+}
+
+export interface ChatEngineDiagnostics {
+  request_id?: string;
+  engine_requested?: string;
+  engine_used?: string | null;
+  fallback_used?: boolean;
+  agent_invoked?: boolean;
+  workspace?: string | null;
+  http_status?: number;
+  error_code?: string | null;
+  elapsed_ms?: number;
+  anythingllm_sources?: { title?: string | null; url?: string | null; type?: string | null }[];
+  cited_resources?: { type?: string; id?: number; verified?: boolean; reason?: string | null }[];
 }
 
 export interface ChatEngineReply {
@@ -53,8 +71,10 @@ export interface ChatEngineReply {
   results: ChatSearchResult[];
   /** Moteur qui a réellement répondu. */
   engine: ChatEngineMode;
-  /** Message d'erreur du moteur agent, si bascule effectuée. */
+  /** Erreur du moteur agent, si une bascule manuelle a été demandée. */
   agentError?: string;
+  /** Diagnostics (administrateurs uniquement). */
+  diagnostics?: ChatEngineDiagnostics;
 }
 
 interface AgentResponse {
@@ -62,7 +82,8 @@ interface AgentResponse {
   message?: string;
   reply?: string;
   resources?: ChatSearchResult[];
-  error?: { code?: string; message?: string };
+  error?: { code?: string; message?: string } | null;
+  diagnostics?: ChatEngineDiagnostics;
 }
 
 interface LegacyResponse {
@@ -71,7 +92,7 @@ interface LegacyResponse {
   error?: string;
 }
 
-/** Lecture de l'erreur renvoyée par une fonction backend (message réel si présent). */
+/** Lecture du message d'erreur réel renvoyé par une fonction backend. */
 async function extractError(fnError: unknown): Promise<string> {
   const err = fnError as { message?: string; context?: Response } | null;
   let message = err?.message || 'Le moteur IA est indisponible.';
@@ -81,7 +102,10 @@ async function extractError(fnError: unknown): Promise<string> {
       const text = await ctx.clone().text();
       if (text) {
         try {
-          const parsed = JSON.parse(text) as { error?: { message?: string } | string; message?: string };
+          const parsed = JSON.parse(text) as {
+            error?: { message?: string } | string;
+            message?: string;
+          };
           const nested = typeof parsed.error === 'object' ? parsed.error?.message : parsed.error;
           if (nested || parsed.message) message = String(nested || parsed.message);
         } catch {
@@ -117,38 +141,34 @@ async function callLegacy(input: ChatEngineInput): Promise<ChatEngineReply> {
 }
 
 async function callAgent(input: ChatEngineInput): Promise<ChatEngineReply> {
-  const { data, error } = await supabase.functions.invoke('zifek-agent-chat', {
-    body: { message: input.message },
-  });
+  const body: Record<string, unknown> = { message: input.message };
+  if (input.debug) body.debug = true;
+  if (input.reset) body.reset = true;
+
+  const { data, error } = await supabase.functions.invoke('zifek-agent-chat', { body });
   if (error) throw new Error(await extractError(error));
+
   const payload = (data || {}) as AgentResponse;
   if (payload.ok === false || !payload.message) {
-    throw new Error(payload.error?.message || 'Réponse vide du moteur agent.');
+    throw new Error(payload.error?.message || 'Réponse vide du moteur AnythingLLM.');
   }
   return {
     reply: String(payload.message),
     results: (payload.resources || []) as ChatSearchResult[],
     engine: 'agent',
+    diagnostics: payload.diagnostics,
   };
 }
 
 /**
  * Envoie un message au moteur actif.
- * En mode agent, toute défaillance (réseau, secret absent, délai) bascule
- * automatiquement sur l'ancien moteur : le client ne reste jamais bloqué.
+ *
+ * Aucun repli automatique : en mode agent, une défaillance d'AnythingLLM
+ * remonte telle quelle. Le moteur classique ne s'active que si l'utilisateur
+ * le choisit explicitement (bouton de la barre du chat).
  */
 export async function sendChatMessage(input: ChatEngineInput): Promise<ChatEngineReply> {
   const mode = getChatEngine();
-
-  if (mode === 'legacy') {
-    return callLegacy(input);
-  }
-
-  try {
-    return await callAgent(input);
-  } catch (e) {
-    const agentError = e instanceof Error ? e.message : 'Moteur agent indisponible.';
-    const legacy = await callLegacy(input);
-    return { ...legacy, agentError };
-  }
+  if (mode === 'legacy') return callLegacy(input);
+  return callAgent(input);
 }

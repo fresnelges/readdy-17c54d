@@ -3,6 +3,7 @@ import JSZip from 'jszip';
 import { supabase } from '@/lib/supabase';
 import { uploadMediaFile } from '@/hooks/useUpload';
 import { validateThemeManifest, type ManifestValidationIssue } from '@/lib/themeManifestValidator';
+import { extractDemoBundle, type ThemeDemoBundle } from '@/lib/themeDemo';
 
 interface ThemeCategory {
   id: number;
@@ -12,6 +13,7 @@ interface ThemeCategory {
 interface ZipThemeData {
   stylesheet: string;
   pages: Record<string, string>;
+  demo: ThemeDemoBundle | null;
   info: {
     name?: string;
     description?: string;
@@ -156,34 +158,46 @@ export default function ImportThemeModal({
   const parseZip = async (file: File): Promise<ZipThemeData> => {
     const zip = await JSZip.loadAsync(file);
 
+    // Un export peut être compressé à la racine ou dans un dossier
+    // (ex: `mon-theme/style.css`, `mon-theme/demo/index.html`).
+    const allPaths = Object.keys(zip.files).filter((path) => !zip.files[path].dir);
+    const depthOf = (path: string) => path.split('/').length;
+    const rootFile = (name: string) => {
+      const exact = zip.file(name);
+      if (exact) return exact;
+      const candidates = allPaths
+        .filter((path) => path.toLowerCase().endsWith(`/${name.toLowerCase()}`))
+        .sort((a, b) => depthOf(a) - depthOf(b));
+      return candidates.length > 0 ? zip.file(candidates[0]) : null;
+    };
+
     // Extract style.css
     let stylesheet = DEFAULT_STYLESHEET;
-    const cssFile = zip.file('style.css');
+    const cssFile = rootFile('style.css');
     if (cssFile) {
       stylesheet = await cssFile.async('string');
     }
 
-    // Extract pages
+    // Extract pages (tolérant : pages/ à la racine ou dans un sous-dossier)
     const pages: Record<string, string> = {};
-    const pagesFolder = zip.folder('pages');
-    if (pagesFolder) {
-      const pageFiles = Object.keys(pagesFolder.files);
-      for (const filePath of pageFiles) {
-        const match = filePath.match(/^pages\/(.+)\.html$/);
-        if (match) {
-          const pageKey = match[1];
-          if (PAGE_DEF_KEYS.includes(pageKey)) {
-            const content = await pagesFolder.file(`${pageKey}.html`)?.async('string') || '';
-            pages[pageKey] = content;
-          }
-        }
-      }
+    for (const path of allPaths) {
+      const lower = path.toLowerCase();
+      const marker = lower.startsWith('pages/') ? 0 : lower.lastIndexOf('/pages/');
+      if (marker < 0) continue;
+      const relative = marker === 0 ? path.slice('pages/'.length) : path.slice(marker + '/pages/'.length);
+      if (!relative.toLowerCase().endsWith('.html') || relative.includes('/')) continue;
+      const pageKey = relative.replace(/\.html$/i, '');
+      if (!PAGE_DEF_KEYS.includes(pageKey)) continue;
+      const entry = zip.file(path);
+      if (!entry) continue;
+      // eslint-disable-next-line no-await-in-loop
+      pages[pageKey] = await entry.async('string');
     }
 
     // Extract theme-manifest.json (new portable spec) or fallback to theme-info.json
     let info: ZipThemeData['info'] = null;
     let manifestRaw: unknown = null;
-    const manifestFile = zip.file('theme-manifest.json');
+    const manifestFile = rootFile('theme-manifest.json');
     if (manifestFile) {
       setHasManifest(true);
       try {
@@ -224,7 +238,7 @@ export default function ImportThemeModal({
 
     // Fallback: extract theme-info.json (legacy)
     if (!info) {
-      const infoFile = zip.file('theme-info.json');
+      const infoFile = rootFile('theme-info.json');
       if (infoFile) {
         try {
           info = JSON.parse(await infoFile.async('string'));
@@ -241,7 +255,12 @@ export default function ImportThemeModal({
       }
     }
 
-    return { stylesheet, pages, info };
+    // ── Dossier de démonstration (optionnel) ──
+    // Certains thèmes livrés dans un dossier contiennent `demo/` avec
+    // les pages HTML de présentation : on le conserve pour la vitrine.
+    const demo = await extractDemoBundle(zip);
+
+    return { stylesheet, pages, info, demo };
   };
 
   const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -320,7 +339,7 @@ export default function ImportThemeModal({
     setError('');
 
     try {
-      const { info, stylesheet, pages } = importedData;
+      const { info, stylesheet, pages, demo } = importedData;
       const themeName = info?.name || 'Thème importé';
       const themeDesc = info?.description || '';
       const themeVersion = info?.version || '1.0';
@@ -353,6 +372,9 @@ export default function ImportThemeModal({
         dossier: dossierSlug,
         imagecouverture: coverImageUrl || info?.imageCouverture || '',
         is_imported: true,
+        demo_files: demo || null,
+        demo_entry: demo?.entry || null,
+        demo_updated_at: demo ? new Date().toISOString() : null,
       };
 
       if (userIdcommerce) {
@@ -506,6 +528,19 @@ export default function ImportThemeModal({
                   ZIP analysé — {filledPages.length}/{Object.keys(importedData.pages).length} pages avec contenu, CSS : {importedData.stylesheet.length.toLocaleString()} car.
                 </span>
               </div>
+
+              {importedData.demo && (
+                <div className="flex items-start gap-2 px-3 py-2.5 rounded-md bg-secondary-50 border border-secondary-100">
+                  <i className="ri-window-line text-secondary-600 mt-0.5"></i>
+                  <div className="text-xs text-secondary-900">
+                    <span className="font-semibold">Dossier demo/ détecté</span>
+                    <span className="block text-[11px] text-secondary-700 mt-0.5">
+                      {importedData.demo.count} fichier(s) · page d’entrée <code className="font-mono">{importedData.demo.entry}</code> ·{' '}
+                      {(importedData.demo.bytes / 1024).toFixed(0)} Ko. Les marchands pourront la consulter dans le ThemeStore.
+                    </span>
+                  </div>
+                </div>
+              )}
 
               {/* Preview tabs */}
               <div className="flex items-center bg-background-100 rounded-full p-0.5 w-fit">

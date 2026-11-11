@@ -6,6 +6,7 @@ import { getMainSiteUrl } from '@/lib/domain';
 import { uploadMediaFile } from '@/hooks/useUpload';
 import JSZip from 'jszip';
 import ImportThemeModal from './components/ImportThemeModal';
+import AttachDemoModal from './components/AttachDemoModal';
 import ConvertThemeModal from './components/ConvertThemeModal';
 import LivePreviewPanel from './components/LivePreviewPanel';
 import ThemeTagsReference from './components/ThemeTagsReference';
@@ -57,6 +58,8 @@ interface Theme {
   blueprint?: string;
   reference_file_id?: number | null;
   business_category?: string | null;
+  demo_files?: unknown;
+  demo_entry?: string | null;
 }
 
 interface ThemePage {
@@ -561,6 +564,7 @@ export default function ThemeBuilderPage() {
   const [showTagsDoc, setShowTagsDoc] = useState(false);
   const [showNative, setShowNative] = useState(false);
   const [showTraffic, setShowTraffic] = useState(false);
+  const [demoTarget, setDemoTarget] = useState<Theme | null>(null);
   const [repairAllRunning, setRepairAllRunning] = useState(false);
   const [repairAllProgress, setRepairAllProgress] = useState('');
 
@@ -2398,7 +2402,7 @@ Réponds UNIQUEMENT avec l'objet JSON, pas de texte avant ou après.`;
                     v{theme.version || '1.0'}
                   </span>
                 </div>
-                <div className="mt-3 grid grid-cols-3 gap-1.5">
+                <div className="mt-3 grid grid-cols-4 gap-1.5">
                   <button
                     onClick={() => handleOpenPreview(theme)}
                     className="h-8 rounded-md bg-background-100 hover:bg-background-200/70 border border-background-200/70 flex items-center justify-center gap-1.5 text-[11px] font-medium text-foreground-600 hover:text-foreground-800 transition-colors cursor-pointer"
@@ -2406,6 +2410,16 @@ Réponds UNIQUEMENT avec l'objet JSON, pas de texte avant ou après.`;
                   >
                     <i className="ri-eye-line text-xs"></i>
                     <span className="truncate">Aperçu</span>
+                  </button>
+                  <button
+                    onClick={() => setDemoTarget(theme)}
+                    className="h-8 rounded-md bg-background-100 hover:bg-background-200/70 border border-background-200/70 flex items-center justify-center gap-1.5 text-[11px] font-medium text-foreground-600 hover:text-foreground-800 transition-colors cursor-pointer"
+                    title={theme.demo_entry
+                      ? `Démo attachée (${theme.demo_entry}) — remplacer ou retirer`
+                      : 'Attacher une démo (dossier demo/ du thème) visible dans le ThemeStore'}
+                  >
+                    <i className={`${theme.demo_entry ? 'ri-window-line text-secondary-500' : 'ri-add-circle-line text-xs'}`}></i>
+                    <span className="truncate">Démo</span>
                   </button>
                   <button
                     onClick={() => handleRepairTheme(theme)}
@@ -2436,6 +2450,23 @@ Réponds UNIQUEMENT avec l'objet JSON, pas de texte avant ou après.`;
       )}
 
       {showTagsDoc && <ThemeTagsDocModal onClose={() => setShowTagsDoc(false)} />}
+
+      {demoTarget && (
+        <AttachDemoModal
+          themeId={demoTarget.id}
+          themeTitle={demoTarget.titre || `Thème #${demoTarget.id}`}
+          hasDemo={!!demoTarget.demo_entry}
+          onClose={() => setDemoTarget(null)}
+          onSaved={(bundle) => {
+            setThemes((prev) => prev.map((t) => (
+              t.id === demoTarget.id
+                ? { ...t, demo_files: bundle, demo_entry: bundle?.entry ?? null }
+                : t
+            )));
+            setDemoTarget(null);
+          }}
+        />
+      )}
       {showNative && <NativeDesignModal onClose={() => setShowNative(false)} />}
       {showTraffic && <ThemeTrafficModal onClose={() => setShowTraffic(false)} />}
 

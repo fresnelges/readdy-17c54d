@@ -11,7 +11,7 @@ import { fetchMediaBytes } from '@/lib/contentStudio';
 let instance: FFmpeg | null = null;
 let loading: Promise<FFmpeg> | null = null;
 
-async function loadFFmpeg(): Promise<FFmpeg> {
+export async function loadFFmpeg(): Promise<FFmpeg> {
   if (instance) return instance;
   if (loading) return loading;
   loading = (async () => {
