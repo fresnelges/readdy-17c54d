@@ -26,6 +26,7 @@ import PlatformVersionBadge from '@/components/feature/PlatformVersionBadge';
 import PermissionGuard from '@/components/feature/PermissionGuard';
 import GlobalSearchBar from '@/components/feature/GlobalSearchBar';
 import { usePermissions } from '@/hooks/usePermissions';
+import { useMemberWording } from '@/hooks/useMemberWording';
 import { requiredPermissionsForPath, roleMeta } from '@/lib/corePermissions';
 import { getCommerceId } from '@/lib/ownership';
 import { getOrganizationByCommerce } from '@/lib/zifekCore';
@@ -70,6 +71,7 @@ const BASE_NAV_ITEMS: BaseNavItem[] = [
   { icon: 'ri-service-line', label: 'Services', tkey: 'dash.services', path: '/dashboard/services' },
   { icon: 'ri-file-list-3-line', label: 'Commandes', tkey: 'dash.orders', path: '/dashboard/orders' },
   { icon: 'ri-user-line', label: 'Clients', tkey: 'dash.customers', path: '/dashboard/customers' },
+  { icon: 'ri-links-line', label: 'Affiliation', path: '/dashboard/affiliation' },
   { icon: 'ri-chat-3-line', label: 'Messages', tkey: 'dash.messages', path: '/dashboard/messages' },
   { icon: 'ri-book-2-line', label: 'Crédit', tkey: 'dash.credit', path: '/dashboard/credit' },
   { icon: 'ri-bank-card-line', label: 'Paiements', tkey: 'dash.payments', path: '/dashboard/payments' },
@@ -83,6 +85,7 @@ const BASE_NAV_ITEMS: BaseNavItem[] = [
   { icon: 'ri-calendar-event-line', label: 'Événements', path: '/dashboard/events' },
   { icon: 'ri-bar-chart-box-line', label: 'Statistiques MyLinks', path: '/dashboard/mylinks-stats' },
   { icon: 'ri-organization-chart', label: 'Mon entreprise', path: '/dashboard/core' },
+  { icon: 'ri-node-tree', label: 'Organigramme', path: '/dashboard/organigramme' },
   { icon: 'ri-user-settings-line', label: "Gestion d'utilisateurs", path: '/dashboard/users' },
   { icon: 'ri-history-line', label: "Journal d'activité", path: '/dashboard/journal' },
   { icon: 'ri-stack-line', label: 'Socle central', path: '/dashboard/socle' },
@@ -114,6 +117,7 @@ const NAV_GROUPS: { key: string; label: string; icon: string; paths: string[] }[
       '/dashboard/services',
       '/dashboard/orders',
       '/dashboard/customers',
+      '/dashboard/affiliation',
       '/dashboard/credit',
       '/dashboard/restaurant',
       '/dashboard/marketplace',
@@ -147,7 +151,7 @@ const NAV_GROUPS: { key: string; label: string; icon: string; paths: string[] }[
     key: 'entreprise',
     label: 'Mon entreprise',
     icon: 'ri-building-4-line',
-    paths: ['/dashboard/core', '/dashboard/users', '/dashboard/journal'],
+    paths: ['/dashboard/core', '/dashboard/organigramme', '/dashboard/users', '/dashboard/journal'],
   },
   {
     key: 'systeme',
@@ -233,6 +237,7 @@ const NOTIF_TYPE_META: Record<string, { icon: string; className: string }> = {
   mission: { icon: 'ri-megaphone-line', className: 'text-primary-600 bg-primary-50' },
   payment_failed: { icon: 'ri-error-warning-line', className: 'text-red-600 bg-red-50' },
   system: { icon: 'ri-information-line', className: 'text-foreground-600 bg-background-100' },
+  affiliation: { icon: 'ri-links-line', className: 'text-accent-700 bg-accent-100' },
 };
 
 // Libellé court par type, affiché en pastille au-dessus du message.
@@ -249,6 +254,7 @@ const NOTIF_TYPE_LABEL: Record<string, string> = {
   form: 'Formulaire',
   besoin: 'Besoin',
   mission: 'Mission',
+  affiliation: 'Affiliation',
   payment_failed: 'Paiement refusé',
 };
 
@@ -300,6 +306,8 @@ function notificationTarget(n: Notification): string | null {
       return '/dashboard/apps/customer-support';
     case 'booking':
       return '/dashboard/apps/zcalendar';
+    case 'affiliation':
+      return '/dashboard/affiliation';
     case 'stock':
       return '/dashboard/gestion-stock';
     case 'form':
@@ -386,6 +394,7 @@ export default function DashboardLayout() {
   const [aiThread, setAiThread] = useState<{ clientId: number; context: string | null } | null>(null);
   const { currency: displayCurrency } = useDisplayCurrency('MAD');
   const { has, roleKey, roleLabel } = usePermissions();
+  const wording = useMemberWording();
   const roleInfo = roleMeta(roleKey, roleLabel);
   const domainMonitor = useDomainMonitor({ userId: user?.id, userEmail: user?.email, mode: 'merchant' });
 
@@ -424,9 +433,10 @@ export default function DashboardLayout() {
         setAppMenuItems(
           sorted.map((r) => {
             const meta = INSTALLABLE_APPS.find((a) => a.nompage === r.nompage);
+            const baseLabel = meta?.label || r.nompage;
             return {
               nompage: r.nompage,
-              label: meta?.label || r.nompage,
+              label: r.nompage === 'customers-manager' && wording.isAssociation ? 'Gestion Membres' : baseLabel,
               icon: meta?.icon || 'ri-apps-2-line',
             };
           })
@@ -923,7 +933,9 @@ export default function DashboardLayout() {
   const navExtras: BaseNavItem[] = [];
   if (isRestaurant) navExtras.push(RESTAURANT_NAV_ITEM);
   if (isMarketplace) navExtras.push(MARKETPLACE_NAV_ITEM);
-  const navItemsWithExtras: BaseNavItem[] = [BASE_NAV_ITEMS[0], ...navExtras, ...BASE_NAV_ITEMS.slice(1)];
+  const navItemsWithExtras: BaseNavItem[] = [BASE_NAV_ITEMS[0], ...navExtras, ...BASE_NAV_ITEMS.slice(1)]
+    // Compte association : « Clients » devient « Membres » partout dans le menu.
+    .map((item) => (item.path === '/dashboard/customers' ? { ...item, label: wording.plural } : item));
   const baseFiltered = navItemsWithExtras.filter(
     (item) => (!item.appPage || installedAppPages.has(item.appPage)) && has(requiredPermissionsForPath(item.path))
   );
@@ -1647,7 +1659,7 @@ export default function DashboardLayout() {
           { icon: 'ri-dashboard-line', label: 'Tableau de bord', tkey: 'dash.dashboard', to: '/dashboard', active: isActive('/dashboard') },
           { icon: 'ri-shopping-bag-3-line', label: 'Produits', tkey: 'dash.products', to: '/dashboard/products', active: isActive('/dashboard/products') },
           { icon: 'ri-file-list-3-line', label: 'Commandes', tkey: 'dash.orders', to: '/dashboard/orders', active: isActive('/dashboard/orders'), badge: newOrdersCount },
-          { icon: 'ri-user-line', label: 'Clients', tkey: 'dash.customers', to: '/dashboard/customers', active: isActive('/dashboard/customers') },
+          { icon: 'ri-user-line', label: wording.plural, tkey: 'dash.customers', to: '/dashboard/customers', active: isActive('/dashboard/customers') },
         ]}
         onQr={() => setQrChooserOpen(true)}
         onMore={() => setMobileMenuOpen(true)}

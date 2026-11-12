@@ -49,15 +49,21 @@ export function useMerchantClients() {
     setLoading(true);
     setError(null);
     try {
-      const [shopRes, orderRes, txRes] = await Promise.all([
+      const [shopRes, orderRes, txRes, affRes] = await Promise.all([
         supabase.from('clientshop').select('*').eq('idshop', merchantId).order('date', { ascending: false }),
         supabase.from('commande').select('*').eq('idvendeur', merchantId).order('date_time', { ascending: false }),
         supabase.from('transaction').select('*').eq('idcommerce', merchantId).order('date_time', { ascending: false }),
+        supabase
+          .from('merchant_affiliations')
+          .select('requester_id, requester_name, requester_email, created_at')
+          .eq('commerce_id', merchantId)
+          .eq('status', 'approved'),
       ]);
 
       if (shopRes.error) throw shopRes.error;
       if (orderRes.error) throw orderRes.error;
       if (txRes.error) throw txRes.error;
+      // Les affiliations sont un complément : une erreur ici ne doit pas vider la liste.
 
       const map = new Map<string, MerchantClient>();
       const ensure = (id: string): MerchantClient => {
@@ -110,7 +116,19 @@ export function useMerchantClients() {
         if (o.date_time && (o.date_time as string) > e.lastActivity) e.lastActivity = o.date_time as string;
       });
 
-      // 3. Transactions (paiements) du marchand
+      // 3. Comptes affiliés validés par le marchand : ils font partie de ses
+      //    membres/clients même s'ils n'ont jamais commandé.
+      (affRes.data || []).forEach((a: Record<string, unknown>) => {
+        const id = a.requester_id != null ? String(a.requester_id) : '';
+        if (!id) return;
+        const e = ensure(id);
+        e.registered = true;
+        e.name = (a.requester_name as string) || e.name;
+        e.email = (a.requester_email as string) || e.email;
+        if (a.created_at && (a.created_at as string) > e.lastActivity) e.lastActivity = a.created_at as string;
+      });
+
+      // 4. Transactions (paiements) du marchand
       (txRes.data || []).forEach((t: Record<string, unknown>) => {
         const id = t.idclient != null ? String(t.idclient) : '';
         if (!id) return;

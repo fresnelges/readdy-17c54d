@@ -21,6 +21,8 @@ import RecherchePublic from '@/pages/public/RecherchePage';
 import ServicesPublic from '@/pages/public/ServicesPage';
 import PartenairesPublic from '@/pages/public/PartenairesPage';
 import PortfolioPublic from '@/pages/public/PortfolioPage';
+import DetailPortfolioPublicPage from '@/pages/public/DetailPortfolioPage';
+import OrganigramPublicPage from '@/pages/public/OrganigramPage';
 import EquipePublic from '@/pages/public/EquipePage';
 import PanierPublic from '@/pages/public/PanierPage';
 import CommandePublic from '@/pages/public/CommandePage';
@@ -200,6 +202,9 @@ export default function TenantStore() {
             <Route path="/annonce/:id" element={<DetailAnnoncePage />} />
             <Route path="/partners" element={<PartenairesPublic />} />
             <Route path="/portfolio" element={<PortfolioPublic />} />
+            <Route path="/portfolio/:id" element={<DetailPortfolioPublicPage />} />
+            <Route path="/organigramme" element={<OrganigramPublicPage />} />
+            <Route path="/organigram" element={<OrganigramPublicPage />} />
             <Route path="/team" element={<EquipePublic />} />
             {caps.services && <Route path="/booking" element={<BookingPage />} />}
             {caps.services && <Route path="/booking/:serviceId" element={<BookingPage />} />}

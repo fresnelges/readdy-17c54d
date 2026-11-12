@@ -53,7 +53,10 @@ export default function AssociationLayout() {
     );
   }
 
-  const current = ASSOC_SECTIONS.find((s) => location.pathname.startsWith(`/association/${s.key}`)) || ASSOC_SECTIONS[0];
+  const current =
+    ASSOC_SECTIONS.find((s) => location.pathname.startsWith(`/association/${s.key}`)) ||
+    ASSOC_SECTIONS.find((s) => s.key === 'gouvernance') ||
+    ASSOC_SECTIONS[0];
 
   const isActive = (key: string) =>
     key === 'gouvernance' ? location.pathname === '/association' || location.pathname === '/association/gouvernance' : location.pathname.startsWith(`/association/${key}`);

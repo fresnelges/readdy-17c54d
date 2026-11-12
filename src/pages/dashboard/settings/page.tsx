@@ -12,13 +12,14 @@ import NotificationSoundSettings from './components/NotificationSoundSettings';
 import AssistantVoiceSettings from './components/AssistantVoiceSettings';
 import SiteVisibilitySettings from './components/SiteVisibilitySettings';
 import ZifekNetworkCard from '@/components/feature/marketplace/ZifekNetworkCard';
+import AffiliationPanel from '@/pages/dashboard/affiliation/components/AffiliationPanel';
 import { convertAccountBalance } from '@/lib/currencySwitch';
 
 // Ancienne UI « Domaine » conservée mais désactivée (remplacée par <DomainSettings />).
 const DOMAIN_LEGACY_DISABLED = false;
 
-type SettingsTab = 'profile' | 'password' | 'domain' | 'site' | 'apparence' | 'notifications' | 'assistant' | 'reseau' | 'maintenance' | 'danger';
-const SETTINGS_TABS: SettingsTab[] = ['profile', 'password', 'domain', 'site', 'apparence', 'notifications', 'assistant', 'reseau', 'maintenance', 'danger'];
+type SettingsTab = 'profile' | 'password' | 'domain' | 'site' | 'apparence' | 'notifications' | 'assistant' | 'reseau' | 'affiliation' | 'maintenance' | 'danger';
+const SETTINGS_TABS: SettingsTab[] = ['profile', 'password', 'domain', 'site', 'apparence', 'notifications', 'assistant', 'reseau', 'affiliation', 'maintenance', 'danger'];
 
 function cleanDisplayUrl(url: string): string {
   return url.replace(/^https?:\/\//, '');
@@ -583,7 +584,7 @@ export default function SettingsPage() {
         <p className="text-sm text-foreground-500 mt-1">{t('settings.subtitle', { defaultValue: 'Gérez votre compte et vos préférences' })}</p>
       </div>
 
-      <div className="max-w-2xl">
+      <div className={activeTab === 'affiliation' ? 'max-w-5xl' : 'max-w-2xl'}>
         {/* Tabs */}
         <div className="flex flex-wrap gap-1 p-1 bg-background-100 rounded-2xl w-fit mb-6">
           {[
@@ -595,6 +596,7 @@ export default function SettingsPage() {
             { id: 'notifications' as const, label: t('settings.tab_notifications', { defaultValue: 'Notifications' }), icon: 'ri-notification-3-line' },
             { id: 'assistant' as const, label: 'Assistant', icon: 'ri-robot-2-line' },
             { id: 'reseau' as const, label: 'Réseau Zifek', icon: 'ri-share-forward-line' },
+            { id: 'affiliation' as const, label: 'Affiliation', icon: 'ri-links-line' },
             { id: 'maintenance' as const, label: t('settings.tab_maintenance', { defaultValue: 'Réparer' }), icon: 'ri-refresh-line' },
             { id: 'danger' as const, label: t('settings.tab_danger', { defaultValue: 'Zone danger' }), icon: 'ri-error-warning-line' },
           ].map((tab) => (
@@ -1291,6 +1293,22 @@ export default function SettingsPage() {
               </p>
             </div>
             <ZifekNetworkCard role="commerce" />
+          </div>
+        )}
+
+        {activeTab === 'affiliation' && (
+          <div className="space-y-4">
+            <div className="bg-background-50 border border-background-200/70 rounded-lg p-5 md:p-6">
+              <h3 className="text-sm font-semibold text-foreground-700 flex items-center gap-2">
+                <i className="ri-links-line text-primary-600"></i>Affiliation
+              </h3>
+              <p className="text-xs text-foreground-500 mt-1 leading-relaxed">
+                Saisissez le nom d&apos;un commerce puis cliquez sur « S&apos;affilier » : le commerce reçoit
+                votre demande et la valide. Vous pouvez aussi accepter les comptes qui souhaitent rejoindre
+                le vôtre — ils apparaîtront dans votre liste de membres.
+              </p>
+            </div>
+            <AffiliationPanel compact />
           </div>
         )}
 

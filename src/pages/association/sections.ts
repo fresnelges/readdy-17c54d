@@ -39,6 +39,24 @@ const orgFields = [
 
 export const ASSOC_SECTIONS: AssocSection[] = [
   {
+    key: 'organigramme',
+    label: 'Organigramme',
+    short: 'Organigramme',
+    icon: 'ri-organization-chart',
+    title: 'Organigramme',
+    description: 'Structure hiérarchique de l’association, publiée sur votre site public.',
+    modules: [],
+  },
+  {
+    key: 'affiliation',
+    label: 'Affiliation',
+    short: 'Affiliation',
+    icon: 'ri-links-line',
+    title: 'Affiliation',
+    description: 'Rejoindre un commerce partenaire et valider les comptes affiliés.',
+    modules: [],
+  },
+  {
     key: 'gouvernance',
     label: 'Gouvernance & organisation',
     short: 'Gouvernance',
@@ -432,5 +450,9 @@ export const ASSOC_SECTIONS: AssocSection[] = [
 ];
 
 export function getAssocSection(key: string | undefined): AssocSection {
-  return ASSOC_SECTIONS.find((s) => s.key === key) || ASSOC_SECTIONS[0];
+  return (
+    ASSOC_SECTIONS.find((s) => s.key === key) ||
+    ASSOC_SECTIONS.find((s) => s.key === 'gouvernance') ||
+    ASSOC_SECTIONS[0]
+  );
 }

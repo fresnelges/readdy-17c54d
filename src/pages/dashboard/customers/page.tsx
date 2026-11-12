@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
+import { useMemberWording } from '@/hooks/useMemberWording';
 import { getCommerceId } from '@/lib/ownership';
 import { downloadCSV } from '@/lib/csv';
 import { buildExcelDocument } from '@/lib/excelExport';
@@ -16,12 +17,13 @@ interface UnifiedClient {
   phone: string | null;
   address: string | null;
   date: string;
-  source: 'shop' | 'credit';
+  source: 'shop' | 'credit' | 'affiliate';
   detailPath: string;
 }
 
 export default function CustomersPage() {
   const { user } = useAuth();
+  const wording = useMemberWording();
   const navigate = useNavigate();
   const [clients, setClients] = useState<UnifiedClient[]>([]);
   const [loading, setLoading] = useState(true);
@@ -59,7 +61,11 @@ export default function CustomersPage() {
         .eq('merchant_id', commerceId)
         .order('created_at', { ascending: false });
 
-      const [shopRes, creditRes] = await Promise.all([shopQuery, creditQuery]);
+      const [shopRes, creditRes, affRes] = await Promise.all([shopQuery, creditQuery, supabase
+        .from('merchant_affiliations')
+        .select('id, requester_id, requester_name, requester_email, created_at')
+        .eq('commerce_id', commerceId)
+        .eq('status', 'approved')]);
       if (shopRes.error) throw shopRes.error;
 
       const merged: UnifiedClient[] = [];
@@ -95,6 +101,24 @@ export default function CustomersPage() {
           date: (c.created_at as string) || new Date().toISOString(),
           source: 'credit',
           detailPath: `/dashboard/customer/credit/${id}`,
+        });
+      });
+
+      // Comptes affiliés validés : ce sont aussi des membres/clients du commerce
+      (affRes.data || []).forEach((c: Record<string, unknown>) => {
+        const id = c.requester_id != null ? String(c.requester_id) : '';
+        if (!id) return;
+        if (merged.some((m) => m.id === id)) return;
+        merged.push({
+          key: `aff-${c.id ?? id}`,
+          id,
+          name: (c.requester_name as string) || 'Affilié',
+          email: (c.requester_email as string) || null,
+          phone: null,
+          address: null,
+          date: (c.created_at as string) || new Date().toISOString(),
+          source: 'affiliate',
+          detailPath: `/dashboard/customer/${id}`,
         });
       });
 
@@ -174,10 +198,18 @@ export default function CustomersPage() {
     <div className="p-4 md:p-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
         <div>
-          <h2 className="text-xl md:text-2xl font-bold font-heading text-foreground-950">Clients</h2>
-          <p className="text-sm text-foreground-500 mt-1">Liste de vos clients et leurs informations</p>
+          <h2 className="text-xl md:text-2xl font-bold font-heading text-foreground-950">{wording.plural}</h2>
+          <p className="text-sm text-foreground-500 mt-1">Liste de vos {wording.lowerPlural} et leurs informations</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={() => navigate('/dashboard/affiliation')}
+            className="flex items-center gap-2 px-4 py-2.5 bg-secondary-100 text-secondary-900 rounded-lg text-sm font-medium hover:bg-secondary-200/70 transition-colors cursor-pointer whitespace-nowrap"
+            title="Gérer les affiliations"
+          >
+            <i className="ri-links-line"></i>
+            <span>Affiliation</span>
+          </button>
           <button
             onClick={handleOpenInExcel}
             disabled={creatingExcel || filteredClients.length === 0}
@@ -268,7 +300,7 @@ export default function CustomersPage() {
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4 mb-6">
         <div className="bg-background-50 border border-background-200/70 rounded-lg p-4">
           <div className="text-2xl font-bold font-heading text-foreground-950">{filteredClients.length}</div>
-          <div className="text-xs text-foreground-500 mt-1">Total clients</div>
+          <div className="text-xs text-foreground-500 mt-1">Total {wording.lowerPlural}</div>
         </div>
         <div className="bg-background-50 border border-background-200/70 rounded-lg p-4">
           <div className="text-2xl font-bold font-heading text-primary-600">
@@ -308,13 +340,13 @@ export default function CustomersPage() {
           <div className="w-16 h-16 rounded-full bg-background-100 flex items-center justify-center mb-4">
             <i className="ri-user-line text-2xl text-foreground-400"></i>
           </div>
-          <h3 className="text-lg font-semibold text-foreground-800 mb-1">Aucun client</h3>
-          <p className="text-sm text-foreground-500">Les clients apparaîtront ici après leurs premiers achats</p>
+          <h3 className="text-lg font-semibold text-foreground-800 mb-1">Aucun {wording.lowerSingular}</h3>
+          <p className="text-sm text-foreground-500">Les {wording.lowerPlural} apparaîtront ici après leurs premiers achats</p>
         </div>
       ) : (
         <div className="bg-background-50 border border-background-200/70 rounded-lg overflow-hidden">
           <div className="hidden md:grid grid-cols-12 gap-4 px-5 py-3 border-b border-background-200/70 bg-background-100 text-xs font-semibold text-foreground-500 uppercase tracking-wider">
-            <div className="col-span-3">Client</div>
+            <div className="col-span-3">{wording.singular}</div>
             <div className="col-span-2">Email</div>
             <div className="col-span-2">Téléphone</div>
             <div className="col-span-2">Adresse</div>
@@ -334,6 +366,11 @@ export default function CustomersPage() {
                       {client.source === 'credit' && (
                         <span className="inline-flex items-center gap-1 text-[10px] text-primary-600">
                           <i className="ri-book-2-line"></i>Carnet crédit
+                        </span>
+                      )}
+                      {client.source === 'affiliate' && (
+                        <span className="inline-flex items-center gap-1 text-[10px] text-accent-700">
+                          <i className="ri-links-line"></i>Affilié
                         </span>
                       )}
                     </div>
@@ -395,7 +432,7 @@ export default function CustomersPage() {
 
       {filteredClients.length > 0 && (
         <div className="flex items-center justify-between mt-4 text-sm text-foreground-500">
-          <span>{filteredClients.length} client{filteredClients.length > 1 ? 's' : ''}</span>
+          <span>{filteredClients.length} {wording.lowerSingular}{filteredClients.length > 1 ? 's' : ''}</span>
         </div>
       )}
 

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
+import { useMemberWording } from '@/hooks/useMemberWording';
 
 export interface ClientSummary {
   key: string;
@@ -9,7 +10,7 @@ export interface ClientSummary {
   phone: string | null;
   address: string | null;
   date: string;
-  source: 'shop' | 'credit';
+  source: 'shop' | 'credit' | 'affiliate';
   detailPath: string;
 }
 
@@ -28,6 +29,7 @@ interface Props {
  */
 export default function ClientDetailModal({ client, rawId, onClose }: Props) {
   const navigate = useNavigate();
+  const wording = useMemberWording();
   const [balance, setBalance] = useState<number | null>(null);
   const [loadingBalance, setLoadingBalance] = useState(false);
 
@@ -74,7 +76,7 @@ export default function ClientDetailModal({ client, rawId, onClose }: Props) {
                   <i className={client.source === 'credit' ? 'ri-book-2-line' : 'ri-store-2-line'}></i>
                   {client.source === 'credit' ? 'Carnet crédit' : 'Boutique'}
                 </span>
-                <span className="text-[10px] text-foreground-400">Client depuis le {created}</span>
+                <span className="text-[10px] text-foreground-400">{wording.singular} depuis le {created}</span>
               </div>
             </div>
           </div>

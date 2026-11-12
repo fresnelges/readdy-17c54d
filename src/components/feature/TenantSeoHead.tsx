@@ -45,6 +45,7 @@ const PAGE_LABELS: Record<string, string> = {
   '/reservation': 'Réservation',
   '/hebergements': 'Hébergements',
   '/portfolio': 'Portfolio',
+  '/organigramme': 'Organigramme',
   '/partenaires': 'Partenaires',
   '/partners': 'Partenaires',
   '/equipe': 'Équipe',
@@ -78,6 +79,7 @@ const PAGE_DESCRIPTIONS: Record<string, string> = {
   '/booking': 'Consultez les créneaux disponibles et réservez votre rendez-vous.',
   '/hebergements': 'Découvrez les hébergements disponibles et réservez votre séjour.',
   '/portfolio': 'Parcourez les réalisations et projets présentés.',
+  '/organigramme': 'Découvrez la structure et les responsables de l’organisation.',
   '/partenaires': 'Découvrez les partenaires du commerce.',
   '/equipe': 'Rencontrez l’équipe du commerce.',
   '/page/apropos': 'En savoir plus sur le commerce, son histoire et son activité.',
@@ -238,6 +240,21 @@ async function loadDetailMeta(path: string): Promise<DetailMeta | null> {
       };
     }
 
+    if (section === 'portfolio' && isId) {
+      const { data } = await supabase
+        .from('portfolio')
+        .select('titre, description, product_image')
+        .eq('id', numericId)
+        .maybeSingle();
+      if (!data) return null;
+      const row = data as Record<string, unknown>;
+      return {
+        title: field(row, 'titre'),
+        description: plainText(field(row, 'description')),
+        image: absoluteImage(field(row, 'product_image')),
+      };
+    }
+
     if (section === 'p') {
       const { data } = await supabase
         .from('merchant_custom_pages')
@@ -269,6 +286,8 @@ function normalizePath(pathname: string): string {
 function pageLabel(path: string): string {
   if (PAGE_LABELS[path]) return PAGE_LABELS[path];
   if (path.startsWith('/p/')) return 'Page';
+  if (path.startsWith('/portfolio/')) return 'Réalisation';
+  if (path.startsWith('/organigramme')) return 'Organigramme';
   if (path.startsWith('/product/') || path.startsWith('/produit/')) return 'Produit';
   if (path.startsWith('/service/')) return 'Service';
   if (path.startsWith('/hebergement/')) return 'Hébergement';

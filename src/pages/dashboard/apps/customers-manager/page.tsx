@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
+import { useMemberWording } from '@/hooks/useMemberWording';
 import { downloadCSV } from '@/lib/csv';
 import { buildExcelDocument } from '@/lib/excelExport';
 import QrScannerModal from '@/components/feature/QrScannerModal';
@@ -30,6 +31,7 @@ function toNum(v: unknown): number {
 
 export default function CustomersManagerPage() {
   const { user } = useAuth();
+  const wording = useMemberWording();
   const navigate = useNavigate();
   const [customers, setCustomers] = useState<CustomerData[]>([]);
   const [loading, setLoading] = useState(true);
@@ -267,9 +269,9 @@ export default function CustomersManagerPage() {
         <div>
           <h2 className="text-xl md:text-2xl font-bold font-heading text-foreground-950">
             <i className="ri-user-line mr-2 text-primary-500"></i>
-            Gestion Clients
+            Gestion {wording.plural}
           </h2>
-          <p className="text-sm text-foreground-500 mt-1">Tous vos clients et leur historique d'activité avec votre boutique</p>
+          <p className="text-sm text-foreground-500 mt-1">Tous vos {wording.lowerPlural} et leur historique d'activité avec votre boutique</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button
@@ -319,7 +321,7 @@ export default function CustomersManagerPage() {
             activeTab === 'clients' ? 'bg-background-50 text-foreground-900 shadow-sm' : 'text-foreground-500 hover:text-foreground-700'
           }`}
         >
-          <i className="ri-user-line"></i>Clients
+          <i className="ri-user-line"></i>{wording.plural}
         </button>
         <button
           onClick={() => setActiveTab('access')}
@@ -344,7 +346,7 @@ export default function CustomersManagerPage() {
           <i className="ri-search-line absolute left-3 top-1/2 -translate-y-1/2 text-foreground-400 text-sm"></i>
           <input
             type="text"
-            placeholder="Rechercher un client..."
+            placeholder={`Rechercher un ${wording.lowerSingular}...`}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className="w-full pl-10 pr-4 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 focus:outline-none focus:border-primary-300"
@@ -414,7 +416,7 @@ export default function CustomersManagerPage() {
       {/* Stats */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
         {[
-          { label: 'Clients', value: filtered.length, icon: 'ri-user-line', color: 'bg-primary-50 text-primary-600' },
+          { label: wording.plural, value: filtered.length, icon: 'ri-user-line', color: 'bg-primary-50 text-primary-600' },
           { label: 'Commandes', value: filtered.reduce((s, c) => s + c.total_orders, 0), icon: 'ri-file-list-3-line', color: 'bg-accent-50 text-accent-600' },
           { label: 'Transactions', value: filtered.reduce((s, c) => s + c.total_transactions, 0), icon: 'ri-exchange-dollar-line', color: 'bg-secondary-50 text-secondary-600' },
           { label: 'CA Total', value: `${filtered.reduce((s, c) => s + c.total_spent, 0).toLocaleString()} MAD`, icon: 'ri-money-dollar-circle-line', color: 'bg-background-200/50 text-foreground-600' },
@@ -439,8 +441,8 @@ export default function CustomersManagerPage() {
           <div className="w-16 h-16 rounded-full bg-background-100 flex items-center justify-center mb-4">
             <i className="ri-user-line text-2xl text-foreground-400"></i>
           </div>
-          <h3 className="text-lg font-semibold text-foreground-800 mb-1">Aucun client</h3>
-          <p className="text-sm text-foreground-500">Vos clients apparaîtront ici après leurs premiers achats</p>
+          <h3 className="text-lg font-semibold text-foreground-800 mb-1">Aucun {wording.lowerSingular}</h3>
+          <p className="text-sm text-foreground-500">Vos {wording.lowerPlural} apparaîtront ici après leurs premiers achats</p>
         </div>
       ) : (
         <div className="bg-background-50 border border-background-200/70 rounded-lg overflow-hidden">
@@ -448,7 +450,7 @@ export default function CustomersManagerPage() {
             <table className="w-full text-sm">
               <thead>
                 <tr className="bg-background-100 text-xs font-semibold text-foreground-500 uppercase">
-                  <th className="text-left px-4 py-3">Client</th>
+                  <th className="text-left px-4 py-3">{wording.singular}</th>
                   <th className="text-left px-4 py-3 hidden sm:table-cell">Contact</th>
                   <th className="text-center px-4 py-3">Commandes</th>
                   <th className="text-center px-4 py-3 hidden md:table-cell">Transactions</th>
@@ -466,7 +468,7 @@ export default function CustomersManagerPage() {
                           <span className="text-xs font-bold text-accent-700">{(c.name || '?').charAt(0).toUpperCase()}</span>
                         </div>
                         <div>
-                          <span className="font-medium text-foreground-900 block">{c.name || `Client #${c.customerId}`}</span>
+                          <span className="font-medium text-foreground-900 block">{c.name || `${wording.singular} #${c.customerId}`}</span>
                           {c.address && <span className="text-xs text-foreground-400 block truncate max-w-[180px]">{c.address}</span>}
                         </div>
                       </div>

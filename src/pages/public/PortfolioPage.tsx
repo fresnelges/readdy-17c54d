@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useTenant } from '@/hooks/useTenant';
 import { useSectionContent } from '@/hooks/useSectionContent';
@@ -43,6 +43,7 @@ export default function PortfolioPublic() {
   useThemePageTracking('portfolio', tenant?.id ?? null, isTenant && !!tenant);
   // Ouverture automatique d'un projet depuis l'accueil (?item=<id>).
   const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
   const openItemId = Number(searchParams.get('item') || 0);
   const autoOpenedRef = useRef(false);
   // Prix affichés dans la devise choisie par le visiteur (taux du jour).
@@ -182,8 +183,8 @@ export default function PortfolioPublic() {
               {visibleItems.map((item) => (
                 <div
                   key={item.id}
-                  onClick={() => setDetailItem(item)}
-                  onKeyDown={(e) => { if (e.key === 'Enter') setDetailItem(item); }}
+                  onClick={() => navigate(`/portfolio/${item.id}`)}
+                  onKeyDown={(e) => { if (e.key === 'Enter') navigate(`/portfolio/${item.id}`); }}
                   role="button"
                   tabIndex={0}
                   className="bg-background-50 border border-background-200/70 rounded-lg overflow-hidden hover:border-background-300/60 transition-all duration-200 cursor-pointer group"
@@ -255,7 +256,7 @@ export default function PortfolioPublic() {
         <div className="fixed inset-0 z-[70] flex items-center justify-center p-3 md:p-6">
           <div className="absolute inset-0 bg-black/50" onClick={() => setDetailItem(null)}></div>
           <div className="relative bg-background-50 rounded-xl w-full max-w-3xl max-h-[92vh] flex flex-col overflow-hidden">
-            <div className="flex items-start justify-between gap-3 px-5 py-4 border-b border-background-200/70 flex-shrink-0">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-background-200/70 flex-shrink-0 gap-3">
               <div className="min-w-0">
                 <h3 className="text-base md:text-lg font-bold font-heading text-foreground-950 truncate">{detailItem.titre}</h3>
                 {detailItem.categorie_id && catNameMap.get(detailItem.categorie_id) && (
@@ -265,6 +266,13 @@ export default function PortfolioPublic() {
                   </span>
                 )}
               </div>
+              <Link
+                to={`/portfolio/${detailItem.id}`}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-primary-500 text-background-50 text-xs font-semibold whitespace-nowrap hover:bg-primary-600 transition-colors"
+              >
+                <i className="ri-external-link-line"></i>
+                Fiche complète
+              </Link>
               <button
                 onClick={() => setDetailItem(null)}
                 className="w-8 h-8 flex items-center justify-center rounded-full bg-background-100 text-foreground-500 hover:text-foreground-800 hover:bg-background-200/70 transition-colors cursor-pointer flex-shrink-0"

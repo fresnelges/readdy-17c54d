@@ -4,6 +4,8 @@ import { useAuth } from '@/hooks/useAuth';
 import { supabase } from '@/lib/supabase';
 import DataRecordModule from '@/components/feature/DataRecordModule';
 import { ASSOC_SECTIONS, getAssocSection } from '@/pages/association/sections';
+import AssociationOrganigramPage from '@/pages/association/organigramme/page';
+import AffiliationPanel from '@/pages/dashboard/affiliation/components/AffiliationPanel';
 import {
   exportAssocFinanceReport,
   exportAssocMinutes,
@@ -123,6 +125,14 @@ export default function AssociationPage() {
 
   return (
     <div className="p-4 md:p-6 max-w-7xl mx-auto">
+      {section.key === 'organigramme' && <AssociationOrganigramPage />}
+
+      {section.key === 'affiliation' && (
+        <div className="max-w-5xl">
+          <AffiliationPanel />
+        </div>
+      )}
+
       {section.key === 'gouvernance' && (
         <>
           <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3 mb-5">
@@ -235,7 +245,7 @@ export default function AssociationPage() {
         </div>
       )}
 
-      <div className="space-y-4">
+      <div className={`space-y-4 ${section.key === 'organigramme' || section.key === 'affiliation' ? 'hidden' : ''}`}>
         {section.modules.map((mod) => (
           <DataRecordModule
             key={`${mod.table}-${mod.title}-${refreshKey}`}
@@ -247,7 +257,7 @@ export default function AssociationPage() {
         ))}
       </div>
 
-      <p className="text-[11px] text-foreground-400 mt-5">
+      <p className={`text-[11px] text-foreground-400 mt-5 ${section.key === 'organigramme' || section.key === 'affiliation' ? 'hidden' : ''}`}>
         Toutes les données sont enregistrées sur votre espace sécurisé et accessibles uniquement par votre association.
       </p>
     </div>

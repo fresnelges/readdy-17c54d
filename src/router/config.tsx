@@ -36,6 +36,9 @@ import NewServicePage from "../pages/dashboard/services/new/page";
 import EditServicePage from "../pages/dashboard/services/edit/page";
 import PortfolioPage from "../pages/dashboard/services/portfolio/page";
 import NewPortfolioPage from "../pages/dashboard/services/portfolio/new/page";
+import PortfolioDetailDashboardPage from "../pages/dashboard/services/portfolio/detail/page";
+import AffiliationPage from "../pages/dashboard/affiliation/page";
+import DashboardOrganigramPage from "../pages/association/organigramme/page";
 import PartenairesPage from "../pages/dashboard/services/partenaires/page";
 import EquipePage from "../pages/dashboard/services/equipe/page";
 import UsersPage from "../pages/dashboard/services/users/page";
@@ -178,6 +181,8 @@ import EventsPage from "../pages/public/EventsPage";
 import DetailEventPage from "../pages/public/DetailEventPage";
 import PartenairesPublic from "../pages/public/PartenairesPage";
 import PortfolioPublic from "../pages/public/PortfolioPage";
+import DetailPortfolioPublicPage from "../pages/public/DetailPortfolioPage";
+import OrganigramPublicPage from "../pages/public/OrganigramPage";
 import EquipePublic from "../pages/public/EquipePage";
 import PublicFormPage from "../pages/public/FormPage";
 import BookingPage from "../pages/public/BookingPage";
@@ -429,6 +434,18 @@ const routes: RouteObject[] = [
     element: <PortfolioPublic />,
   },
   {
+    path: "/portfolio/:id",
+    element: <DetailPortfolioPublicPage />,
+  },
+  {
+    path: "/organigramme",
+    element: <OrganigramPublicPage />,
+  },
+  {
+    path: "/organigram",
+    element: <OrganigramPublicPage />,
+  },
+  {
     path: "/equipe",
     element: <EquipePublic />,
   },
@@ -521,6 +538,9 @@ const routes: RouteObject[] = [
       { path: "services/:id/edit", element: <EditServicePage /> },
       { path: "services/portfolio", element: <PortfolioPage /> },
       { path: "services/portfolio/new", element: <NewPortfolioPage /> },
+      { path: "services/portfolio/:id", element: <PortfolioDetailDashboardPage /> },
+      { path: "affiliation", element: <AffiliationPage /> },
+      { path: "organigramme", element: <DashboardOrganigramPage /> },
       { path: "services/partenaires", element: <PartenairesPage /> },
       { path: "services/equipe", element: <EquipePage /> },
       { path: "services/users", element: <UsersPage /> },

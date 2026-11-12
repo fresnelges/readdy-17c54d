@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { Link } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useTenant } from '@/hooks/useTenant';
 
@@ -73,9 +74,10 @@ export default function PortfolioTag() {
   return (
     <div className="grid grid-cols-2 md:grid-cols-3 gap-3 md:gap-5">
       {items.map((item) => (
-        <div
+        <Link
           key={item.id}
-          className="bg-background-50 border border-background-200/70 rounded-lg overflow-hidden hover:border-background-300/60 transition-all duration-200"
+          to={`/portfolio/${item.id}`}
+          className="bg-background-50 border border-background-200/70 rounded-lg overflow-hidden hover:border-background-300/60 transition-all duration-200 block"
         >
           <div className="h-44 bg-background-100 overflow-hidden">
             <img
@@ -115,7 +117,7 @@ export default function PortfolioTag() {
               </span>
             </div>
           </div>
-        </div>
+        </Link>
       ))}
     </div>
   );

@@ -347,6 +347,13 @@ export default function PortfolioPage() {
                   </span>
                   <div className="flex items-center gap-1">
                     <button
+                      onClick={() => navigate(`/dashboard/services/portfolio/${item.id}`)}
+                      className="w-7 h-7 flex items-center justify-center rounded-md text-foreground-400 hover:text-secondary-700 hover:bg-secondary-50 transition-colors cursor-pointer"
+                      title="Fiche complète et code tags"
+                    >
+                      <i className="ri-file-list-3-line text-sm"></i>
+                    </button>
+                    <button
                       onClick={() => initEditFromItem(item)}
                       className="w-7 h-7 flex items-center justify-center rounded-md text-foreground-400 hover:text-primary-600 hover:bg-primary-50 transition-colors cursor-pointer"
                       title="Voir détails"
@@ -754,6 +761,13 @@ export default function PortfolioPage() {
                     Fermer
                   </button>
                   <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => { setDetailItem(null); setEditingDetail(false); navigate(`/dashboard/services/portfolio/${detailItem.id}`); }}
+                      className="flex items-center gap-1.5 px-4 py-2 bg-secondary-100 text-secondary-900 rounded-full text-sm font-medium whitespace-nowrap hover:bg-secondary-200/70 transition-colors cursor-pointer"
+                    >
+                      <i className="ri-file-list-3-line text-sm"></i>
+                      Fiche &amp; code tags
+                    </button>
                     <button
                       onClick={() => setEditingDetail(true)}
                       className="flex items-center gap-1.5 px-4 py-2 bg-accent-50 text-accent-700 rounded-full text-sm font-medium whitespace-nowrap hover:bg-accent-100 transition-colors cursor-pointer"
