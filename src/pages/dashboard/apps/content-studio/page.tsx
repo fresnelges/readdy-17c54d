@@ -173,6 +173,64 @@ export default function ContentStudioHomePage() {
         </div>
       </div>
 
+      {/* Modes de création */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 mb-6">
+        <Link
+          to="/dashboard/content-studio/code"
+          className="group flex items-start gap-3 p-4 rounded-xl border border-accent-200/60 bg-accent-50/70 hover:border-accent-300 transition-colors no-underline"
+        >
+          <div className="w-10 h-10 rounded-lg bg-accent-500 text-background-50 flex items-center justify-center flex-shrink-0">
+            <i className="ri-code-box-line text-lg"></i>
+          </div>
+          <div className="min-w-0">
+            <p className="text-sm font-bold text-foreground-900 flex items-center gap-1.5">
+              Vidéo codée
+              <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-background-50 text-accent-700">Remotion</span>
+            </p>
+            <p className="text-[11px] text-foreground-600 mt-0.5 leading-relaxed">
+              Écrire une composition React, l'apercevoir en direct et l'exporter en MP4 avec voix off.
+            </p>
+            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-accent-700 mt-2">
+              Ouvrir l'atelier <i className="ri-arrow-right-line"></i>
+            </span>
+          </div>
+        </Link>
+        <Link
+          to="/dashboard/content-studio/voice"
+          className="group flex items-start gap-3 p-4 rounded-xl border border-background-200/70 bg-background-50 hover:border-secondary-300 transition-colors no-underline"
+        >
+          <div className="w-10 h-10 rounded-lg bg-secondary-100 text-secondary-700 flex items-center justify-center flex-shrink-0">
+            <i className="ri-volume-up-line text-lg"></i>
+          </div>
+          <div className="min-w-0">
+            <p className="text-sm font-bold text-foreground-900">Text-to-Voice</p>
+            <p className="text-[11px] text-foreground-600 mt-0.5 leading-relaxed">
+              Générer une voix off MP3 à partir d'un texte, dans plusieurs langues.
+            </p>
+            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-secondary-700 mt-2">
+              Ouvrir <i className="ri-arrow-right-line"></i>
+            </span>
+          </div>
+        </Link>
+        <Link
+          to="/dashboard/content-studio/media"
+          className="group flex items-start gap-3 p-4 rounded-xl border border-background-200/70 bg-background-50 hover:border-primary-300 transition-colors no-underline"
+        >
+          <div className="w-10 h-10 rounded-lg bg-primary-100 text-primary-700 flex items-center justify-center flex-shrink-0">
+            <i className="ri-gallery-line text-lg"></i>
+          </div>
+          <div className="min-w-0">
+            <p className="text-sm font-bold text-foreground-900">Bibliothèque média</p>
+            <p className="text-[11px] text-foreground-600 mt-0.5 leading-relaxed">
+              Retrouver les images et vidéos utilisées dans vos compositions.
+            </p>
+            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-primary-700 mt-2">
+              Ouvrir <i className="ri-arrow-right-line"></i>
+            </span>
+          </div>
+        </Link>
+      </div>
+
       {/* Espace de création */}
       <div className="bg-background-50 border border-background-200/70 rounded-xl p-4 md:p-6 mb-8">
         <label className="block text-sm font-semibold text-foreground-800 mb-2">

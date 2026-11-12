@@ -638,10 +638,10 @@ export default function ServicesPage() {
           </button>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-3 gap-4">
           {services.map((service) => (
             <div key={service.id} className="bg-background-50 border border-background-200/70 rounded-lg overflow-hidden hover:border-background-300/60 transition-all duration-200 hover:shadow-sm">
-              <div className="h-44 bg-background-100 overflow-hidden">
+              <div className="h-36 bg-background-100 overflow-hidden">
                 {(() => {
                   const coverUrl = getCoverImage(service.product_image);
                   if (!coverUrl) {
@@ -670,7 +670,7 @@ export default function ServicesPage() {
                   );
                 })()}
               </div>
-              <div className="p-4">
+              <div className="p-3.5">
                 <div className="flex items-start justify-between gap-2 mb-2">
                   <h3 className="text-sm font-semibold text-foreground-900 leading-snug line-clamp-2">{service.titre}</h3>
                   <div className="flex flex-col items-end flex-shrink-0">

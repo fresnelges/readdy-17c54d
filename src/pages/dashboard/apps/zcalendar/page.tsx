@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 import { buildSubdomain } from '@/lib/domain';
+import { getCommerceId } from '@/lib/ownership';
 import PaidBookingsTab from './components/PaidBookingsTab';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -18,7 +19,33 @@ interface BookingService {
   currency?: string | null;
   core_resource_type?: string | null;
   core_resource_id?: number | null;
+  locations?: string[] | null;
+  booking_kind?: string | null;
+  source_id?: number | null;
+  source_label?: string | null;
 }
+
+interface BookingSource {
+  key: string;
+  kind: 'service' | 'product';
+  id: number;
+  name: string;
+  price: number;
+  description: string;
+  location: string;
+}
+
+const EMPTY_SVC_FORM = {
+  service_name: '',
+  duration: 30,
+  location: '',
+  description: '',
+  price: 0,
+  booking_kind: 'service' as 'service' | 'product',
+  source_id: null as number | null,
+  source_label: '',
+  locations: [] as string[],
+};
 
 interface Availability {
   id: number;
@@ -160,9 +187,12 @@ export default function ZCalendarPage() {
   const [calYear, setCalYear] = useState(new Date().getFullYear());
 
   // Service form
-  const [svcForm, setSvcForm] = useState({ service_name: '', duration: 30, location: '', description: '', price: 0 });
+  const [svcForm, setSvcForm] = useState(EMPTY_SVC_FORM);
   const [editingService, setEditingService] = useState<number | null>(null);
   const [showSvcForm, setShowSvcForm] = useState(false);
+
+  // Éléments réservables déjà présents dans le commerce (services et produits)
+  const [bookingSources, setBookingSources] = useState<BookingSource[]>([]);
 
   // Domain & share link
   const [copiedId, setCopiedId] = useState<number | null>(null);
@@ -236,6 +266,49 @@ export default function ZCalendarPage() {
 
   useEffect(() => { if (userId) fetchAll(); }, [userId]);
 
+  // Charge les services et produits du commerce, pour permettre de les
+  // rattacher à un service réservable (le visiteur choisit ensuite sur la page publique).
+  useEffect(() => {
+    if (!user) return;
+    let active = true;
+    const commerceId = getCommerceId(user);
+    (async () => {
+      const list: BookingSource[] = [];
+      try {
+        const [svcRes, prodRes] = await Promise.all([
+          supabase.from('nospartenairesservices').select('id, titre, prix, description, ville').eq('idcommerce', commerceId).limit(200),
+          supabase.from('product_items').select('id, name, price, description').eq('idcommerce', commerceId).limit(200),
+        ]);
+        (svcRes.data || []).forEach((row: Record<string, unknown>) => {
+          list.push({
+            key: `service-${row.id}`,
+            kind: 'service',
+            id: Number(row.id),
+            name: String(row.titre || 'Service'),
+            price: Number(row.prix || 0),
+            description: String(row.description || ''),
+            location: String(row.ville || ''),
+          });
+        });
+        (prodRes.data || []).forEach((row: Record<string, unknown>) => {
+          list.push({
+            key: `product-${row.id}`,
+            kind: 'product',
+            id: Number(row.id),
+            name: String(row.name || 'Produit'),
+            price: Number(row.price || 0),
+            description: String(row.description || ''),
+            location: '',
+          });
+        });
+      } catch {
+        // silencieux : la sélection reste facultative
+      }
+      if (active) setBookingSources(list);
+    })();
+    return () => { active = false; };
+  }, [user]);
+
   // Charge le calendrier par défaut du site.
   useEffect(() => {
     if (!userId) return;
@@ -297,11 +370,16 @@ export default function ZCalendarPage() {
   // ──────────────────────────────────────────────────────────────────────────
   const handleCreateService = async () => {
     if (!svcForm.service_name) return;
+    const cleanLocations = (svcForm.locations || []).map((l) => l.trim()).filter(Boolean);
     const { data: newSvc, error: createErr } = await supabase.from('booking_services').insert({
       owner: userId,
       service_name: svcForm.service_name,
       duration: svcForm.duration,
-      location: svcForm.location,
+      location: cleanLocations[0] || svcForm.location || '',
+      locations: cleanLocations,
+      booking_kind: svcForm.booking_kind || 'service',
+      source_id: svcForm.source_id,
+      source_label: svcForm.source_label || null,
       description: svcForm.description,
       price: Number(svcForm.price) || 0,
       statut: 1,
@@ -338,21 +416,26 @@ export default function ZCalendarPage() {
     }
 
     setShowSvcForm(false);
-    setSvcForm({ service_name: '', duration: 30, location: '', description: '', price: 0 });
+    setSvcForm(EMPTY_SVC_FORM);
     fetchAll();
   };
 
   const handleUpdateService = async (id: number) => {
+    const cleanLocations = (svcForm.locations || []).map((l) => l.trim()).filter(Boolean);
     await supabase.from('booking_services').update({
       service_name: svcForm.service_name,
       duration: svcForm.duration,
-      location: svcForm.location,
+      location: cleanLocations[0] || svcForm.location || '',
+      locations: cleanLocations,
+      booking_kind: svcForm.booking_kind || 'service',
+      source_id: svcForm.source_id,
+      source_label: svcForm.source_label || null,
       description: svcForm.description,
       price: Number(svcForm.price) || 0,
     }).eq('id', id);
     setEditingService(null);
     setShowSvcForm(false);
-    setSvcForm({ service_name: '', duration: 30, location: '', description: '', price: 0 });
+    setSvcForm(EMPTY_SVC_FORM);
     fetchAll();
   };
 
@@ -364,7 +447,18 @@ export default function ZCalendarPage() {
 
   const startEditService = (svc: BookingService) => {
     setEditingService(svc.id);
-    setSvcForm({ service_name: svc.service_name, duration: svc.duration || 30, location: svc.location || '', description: svc.description || '', price: Number(svc.price) || 0 });
+    const locs = Array.isArray(svc.locations) ? (svc.locations as string[]) : [];
+    setSvcForm({
+      service_name: svc.service_name,
+      duration: svc.duration || 30,
+      location: svc.location || '',
+      description: svc.description || '',
+      price: Number(svc.price) || 0,
+      booking_kind: (svc.booking_kind === 'product' ? 'product' : 'service'),
+      source_id: svc.source_id ?? null,
+      source_label: svc.source_label || '',
+      locations: locs.length > 0 ? locs : (svc.location ? [svc.location] : []),
+    });
     setShowSvcForm(true);
   };
 
@@ -589,7 +683,7 @@ export default function ZCalendarPage() {
             Configurez d'abord vos disponibilités globales ci-dessous, puis créez votre premier service — il héritera automatiquement de vos réglages.
           </p>
           <button
-            onClick={() => setShowSvcForm(true)}
+            onClick={() => { setActiveTab('services'); setEditingService(null); setShowSvcForm(true); }}
             className="px-6 py-2.5 bg-primary-500 text-background-50 rounded-full text-sm font-medium cursor-pointer hover:bg-primary-600 transition-colors whitespace-nowrap"
           >
             <i className="ri-add-line mr-1.5"></i>
@@ -705,6 +799,7 @@ export default function ZCalendarPage() {
       {activeTab === 'services' && (
         <ServicesTab
           services={services}
+          bookingSources={bookingSources}
           svcForm={svcForm}
           setSvcForm={setSvcForm}
           showSvcForm={showSvcForm}
@@ -1292,7 +1387,7 @@ function UnavailabilityTab({
 // Services Tab
 // ══════════════════════════════════════════════════════════════════════════════
 function ServicesTab({
-  services, svcForm, setSvcForm, showSvcForm, setShowSvcForm,
+  services, bookingSources, svcForm, setSvcForm, showSvcForm, setShowSvcForm,
   editingService, setEditingService, handleCreateService, handleUpdateService,
   handleDeleteService, startEditService, selectedServiceId, setSelectedServiceId,
   shareBase, copiedId, setCopiedId, defaultCalendarServiceId, setDefaultCalendar,
@@ -1305,7 +1400,7 @@ function ServicesTab({
           Vos services de réservation
         </h3>
         <button
-          onClick={() => { setEditingService(null); setShowSvcForm(true); setSvcForm({ service_name: '', duration: 30, location: '', description: '', price: 0 }); }}
+          onClick={() => { setEditingService(null); setShowSvcForm(true); setSvcForm(EMPTY_SVC_FORM); }}
           className="px-4 py-1.5 bg-primary-500 text-background-50 rounded-full text-xs font-medium cursor-pointer hover:bg-primary-600 transition-colors whitespace-nowrap"
         >
           <i className="ri-add-line mr-1"></i>Nouveau service
@@ -1317,8 +1412,9 @@ function ServicesTab({
           <ServiceForm
             svcForm={svcForm}
             setSvcForm={setSvcForm}
+            bookingSources={bookingSources}
             onSave={editingService ? () => handleUpdateService(editingService) : handleCreateService}
-            onCancel={() => { setShowSvcForm(false); setEditingService(null); setSvcForm({ service_name: '', duration: 30, location: '', description: '', price: 0 }); }}
+            onCancel={() => { setShowSvcForm(false); setEditingService(null); setSvcForm(EMPTY_SVC_FORM); }}
             saveLabel={editingService ? 'Mettre à jour' : 'Créer le service'}
           />
         </div>
@@ -1439,7 +1535,31 @@ function ServicesTab({
 // ══════════════════════════════════════════════════════════════════════════════
 // Service Form (shared)
 // ══════════════════════════════════════════════════════════════════════════════
-function ServiceForm({ svcForm, setSvcForm, onSave, onCancel, saveLabel }: any) {
+function ServiceForm({ svcForm, setSvcForm, bookingSources = [], onSave, onCancel, saveLabel }: any) {
+  const locations: string[] = Array.isArray(svcForm.locations) ? svcForm.locations : [];
+  const setLocations = (next: string[]) => setSvcForm({ ...svcForm, locations: next });
+
+  const applySource = (key: string) => {
+    if (!key) {
+      setSvcForm({ ...svcForm, source_id: null, source_label: '', booking_kind: 'service' });
+      return;
+    }
+    const found = (bookingSources as BookingSource[]).find((s) => s.key === key);
+    if (!found) return;
+    setSvcForm({
+      ...svcForm,
+      source_id: found.id,
+      source_label: found.name,
+      booking_kind: found.kind,
+      service_name: svcForm.service_name || found.name,
+      description: svcForm.description || found.description,
+      price: Number(svcForm.price) > 0 ? svcForm.price : found.price,
+      locations: (Array.isArray(svcForm.locations) && svcForm.locations.length > 0)
+        ? svcForm.locations
+        : (found.location ? [found.location] : []),
+    });
+  };
+
   return (
     <div className="space-y-4">
       <h4 className="text-sm font-semibold text-foreground-900">
@@ -1483,14 +1603,83 @@ function ServiceForm({ svcForm, setSvcForm, onSave, onCancel, saveLabel }: any) 
           </p>
         </div>
         <div className="sm:col-span-2">
-          <label className="block text-xs font-medium text-foreground-600 mb-1">Lieu</label>
-          <input
-            type="text"
-            value={svcForm.location}
-            onChange={(e) => setSvcForm({ ...svcForm, location: e.target.value })}
-            placeholder="Ex: En ligne (Zoom), 123 rue de Paris, Téléphone..."
-            className="w-full px-3 py-2 text-sm border border-background-200/70 rounded-lg bg-background-50 text-foreground-800 focus:outline-none focus:border-primary-300"
-          />
+          <label className="block text-xs font-medium text-foreground-600 mb-1">Élément réservé</label>
+          <div className="flex items-center gap-1 bg-background-100 rounded-full p-0.5 w-fit mb-2">
+            <button
+              type="button"
+              onClick={() => setSvcForm({ ...svcForm, booking_kind: 'service' })}
+              className={`px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${svcForm.booking_kind !== 'product' ? 'bg-background-50 text-foreground-900 shadow-sm' : 'text-foreground-500 hover:text-foreground-700'}`}
+            >
+              <i className="ri-service-line mr-1"></i>Service
+            </button>
+            <button
+              type="button"
+              onClick={() => setSvcForm({ ...svcForm, booking_kind: 'product' })}
+              className={`px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${svcForm.booking_kind === 'product' ? 'bg-background-50 text-foreground-900 shadow-sm' : 'text-foreground-500 hover:text-foreground-700'}`}
+            >
+              <i className="ri-shopping-bag-3-line mr-1"></i>Produit
+            </button>
+          </div>
+          <select
+            value={(bookingSources as BookingSource[]).find((s) => s.id === svcForm.source_id && s.kind === svcForm.booking_kind)?.key || ''}
+            onChange={(e) => applySource(e.target.value)}
+            className="w-full px-3 py-2 text-sm border border-background-200/70 rounded-lg bg-background-50 text-foreground-800 focus:outline-none focus:border-primary-300 cursor-pointer"
+          >
+            <option value="">— Aucun élément rattaché (saisie libre) —</option>
+            {(bookingSources as BookingSource[])
+              .filter((s) => s.kind === (svcForm.booking_kind === 'product' ? 'product' : 'service'))
+              .map((s) => (
+                <option key={s.key} value={s.key}>{s.name}{s.price > 0 ? ` — ${s.price.toLocaleString('fr-FR')}` : ''}</option>
+              ))}
+          </select>
+          <p className="text-[10px] text-foreground-400 mt-1 leading-relaxed">
+            Rattaché à un service ou un produit existant, le nom, la description et le prix sont pré-remplis.
+          </p>
+        </div>
+
+        <div className="sm:col-span-2">
+          <div className="flex items-center justify-between mb-1">
+            <label className="block text-xs font-medium text-foreground-600">Lieu(x) proposé(s) au visiteur</label>
+            <button
+              type="button"
+              onClick={() => setLocations([...locations, ''])}
+              className="flex items-center gap-1 px-2.5 py-1 rounded-full bg-secondary-50 text-secondary-700 text-[11px] font-medium whitespace-nowrap cursor-pointer hover:bg-secondary-100 transition-colors"
+            >
+              <i className="ri-add-line"></i>Ajouter un lieu
+            </button>
+          </div>
+          {locations.length === 0 ? (
+            <div className="flex items-center gap-2 px-3 py-2 rounded-lg border border-dashed border-background-300/60 bg-background-100/50">
+              <i className="ri-map-pin-line text-foreground-400 text-sm"></i>
+              <span className="text-[11px] text-foreground-400">Aucun lieu : le visiteur réserve sans choisir de lieu.</span>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {locations.map((loc, index) => (
+                <div key={index} className="flex items-center gap-2">
+                  <span className="w-6 h-6 rounded-full bg-secondary-50 text-secondary-700 text-[10px] font-semibold flex items-center justify-center flex-shrink-0">{index + 1}</span>
+                  <input
+                    type="text"
+                    value={loc}
+                    onChange={(e) => setLocations(locations.map((l, i) => (i === index ? e.target.value : l)))}
+                    placeholder="Ex: En ligne (Zoom), Agence centre-ville, Domicile du client…"
+                    className="flex-1 px-3 py-2 text-sm border border-background-200/70 rounded-lg bg-background-50 text-foreground-800 focus:outline-none focus:border-primary-300 min-w-0"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setLocations(locations.filter((_, i) => i !== index))}
+                    className="w-8 h-8 flex items-center justify-center rounded-md text-foreground-400 hover:text-red-500 hover:bg-red-50 transition-colors cursor-pointer flex-shrink-0"
+                    title="Retirer ce lieu"
+                  >
+                    <i className="ri-delete-bin-line text-sm"></i>
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+          <p className="text-[10px] text-foreground-400 mt-1 leading-relaxed">
+            Si plusieurs lieux sont proposés, le visiteur en choisit un avant de confirmer sa réservation.
+          </p>
         </div>
         <div className="sm:col-span-2">
           <label className="block text-xs font-medium text-foreground-600 mb-1">Description</label>

@@ -186,6 +186,14 @@ export default function VoiceOverPanel({
             </span>
           </div>
           <audio src={track.url} controls className="w-full h-9" />
+          <a
+            href={track.url}
+            download={`voix-off-${new Date().toISOString().slice(0, 10)}.mp3`}
+            className="mt-2 flex items-center justify-center gap-2 px-3 py-2 rounded-full bg-foreground-950 text-background-50 text-[11px] font-semibold hover:bg-foreground-800 transition-colors cursor-pointer no-underline whitespace-nowrap"
+          >
+            <i className="ri-download-2-line"></i>
+            Télécharger la voix off en MP3
+          </a>
           {tooLong && (
             <p className="mt-2 text-[11px] text-accent-800 bg-accent-50 border border-accent-200/50 rounded-md px-2.5 py-1.5 leading-relaxed">
               La voix off est plus longue que la vidéo ({videoSeconds.toFixed(1)} s) : elle sera coupée à la fin du montage.

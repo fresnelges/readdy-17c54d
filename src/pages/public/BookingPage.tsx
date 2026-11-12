@@ -31,6 +31,9 @@ interface BookingService {
   // l'agent IA bloquent alors les mêmes créneaux.
   core_resource_type?: string | null;
   core_resource_id?: number | null;
+  locations?: string[] | null;
+  booking_kind?: string | null;
+  source_label?: string | null;
 }
 
 interface Availability {
@@ -130,6 +133,7 @@ export default function BookingPage() {
   const [calYear, setCalYear] = useState(today.getFullYear());
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const [selectedTime, setSelectedTime] = useState<string | null>(null);
+  const [selectedLocation, setSelectedLocation] = useState<string>('');
   const [currentStep, setCurrentStep] = useState<'pick' | 'form'>('pick');
 
   // ── Form state
@@ -294,7 +298,9 @@ export default function BookingPage() {
     setSelectedDate(null);
     setSelectedTime(null);
     setCurrentStep('pick');
-  }, [activeServiceId]);
+    const locs = Array.isArray(service?.locations) ? (service?.locations as string[]).filter(Boolean) : [];
+    setSelectedLocation(locs.length === 1 ? locs[0] : '');
+  }, [activeServiceId, service?.locations]);
 
   const servicePrice = Number(service?.price || 0);
   const serviceCurrency = service?.currency || 'MAD';
@@ -447,6 +453,8 @@ export default function BookingPage() {
     if (!service || !selectedDate || !selectedTime) return;
     if (!formData.fullname.trim()) { setFormError('Le nom est requis'); return; }
     if (!formData.email.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(formData.email)) { setFormError('Email valide requis'); return; }
+    const locationOptions = Array.isArray(service.locations) ? (service.locations as string[]).filter(Boolean) : [];
+    if (locationOptions.length > 1 && !selectedLocation) { setFormError('Choisissez le lieu de la prestation.'); return; }
     if (requiresOnlinePayment) {
       if (!payCountry || !payNetwork) { setFormError('Choisissez votre pays et votre opérateur Mobile Money.'); return; }
       if (payPhone.trim().length < 8) { setFormError('Indiquez le numéro Mobile Money qui sera débité.'); return; }
@@ -465,7 +473,10 @@ export default function BookingPage() {
           fullname: formData.fullname.trim(),
           email: formData.email.trim(),
           phone: formData.phone.trim(),
-          message: formData.message.trim(),
+          message: [
+            locationOptions.length > 0 && selectedLocation ? `Lieu : ${selectedLocation}` : '',
+            formData.message.trim(),
+          ].filter(Boolean).join('\n'),
           country: payCountry,
           network: payNetwork,
           phoneNumber: payPhone,
@@ -928,6 +939,28 @@ export default function BookingPage() {
                 </p>
 
                 <div className="space-y-4">
+                  {Array.isArray(service.locations) && (service.locations as string[]).filter(Boolean).length > 0 && (
+                    <div>
+                      <label className="block text-xs font-medium text-foreground-600 mb-1">Lieu de la prestation *</label>
+                      {(service.locations as string[]).filter(Boolean).length === 1 ? (
+                        <div className="flex items-center gap-2 px-3 py-2.5 rounded-lg bg-secondary-50 text-secondary-900 text-sm">
+                          <i className="ri-map-pin-line"></i>
+                          {(service.locations as string[]).filter(Boolean)[0]}
+                        </div>
+                      ) : (
+                        <select
+                          value={selectedLocation}
+                          onChange={(e) => setSelectedLocation(e.target.value)}
+                          className="w-full px-3 py-2.5 text-sm border border-background-200/70 rounded-lg bg-background-50 text-foreground-800 focus:outline-none focus:border-primary-300 cursor-pointer"
+                        >
+                          <option value="">— Choisir un lieu —</option>
+                          {(service.locations as string[]).filter(Boolean).map((loc) => (
+                            <option key={loc} value={loc}>{loc}</option>
+                          ))}
+                        </select>
+                      )}
+                    </div>
+                  )}
                   <div>
                     <label className="block text-xs font-medium text-foreground-600 mb-1">Nom complet *</label>
                     <input
@@ -1084,12 +1117,19 @@ export default function BookingPage() {
               )}
 
               <div className="space-y-2.5 text-xs text-foreground-600">
-                {service?.location && (
+                {Array.isArray(service?.locations) && (service?.locations as string[]).filter(Boolean).length > 0 ? (
+                  (service?.locations as string[]).filter(Boolean).map((loc) => (
+                    <div key={loc} className="flex items-start gap-2">
+                      <i className="ri-map-pin-line mt-0.5 text-foreground-400"></i>
+                      <span>{loc}</span>
+                    </div>
+                  ))
+                ) : service?.location ? (
                   <div className="flex items-start gap-2">
                     <i className="ri-map-pin-line mt-0.5 text-foreground-400"></i>
                     <span>{service.location}</span>
                   </div>
-                )}
+                ) : null}
                 <div className="flex items-start gap-2">
                   <i className="ri-time-line mt-0.5 text-foreground-400"></i>
                   <span>{service?.duration} minutes</span>

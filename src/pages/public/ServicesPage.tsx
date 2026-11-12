@@ -332,13 +332,13 @@ export default function ServicesPublic() {
               <p className="text-foreground-500">{search.trim() ? 'Aucun service ne correspond à votre recherche' : 'Aucun service pour le moment'}</p>
             </div>
           ) : (
-            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 md:gap-6">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 md:gap-4">
               {visibleServices.map((service) => {
                 const coverUrl = getCoverImage(service.product_image);
                 const chain = categoryChainFor(service.categorie_id);
                 return (
                   <div key={service.id} className="bg-background-50 border border-background-200/70 rounded-lg overflow-hidden hover:border-background-300/60 transition-all duration-200">
-                    <div className="h-48 bg-background-100 overflow-hidden relative">
+                    <div className="h-32 sm:h-36 bg-background-100 overflow-hidden relative">
                       {coverUrl ? (
                         <img
                           src={coverUrl}
@@ -359,17 +359,17 @@ export default function ServicesPublic() {
                         className="absolute top-2 right-2 z-10"
                       />
                     </div>
-                    <div className="p-5">
-                      <div className="flex items-start justify-between gap-2 mb-2">
-                        <h3 className="text-base font-semibold text-foreground-900">{service.titre}</h3>
+                    <div className="p-3">
+                      <div className="flex items-start justify-between gap-2 mb-1.5">
+                        <h3 className="text-sm font-semibold text-foreground-900 line-clamp-2">{service.titre}</h3>
                         <div className="text-right flex-shrink-0">
                           {service.prix_promo ? (
                             <>
-                              <span className="text-base font-bold text-primary-600 block">{display(Number(service.prix_promo), monaie)}</span>
+                              <span className="text-sm font-bold text-primary-600 block whitespace-nowrap">{display(Number(service.prix_promo), monaie)}</span>
                               <span className="text-xs text-foreground-400 line-through">{display(Number(service.prix), monaie)}</span>
                             </>
                           ) : (
-                            <span className="text-base font-bold text-primary-600">{display(Number(service.prix), monaie)}</span>
+                            <span className="text-sm font-bold text-primary-600 whitespace-nowrap">{display(Number(service.prix), monaie)}</span>
                           )}
                         </div>
                       </div>
@@ -383,7 +383,7 @@ export default function ServicesPublic() {
                           ))}
                         </div>
                       )}
-                      <p className="text-sm text-foreground-500 mb-3 line-clamp-2">{service.description}</p>
+                      <p className="text-xs text-foreground-500 mb-2 line-clamp-2">{service.description}</p>
                       {service.tags && (
                         <div className="flex items-center gap-1.5 flex-wrap mb-3">
                           {service.tags.split(',').map((tag) => (
@@ -399,14 +399,14 @@ export default function ServicesPublic() {
                       {service.detailssup && (
                         <p className="text-xs text-foreground-400 mt-2 line-clamp-3">{service.detailssup}</p>
                       )}
-                      <div className="mt-3 pt-3 border-t border-background-200/70 flex items-center justify-between gap-3">
-                        <span className="text-xs text-foreground-400 truncate">
+                      <div className="mt-2 pt-2 border-t border-background-200/70 flex items-center justify-between gap-2">
+                        <span className="text-[11px] text-foreground-400 truncate">
                           <i className="ri-map-pin-line mr-1"></i>
                           {service.ville && service.pays ? `${service.ville}, ${service.pays}` : service.ville || service.pays || 'Non spécifié'}
                         </span>
                         <Link
                           to={`/service/${service.id}`}
-                          className="flex-shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium bg-primary-500 text-background-50 hover:bg-primary-600 transition-colors no-underline whitespace-nowrap"
+                          className="flex-shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium bg-primary-500 text-background-50 hover:bg-primary-600 transition-colors no-underline whitespace-nowrap"
                         >
                           <i className="ri-eye-line"></i>
                           Voir

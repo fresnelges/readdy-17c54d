@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState, type ComponentType } from 're
 import { Link } from 'react-router-dom';
 import type { PlayerRef } from '@remotion/player';
 import { useAuth } from '@/hooks/useAuth';
+import { getCommerceId } from '@/lib/ownership';
+import MediaLibraryPicker from '@/components/feature/MediaLibraryPicker';
 import { compileComposition, DEFAULT_COMPOSITION_CODE } from '@/lib/remotionCode';
 import {
   VIDEO_PRESETS,
@@ -80,6 +82,7 @@ export default function CodeVideoPage() {
   const [notice, setNotice] = useState('');
   const [showHelp, setShowHelp] = useState(false);
   const [showTemplates, setShowTemplates] = useState(false);
+  const [showMediaPicker, setShowMediaPicker] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<CodeVideoProject | null>(null);
 
   // Voix off : texte lu par la synthèse vocale, puis piste audio exportée.
@@ -145,6 +148,8 @@ export default function CodeVideoPage() {
     setFps(project.fps);
     setDurationInFrames(project.duration_in_frames);
     setBackground(project.background || DEFAULTS.background);
+    setVoiceScript(project.voice_script || '');
+    setVoiceTrack(null);
     runCompile(project.code);
   };
 
@@ -180,7 +185,7 @@ export default function CodeVideoPage() {
   const handleSave = async () => {
     if (!user?.id || saving) return;
     setSaving(true);
-    const input = { name, code, width, height, fps, durationInFrames, background };
+    const input = { name, code, width, height, fps, durationInFrames, background, voiceScript };
     try {
       if (activeId == null) {
         const created = await createCodeVideo(user.id, input);
@@ -213,6 +218,21 @@ export default function CodeVideoPage() {
 
   const totalSeconds = durationInFrames / Math.max(1, fps);
   const stale = !!component && compiledCode !== code;
+
+  // Remplace l'image produit du modèle « Publicité produit » par un média choisi.
+  const applyProductImage = (url: string) => {
+    const idx = code.indexOf('const PRODUCT');
+    if (idx < 0) {
+      flash("Cette composition n'a pas de constante PRODUCT à remplacer.");
+      return;
+    }
+    const semi = code.indexOf(';', idx);
+    if (semi < 0) return;
+    const next = `${code.slice(0, idx)}const PRODUCT = '${url}'${code.slice(semi)}`;
+    setCode(next);
+    void runCompile(next);
+    flash('Image produit remplacée.');
+  };
 
   return (
     <div className="p-4 md:p-6 max-w-[1400px] mx-auto">
@@ -348,6 +368,25 @@ export default function CodeVideoPage() {
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-5 min-w-0">
           {/* Colonne gauche : paramètres + code */}
           <div className="space-y-4 min-w-0">
+            {code.includes('const PRODUCT') && (
+              <div className="flex items-center justify-between gap-3 px-4 py-3 rounded-xl border border-accent-200/60 bg-accent-50/60">
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-foreground-800 flex items-center gap-1.5">
+                    <i className="ri-image-line text-accent-600"></i>
+                    Image produit
+                  </p>
+                  <p className="text-[11px] text-foreground-500 truncate">Remplacer le visuel du modèle par une image de la médiathèque.</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowMediaPicker(true)}
+                  className="flex-shrink-0 px-3 py-2 rounded-full bg-accent-500 text-background-50 text-[11px] font-semibold whitespace-nowrap hover:bg-accent-600 transition-colors cursor-pointer"
+                >
+                  <i className="ri-folder-image-line mr-1"></i>
+                  Choisir
+                </button>
+              </div>
+            )}
             <div className="bg-background-50 border border-background-200/70 rounded-xl p-4">
               <div className="flex flex-col sm:flex-row gap-3">
                 <div className="flex-1 min-w-0">
@@ -511,6 +550,17 @@ export default function CodeVideoPage() {
           </div>
         </div>
       </div>
+
+      {/* Médiathèque — image produit du modèle Publicité produit */}
+      {user?.id && (
+        <MediaLibraryPicker
+          isOpen={showMediaPicker}
+          onClose={() => setShowMediaPicker(false)}
+          ownerId={getCommerceId(user)}
+          multi={false}
+          onSelect={(urls) => { if (urls[0]) applyProductImage(urls[0]); }}
+        />
+      )}
 
       {/* Modèles */}
       {showTemplates && (

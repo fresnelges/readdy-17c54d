@@ -390,7 +390,7 @@ export default function ProduitsPublic() {
               <p className="text-foreground-500">{search.trim() ? 'Aucun produit ne correspond à votre recherche' : 'Aucun produit pour le moment'}</p>
             </div>
           ) : (
-            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 md:gap-6">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 md:gap-4">
               {visibleProducts.map((product) => {
                 const imgSrc = getProductImage(product.media);
                 const price = Number(product.price || 0);
@@ -406,7 +406,7 @@ export default function ProduitsPublic() {
                     className="bg-background-50 border border-background-200/70 rounded-lg overflow-hidden hover:border-background-300/60 transition-all duration-200 group"
                     data-product-shop="true"
                   >
-                    <Link to={`/product/${product.id}`} className="block h-52 bg-background-100 overflow-hidden relative no-underline">
+                    <Link to={`/product/${product.id}`} className="block h-32 sm:h-36 bg-background-100 overflow-hidden relative no-underline">
                       {imgSrc ? (
                         <img
                           src={imgSrc}
@@ -441,9 +441,9 @@ export default function ProduitsPublic() {
                         className="absolute top-2 right-2 z-10"
                       />
                     </Link>
-                    <div className="p-4">
+                    <div className="p-3">
                       <Link to={`/product/${product.id}`} className="no-underline">
-                        <h3 className="text-sm font-semibold text-foreground-900 mb-1 line-clamp-2 hover:text-primary-600 transition-colors">{product.name}</h3>
+                        <h3 className="text-xs font-semibold text-foreground-900 mb-1 line-clamp-2 hover:text-primary-600 transition-colors">{product.name}</h3>
                       </Link>
                       {chain.length > 0 && (
                         <div className="flex items-center gap-1 flex-wrap mb-1.5">
@@ -458,7 +458,7 @@ export default function ProduitsPublic() {
                       <div className="flex items-center gap-2">
                         {promo && product.discount_price != null ? (
                           <>
-                            <span className="text-base font-bold text-primary-600">
+                            <span className="text-sm font-bold text-primary-600 whitespace-nowrap">
                               {display(Number(product.discount_price), cur)}
                             </span>
                             <span className="text-xs text-foreground-400 line-through">
@@ -466,7 +466,7 @@ export default function ProduitsPublic() {
                             </span>
                           </>
                         ) : (
-                          <span className="text-base font-bold text-primary-600">
+                          <span className="text-sm font-bold text-primary-600 whitespace-nowrap">
                             {price ? display(price, cur) : ''}
                           </span>
                         )}
@@ -482,7 +482,7 @@ export default function ProduitsPublic() {
                           type="button"
                           onClick={() => handleAdd(product)}
                           disabled={outOfStock}
-                          className={`mt-3 w-full flex items-center justify-center gap-2 py-2 rounded-md text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                          className={`mt-2 w-full flex items-center justify-center gap-1.5 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
                             outOfStock
                               ? 'bg-background-100 text-foreground-400 cursor-not-allowed'
                               : 'bg-primary-500 text-background-50 hover:bg-primary-600'

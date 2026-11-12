@@ -16,6 +16,7 @@ export interface CodeVideoProject {
   fps: number;
   duration_in_frames: number;
   background: string | null;
+  voice_script?: string | null;
   created_at: string | null;
   updated_at: string | null;
 }
@@ -28,6 +29,7 @@ export interface CodeVideoInput {
   fps: number;
   durationInFrames: number;
   background: string;
+  voiceScript?: string;
 }
 
 const TABLE = 'content_code_videos';
@@ -58,6 +60,7 @@ export async function createCodeVideo(ownerId: string | number, input: CodeVideo
       fps: input.fps,
       duration_in_frames: input.durationInFrames,
       background: input.background,
+      voice_script: input.voiceScript ?? '',
     })
     .select('*')
     .single();
@@ -76,6 +79,7 @@ export async function updateCodeVideo(id: number, input: CodeVideoInput): Promis
       fps: input.fps,
       duration_in_frames: input.durationInFrames,
       background: input.background,
+      voice_script: input.voiceScript ?? '',
       updated_at: new Date().toISOString(),
     })
     .eq('id', id);

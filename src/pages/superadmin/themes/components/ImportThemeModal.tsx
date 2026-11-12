@@ -142,6 +142,7 @@ export default function ImportThemeModal({
   const [importStep, setImportStep] = useState('');
   const [error, setError] = useState('');
   const [importedData, setImportedData] = useState<ZipThemeData | null>(null);
+  const [nameOverride, setNameOverride] = useState('');
   const [previewTab, setPreviewTab] = useState<'info' | 'pages' | 'css' | 'validation'>('info');
 
   // Manifest validation state
@@ -282,6 +283,7 @@ export default function ImportThemeModal({
     try {
       const data = await parseZip(file);
       setImportedData(data);
+      setNameOverride(data.info?.name || '');
 
       // Pre-fill cover image from theme-info.json if available
       if (data.info?.imageCouverture) {
@@ -340,7 +342,7 @@ export default function ImportThemeModal({
 
     try {
       const { info, stylesheet, pages, demo } = importedData;
-      const themeName = info?.name || 'Thème importé';
+      const themeName = (nameOverride || info?.name || 'Thème importé').trim();
       const themeDesc = info?.description || '';
       const themeVersion = info?.version || '1.0';
       const themePrice = info?.price || '0';
@@ -357,6 +359,18 @@ export default function ImportThemeModal({
       }
 
       const dossierSlug = themeName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+
+      // Unicité du nom : aucun thème existant ne doit porter le même nom.
+      const { data: existingThemes, error: nameErr } = await supabase
+        .from('sitewebtheme')
+        .select('id, titre');
+      if (nameErr) throw new Error(`Vérification du nom impossible : ${nameErr.message}`);
+      const taken = (existingThemes || []).some(
+        (t: { titre?: string }) => (t.titre || '').trim().toLowerCase() === themeName.toLowerCase(),
+      );
+      if (taken) {
+        throw new Error(`Un thème nommé « ${themeName} » existe déjà. Modifiez le nom du thème avant d'importer.`);
+      }
       const authorIdInt = userId ? parseInt(String(userId), 10) : 1;
       if (Number.isNaN(authorIdInt) || authorIdInt < 1) throw new Error('ID auteur invalide');
 
@@ -572,6 +586,19 @@ export default function ImportThemeModal({
               {/* Tab content */}
               {previewTab === 'info' && (
                 <div className="space-y-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-foreground-600 mb-1.5">Nom du thème *</label>
+                    <input
+                      type="text"
+                      value={nameOverride}
+                      onChange={(e) => setNameOverride(e.target.value)}
+                      placeholder="Nom unique du thème"
+                      className="w-full h-10 px-3 rounded-md border border-background-200/70 bg-background-50 text-sm text-foreground-950 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300 focus:ring-1 focus:ring-primary-300"
+                    />
+                    <p className="mt-1 text-[10px] text-foreground-400">
+                      Chaque thème doit avoir un nom unique. Vous pouvez le modifier ici.
+                    </p>
+                  </div>
                   {importedData.info ? (
                     <div className="space-y-1.5">
                       {importedData.info.name && (

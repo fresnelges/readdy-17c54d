@@ -550,6 +550,7 @@ export default function ThemeBuilderPage() {
   const [formStylesheet, setFormStylesheet] = useState(DEFAULT_STYLESHEET);
   const [savingTheme, setSavingTheme] = useState(false);
   const [themeSaved, setThemeSaved] = useState(false);
+  const [renameError, setRenameError] = useState('');
   const [regenerating, setRegenerating] = useState(false);
   const [regenSaved, setRegenSaved] = useState(false);
   const [bulkRegenerating, setBulkRegenerating] = useState(false);
@@ -854,6 +855,7 @@ export default function ThemeBuilderPage() {
     setFormPrix(theme.prix || '0');
     setFormStylesheet(theme.stylesheet || DEFAULT_STYLESHEET);
     setThemeSaved(false);
+    setRenameError('');
     setEditorTab('params');
     setSelectedPageKey('');
     setPageEditMode('html');
@@ -943,8 +945,20 @@ export default function ThemeBuilderPage() {
     setVersionRestoreKey((k) => k + 1);
   };
 
+  /** Vrai si un autre thème porte déjà ce nom (comparaison insensible à la casse). */
+  const isThemeNameTaken = (name: string, excludeId?: number): boolean => {
+    const normalized = name.trim().toLowerCase();
+    if (!normalized) return false;
+    return themes.some((t) => t.id !== excludeId && (t.titre || '').trim().toLowerCase() === normalized);
+  };
+
   const handleSaveTheme = async () => {
     if (!formTitre.trim() || !editingTheme) return;
+    if (isThemeNameTaken(formTitre, editingTheme.id)) {
+      setRenameError('Ce nom de thème est déjà utilisé. Choisissez un autre nom.');
+      return;
+    }
+    setRenameError('');
     setSavingTheme(true);
     try {
       await supabase.from('sitewebtheme').update({
@@ -1094,6 +1108,9 @@ export default function ThemeBuilderPage() {
   ): Promise<boolean> => {
     if (!name.trim()) return false;
     try {
+      if (isThemeNameTaken(name)) {
+        throw new Error(`Un thème nommé « ${name.trim()} » existe déjà. Choisissez un nom unique.`);
+      }
       const refFile = opts?.referenceFileId != null
         ? referenceFileOptions.find((r) => r.id === opts.referenceFileId) || null
         : null;
@@ -1314,23 +1331,42 @@ export default function ThemeBuilderPage() {
     setDeletingTheme(null);
 
     try {
-      await supabase.from('sitewebthemepage').delete().eq('idtheme', themeId);
-      await supabase.from('sitewebthemecontenu').delete().eq('idtheme', themeId);
-      await supabase.from('sitewebthemeparamettre').delete().eq('idtheme', themeId);
-      await supabase.from('sitewebtheme').delete().eq('id', themeId);
+      // On supprime d'abord les dépendances (versions, pages, réglages), puis le thème.
+      await supabase.from('sitewebtheme_versions').delete().eq('idtheme', themeId);
+      const { error: pagesErr } = await supabase.from('sitewebthemepage').delete().eq('idtheme', themeId);
+      if (pagesErr) throw new Error(`Pages : ${pagesErr.message}`);
+      const { error: contenuErr } = await supabase.from('sitewebthemecontenu').delete().eq('idtheme', themeId);
+      if (contenuErr) throw new Error(`Menu : ${contenuErr.message}`);
+      const { error: paramErr } = await supabase.from('sitewebthemeparamettre').delete().eq('idtheme', themeId);
+      if (paramErr) throw new Error(`Paramètres : ${paramErr.message}`);
+
+      const { error: themeErr } = await supabase.from('sitewebtheme').delete().eq('id', themeId);
+      if (themeErr) throw new Error(`Thème : ${themeErr.message}`);
+
       setThemes((prev) => prev.filter((t) => t.id !== themeId));
+      setRepairNotice(`✓ Thème supprimé (${deletingTheme.titre || `#${themeId}`}).`);
+      setTimeout(() => setRepairNotice(''), 4000);
     } catch (e) {
+      const msg = e instanceof Error ? e.message : 'inconnue';
+      setRepairNotice(`Suppression impossible : ${msg}`);
       console.error('Delete theme error:', e);
     }
   };
 
   const duplicateTheme = async (theme: Theme) => {
     try {
+      const baseName = `${theme.titre || 'Sans nom'} (copie)`;
+      let copyName = baseName;
+      let suffix = 2;
+      while (isThemeNameTaken(copyName)) {
+        copyName = `${baseName.replace(/ \(copie\)$/, '')} (copie ${suffix})`;
+        suffix += 1;
+      }
       // 1. Copy the theme row
       const { data: newTheme, error: copyError } = await supabase
         .from('sitewebtheme')
         .insert({
-          titre: `${theme.titre || 'Sans nom'} (copie)`,
+          titre: copyName,
           description: theme.description || '',
           typetheme: theme.typetheme || '',
           blueprint: theme.blueprint || null,
@@ -1409,7 +1445,7 @@ export default function ThemeBuilderPage() {
       await fetchThemes();
       const fresh: Theme = {
         id: newId,
-        titre: `${theme.titre || 'Sans nom'} (copie)`,
+        titre: copyName,
         description: theme.description || '',
         typetheme: theme.typetheme || '',
         version: theme.version || '1.0',
@@ -2574,9 +2610,17 @@ Réponds UNIQUEMENT avec l'objet JSON, pas de texte avant ou après.`;
                         <input
                           type="text"
                           value={formTitre}
-                          onChange={(e) => setFormTitre(e.target.value)}
-                          className="w-full h-10 px-3 rounded-md border border-background-200/70 bg-background-50 text-sm text-foreground-950 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300 focus:ring-1 focus:ring-primary-300"
+                          onChange={(e) => { setFormTitre(e.target.value); setRenameError(''); }}
+                          className={`w-full h-10 px-3 rounded-md border bg-background-50 text-sm text-foreground-950 placeholder:text-foreground-400 focus:outline-none focus:ring-1 ${renameError ? 'border-red-300 focus:border-red-400 focus:ring-red-200' : 'border-background-200/70 focus:border-primary-300 focus:ring-primary-300'}`}
                         />
+                        {renameError ? (
+                          <p className="mt-1 text-[11px] text-red-600 flex items-center gap-1">
+                            <i className="ri-error-warning-line"></i>
+                            {renameError}
+                          </p>
+                        ) : (
+                          <p className="mt-1 text-[10px] text-foreground-400">Le nom doit être unique : modifiable librement.</p>
+                        )}
                       </div>
                       <div>
                         <label className="block text-xs font-semibold text-foreground-600 mb-1.5">Description</label>

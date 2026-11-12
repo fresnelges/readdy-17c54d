@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { fetchThemeCategories, type ThemeCategory } from '@/lib/themeCategories';
-import { fetchThemeReferenceFiles, type ThemeReferenceFileRecord } from '@/lib/themeReferenceFiles';
+import { supabase } from '@/lib/supabase';
+import { fetchThemeCategories, type ThemeCategory } from '@/lib/themeCategories';import { fetchThemeReferenceFiles, type ThemeReferenceFileRecord } from '@/lib/themeReferenceFiles';
 import { THEME_BUSINESS_CATEGORIES } from '@/lib/themeBusinessCategories';
 import { convertFilesToZifekTheme } from '@/lib/aiThemeConversion';
 import { CONVERSION_PROMPT_KEY, CONVERSION_PROMPT_PLACEHOLDERS, DEFAULT_CONVERSION_PROMPT, deletePrompt, fetchPromptContent, savePrompt } from '@/lib/aiPromptStore';
@@ -168,6 +168,22 @@ export default function ConvertThemeModal({
 
     setError('');
     setResult(null);
+
+    // Unicité du nom : deux thèmes ne peuvent pas porter le même nom.
+    const desiredName = (themeName.trim() || `Thème ${selectedCategory.titre}`).trim();
+    try {
+      const { data: existing } = await supabase.from('sitewebtheme').select('titre');
+      const taken = (existing || []).some(
+        (t: { titre?: string }) => (t.titre || '').trim().toLowerCase() === desiredName.toLowerCase(),
+      );
+      if (taken) {
+        setError(`Un thème nommé « ${desiredName} » existe déjà. Choisissez un nom unique avant de convertir.`);
+        return;
+      }
+    } catch {
+      // Si la vérification échoue, on laisse la conversion se dérouler.
+    }
+
     setConverting(true);
     setProgress('Préparation...');
 
