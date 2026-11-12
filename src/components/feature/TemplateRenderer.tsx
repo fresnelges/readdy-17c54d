@@ -15,6 +15,7 @@ import ContactFormTag from '@/components/feature/template-tags/ContactFormTag';
 import BookingFormTag from '@/components/feature/template-tags/BookingFormTag';
 import TestimonialsTag from '@/components/feature/template-tags/TestimonialsTag';
 import StatsTag from '@/components/feature/template-tags/StatsTag';
+import StatCountTag from '@/components/feature/template-tags/StatCountTag';
 import MarketplaceProductsTag from '@/components/feature/template-tags/MarketplaceProductsTag';
 import MarketplaceSellersTag from '@/components/feature/template-tags/MarketplaceSellersTag';
 import MarketplaceSearchTag from '@/components/feature/template-tags/MarketplaceSearchTag';
@@ -53,6 +54,9 @@ interface BlockRef {
   attrs: Record<string, string>;
 }
 
+/** Compteurs rendus « en ligne » : ils doivent rester dans le flux du texte. */
+const INLINE_STAT_TAGS = new Set(['stat_products', 'stat_services', 'stat_projects', 'stat_portfolio']);
+
 interface BuiltHtml {
   html: string;
   blocks: BlockRef[];
@@ -70,6 +74,10 @@ const KNOWN_BLOCK_TAGS = new Set([
   'booking_form',
   'testimonials',
   'stats',
+  'stat_products',
+  'stat_services',
+  'stat_projects',
+  'stat_portfolio',
   'marketplace_products',
   'marketplace_sellers',
   'marketplace_search',
@@ -263,6 +271,10 @@ function buildHtml(content: string, ctx: TagContext): BuiltHtml {
     if (KNOWN_BLOCK_TAGS.has(name)) {
       const idx = blocks.length;
       blocks.push({ name, attrs: parseAttrs(rawAttrs || '') });
+      // Les compteurs restent dans le flux du texte (titre, paragraphe…).
+      if (INLINE_STAT_TAGS.has(name)) {
+        return `<span class="zf-block" data-zf-block="${idx}"></span>`;
+      }
       return `<div class="zf-block" data-zf-block="${idx}"></div>`;
     }
     // Balise inconnue → retirée pour ne jamais s'afficher brute.
@@ -300,6 +312,14 @@ function renderBlock(block: BlockRef, key: string): ReactNode {
       return <TestimonialsTag key={key} />;
     case 'stats':
       return <StatsTag key={key} />;
+    case 'stat_products':
+      return <StatCountTag key={key} kind="products" suffix={attrs.suffix} label={attrs.label} />;
+    case 'stat_services':
+      return <StatCountTag key={key} kind="services" suffix={attrs.suffix} label={attrs.label} />;
+    case 'stat_projects':
+      return <StatCountTag key={key} kind="projects" suffix={attrs.suffix} label={attrs.label} />;
+    case 'stat_portfolio':
+      return <StatCountTag key={key} kind="portfolio" suffix={attrs.suffix} label={attrs.label} />;
     case 'marketplace_products':
       return <MarketplaceProductsTag key={key} limit={parseLimit(attrs.limit)} />;
     case 'marketplace_sellers':

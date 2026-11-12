@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { supabase } from '@/lib/supabase';
+import { buildSubdomain } from '@/lib/domain';
 
 interface NetworkLink {
   href: string;
@@ -32,7 +33,7 @@ export default function SeoNetworkLinks() {
           const userName = String(row.user_name || '').trim();
           if (!userName) return;
           found.push({
-            href: `https://zifek.fr/business/${encodeURIComponent(userName)}`,
+            href: buildSubdomain(userName),
             label: userName,
             description: row.categorie_nom ? `Site ${String(row.categorie_nom)} sur Zifek` : 'Site marchand sur Zifek',
           });

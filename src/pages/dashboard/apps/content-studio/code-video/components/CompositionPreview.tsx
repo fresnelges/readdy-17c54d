@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState, type ComponentType, type RefObject } from 'react';
-import { Player, type PlayerRef } from '@remotion/player';
+import { flushSync } from 'react-dom';
 import { formatFrameTime } from '@/lib/codeVideoProjects';
+import { VideoFrameProvider, type CodeVideoHandle } from '@/lib/codeVideoRuntime';
+
+export type { CodeVideoHandle };
 
 interface CompositionPreviewProps {
   Component: ComponentType<Record<string, unknown>> | null;
@@ -9,7 +12,7 @@ interface CompositionPreviewProps {
   fps: number;
   durationInFrames: number;
   background: string;
-  playerRef: RefObject<PlayerRef | null>;
+  playerRef: RefObject<CodeVideoHandle | null>;
   captureRef: RefObject<HTMLDivElement | null>;
   voiceOverUrl?: string | null;
 }
@@ -17,9 +20,17 @@ interface CompositionPreviewProps {
 const MAX_PREVIEW_HEIGHT = 380;
 
 /**
- * Aperçu d'une composition Remotion.
- * Le lecteur n'affiche pas ses contrôles natifs : ils seraient capturés
- * lors de l'export. On pilote donc la lecture depuis une barre maison.
+ * Aperçu d'une composition Remotion, image par image.
+ *
+ * Deux scènes sont rendues avec la même image courante :
+ *  • la scène visible, réduite pour tenir dans le panneau ;
+ *  • une scène hors écran, à la taille réelle de la vidéo, utilisée
+ *    uniquement pour la capture à l'export.
+ *
+ * Pourquoi deux scènes ? Parce que la capture (html2canvas) d'un élément
+ * placé sous un parent `transform: scale()` produisait une vidéo réduite
+ * et décalée dans le coin. En capturant une scène à taille réelle, sans
+ * transformation, le MP4 retrouve exactement le rendu de l'aperçu.
  */
 export default function CompositionPreview({
   Component,
@@ -37,6 +48,19 @@ export default function CompositionPreview({
   const [available, setAvailable] = useState(640);
   const [frame, setFrame] = useState(0);
   const [playing, setPlaying] = useState(false);
+
+  const frameRef = useRef(0);
+  const total = Math.max(1, Math.round(durationInFrames));
+  const safeFps = Math.max(1, Math.round(fps));
+
+  useEffect(() => { frameRef.current = frame; }, [frame]);
+
+  // Nouvelle composition ou nouvelle durée : on repart du début.
+  useEffect(() => {
+    setPlaying(false);
+    setFrame(0);
+    frameRef.current = 0;
+  }, [Component, total, safeFps]);
 
   // La voix off repart du début à chaque changement de piste.
   useEffect(() => {
@@ -56,53 +80,78 @@ export default function CompositionPreview({
     return () => observer.disconnect();
   }, []);
 
-  // Synchronise l'affichage avec la frame réellement rendue par Remotion.
+  // Boucle de lecture (requestAnimationFrame → image courante).
   useEffect(() => {
-    const player = playerRef.current;
-    if (!player) return undefined;
-    const target = player as unknown as {
-      addEventListener: (type: string, cb: (event: { detail: { frame: number } }) => void) => void;
-      removeEventListener: (type: string, cb: (event: { detail: { frame: number } }) => void) => void;
+    if (!playing) return undefined;
+    let raf = 0;
+    let last = performance.now();
+
+    const tick = (now: number) => {
+      const delta = Math.min(0.25, (now - last) / 1000);
+      last = now;
+      let next = frameRef.current + delta * safeFps;
+      if (next >= total) {
+        next %= total;
+        // La vidéo repart du début : la voix off aussi, pour rester synchrone.
+        const audio = audioRef.current;
+        if (audio) audio.currentTime = 0;
+      }
+      frameRef.current = next;
+      setFrame(next);
+      raf = requestAnimationFrame(tick);
     };
-    const onFrame = (event: { detail: { frame: number } }) => setFrame(event.detail.frame);
-    target.addEventListener('frameupdate', onFrame);
-    return () => target.removeEventListener('frameupdate', onFrame);
-  }, [playerRef, Component, durationInFrames, fps]);
+
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [playing, safeFps, total]);
+
+  // Synchronisation de la voix off avec la lecture.
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    if (playing) {
+      const target = frameRef.current / safeFps;
+      if (Number.isFinite(target)) audio.currentTime = target;
+      void audio.play().catch(() => {});
+    } else {
+      audio.pause();
+    }
+  }, [playing, safeFps]);
+
+  // Contrôleur exposé au panneau d'export.
+  useEffect(() => {
+    playerRef.current = {
+      play: () => setPlaying(true),
+      pause: () => setPlaying(false),
+      seekTo: (value: number) => {
+        const clamped = Math.max(0, Math.min(total - 1, Math.round(value)));
+        frameRef.current = clamped;
+        flushSync(() => {
+          setPlaying(false);
+          setFrame(clamped);
+        });
+      },
+      isPlaying: () => playing,
+    };
+    return () => { playerRef.current = null; };
+  }, [playerRef, total, playing]);
 
   const scale = Math.max(0.12, Math.min(1, available / Math.max(1, width), MAX_PREVIEW_HEIGHT / Math.max(1, height)));
   const displayWidth = Math.round(width * scale);
   const displayHeight = Math.round(height * scale);
+  const shownFrame = Math.floor(frame);
 
-  const togglePlay = () => {
-    const player = playerRef.current;
-    if (!player) return;
-    const audio = audioRef.current;
-    if (playing) {
-      player.pause();
-      if (audio) audio.pause();
-    } else {
-      player.play();
-      if (audio) {
-        const target = Math.min(frame / Math.max(1, fps), audio.duration || 0);
-        audio.currentTime = Number.isFinite(target) ? target : 0;
-        void audio.play().catch(() => {});
-      }
-    }
-    setPlaying(!playing);
-  };
+  const togglePlay = () => setPlaying((value) => !value);
 
   const handleSeek = (value: number) => {
-    const player = playerRef.current;
-    if (!player) return;
-    player.pause();
+    setPlaying(false);
+    frameRef.current = value;
+    setFrame(value);
     const audio = audioRef.current;
     if (audio) {
       audio.pause();
-      audio.currentTime = value / Math.max(1, fps);
+      audio.currentTime = value / safeFps;
     }
-    setPlaying(false);
-    player.seekTo(value);
-    setFrame(value);
   };
 
   if (!Component) {
@@ -122,22 +171,10 @@ export default function CompositionPreview({
       <div ref={containerRef} className="rounded-xl border border-background-200/70 bg-foreground-950/95 p-3 overflow-hidden">
         <div style={{ width: displayWidth, height: displayHeight }} className="mx-auto overflow-hidden rounded-lg">
           <div style={{ transform: `scale(${scale})`, transformOrigin: 'top left', width, height }}>
-            {/* Zone capturée à l'export : taille réelle de la composition */}
-            <div ref={captureRef} style={{ width, height, overflow: 'hidden', background }}>
-              <Player
-                ref={playerRef}
-                component={Component}
-                durationInFrames={Math.max(1, Math.round(durationInFrames))}
-                fps={Math.max(1, Math.round(fps))}
-                compositionWidth={width}
-                compositionHeight={height}
-                style={{ width, height }}
-                controls={false}
-                loop
-                clickToPlay={false}
-                doubleClickToFullscreen={false}
-                acknowledgeRemotionLicense
-              />
+            <div style={{ width, height, overflow: 'hidden', background, position: 'relative' }}>
+              <VideoFrameProvider frame={frame} config={{ fps: safeFps, width, height, durationInFrames: total }}>
+                <Component />
+              </VideoFrameProvider>
             </div>
           </div>
         </div>
@@ -154,25 +191,25 @@ export default function CompositionPreview({
           <i className={playing ? 'ri-pause-line' : 'ri-play-line'}></i>
         </button>
         <span className="text-[11px] font-mono text-foreground-500 flex-shrink-0 w-14">
-          {formatFrameTime(frame, fps)}
+          {formatFrameTime(shownFrame, safeFps)}
         </span>
         <input
           type="range"
           min={0}
-          max={Math.max(1, Math.round(durationInFrames) - 1)}
-          value={Math.min(frame, Math.max(1, Math.round(durationInFrames) - 1))}
+          max={total - 1}
+          value={Math.min(shownFrame, total - 1)}
           onChange={(e) => handleSeek(Number(e.target.value))}
           className="flex-1 h-1.5 rounded-full appearance-none bg-background-200 accent-primary-500 cursor-pointer"
           aria-label="Position de lecture"
         />
         <span className="text-[11px] font-mono text-foreground-400 flex-shrink-0 w-16 text-right">
-          {formatFrameTime(Math.max(0, durationInFrames), fps)}
+          {formatFrameTime(total, safeFps)}
         </span>
       </div>
 
       <div className="flex items-center flex-wrap gap-x-4 gap-y-1 text-[11px] text-foreground-400 px-1">
-        <span className="inline-flex items-center gap-1"><i className="ri-movie-line"></i>{frame} / {Math.round(durationInFrames)} frames</span>
-        <span className="inline-flex items-center gap-1"><i className="ri-speed-line"></i>{fps} i/s</span>
+        <span className="inline-flex items-center gap-1"><i className="ri-movie-line"></i>{shownFrame} / {total} frames</span>
+        <span className="inline-flex items-center gap-1"><i className="ri-speed-line"></i>{safeFps} i/s</span>
         <span className="inline-flex items-center gap-1"><i className="ri-crop-line"></i>{width}×{height}</span>
         {voiceOverUrl && (
           <span className="inline-flex items-center gap-1 text-secondary-700">
@@ -183,6 +220,33 @@ export default function CompositionPreview({
       </div>
 
       <audio ref={audioRef} src={voiceOverUrl || undefined} preload="auto" style={{ display: 'none' }} />
+
+      {/*
+        Scène de capture : taille réelle, aucune transformation parente.
+        Hors écran (et hors de portée du pointeur) pour ne jamais être vue,
+        mais rendue dans le document afin que la capture soit fidèle.
+      */}
+      <div
+        aria-hidden="true"
+        style={{
+          position: 'fixed',
+          top: 0,
+          left: -20000,
+          width,
+          height,
+          overflow: 'hidden',
+          pointerEvents: 'none',
+        }}
+      >
+        <div
+          ref={captureRef}
+          style={{ width, height, overflow: 'hidden', background, position: 'relative' }}
+        >
+          <VideoFrameProvider frame={frame} config={{ fps: safeFps, width, height, durationInFrames: total }}>
+            <Component />
+          </VideoFrameProvider>
+        </div>
+      </div>
     </div>
   );
 }

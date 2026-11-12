@@ -1,5 +1,5 @@
 import * as React from 'react';
-import * as Remotion from 'remotion';
+import * as RemotionRuntime from '@/lib/codeVideoRuntime';
 
 // ============================================================
 // Vidéo programmatique (code-based video).
@@ -89,7 +89,7 @@ export async function compileComposition(source: string): Promise<CompiledCompos
   const moduleObject: { exports: Record<string, unknown> } = { exports: {} };
   const requireFn = (name: string): unknown => {
     if (name === 'react') return React;
-    if (name === 'remotion') return Remotion;
+    if (name === 'remotion') return RemotionRuntime;
     throw new Error(`Import non autorisé : « ${name} ». Seuls « react » et « remotion » sont disponibles.`);
   };
 

@@ -1,4 +1,4 @@
-import type { PlayerRef } from '@remotion/player';
+import type { CodeVideoHandle } from '@/lib/codeVideoRuntime';
 import { loadFFmpeg } from '@/lib/videoAssembly';
 
 // ============================================================
@@ -18,9 +18,17 @@ export interface ExportProgress {
   totalFrames: number;
 }
 
+/** Erreur levée quand l'utilisateur interrompt volontairement l'export. */
+export class ExportCancelledError extends Error {
+  constructor() {
+    super('Export annulé.');
+    this.name = 'ExportCancelledError';
+  }
+}
+
 export interface ExportCompositionOptions {
   node: HTMLElement;
-  player: PlayerRef;
+  player: CodeVideoHandle;
   fps: number;
   durationInFrames: number;
   width: number;
@@ -89,7 +97,7 @@ export async function exportCompositionAsMp4(options: ExportCompositionOptions):
 
     // ── 1. Capture image par image (0 → 88 %) ──
     for (let frame = 0; frame < totalFrames; frame += 1) {
-      if (shouldCancel && shouldCancel()) throw new Error('Export annulé.');
+      if (shouldCancel && shouldCancel()) throw new ExportCancelledError();
 
       player.seekTo(frame);
       // Laisse React peindre la frame, puis un court délai pour les polices/images.
@@ -103,7 +111,10 @@ export async function exportCompositionAsMp4(options: ExportCompositionOptions):
         height,
         scale: 1,
         useCORS: true,
+        allowTaint: false,
         logging: false,
+        scrollX: 0,
+        scrollY: 0,
       });
 
       // eslint-disable-next-line no-await-in-loop
@@ -130,6 +141,8 @@ export async function exportCompositionAsMp4(options: ExportCompositionOptions):
       const exitCode = await ff.exec([
         '-framerate', String(fps),
         '-i', `${FRAME_PREFIX}%0${FRAME_PAD}d.jpg`,
+        // H.264 exige des dimensions paires : on ajuste d'un pixel si besoin.
+        '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2',
         '-c:v', 'libx264',
         '-preset', 'veryfast',
         '-crf', '20',

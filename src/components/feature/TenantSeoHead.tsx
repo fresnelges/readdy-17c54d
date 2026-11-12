@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useTenant } from '@/hooks/useTenant';
 import { APP_DOMAIN } from '@/lib/domain';
+import { supabase } from '@/lib/supabase';
 
 // ─────────────────────────────────────────────────────────────
 // Référencement (SEO) et partages sociaux du site d'un commerce.
@@ -30,7 +31,7 @@ const savedRef: { current: SavedMeta[] | null } = { current: null };
 const savedCanonical: { current: string | null } = { current: null };
 
 /** Chemins qui ouvrent l'application et non le site public du commerce. */
-const APP_PATH_RE = /^\/(admin|client|dashboard|superadmin|developpeur|mon-compte|mon-planning|abonnement|credit|mot-de-passe-oublie|reinitialiser-mot-de-passe)(\/|$)/;
+const APP_PATH_RE = /^\/(admin|client|dashboard|superadmin|developpeur|mon-compte|mon-planning|abonnement|credit|createur|association|zcall|call|partage|mot-de-passe-oublie|reinitialiser-mot-de-passe)(\/|$)/;
 
 /** Libellé de page affiché dans le titre (SEO) selon le chemin. */
 const PAGE_LABELS: Record<string, string> = {
@@ -139,6 +140,126 @@ function absoluteImage(url: string): string {
   return '';
 }
 
+/** Texte lisible : les descriptions de produits sont parfois du HTML. */
+function plainText(value: string): string {
+  return (value || '')
+    .replace(/<br\s*\/?>/gi, ' ')
+    .replace(/<\/(p|div|li)>/gi, ' ')
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** Première image d'un champ média (texte, tableau d'objets `{url}`…). */
+function firstMediaUrl(value: unknown): string {
+  if (typeof value === 'string') return absoluteImage(value);
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      if (typeof item === 'string') {
+        const url = absoluteImage(item);
+        if (url) return url;
+      } else if (item && typeof item === 'object' && 'url' in item) {
+        const url = absoluteImage(String((item as { url?: string }).url || ''));
+        if (url) return url;
+      }
+    }
+  }
+  return '';
+}
+
+interface DetailMeta {
+  title: string;
+  description: string;
+  image: string;
+}
+
+function field(row: Record<string, unknown>, key: string): string {
+  const value = row[key];
+  return typeof value === 'string' ? value : '';
+}
+
+/**
+ * Nom réel de l'élément consulté (produit, service, réservation, page
+ * personnalisée) pour que le titre du lien partagé parle du contenu du
+ * commerce au lieu d'un libellé générique.
+ */
+async function loadDetailMeta(path: string): Promise<DetailMeta | null> {
+  const segments = decodeURIComponent(path).split('/').filter(Boolean);
+  if (segments.length < 2) return null;
+  const [section, rawId] = segments;
+  const numericId = Number(rawId);
+  const isId = Number.isFinite(numericId) && numericId > 0;
+
+  try {
+    if ((section === 'product' || section === 'produit') && isId) {
+      const { data } = await supabase
+        .from('product_items')
+        .select('name, description, seo_title, seo_description, media')
+        .eq('id', numericId)
+        .maybeSingle();
+      if (!data) return null;
+      const row = data as Record<string, unknown>;
+      return {
+        title: field(row, 'seo_title') || field(row, 'name'),
+        description: plainText(field(row, 'seo_description') || field(row, 'description')),
+        image: firstMediaUrl(row.media),
+      };
+    }
+
+    if (section === 'service' && isId) {
+      const { data } = await supabase
+        .from('nospartenairesservices')
+        .select('titre, description, product_image')
+        .eq('id', numericId)
+        .maybeSingle();
+      if (!data) return null;
+      const row = data as Record<string, unknown>;
+      return {
+        title: field(row, 'titre'),
+        description: plainText(field(row, 'description')),
+        image: absoluteImage(field(row, 'product_image')),
+      };
+    }
+
+    if (section === 'booking' && isId) {
+      const { data } = await supabase
+        .from('booking_services')
+        .select('service_name, description, image')
+        .eq('id', numericId)
+        .maybeSingle();
+      if (!data) return null;
+      const row = data as Record<string, unknown>;
+      return {
+        title: field(row, 'service_name'),
+        description: plainText(field(row, 'description')),
+        image: absoluteImage(field(row, 'image')),
+      };
+    }
+
+    if (section === 'p') {
+      const { data } = await supabase
+        .from('merchant_custom_pages')
+        .select('title, content, published')
+        .eq('slug', rawId)
+        .maybeSingle();
+      if (!data) return null;
+      const row = data as Record<string, unknown>;
+      if (row.published === false) return null;
+      return {
+        title: field(row, 'title'),
+        description: plainText(field(row, 'content')).slice(0, 300),
+        image: '',
+      };
+    }
+  } catch {
+    return null;
+  }
+
+  return null;
+}
+
 /** Normalise un chemin pour la recherche de libellé. */
 function normalizePath(pathname: string): string {
   return (pathname || '/').replace(/\/+$/, '') || '/';
@@ -236,6 +357,7 @@ export default function TenantSeoHead() {
       if (titleEl) titleEl.setAttribute('data-original', titleEl.textContent || '');
     }
     document.title = title;
+    setMeta('name', 'apple-mobile-web-app-title', shopName);
 
     setMeta('name', 'description', description);
     setMeta('property', 'og:site_name', shopName);
@@ -299,6 +421,43 @@ export default function TenantSeoHead() {
       },
     });
   }, [isTenant, tenant, customDomain, loading, path]);
+
+  // Fiche produit, service, réservation ou page personnalisée : le titre,
+  // la description et l'image du lien partagé reprennent le nom réel de
+  // l'élément consulté, et non un libellé générique de la plateforme.
+  useEffect(() => {
+    if (loading || !isTenant || !tenant || typeof document === 'undefined') return undefined;
+    if (APP_PATH_RE.test(path)) return undefined;
+
+    let cancelled = false;
+    (async () => {
+      const detail = await loadDetailMeta(path);
+      if (cancelled || !detail) return;
+
+      const shopName = tenant.nomcommerce || tenant.name || 'Boutique';
+      const title = detail.title ? `${detail.title} · ${shopName}` : shopName;
+      document.title = title;
+      setMeta('property', 'og:title', title);
+      setMeta('name', 'twitter:title', title);
+      setMeta('property', 'og:site_name', shopName);
+
+      if (detail.description) {
+        const description = detail.description.replace(/\s+/g, ' ').slice(0, 300);
+        setMeta('name', 'description', description);
+        setMeta('property', 'og:description', description);
+        setMeta('name', 'twitter:description', description);
+      }
+
+      if (detail.image) {
+        setMeta('property', 'og:image', detail.image);
+        setMeta('property', 'og:image:alt', detail.title || shopName);
+        setMeta('name', 'twitter:image', detail.image);
+        setMeta('name', 'twitter:card', 'summary_large_image');
+      }
+    })();
+
+    return () => { cancelled = true; };
+  }, [isTenant, tenant, loading, path]);
 
   return null;
 }

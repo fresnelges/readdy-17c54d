@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   KOKORO_LANGUAGES,
+  loadTtsConfig,
   synthesizeSpeech,
   voicesForLanguage,
 } from '@/lib/kokoroTts';
@@ -38,6 +39,16 @@ export default function VoiceOverPanel({
   const [speed, setSpeed] = useState(1);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  // Bascule globale réglée par le Super Admin (Paramètres → API & IA).
+  const [adminEnabled, setAdminEnabled] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    loadTtsConfig()
+      .then((cfg) => { if (alive) setAdminEnabled(cfg.enabled); })
+      .catch(() => { if (alive) setAdminEnabled(true); });
+    return () => { alive = false; };
+  }, []);
 
   const voices = voicesForLanguage(lang);
 
@@ -47,8 +58,12 @@ export default function VoiceOverPanel({
     if (first) setVoice(first.id);
   };
 
+  const releaseTrack = (current: VoiceOverTrack | null) => {
+    if (current?.url?.startsWith('blob:')) URL.revokeObjectURL(current.url);
+  };
+
   const generate = async () => {
-    if (busy || !script.trim()) return;
+    if (busy || !script.trim() || adminEnabled === false) return;
     setBusy(true);
     setError('');
     try {
@@ -61,6 +76,8 @@ export default function VoiceOverPanel({
         window.setTimeout(() => done(0), 4000);
         audio.src = url;
       });
+      // Libère la piste précédente : évite d'accumuler des fichiers en mémoire.
+      releaseTrack(track);
       onTrackChange({ blob, url, seconds });
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Génération de la voix impossible.');
@@ -86,7 +103,7 @@ export default function VoiceOverPanel({
         {track && (
           <button
             type="button"
-            onClick={() => onTrackChange(null)}
+            onClick={() => { releaseTrack(track); onTrackChange(null); }}
             className="px-2.5 py-1 rounded-full text-[11px] font-medium text-foreground-500 hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer whitespace-nowrap"
           >
             <i className="ri-delete-bin-line mr-1"></i>
@@ -159,13 +176,23 @@ export default function VoiceOverPanel({
       <button
         type="button"
         onClick={generate}
-        disabled={busy || !script.trim()}
+        disabled={busy || !script.trim() || adminEnabled === false}
         className="mt-3 w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-full bg-secondary-500 text-background-50 text-xs font-bold whitespace-nowrap hover:bg-secondary-600 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
       >
         {busy
           ? <><i className="ri-loader-4-line animate-spin"></i>Génération de la voix…</>
           : <><i className="ri-play-circle-line"></i>{track ? 'Regénérer la voix off' : 'Générer la voix off'}</>}
       </button>
+
+      {adminEnabled === false && (
+        <div className="mt-3 flex items-start gap-2 px-3 py-2 rounded-lg bg-accent-50 border border-accent-200/60">
+          <i className="ri-volume-mute-line text-accent-600 text-sm mt-0.5"></i>
+          <p className="text-[11px] text-accent-800 leading-relaxed">
+            La lecture audio (Kokoro TTS) est désactivée par l&apos;administrateur dans
+            Paramètres → API &amp; IA. Rallumez la bascule « Lecture audio » pour générer une voix off.
+          </p>
+        </div>
+      )}
 
       {error && (
         <div className="mt-3 flex items-start gap-2 px-3 py-2 rounded-lg bg-red-50 border border-red-200/60">
@@ -207,7 +234,7 @@ export default function VoiceOverPanel({
         <i className="ri-information-line mt-0.5 flex-shrink-0"></i>
         <span>
           Whisper (Paramètres → API &amp; IA) transcrit la parole en texte ; il ne génère pas de voix.
-          La voix off utilise donc Kokoro TTS, déjà configuré sur la plateforme.
+          La voix off utilise le moteur Kokoro TTS configuré par l&apos;administrateur de la plateforme.
         </span>
       </p>
     </div>

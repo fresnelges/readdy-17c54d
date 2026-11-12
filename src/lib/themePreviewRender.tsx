@@ -82,6 +82,21 @@ function blockPlaceholder(name: string, attrs: Record<string, string>): string {
       return wrap(`<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:16px;">${Array.from({ length: 3 }).map(() => '<div style="border:1px solid rgba(0,0,0,.08);border-radius:12px;padding:16px;background:#fff;"><div style="height:10px;background:#eee;border-radius:4px;margin-bottom:8px;"></div><div style="height:10px;width:80%;background:#eee;border-radius:4px;margin-bottom:12px;"></div><div style="height:9px;width:40%;background:#ddd;border-radius:4px;"></div></div>').join('')}</div>`);
     case 'stats':
       return wrap(`<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:16px;text-align:center;">${Array.from({ length: 4 }).map(() => '<div><div style="font-size:1.8rem;font-weight:700;color:#333;">128</div><div style="height:9px;width:60%;background:#eee;border-radius:4px;margin:6px auto 0;"></div></div>').join('')}</div>`);
+    case 'stat_products':
+    case 'stat_services':
+    case 'stat_projects':
+    case 'stat_portfolio': {
+      const samples: Record<string, string> = {
+        stat_products: '128',
+        stat_services: '42',
+        stat_projects: '18',
+        stat_portfolio: '26',
+      };
+      const number = samples[name] || '0';
+      const suffix = attrs.suffix || '';
+      const label = attrs.label || '';
+      return `<span style="display:inline-flex;flex-direction:column;align-items:center;font:600 1.4rem/1.1 sans-serif;color:#333;">${number}${suffix}${label ? `<span style="font:400 11px/1.4 sans-serif;color:#777;">${label}</span>` : ''}</span>`;
+    }
     case 'faq':
       return wrap(`<div>${Array.from({ length: 4 }).map(() => '<div style="border-bottom:1px solid rgba(0,0,0,.08);padding:14px 4px;"><div style="height:10px;width:60%;background:#e5e5e5;border-radius:4px;"></div></div>').join('')}</div>`);
     case 'contact_form':

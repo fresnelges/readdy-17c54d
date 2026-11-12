@@ -14,6 +14,7 @@ import ContactFormTag from '@/components/feature/template-tags/ContactFormTag';
 import BookingFormTag from '@/components/feature/template-tags/BookingFormTag';
 import TestimonialsTag from '@/components/feature/template-tags/TestimonialsTag';
 import StatsTag from '@/components/feature/template-tags/StatsTag';
+import StatCountTag from '@/components/feature/template-tags/StatCountTag';
 import MarketplaceProductsTag from '@/components/feature/template-tags/MarketplaceProductsTag';
 import MarketplaceSellersTag from '@/components/feature/template-tags/MarketplaceSellersTag';
 import MarketplaceSearchTag from '@/components/feature/template-tags/MarketplaceSearchTag';
@@ -258,6 +259,10 @@ export default function ThemeBlockRenderer({ schema }: { schema: ThemeBlockSchem
       case 'services': return <div key={key} className="py-8"><BlockShell><ServicesTag /></BlockShell></div>;
       case 'testimonials': return <div key={key} className="py-8"><BlockShell><TestimonialsTag /></BlockShell></div>;
       case 'stats': return <div key={key} className="py-8"><BlockShell><StatsTag /></BlockShell></div>;
+      case 'stat_products': return <span key={key}><StatCountTag kind="products" suffix={str(p.suffix)} label={str(p.label)} /></span>;
+      case 'stat_services': return <span key={key}><StatCountTag kind="services" suffix={str(p.suffix)} label={str(p.label)} /></span>;
+      case 'stat_projects': return <span key={key}><StatCountTag kind="projects" suffix={str(p.suffix)} label={str(p.label)} /></span>;
+      case 'stat_portfolio': return <span key={key}><StatCountTag kind="portfolio" suffix={str(p.suffix)} label={str(p.label)} /></span>;
       case 'faq': return <div key={key} className="py-8"><BlockShell><FaqTag /></BlockShell></div>;
       case 'gallery': return <div key={key} className="py-8"><BlockShell><GalleryTag limit={num(p.limit)} /></BlockShell></div>;
       case 'blog_posts': return <div key={key} className="py-8"><BlockShell><BlogPostsTag /></BlockShell></div>;

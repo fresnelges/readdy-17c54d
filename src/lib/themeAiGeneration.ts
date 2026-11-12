@@ -35,7 +35,7 @@ export interface GenerateThemeResult {
 }
 
 const TEMPLATE_TAGS_DOC = `🔤 Balises simples : {{site_name}} · {{site_description}} · {{site_logo}} · {{site_phone}} · {{site_email}} · {{site_address}} · {{site_about}} · {{site_url}} · {{year}}
-🧩 Balises de blocs : {{products}} · {{products limit="N"}} · {{services}} · {{hero_banners}} · {{hebergements}} · {{blog_posts}} · {{partners}} · {{team}} · {{portfolio}} · {{testimonials}} · {{stats}} · {{contact_form}} · {{booking_form}} · {{faq}} · {{gallery}}
+🧩 Balises de blocs : {{products}} · {{products limit="N"}} · {{services}} · {{hero_banners}} · {{hebergements}} · {{blog_posts}} · {{partners}} · {{team}} · {{portfolio}} · {{testimonials}} · {{stats}} · {{stat_products}} · {{stat_services}} · {{stat_projects}} · {{stat_portfolio}} · {{contact_form}} · {{booking_form}} · {{faq}} · {{gallery}}
 🛒 Marketplace : {{marketplace_products}} · {{marketplace_sellers}} · {{marketplace_search}} · {{marketplace_categories}} · {{featured_products}}`;
 
 // Syntaxe d'un autre moteur (Liquid/Shopify) à ne JAMAIS utiliser.
@@ -67,7 +67,7 @@ ${business.promptBlock}
 ${referenceBlock}${userBlock}
 
 ⚠️ RÈGLES ABSOLUES
-1. N'utilise QUE les template tags Zifek existants, écrits EXACTEMENT comme ci-dessous (sans point, sans préfixe, sans attribut autre que limit) :
+1. N'utilise QUE les template tags Zifek existants, écrits EXACTEMENT comme ci-dessous (sans point, sans préfixe, sans attribut autre que limit — et suffix/label pour les compteurs stat_*) :
 ${TEMPLATE_TAGS_DOC}
 2. ⛔ INTERDIT : toute syntaxe d'un autre moteur de thèmes (style Liquid/Shopify). Exemples INTERDITS : ${FORBIDDEN_TAGS_PATTERNS}. N'invente AUCUNE balise pointée ou préfixée (merchant., cart., customer., product., routes., homepage., products_page., post., category., testimonial.…).
 3. ⛔ INTERDIT : les boucles et sections manuelles. N'écris PAS {{#products}} … {{/products}}, ni une répétition avec {{product.name}} à l'intérieur. Écris simplement la balise unique {{products}} (ou {{products limit="N"}}) : le moteur génère TOUTE la grille lui-même.

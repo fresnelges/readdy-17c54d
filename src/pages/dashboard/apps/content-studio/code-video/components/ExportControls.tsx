@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
-import type { PlayerRef } from '@remotion/player';
-import { exportCompositionAsMp4, type ExportProgress } from '@/lib/remotionExport';
+import type { CodeVideoHandle } from '@/lib/codeVideoRuntime';
+import { ExportCancelledError, exportCompositionAsMp4, type ExportProgress } from '@/lib/remotionExport';
 
 interface ExportControlsProps {
-  playerRef: RefObject<PlayerRef | null>;
+  playerRef: RefObject<CodeVideoHandle | null>;
   captureRef: RefObject<HTMLDivElement | null>;
   width: number;
   height: number;
@@ -47,6 +47,7 @@ export default function ExportControls({
   const [exporting, setExporting] = useState(false);
   const [progress, setProgress] = useState<ExportProgress | null>(null);
   const [error, setError] = useState('');
+  const [note, setNote] = useState('');
   const [result, setResult] = useState<{ url: string; size: number; frames: number } | null>(null);
   const cancelRef = useRef(false);
   const urlRef = useRef<string | null>(null);
@@ -74,6 +75,7 @@ export default function ExportControls({
     }
     setResult(null);
     setError('');
+    setNote('');
     setExporting(true);
     cancelRef.current = false;
     setProgress({ phase: 'prepare', ratio: 0, frame: 0, totalFrames });
@@ -95,8 +97,13 @@ export default function ExportControls({
       urlRef.current = url;
       setResult({ url, size: blob.size, frames: totalFrames });
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Export impossible.');
       setProgress(null);
+      if (e instanceof ExportCancelledError) {
+        setNote('Export annulé — aucune vidéo n’a été créée.');
+        setError('');
+      } else {
+        setError(e instanceof Error ? e.message : 'Export impossible.');
+      }
     } finally {
       setExporting(false);
     }
@@ -191,6 +198,13 @@ export default function ExportControls({
         <div className="mt-3 flex items-start gap-2 px-3 py-2 rounded-lg bg-red-50 border border-red-200/60">
           <i className="ri-error-warning-line text-red-500 text-sm mt-0.5"></i>
           <p className="text-[11px] text-red-700 leading-relaxed">{error}</p>
+        </div>
+      )}
+
+      {note && !error && (
+        <div className="mt-3 flex items-start gap-2 px-3 py-2 rounded-lg bg-background-100 border border-background-200/70">
+          <i className="ri-information-line text-foreground-500 text-sm mt-0.5"></i>
+          <p className="text-[11px] text-foreground-600 leading-relaxed">{note}</p>
         </div>
       )}
 

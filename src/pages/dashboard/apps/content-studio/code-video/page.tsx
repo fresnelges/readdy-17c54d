@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ComponentType } from 'react';
 import { Link } from 'react-router-dom';
-import type { PlayerRef } from '@remotion/player';
 import { useAuth } from '@/hooks/useAuth';
 import { getCommerceId } from '@/lib/ownership';
 import MediaLibraryPicker from '@/components/feature/MediaLibraryPicker';
@@ -20,6 +19,7 @@ import CompositionPreview from '@/pages/dashboard/apps/content-studio/code-video
 import ExportControls from '@/pages/dashboard/apps/content-studio/code-video/components/ExportControls';
 import TemplateGalleryModal from '@/pages/dashboard/apps/content-studio/code-video/components/TemplateGalleryModal';
 import VoiceOverPanel, { type VoiceOverTrack } from '@/pages/dashboard/apps/content-studio/code-video/components/VoiceOverPanel';
+import type { CodeVideoHandle } from '@/lib/codeVideoRuntime';
 
 const DEFAULTS = {
   name: 'Ma vidéo codée',
@@ -89,7 +89,7 @@ export default function CodeVideoPage() {
   const [voiceScript, setVoiceScript] = useState('');
   const [voiceTrack, setVoiceTrack] = useState<VoiceOverTrack | null>(null);
 
-  const playerRef = useRef<PlayerRef | null>(null);
+  const playerRef = useRef<CodeVideoHandle | null>(null);
   const captureRef = useRef<HTMLDivElement | null>(null);
 
   const load = useCallback(async () => {
@@ -108,7 +108,7 @@ export default function CodeVideoPage() {
 
   useEffect(() => { load(); }, [load]);
 
-  const runCompile = useCallback(async (source: string) => {
+  const runCompile = useCallback(async (source: string, keepOnError = false) => {
     setCompiling(true);
     setCompileError('');
     try {
@@ -116,7 +116,9 @@ export default function CodeVideoPage() {
       setComponent(compiled.Component);
       setCompiledCode(source);
     } catch (e) {
-      setComponent(null);
+      // En recompilation automatique, on garde le dernier aperçu valide pour
+      // éviter que la vidéo disparaisse à chaque caractère saisi.
+      if (!keepOnError) setComponent(null);
       setCompileError(e instanceof Error ? e.message : 'Compilation impossible.');
     } finally {
       setCompiling(false);
@@ -128,6 +130,13 @@ export default function CodeVideoPage() {
     runCompile(DEFAULT_COMPOSITION_CODE);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Recompilation automatique : l'aperçu suit le code, 1,2 s après la frappe.
+  useEffect(() => {
+    if (!code.trim() || code === compiledCode) return undefined;
+    const timer = window.setTimeout(() => { void runCompile(code, true); }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [code, compiledCode, runCompile]);
 
   const flash = (message: string) => {
     setNotice(message);
