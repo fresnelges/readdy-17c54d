@@ -10,6 +10,7 @@ import BlogPostsTag from '@/components/feature/template-tags/BlogPostsTag';
 import PartnersTag from '@/components/feature/template-tags/PartnersTag';
 import TeamTag from '@/components/feature/template-tags/TeamTag';
 import PortfolioTag from '@/components/feature/template-tags/PortfolioTag';
+import OrganigrammeTag from '@/components/feature/template-tags/OrganigrammeTag';
 import ContactFormTag from '@/components/feature/template-tags/ContactFormTag';
 import BookingFormTag from '@/components/feature/template-tags/BookingFormTag';
 import TestimonialsTag from '@/components/feature/template-tags/TestimonialsTag';
@@ -269,6 +270,7 @@ export default function ThemeBlockRenderer({ schema }: { schema: ThemeBlockSchem
       case 'partners': return <div key={key} className="py-8"><BlockShell><PartnersTag /></BlockShell></div>;
       case 'team': return <div key={key} className="py-8"><BlockShell><TeamTag /></BlockShell></div>;
       case 'portfolio': return <div key={key} className="py-8"><BlockShell><PortfolioTag /></BlockShell></div>;
+      case 'organigramme': return <div key={key} className="py-8"><BlockShell><OrganigrammeTag /></BlockShell></div>;
       case 'hebergements': return <div key={key} className="py-8"><BlockShell><HebergementsTag limit={num(p.limit)} /></BlockShell></div>;
       case 'hebergement_search': return <div key={key} className="py-8"><BlockShell><HebergementSearchTag limit={num(p.limit, 6)} /></BlockShell></div>;
       case 'events': return <div key={key} className="py-8"><BlockShell><EventsTag limit={num(p.limit)} /></BlockShell></div>;

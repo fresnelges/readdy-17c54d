@@ -56,6 +56,7 @@ export const BLOCK_CATALOG: BlockCatalogEntry[] = [
   { type: 'partners', label: 'Partenaires', icon: 'ri-links-line', category: 'dynamique', description: 'Logos partenaires', defaultProps: {} },
   { type: 'team', label: 'Équipe', icon: 'ri-team-line', category: 'dynamique', description: 'Membres de l’équipe', defaultProps: {} },
   { type: 'portfolio', label: 'Portfolio', icon: 'ri-folder-image-line', category: 'dynamique', description: 'Réalisations', defaultProps: {} },
+  { type: 'organigramme', label: 'Organigramme', icon: 'ri-organization-chart', category: 'dynamique', description: 'Structure et responsables (association, entreprise)', defaultProps: {} },
   { type: 'hebergements', label: 'Hébergements', icon: 'ri-hotel-line', category: 'dynamique', description: 'Biens d’hébergement', defaultProps: { limit: 6 } },
   { type: 'hebergement_search', label: 'Recherche hébergement', icon: 'ri-search-eye-line', category: 'dynamique', description: 'Recherche + filtres par type d’hébergement (hôtel, riad, villa…)', defaultProps: { limit: 6 } },
   { type: 'events', label: 'Événements', icon: 'ri-calendar-event-line', category: 'dynamique', description: 'Agenda / événements du commerce', defaultProps: { limit: 6 } },

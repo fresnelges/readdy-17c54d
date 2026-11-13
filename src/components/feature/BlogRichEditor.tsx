@@ -107,6 +107,24 @@ export default function BlogRichEditor({ value, onChange, placeholder }: BlogRic
     onChange(html);
   };
 
+  // La sélection est suivie en continu : dès que le curseur bouge dans
+  // l'éditeur, on garde une copie de la plage. C'est ce qui garantit qu'une
+  // image arrive LÀ OÙ EST LE CURSEUR, et non au début ou à la fin du texte,
+  // même après un clic sur la barre d'outils ou une boîte de dialogue.
+  useEffect(() => {
+    const handler = () => {
+      const el = ref.current;
+      const sel = window.getSelection();
+      if (!el || !sel || sel.rangeCount === 0) return;
+      const range = sel.getRangeAt(0);
+      if (el.contains(range.commonAncestorContainer)) {
+        savedRange.current = range.cloneRange();
+      }
+    };
+    document.addEventListener('selectionchange', handler);
+    return () => document.removeEventListener('selectionchange', handler);
+  }, []);
+
   const focusEditor = () => ref.current?.focus();
 
   // Conserve la dernière position du curseur DANS l'éditeur. Sans cela, cliquer
@@ -283,7 +301,17 @@ export default function BlogRichEditor({ value, onChange, placeholder }: BlogRic
   return (
     <div className="rounded-lg border border-background-200/70 bg-background-50 overflow-hidden">
       {/* Barre d'outils */}
-      <div className="flex flex-wrap items-center gap-1 px-2 py-1.5 border-b border-background-200/70 bg-background-100/60">
+      <div
+        className="flex flex-wrap items-center gap-1 px-2 py-1.5 border-b border-background-200/70 bg-background-100/60"
+        onMouseDown={(event) => {
+          // On empêche la barre d'outils de prendre le focus : la sélection
+          // reste dans l'article, donc le média s'insère au bon endroit.
+          const target = event.target as HTMLElement;
+          if (target.closest('select, input')) return;
+          event.preventDefault();
+          rememberRange();
+        }}
+      >
         <button type="button" onClick={() => formatBlock('p')} title="Paragraphe" className={`${toolBtn} ${activeBlock === 'p' ? 'bg-background-50 text-foreground-900' : ''}`}>
           <i className="ri-paragraph"></i>
         </button>

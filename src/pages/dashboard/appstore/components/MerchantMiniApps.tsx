@@ -43,14 +43,14 @@ export default function MerchantMiniApps() {
           {apps.length} disponible{apps.length > 1 ? 's' : ''}
         </span>
       </div>
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
         {apps.map((app) => (
           <article
             key={app.slug}
-            className="flex items-center gap-3 p-3 rounded-lg bg-background-50 border border-background-200/60"
+            className="flex items-center gap-2.5 p-2.5 rounded-lg bg-background-50 border border-background-200/60"
           >
-            <span className="w-10 h-10 rounded-lg bg-secondary-100 text-secondary-900 flex items-center justify-center flex-shrink-0">
-              <i className={`${app.icon} text-lg`}></i>
+            <span className="w-9 h-9 rounded-lg bg-secondary-100 text-secondary-900 flex items-center justify-center flex-shrink-0">
+              <i className={`${app.icon} text-base`}></i>
             </span>
             <div className="min-w-0 flex-1">
               <p className="text-xs font-semibold text-foreground-900 truncate">{app.name}</p>
@@ -58,10 +58,10 @@ export default function MerchantMiniApps() {
             </div>
             <Link
               to={app.route}
-              className="flex items-center gap-1 px-3 py-1.5 rounded-full bg-foreground-950 text-background-50 text-[11px] font-semibold whitespace-nowrap no-underline hover:bg-foreground-800 transition-colors"
+              className="flex items-center justify-center w-8 h-8 rounded-full bg-foreground-950 text-background-50 no-underline hover:bg-foreground-800 transition-colors flex-shrink-0"
+              title={`Ouvrir ${app.name}`}
             >
-              <i className="ri-external-link-line"></i>
-              Ouvrir
+              <i className="ri-external-link-line text-xs"></i>
             </Link>
           </article>
         ))}

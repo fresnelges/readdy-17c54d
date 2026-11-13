@@ -34,6 +34,8 @@ export default function CustomersPage() {
   const [detailClient, setDetailClient] = useState<UnifiedClient | null>(null);
 
   // Filters
+  // Filtre rapide Membres / Affiliés (affiliations validées).
+  const [sourceFilter, setSourceFilter] = useState<'all' | 'members' | 'affiliates'>('all');
   const [filterDateStart, setFilterDateStart] = useState('');
   const [filterDateEnd, setFilterDateEnd] = useState('');
   const [showFilters, setShowFilters] = useState(false);
@@ -136,6 +138,8 @@ export default function CustomersPage() {
   }, [fetchClients, user]);
 
   const filteredClients = clients.filter((c) => {
+    if (sourceFilter === 'affiliates' && c.source !== 'affiliate') return false;
+    if (sourceFilter === 'members' && c.source === 'affiliate') return false;
     if (search.trim()) {
       const q = search.trim().toLowerCase();
       const hay = `${c.name} ${c.email || ''} ${c.phone || ''}`.toLowerCase();
@@ -244,6 +248,24 @@ export default function CustomersPage() {
             onChange={(e) => setSearch(e.target.value)}
             className="w-full pl-10 pr-4 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300 transition-colors"
           />
+        </div>
+        <div className="flex items-center gap-0.5 bg-background-100 rounded-full p-1 w-fit">
+          {[
+            { key: 'all' as const, label: 'Tous' },
+            { key: 'members' as const, label: wording.plural },
+            { key: 'affiliates' as const, label: 'Affiliés' },
+          ].map((item) => (
+            <button
+              key={item.key}
+              type="button"
+              onClick={() => setSourceFilter(item.key)}
+              className={`px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                sourceFilter === item.key ? 'bg-background-50 text-foreground-950' : 'text-foreground-500 hover:text-foreground-800'
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
         </div>
         <button
           onClick={() => setShowFilters(!showFilters)}

@@ -11,6 +11,7 @@ import BlogPostsTag from '@/components/feature/template-tags/BlogPostsTag';
 import PartnersTag from '@/components/feature/template-tags/PartnersTag';
 import TeamTag from '@/components/feature/template-tags/TeamTag';
 import PortfolioTag from '@/components/feature/template-tags/PortfolioTag';
+import OrganigrammeTag from '@/components/feature/template-tags/OrganigrammeTag';
 import ContactFormTag from '@/components/feature/template-tags/ContactFormTag';
 import BookingFormTag from '@/components/feature/template-tags/BookingFormTag';
 import TestimonialsTag from '@/components/feature/template-tags/TestimonialsTag';
@@ -70,6 +71,7 @@ const KNOWN_BLOCK_TAGS = new Set([
   'partners',
   'team',
   'portfolio',
+  'organigramme',
   'contact_form',
   'booking_form',
   'testimonials',
@@ -304,6 +306,8 @@ function renderBlock(block: BlockRef, key: string): ReactNode {
       return <TeamTag key={key} />;
     case 'portfolio':
       return <PortfolioTag key={key} />;
+    case 'organigramme':
+      return <OrganigrammeTag key={key} />;
     case 'contact_form':
       return <ContactFormTag key={key} />;
     case 'booking_form':

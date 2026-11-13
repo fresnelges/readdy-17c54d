@@ -67,6 +67,8 @@ function blockPlaceholder(name: string, attrs: Record<string, string>): string {
     case 'portfolio':
     case 'gallery':
       return wrap(grid(4));
+    case 'organigramme':
+      return wrap(`<div style="border:1px solid rgba(0,0,0,.08);border-radius:12px;padding:20px;background:#fff;"><div style="height:52px;border-radius:10px;background:#eee;margin:0 auto 16px;max-width:260px;"></div><div style="display:grid;grid-template-columns:repeat(3,1fr);gap:14px;">${Array.from({ length: 3 }).map(() => '<div style="border:1px solid rgba(0,0,0,.08);border-radius:10px;padding:14px;"><div style="height:9px;width:70%;background:#e5e5e5;border-radius:4px;margin-bottom:8px;"></div><div style="height:9px;width:45%;background:#eee;border-radius:4px;"></div></div>').join('')}</div></div>`);
     case 'hero_banners':
       return wrap(`<div style="position:relative;border-radius:16px;overflow:hidden;height:260px;background:linear-gradient(135deg,#c9b8a8,#8a7a6a);display:flex;align-items:flex-end;padding:28px;">
         <div style="color:#fff;"><div style="height:14px;width:200px;background:rgba(255,255,255,.85);border-radius:6px;margin-bottom:10px;"></div><div style="height:10px;width:120px;background:rgba(255,255,255,.55);border-radius:6px;"></div></div>

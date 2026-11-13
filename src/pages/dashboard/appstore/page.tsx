@@ -261,9 +261,11 @@ export default function AppStorePage() {
 
       if (installed) {
         const newStatus = installed.status === 1 ? 0 : 1;
+        const patch: Record<string, unknown> = { status: newStatus };
+        if (newStatus === 1 && app.nompage === 'community') patch.afficher_menu = 1;
         const { error: updateError } = await supabase
           .from('appvendeur')
-          .update({ status: newStatus })
+          .update(patch)
           .eq('id', installed.id);
 
         if (updateError) throw updateError;
@@ -285,7 +287,8 @@ export default function AppStorePage() {
             status: 1,
             nompage: app.nompage,
             contenu: '',
-            afficher_menu: 0,
+            // Les applications structurantes apparaissent directement au menu.
+            afficher_menu: app.nompage === 'community' ? 1 : 0,
           })
           .select('id, idapp, status')
           .single();
@@ -298,6 +301,8 @@ export default function AppStorePage() {
           return next;
         });
       }
+      // Le menu latéral se met à jour tout de suite (sans rechargement).
+      window.dispatchEvent(new Event('app-status-changed'));
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Erreur lors de l action');
     } finally {
@@ -411,7 +416,7 @@ export default function AppStorePage() {
           <p className="text-foreground-600">Aucune application trouvée</p>
         </div>
       ) : (
-        <div className="grid grid-cols-2 lg:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
           {filteredApps.map((app) => {
             const free = isFree(app);
             const installed = isInstalled(app.id);
@@ -423,7 +428,7 @@ export default function AppStorePage() {
                 className="bg-background-50 border border-background-200/70 rounded-lg overflow-hidden hover:border-background-300/60 transition-colors flex flex-col"
               >
                 {/* Image */}
-                <div className="relative h-40 bg-background-100 overflow-hidden">
+                <div className="relative h-24 bg-background-100 overflow-hidden">
                   <img
                     src={app.image || 'https://readdy.ai/api/search-image?query=Modern%20app%20interface%20with%20clean%20minimalist%20design%2C%20soft%20neutral%20background%2C%20professional%20software%20application%20aesthetic&width=400&height=300&seq=app-card-default&orientation=landscape'}
                     alt={app.nom}
@@ -463,9 +468,9 @@ export default function AppStorePage() {
                 </div>
 
                 {/* Content */}
-                <div className="p-4 flex flex-col flex-1">
-                  <h3 className="text-sm font-semibold text-foreground-900 mb-1">{app.nom}</h3>
-                  <p className="text-xs text-foreground-500 leading-relaxed mb-4 flex-1 line-clamp-3">
+                <div className="p-3 flex flex-col flex-1">
+                  <h3 className="text-xs font-semibold text-foreground-900 mb-0.5 truncate">{app.nom}</h3>
+                  <p className="text-[11px] text-foreground-500 leading-relaxed mb-2.5 flex-1 line-clamp-2">
                     {app.description}
                   </p>
 
@@ -473,7 +478,7 @@ export default function AppStorePage() {
                   <div className="flex gap-2">
                     <button
                       onClick={() => setPreviewApp(app)}
-                      className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-full text-xs font-medium whitespace-nowrap cursor-pointer bg-background-100 text-foreground-600 hover:bg-background-200/70 transition-all"
+                      className="flex items-center justify-center gap-1 px-2 py-1.5 rounded-full text-[11px] font-medium whitespace-nowrap cursor-pointer bg-background-100 text-foreground-600 hover:bg-background-200/70 transition-all"
                     >
                       <i className="ri-eye-line"></i>
                       Détails
@@ -483,7 +488,7 @@ export default function AppStorePage() {
                         <button
                           onClick={() => handleToggleApp(app)}
                           disabled={actionLoading === app.id}
-                          className={`flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-full text-sm font-medium whitespace-nowrap cursor-pointer transition-all ${
+                          className={`flex-1 flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-full text-[11px] font-medium whitespace-nowrap cursor-pointer transition-all ${
                             active
                               ? 'bg-secondary-100 text-secondary-700 hover:bg-secondary-200'
                               : 'bg-accent-100 text-accent-700 hover:bg-accent-200'
@@ -507,7 +512,7 @@ export default function AppStorePage() {
                         <button
                           onClick={() => handleToggleApp(app)}
                           disabled={actionLoading === app.id}
-                          className="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-full text-sm font-medium whitespace-nowrap cursor-pointer bg-accent-100 text-accent-700 hover:bg-accent-200 transition-all"
+                          className="flex-1 flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-full text-[11px] font-medium whitespace-nowrap cursor-pointer bg-accent-100 text-accent-700 hover:bg-accent-200 transition-all"
                         >
                           {actionLoading === app.id ? (
                             <i className="ri-loader-4-line animate-spin"></i>
@@ -525,7 +530,7 @@ export default function AppStorePage() {
                         onClick={() => {
                           alert(`Achat de "${app.nom}" — ${app.prix} MAD. Le paiement sera disponible prochainement.`);
                         }}
-                        className="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-full text-sm font-medium whitespace-nowrap cursor-pointer bg-primary-500 text-background-50 hover:bg-primary-600 transition-all"
+                        className="flex-1 flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-full text-[11px] font-medium whitespace-nowrap cursor-pointer bg-primary-500 text-background-50 hover:bg-primary-600 transition-all"
                       >
                         {actionLoading === app.id ? (
                           <i className="ri-loader-4-line animate-spin"></i>

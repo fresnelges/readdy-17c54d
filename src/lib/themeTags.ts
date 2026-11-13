@@ -42,6 +42,7 @@ export const THEME_TAGS: ThemeTagDef[] = [
   { name: 'partners', category: 'block', usage: '{{partners}}', description: 'Partenaires du commerce', supportsLimit: true },
   { name: 'team', category: 'block', usage: '{{team}}', description: "Membres de l'équipe", supportsLimit: true },
   { name: 'portfolio', category: 'block', usage: '{{portfolio}}', description: 'Projets / réalisations', supportsLimit: true },
+  { name: 'organigramme', category: 'block', usage: '{{organigramme}}', description: "Organigramme du commerce ou de l'association : assemblée, bureau, conseil, commissions, responsables et mandats" },
   { name: 'testimonials', category: 'block', usage: '{{testimonials}}', description: 'Témoignages clients', supportsLimit: true },
   { name: 'stats', category: 'block', usage: '{{stats}}', description: 'Chiffres clés du commerce : produits, services, projets et réalisations (comptés en direct)', supportsLimit: true },
   { name: 'stat_products', category: 'block', usage: '{{stat_products}}', description: 'Nombre réel de produits actifs du commerce. Affiche le chiffre seul : à placer dans un titre, un texte ou une carte. Attributs : suffix="+", label="Produits"', extraAttrs: ['suffix', 'label'] },

@@ -57,33 +57,39 @@ export default function ClientSidebar({
   onLogout,
 }: Props) {
   const [collapsed, setCollapsed] = useState(false);
+  // Menu simplifié : l'essentiel reste visible, le reste est rangé dans
+  // « Plus d'options » pour ne pas surcharger la navigation.
+  const [moreOpen, setMoreOpen] = useState(false);
+
+  const primaryItems: NavItem[] = [
+    { id: 'overview', icon: 'ri-dashboard-line', label: 'Tableau de bord' },
+    { id: 'orders', icon: 'ri-shopping-bag-3-line', label: 'Mes commandes' },
+    { id: 'messages', icon: 'ri-chat-smile-3-line', label: 'Messages' },
+    { id: 'favorites', icon: 'ri-heart-3-line', label: 'Mes favoris' },
+    { id: 'wallet', icon: 'ri-wallet-3-line', label: 'Mon portefeuille' },
+    { id: 'documents', icon: 'ri-file-text-line', label: 'Mes documents' },
+    { id: 'profile', icon: 'ri-user-settings-line', label: 'Mon profil' },
+  ];
 
   const accountItems: NavItem[] = [
-    { id: 'overview', icon: 'ri-dashboard-line', label: 'Tableau de bord' },
-    { id: 'etudes', icon: 'ri-book-open-line', label: "Mon espace d'études" },
+    { id: 'etudes', icon: 'ri-book-open-line', label: "Espace d'études" },
     { id: 'appstore', icon: 'ri-store-3-line', label: 'App Store' },
     { id: 'mes-applis', icon: 'ri-apps-2-line', label: 'Mes applications' },
-    { id: 'profile', icon: 'ri-user-settings-line', label: 'Mon profil' },
-    { id: 'store', icon: 'ri-store-2-line', label: 'Mes soldes magasin' },
-    { id: 'wallet', icon: 'ri-wallet-3-line', label: 'Mon portefeuille' },
-    { id: 'favorites', icon: 'ri-heart-3-line', label: 'Mes favoris' },
+    { id: 'store', icon: 'ri-store-2-line', label: 'Soldes magasin' },
     { id: 'chat', icon: 'ri-robot-2-line', label: 'Chat IA' },
-    { id: 'messages', icon: 'ri-chat-smile-3-line', label: 'Messages' },
-    { id: 'orders', icon: 'ri-shopping-bag-3-line', label: 'Mes commandes' },
     { id: 'courses', icon: 'ri-graduation-cap-line', label: 'Mes formations' },
-    { id: 'payments', icon: 'ri-receipt-line', label: 'Historique des paiements' },
+    { id: 'payments', icon: 'ri-receipt-line', label: 'Paiements' },
     { id: 'besoins', icon: 'ri-hand-heart-line', label: 'Besoins' },
     { id: 'missions', icon: 'ri-megaphone-line', label: 'Missions' },
     { id: 'packs', icon: 'ri-luggage-cart-line', label: 'Mes packs' },
-    { id: 'revenues', icon: 'ri-money-dollar-circle-line', label: 'Mes gains créateur' },
+    { id: 'revenues', icon: 'ri-money-dollar-circle-line', label: 'Gains créateur' },
   ];
 
   const spaceItems: NavItem[] = [
     { id: 'outfits', icon: 'ri-shirt-line', label: 'Mon Dressing' },
     { id: 'closet', icon: 'ri-t-shirt-line', label: 'Mon Armoire' },
-    { id: 'documents', icon: 'ri-file-text-line', label: 'Mes documents' },
     { id: 'files', icon: 'ri-folder-3-line', label: 'Mes fichiers' },
-    { id: 'downloads', icon: 'ri-download-cloud-2-line', label: 'Mes téléchargements' },
+    { id: 'downloads', icon: 'ri-download-cloud-2-line', label: 'Téléchargements' },
   ];
 
   const sectionLabel = (text: string) => {
@@ -164,15 +170,37 @@ export default function ClientSidebar({
 
       {/* Sections (défilement si manque de place) */}
       <div className="flex-1 min-h-0 overflow-y-auto pb-2 sidebar-scroll">
-        {sectionLabel('Compte')}
+        {sectionLabel('Essentiel')}
         <div className={`flex flex-col gap-0.5 mb-3 ${collapsed ? 'px-2' : 'px-3'}`}>
-          {accountItems.map((item) => renderItem(item))}
+          {primaryItems.map((item) => renderItem(item))}
         </div>
 
-        {sectionLabel('Espace')}
-        <div className={`flex flex-col gap-0.5 mb-3 ${collapsed ? 'px-2' : 'px-3'}`}>
-          {spaceItems.map((item) => renderItem(item, item.id === 'files' ? fileCount : undefined))}
+        <div className={`mb-2 ${collapsed ? 'px-2' : 'px-3'}`}>
+          <button
+            type="button"
+            onClick={() => setMoreOpen((v) => !v)}
+            title={collapsed ? "Plus d'options" : undefined}
+            className={`w-full flex items-center ${collapsed ? 'justify-center' : 'gap-2'} px-3 py-2 rounded-lg text-xs font-semibold text-foreground-500 hover:text-foreground-800 hover:bg-background-100 transition-colors cursor-pointer`}
+          >
+            <i className="ri-equalizer-line text-base flex-shrink-0"></i>
+            {!collapsed && <span className="flex-1 text-left">Plus d&apos;options</span>}
+            {!collapsed && <i className={`ri-arrow-down-s-line transition-transform ${moreOpen ? 'rotate-180' : ''}`}></i>}
+          </button>
         </div>
+
+        {moreOpen && (
+          <>
+            {sectionLabel('Compte')}
+            <div className={`flex flex-col gap-0.5 mb-3 ${collapsed ? 'px-2' : 'px-3'}`}>
+              {accountItems.map((item) => renderItem(item))}
+            </div>
+
+            {sectionLabel('Espace')}
+            <div className={`flex flex-col gap-0.5 mb-3 ${collapsed ? 'px-2' : 'px-3'}`}>
+              {spaceItems.map((item) => renderItem(item, item.id === 'files' ? fileCount : undefined))}
+            </div>
+          </>
+        )}
 
         {sectionLabel('Agenda')}
         <div className={`flex flex-col gap-0.5 mb-3 ${collapsed ? 'px-2' : 'px-3'}`}>

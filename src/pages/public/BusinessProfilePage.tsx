@@ -3,6 +3,8 @@ import { Link, useParams } from 'react-router-dom';
 import { getBusinessProfileBySlug, buildProfileSeo, listPublicBusinessProfiles, WEEK_DAYS, SOCIAL_NETWORKS, type CoreBusinessProfile, type BusinessHour } from '@/lib/coreBusinessProfile';
 import { verificationLevelMeta } from '@/lib/coreVerification';
 import ReviewsSection from '@/components/feature/ReviewsSection';
+import AffiliationButton from '@/components/feature/AffiliationButton';
+import { resolveCommerceId } from '@/lib/affiliation';
 import { useBrand } from '@/hooks/useBrand';
 
 // ─────────────────────────────────────────────────────────────
@@ -56,6 +58,7 @@ export default function BusinessProfilePage() {
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
   const [activePhoto, setActivePhoto] = useState(0);
+  const [commerceId, setCommerceId] = useState<number | null>(null);
 
   useEffect(() => {
     if (!slug) {
@@ -81,6 +84,16 @@ export default function BusinessProfilePage() {
       .catch(() => setNotFound(true))
       .finally(() => setLoading(false));
   }, [slug]);
+
+  // Compte commerce associé à ce profil public (pour l'affiliation).
+  useEffect(() => {
+    if (!profile) return;
+    let alive = true;
+    resolveCommerceId(profile.slug, profile.name)
+      .then((id) => { if (alive) setCommerceId(id); })
+      .catch(() => { if (alive) setCommerceId(null); });
+    return () => { alive = false; };
+  }, [profile]);
 
   const seo = useMemo(() => (profile ? buildProfileSeo(profile) : null), [profile]);
 
@@ -269,6 +282,13 @@ export default function BusinessProfilePage() {
                   <i className="ri-whatsapp-line"></i>WhatsApp
                 </a>
               )}
+              {commerceId ? (
+                <AffiliationButton
+                  commerceId={commerceId}
+                  commerceName={profile.name}
+                  className="flex-1 md:flex-none flex items-center justify-center gap-2 px-4 py-2.5 rounded-full text-sm font-semibold whitespace-nowrap transition-colors cursor-pointer"
+                />
+              ) : null}
             </div>
           </div>
 

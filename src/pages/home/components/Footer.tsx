@@ -260,6 +260,9 @@ export default function Footer() {
           <Link to="/communaute" className="text-xs text-background-50/40 hover:text-background-50 transition-colors no-underline">
             Communauté
           </Link>
+          <Link to="/communautes" className="text-xs text-background-50/40 hover:text-background-50 transition-colors no-underline">
+            Annuaire des communautés
+          </Link>
           <Link to="/status" className="text-xs text-background-50/40 hover:text-background-50 transition-colors no-underline">
             Statut des services
           </Link>

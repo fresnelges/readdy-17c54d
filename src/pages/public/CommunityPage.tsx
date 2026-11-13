@@ -65,6 +65,23 @@ export default function CommunityPage() {
             apprenez, et faites avancer le produit avec nous.
           </p>
 
+          <div className="mt-6 flex flex-col sm:flex-row gap-2">
+            <Link
+              to="/communautes"
+              className="inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-full bg-primary-500 text-background-50 text-sm font-semibold no-underline hover:bg-primary-600 transition-colors whitespace-nowrap"
+            >
+              <i className="ri-compass-3-line"></i>
+              Découvrir les communautés publiques
+            </Link>
+            <Link
+              to="/dashboard/appstore"
+              className="inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-full bg-background-50 text-foreground-800 text-sm font-semibold no-underline border border-background-200/70 hover:bg-background-100 transition-colors whitespace-nowrap"
+            >
+              <i className="ri-add-line"></i>
+              Créer ma communauté
+            </Link>
+          </div>
+
           <div className="mt-7 grid grid-cols-2 md:grid-cols-4 gap-3">
             {[
               { value: '4 800+', label: 'Commerces actifs' },

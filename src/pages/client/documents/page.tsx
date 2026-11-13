@@ -17,6 +17,7 @@ import {
 } from '@/lib/documents';
 import { importDocumentFile, IMPORT_ACCEPT } from '@/lib/docImport';
 import FormLinkModal from '@/components/feature/FormLinkModal';
+import SendToBlogModal from '@/components/feature/SendToBlogModal';
 
 function formatDate(dateStr: string): string {
   return new Date(dateStr).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' });
@@ -47,6 +48,10 @@ export default function ClientDocumentsPage() {
   const importInputRef = useRef<HTMLInputElement | null>(null);
   // Classeur relié à un formulaire public
   const [formLinkDoc, setFormLinkDoc] = useState<DocDocument | null>(null);
+  const [blogDoc, setBlogDoc] = useState<DocDocument | null>(null);
+  const [notice, setNotice] = useState('');
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const [blogPickerOpen, setBlogPickerOpen] = useState(false);
 
   const loadData = useCallback(async () => {
     if (!user) {
@@ -268,6 +273,30 @@ export default function ClientDocumentsPage() {
               <i className="ri-folder-add-line"></i>
               Dossier
             </button>
+            <div className="relative">
+              <button
+                onClick={() => setToolsOpen((v) => !v)}
+                className="flex items-center gap-1.5 px-3 py-2 rounded-full bg-background-100 text-foreground-700 text-xs font-medium hover:bg-background-200/70 cursor-pointer whitespace-nowrap transition-colors"
+              >
+                <i className="ri-tools-line"></i>
+                Outils
+              </button>
+              {toolsOpen && (
+                <>
+                  <div className="fixed inset-0 z-30" onClick={() => setToolsOpen(false)}></div>
+                  <div className="absolute right-0 top-full mt-1.5 w-56 bg-background-50 border border-background-200/70 rounded-lg p-1 z-40">
+                    <button
+                      type="button"
+                      onClick={() => { setToolsOpen(false); setBlogPickerOpen(true); }}
+                      className="w-full flex items-center gap-2 px-3 py-2 rounded-md text-left text-xs font-semibold text-foreground-800 hover:bg-background-100 cursor-pointer"
+                    >
+                      <i className="ri-article-line text-accent-600"></i>
+                      Envoyer au blog
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
             <button
               onClick={() => setShowCreateDoc(true)}
               className="sm:hidden flex items-center gap-1.5 px-3 py-2 rounded-full bg-primary-500 text-background-50 text-xs font-semibold cursor-pointer whitespace-nowrap"
@@ -387,6 +416,13 @@ export default function ClientDocumentsPage() {
                           title="Supprimer"
                         >
                           <i className="ri-delete-bin-line text-xs"></i>
+                        </button>
+                        <button
+                          onClick={() => setBlogDoc(doc)}
+                          className="w-7 h-7 rounded-md flex items-center justify-center text-foreground-400 hover:text-accent-700 hover:bg-accent-50 cursor-pointer"
+                          title="Envoyer au blog"
+                        >
+                          <i className="ri-article-line text-xs"></i>
                         </button>
                       </div>
                     </div>
@@ -537,6 +573,64 @@ export default function ClientDocumentsPage() {
           document={formLinkDoc}
           onClose={() => setFormLinkDoc(null)}
         />
+      )}
+
+      {blogPickerOpen && (
+        <div className="fixed inset-0 z-[65] flex items-center justify-center p-4">
+          <div className="absolute inset-0 bg-black/50" onClick={() => setBlogPickerOpen(false)}></div>
+          <div className="relative w-full max-w-lg bg-background-50 rounded-xl border border-background-200/70 p-5 max-h-[85vh] flex flex-col">
+            <div className="flex items-start justify-between gap-3 mb-3">
+              <h3 className="text-sm font-bold font-heading text-foreground-950">Envoyer un document au blog</h3>
+              <button onClick={() => setBlogPickerOpen(false)} className="w-8 h-8 flex items-center justify-center rounded-full text-foreground-500 hover:bg-background-100 cursor-pointer">
+                <i className="ri-close-line"></i>
+              </button>
+            </div>
+            <div className="flex-1 min-h-0 overflow-y-auto divide-y divide-background-200/60 border border-background-200/60 rounded-lg">
+              {documents.length === 0 ? (
+                <p className="text-xs text-foreground-400 p-4">Aucun document disponible.</p>
+              ) : (
+                documents.map((doc) => {
+                  const meta = docTypeMeta[doc.doc_type] || docTypeMeta.word;
+                  return (
+                    <button
+                      key={doc.id}
+                      type="button"
+                      onClick={() => { setBlogPickerOpen(false); setBlogDoc(doc); }}
+                      className="w-full flex items-center gap-2.5 px-3 py-2.5 text-left hover:bg-background-100/70 cursor-pointer"
+                    >
+                      <span className="w-7 h-7 rounded-md bg-white border border-background-200/70 flex items-center justify-center flex-shrink-0">
+                        <i className={`${meta.icon} text-sm ${meta.iconClass}`}></i>
+                      </span>
+                      <span className="min-w-0 flex-1 text-xs font-medium text-foreground-800 truncate">{doc.name}</span>
+                      <i className="ri-arrow-right-s-line text-foreground-400"></i>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {blogDoc && user && (
+        <SendToBlogModal
+          documentId={blogDoc.id}
+          documentName={blogDoc.name}
+          authorId={Number(user.id)}
+          commerceId={null}
+          onClose={() => setBlogDoc(null)}
+          onPublished={(message) => {
+            setNotice(message);
+            window.setTimeout(() => setNotice(''), 5000);
+          }}
+        />
+      )}
+
+      {notice && (
+        <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-[80] px-4 py-2.5 rounded-full bg-foreground-900 text-background-50 text-xs font-medium">
+          <i className="ri-checkbox-circle-line mr-1.5"></i>
+          {notice}
+        </div>
       )}
     </div>
   );

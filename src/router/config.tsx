@@ -220,6 +220,10 @@ import ApiPage from "../pages/public/ApiPage";
 import CommunityPage from "../pages/public/CommunityPage";
 import StatusPage from "../pages/public/StatusPage";
 import SuperAdminBlogPage from "../pages/superadmin/blog/page";
+import MerchantTestimonialsPage from "../pages/dashboard/temoignages/page";
+import CommunityManagePage from "../pages/dashboard/community/page";
+import CommunityServerPage from "../pages/public/CommunityServerPage";
+import CommunityDirectoryPage from "../pages/public/CommunityDirectoryPage";
 
 const routes: RouteObject[] = [
   {
@@ -257,6 +261,14 @@ const routes: RouteObject[] = [
   {
     path: "/communaute",
     element: <CommunityPage />,
+  },
+  {
+    path: "/communautes",
+    element: <CommunityDirectoryPage />,
+  },
+  {
+    path: "/community/:slug",
+    element: <CommunityServerPage />,
   },
   {
     path: "/status",
@@ -581,6 +593,8 @@ const routes: RouteObject[] = [
       { path: "missions", element: <DashboardMissionsPage /> },
       { path: "missions/:id", element: <MissionDetailPage /> },
       { path: "blog", element: <MerchantBlogPage /> },
+      { path: "temoignages", element: <MerchantTestimonialsPage /> },
+      { path: "community", element: <CommunityManagePage /> },
       { path: "events", element: <DashboardEventsPage /> },
       { path: "activite", element: <DashboardDayActivityPage /> },
       { path: "abonnement/choisir", element: <DashboardChoisirAbonnementPage /> },
@@ -695,6 +709,9 @@ const routes: RouteObject[] = [
       { path: "pwa", element: <SuperAdminPwaPage /> },
       { path: "team", element: <SuperAdminTeamPage /> },
       { path: "blog", element: <SuperAdminBlogPage /> },
+      { path: "documents", element: <DocumentsPage /> },
+      { path: "documents/:id", element: <DocumentDetailPage /> },
+      { path: "appstore", element: <AppStorePage /> },
       { path: "activity", element: <SuperAdminActivityPage /> },
       { path: "homepage", element: <SuperAdminHomepage /> },
       { path: "temoignages", element: <SuperAdminTestimonials /> },

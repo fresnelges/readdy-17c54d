@@ -173,6 +173,37 @@ export async function removeAffiliation(id: number): Promise<void> {
   if (error) throw error;
 }
 
+/**
+ * Retrouve l'identifiant du compte commerce à partir de son slug public
+ * (ou de son nom) — utilisé par le bouton « S'affilier » des pages publiques.
+ */
+export async function resolveCommerceId(slug: string | null, name: string): Promise<number | null> {
+  const cleanSlug = (slug || '').trim();
+  const cleanName = (name || '').trim();
+  if (!cleanSlug && !cleanName) return null;
+  try {
+    if (cleanSlug) {
+      const { data } = await supabase
+        .from('users')
+        .select('id')
+        .ilike('user_name', cleanSlug)
+        .maybeSingle();
+      if (data?.id) return Number(data.id);
+    }
+    if (cleanName) {
+      const { data } = await supabase
+        .from('users')
+        .select('id')
+        .ilike('nomcommerce', cleanName)
+        .maybeSingle();
+      if (data?.id) return Number(data.id);
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 /** Nombre d'affiliés validés d'un commerce (badge). */
 export async function countApprovedAffiliates(commerceId: number): Promise<number> {
   const { count, error } = await supabase

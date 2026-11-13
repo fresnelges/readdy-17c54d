@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState, type ComponentType, type RefObject } from 'react';
+import { useEffect, useRef, useState, type ComponentType, type ReactNode, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
+import { Component as ReactComponent } from 'react';
 import { formatFrameTime } from '@/lib/codeVideoProjects';
 import { VideoFrameProvider, type CodeVideoHandle } from '@/lib/codeVideoRuntime';
 
@@ -18,6 +19,36 @@ interface CompositionPreviewProps {
 }
 
 const MAX_PREVIEW_HEIGHT = 380;
+
+/**
+ * Garde d'erreur local : si la composition écrite par l'utilisateur lève une
+ * exception pendant le rendu d'une image, seule la zone d'aperçu affiche un
+ * message. La page « Vidéo codée » reste utilisable (code, réglages, export).
+ */
+class CompositionBoundary extends ReactComponent<{ children: ReactNode; onError: (message: string) => void }, { failed: boolean }> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  componentDidCatch(error: Error) {
+    this.props.onError(error?.message || 'Erreur de rendu de la composition.');
+  }
+
+  render() {
+    if (this.state.failed) {
+      return (
+        <div className="absolute inset-0 flex flex-col items-center justify-center text-center px-6 bg-background-100">
+          <i className="ri-error-warning-line text-2xl text-accent-500 mb-2"></i>
+          <p className="text-xs font-semibold text-foreground-800">La composition a rencontré une erreur</p>
+          <p className="text-[11px] text-foreground-500 mt-1">Corrigez le code puis relancez la compilation.</p>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 /**
  * Aperçu d'une composition Remotion, image par image.
@@ -48,6 +79,7 @@ export default function CompositionPreview({
   const [available, setAvailable] = useState(640);
   const [frame, setFrame] = useState(0);
   const [playing, setPlaying] = useState(false);
+  const [renderError, setRenderError] = useState('');
 
   const frameRef = useRef(0);
   const total = Math.max(1, Math.round(durationInFrames));
@@ -173,7 +205,9 @@ export default function CompositionPreview({
           <div style={{ transform: `scale(${scale})`, transformOrigin: 'top left', width, height }}>
             <div style={{ width, height, overflow: 'hidden', background, position: 'relative' }}>
               <VideoFrameProvider frame={frame} config={{ fps: safeFps, width, height, durationInFrames: total }}>
-                <Component />
+                <CompositionBoundary onError={setRenderError}>
+                  <Component />
+                </CompositionBoundary>
               </VideoFrameProvider>
             </div>
           </div>
@@ -208,7 +242,11 @@ export default function CompositionPreview({
       </div>
 
       <div className="flex items-center flex-wrap gap-x-4 gap-y-1 text-[11px] text-foreground-400 px-1">
-        <span className="inline-flex items-center gap-1"><i className="ri-movie-line"></i>{shownFrame} / {total} frames</span>
+        {renderError ? (
+          <span className="inline-flex items-center gap-1 text-accent-700"><i className="ri-error-warning-line"></i>{renderError}</span>
+        ) : (
+          <span className="inline-flex items-center gap-1"><i className="ri-movie-line"></i>{shownFrame} / {total} frames</span>
+        )}
         <span className="inline-flex items-center gap-1"><i className="ri-speed-line"></i>{safeFps} i/s</span>
         <span className="inline-flex items-center gap-1"><i className="ri-crop-line"></i>{width}×{height}</span>
         {voiceOverUrl && (

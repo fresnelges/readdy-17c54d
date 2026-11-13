@@ -35,7 +35,7 @@ export interface GenerateThemeResult {
 }
 
 const TEMPLATE_TAGS_DOC = `🔤 Balises simples : {{site_name}} · {{site_description}} · {{site_logo}} · {{site_phone}} · {{site_email}} · {{site_address}} · {{site_about}} · {{site_url}} · {{year}}
-🧩 Balises de blocs : {{products}} · {{products limit="N"}} · {{services}} · {{hero_banners}} · {{hebergements}} · {{blog_posts}} · {{partners}} · {{team}} · {{portfolio}} · {{testimonials}} · {{stats}} · {{stat_products}} · {{stat_services}} · {{stat_projects}} · {{stat_portfolio}} · {{contact_form}} · {{booking_form}} · {{faq}} · {{gallery}}
+🧩 Balises de blocs : {{products}} · {{products limit="N"}} · {{services}} · {{hero_banners}} · {{hebergements}} · {{blog_posts}} · {{partners}} · {{team}} · {{portfolio}} · {{organigramme}} · {{testimonials}} · {{stats}} · {{stat_products}} · {{stat_services}} · {{stat_projects}} · {{stat_portfolio}} · {{contact_form}} · {{booking_form}} · {{faq}} · {{gallery}}
 🛒 Marketplace : {{marketplace_products}} · {{marketplace_sellers}} · {{marketplace_search}} · {{marketplace_categories}} · {{featured_products}}`;
 
 // Syntaxe d'un autre moteur (Liquid/Shopify) à ne JAMAIS utiliser.
