@@ -28,6 +28,7 @@ import PowerPointEditor from './PowerPointEditor';
 import PdfViewer from './PdfViewer';
 import ShareModal from './ShareModal';
 import HistoryModal from './HistoryModal';
+import SendToBlogModal from '@/components/feature/SendToBlogModal';
 
 interface DocumentEditorModalProps {
   document: DocDocument;
@@ -111,6 +112,7 @@ export default function DocumentEditorModal({
   const [showExportMenu, setShowExportMenu] = useState(false);
   const [showShare, setShowShare] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
+  const [showBlog, setShowBlog] = useState(false);
   const [role, setRole] = useState<CollabRole | 'owner' | null>(null);
   const navigate = useNavigate();
   const [dirty, setDirty] = useState(false);
@@ -371,6 +373,14 @@ export default function DocumentEditorModal({
             </button>
           )}
           <button
+            onClick={() => setShowBlog(true)}
+            className="flex items-center gap-1.5 px-3 py-2 rounded-full border border-background-200/70 bg-white text-foreground-700 text-sm font-medium hover:bg-background-100 cursor-pointer whitespace-nowrap transition-colors"
+            title="Transformer ce document en article de blog"
+          >
+            <i className="ri-article-line"></i>
+            <span className="hidden md:inline">Envoyer au blog</span>
+          </button>
+          <button
             onClick={() => setShowHistory(true)}
             className="flex items-center gap-1.5 px-3 py-2 rounded-full border border-background-200/70 bg-white text-foreground-700 text-sm font-medium hover:bg-background-100 cursor-pointer whitespace-nowrap transition-colors"
             title="Historique des modifications"
@@ -508,6 +518,16 @@ export default function DocumentEditorModal({
           <PdfViewer pdfBase64={(content as PdfContent).pdfBase64 || ''} fileName={name} />
         )}
       </div>
+
+      {showBlog && (
+        <SendToBlogModal
+          documentId={document.id}
+          documentName={name}
+          authorId={currentUser.id}
+          commerceId={currentUser.id || null}
+          onClose={() => setShowBlog(false)}
+        />
+      )}
 
       {showShare && (
         <ShareModal

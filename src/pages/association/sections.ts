@@ -456,3 +456,124 @@ export function getAssocSection(key: string | undefined): AssocSection {
     ASSOC_SECTIONS[0]
   );
 }
+
+// ─────────────────────────────────────────────────────────────
+// Navigation de l'espace association.
+// Même logique que le dashboard commerçant : quelques entrées principales,
+// puis des groupes dépliables (site, entreprise, réglages, outils, mes apps).
+// Les pages partagées (finance, gestionpro, médias, paramètres…) ouvrent
+// les pages correspondantes du dashboard, qui acceptent les comptes association.
+// ─────────────────────────────────────────────────────────────
+
+export interface AssocNavItem {
+  key: string;
+  label: string;
+  icon: string;
+  to: string;
+}
+
+export interface AssocNavGroup {
+  key: string;
+  label: string;
+  icon: string;
+  items: AssocNavItem[];
+}
+
+/** Entrées toujours visibles, en haut du menu. */
+export const ASSOC_PRIMARY_NAV: AssocNavItem[] = [
+  { key: 'gouvernance', label: 'Gouvernance', icon: 'ri-government-line', to: '/association' },
+  { key: 'organigramme', label: 'Organigramme', icon: 'ri-organization-chart', to: '/association/organigramme' },
+  { key: 'affiliation', label: 'Affiliation', icon: 'ri-links-line', to: '/association/affiliation' },
+  { key: 'membres', label: 'Membres', icon: 'ri-team-line', to: '/association/membres' },
+  { key: 'finance', label: 'Cotisations', icon: 'ri-wallet-3-line', to: '/association/finance' },
+  { key: 'administration', label: 'Administration', icon: 'ri-survey-line', to: '/association/administration' },
+];
+
+/** Groupes dépliables du menu. */
+export const ASSOC_NAV_GROUPS: AssocNavGroup[] = [
+  {
+    key: 'communication',
+    label: 'Communication',
+    icon: 'ri-megaphone-line',
+    items: [
+      { key: 'annonces', label: 'Annonces & circulaires', icon: 'ri-notification-3-line', to: '/association/communication' },
+      { key: 'clients', label: 'Clients & communication', icon: 'ri-contacts-book-2-line', to: '/dashboard/customers' },
+      { key: 'messages', label: 'Messages', icon: 'ri-chat-3-line', to: '/dashboard/messages' },
+      { key: 'besoins', label: 'Besoins', icon: 'ri-hand-heart-line', to: '/dashboard/besoins' },
+      { key: 'evenements', label: 'Événements', icon: 'ri-calendar-event-line', to: '/dashboard/events' },
+    ],
+  },
+  {
+    key: 'conformite',
+    label: 'Archives & conformité',
+    icon: 'ri-shield-check-line',
+    items: [
+      { key: 'archives', label: 'Archives', icon: 'ri-archive-2-line', to: '/association/archives' },
+      { key: 'conformite', label: 'Conformité', icon: 'ri-shield-check-line', to: '/association/conformite' },
+      { key: 'acces', label: 'Accès', icon: 'ri-lock-2-line', to: '/association/acces' },
+    ],
+  },
+  {
+    key: 'site',
+    label: 'Mon site internet',
+    icon: 'ri-global-line',
+    items: [
+      { key: 'siteweb', label: 'Mon siteweb', icon: 'ri-global-line', to: '/dashboard/mon-siteweb' },
+      { key: 'blog', label: 'Blog', icon: 'ri-article-line', to: '/dashboard/blog' },
+      { key: 'temoignage', label: 'Mon témoignage', icon: 'ri-chat-quote-line', to: '/dashboard/temoignages' },
+      { key: 'mylinks', label: 'Statistiques MyLinks', icon: 'ri-bar-chart-box-line', to: '/dashboard/mylinks-stats' },
+      { key: 'themestore', label: 'ThemeStore', icon: 'ri-palette-line', to: '/association/themestore' },
+    ],
+  },
+  {
+    key: 'entreprise',
+    label: 'Mon entreprise',
+    icon: 'ri-building-4-line',
+    items: [
+      { key: 'entreprise', label: 'Mon entreprise', icon: 'ri-organization-chart', to: '/dashboard/core' },
+      { key: 'utilisateurs', label: "Gestion d'utilisateurs", icon: 'ri-user-settings-line', to: '/association/users' },
+      { key: 'journal', label: "Journal d'activité", icon: 'ri-history-line', to: '/dashboard/journal' },
+    ],
+  },
+  {
+    key: 'reglages',
+    label: 'Contenus & réglages',
+    icon: 'ri-settings-3-line',
+    items: [
+      { key: 'medias', label: 'Médias', icon: 'ri-image-line', to: '/dashboard/media' },
+      { key: 'documents', label: 'Documents', icon: 'ri-file-text-line', to: '/dashboard/documents' },
+      { key: 'stockage', label: 'Stockage', icon: 'ri-database-2-line', to: '/dashboard/storage' },
+      { key: 'parametres', label: 'Paramètres', icon: 'ri-settings-3-line', to: '/dashboard/settings' },
+    ],
+  },
+  {
+    key: 'croissance',
+    label: 'Croissance & outils',
+    icon: 'ri-line-chart-line',
+    items: [
+      { key: 'statistiques', label: 'Statistiques', icon: 'ri-line-chart-line', to: '/dashboard/analytics' },
+      { key: 'appstore', label: 'AppStore', icon: 'ri-apps-2-line', to: '/association/appstore' },
+      { key: 'mes-apps', label: 'Mes Apps', icon: 'ri-toggle-line', to: '/association/apps' },
+    ],
+  },
+];
+
+/** Toutes les entrées connues (pour le libellé de l'en-tête). */
+export function findAssocNavLabel(pathname: string): { title: string; description: string } | null {
+  const primary = ASSOC_PRIMARY_NAV.find((item) => item.to === pathname);
+  if (primary) {
+    if (primary.key === 'finance') {
+      return {
+        title: primary.label,
+        description: 'Cotisations mensuelles des membres, encaissements et retards de paiement.',
+      };
+    }
+    const section = ASSOC_SECTIONS.find((s) => s.key === primary.key);
+    return { title: primary.label, description: section?.description || '' };
+  }
+  for (const group of ASSOC_NAV_GROUPS) {
+    const item = group.items.find((i) => i.to === pathname);
+    if (item) return { title: item.label, description: group.label };
+  }
+  return null;
+}

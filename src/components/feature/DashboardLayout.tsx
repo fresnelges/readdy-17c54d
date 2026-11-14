@@ -20,7 +20,7 @@ import { avatarOr } from '@/lib/defaultImages';
 import { usePwa } from '@/components/feature/PwaProvider';
 import ErrorBoundary from '@/components/feature/ErrorBoundary';
 import SortableNavApp from '@/components/feature/SortableNavApp';
-import { RESTAURANT_TYPE_COMPTE, TYPE_COMPTE_CLIENT } from '@/lib/accountType';
+import { RESTAURANT_TYPE_COMPTE, TYPE_COMPTE_CLIENT, isAssociationAccount } from '@/lib/accountType';
 import { isMarketplaceAccount } from '@/lib/marketplace';
 import PlatformVersionBadge from '@/components/feature/PlatformVersionBadge';
 import PermissionGuard from '@/components/feature/PermissionGuard';
@@ -36,6 +36,7 @@ import AiClientThreadModal from '@/pages/dashboard/socle/components/AiClientThre
 import AssistantDock from '@/components/feature/AssistantDock';
 import { DndContext, closestCenter, PointerSensor, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
 import { SortableContext, verticalListSortingStrategy, arrayMove } from '@dnd-kit/sortable';
+import { INSTALLABLE_APPS } from '@/lib/installableApps';
 
 interface AppLink {
   nompage: string;
@@ -181,32 +182,6 @@ const MARKETPLACE_NAV_ITEM: BaseNavItem = {
   label: 'Marketplace',
   path: '/dashboard/marketplace',
 };
-
-const INSTALLABLE_APPS: AppLink[] = [
-  { nompage: 'analytics-advanced', label: 'Analytics Avancés', icon: 'ri-line-chart-line' },
-  { nompage: 'customers-manager', label: 'Gestion Clients', icon: 'ri-user-settings-line' },
-  { nompage: 'whatsapp-button', label: 'Bouton WhatsApp', icon: 'ri-whatsapp-line' },
-  { nompage: 'ai-shopper', label: 'AI Shopper', icon: 'ri-robot-2-line' },
-  { nompage: 'customer-support', label: 'Service Client', icon: 'ri-customer-service-2-line' },
-  { nompage: 'facebook-pixel', label: 'Facebook Pixel', icon: 'ri-facebook-circle-line' },
-  { nompage: 'ia-reporting', label: 'Analyse & Reporting IA', icon: 'ri-brain-line' },
-  { nompage: 'ma-fidelite', label: 'Ma Fidélité', icon: 'ri-heart-line' },
-  { nompage: 'fidelite-recompenses', label: 'Fidélité & Récompenses', icon: 'ri-vip-crown-line' },
-  { nompage: 'mon-assistant', label: 'Mon Assistant', icon: 'ri-robot-2-line' },
-  { nompage: 'paypal', label: 'PayPal', icon: 'ri-paypal-line' },
-  { nompage: 'file-manager', label: 'File Manager', icon: 'ri-folder-line' },
-  { nompage: 'forms', label: 'Forms', icon: 'ri-survey-line' },
-  { nompage: 'zcalendar', label: 'ZCalendar', icon: 'ri-calendar-line' },
-  { nompage: 'zifekbi', label: 'ZifekBI', icon: 'ri-bar-chart-box-line' },
-  { nompage: 'gestionpro', label: 'GESTIONPRO', icon: 'ri-projector-line' },
-  { nompage: 'zcall', label: 'ZCall', icon: 'ri-vidicon-line' },
-  { nompage: 'community', label: 'Communauté', icon: 'ri-discuss-line' },
-  { nompage: 'formation', label: 'Formation', icon: 'ri-graduation-cap-line' },
-  { nompage: 'hebergement', label: 'Hébergement', icon: 'ri-hotel-line' },
-  { nompage: 'finance', label: 'Zifek Finance', icon: 'ri-funds-line' },
-  { nompage: 'content-studio', label: 'Content Studio', icon: 'ri-quill-pen-ai-line' },
-  { nompage: 'zstudio', label: 'ZStudio', icon: 'ri-magic-line' },
-];
 
 type PreviewDevice = 'mobile' | 'tablet' | 'desktop';
 
@@ -1208,6 +1183,17 @@ export default function DashboardLayout() {
 
           {/* User section - fixed at bottom */}
           <div className="flex-shrink-0 p-3 pt-2 border-t border-background-200/70 flex flex-col gap-0.5">
+            {isAssociationAccount(user.typecompte) && (
+              <Link
+                to="/association"
+                onClick={() => setMobileMenuOpen(false)}
+                className="flex items-center gap-2 px-3 py-2 rounded-md text-sm font-medium text-primary-700 hover:bg-primary-50 transition-colors cursor-pointer whitespace-nowrap"
+                title="Revenir à l'espace association"
+              >
+                <i className="ri-community-line text-lg"></i>
+                <span>Espace association</span>
+              </Link>
+            )}
             {isSuperAdmin(user.typecompte) && (
               <Link
                 to="/superadmin"

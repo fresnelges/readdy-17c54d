@@ -2,6 +2,9 @@ import { useState, useEffect, type FormEvent } from 'react';
 import { useNavigate, Link, useSearchParams } from 'react-router-dom';
 import { useAuth, isSuperAdmin, type ClientRegisterData } from '@/hooks/useAuth';
 import { useTenant } from '@/hooks/useTenant';
+import { supabase } from '@/lib/supabase';
+import { TYPE_COMPTE_ASSOCIATION } from '@/lib/accountType';
+import { affiliateUserToAssociation } from '@/lib/assocMembers';
 import { resolveStoreName } from '@/lib/display';
 import { validateUsername } from '@/lib/username';
 import { useUsernameAvailability } from '@/hooks/useUsernameAvailability';
@@ -196,8 +199,38 @@ export function TenantRegisterClientPage() {
       telephone: '',
     };
     const result = await registerClient(data);
-    if (result.success) goToAccount();
-    else setError(result.error || 'Erreur lors de l\u2019inscription.');
+    if (result.success) {
+      // ── Affiliation automatique ──────────────────────────────
+      // Si le site public appartient à une ASSOCIATION, le nouveau compte
+      // devient automatiquement affilié à cette association et apparaît
+      // dans /association/membres. Le compte reste un compte Zifek
+      // universel, utilisable partout.
+      if (tenant && Number(tenant.typecompte) === TYPE_COMPTE_ASSOCIATION) {
+        try {
+          const { data: created } = await supabase
+            .from('users')
+            .select('id, name, email, user_name, image, typecompte')
+            .ilike('email', data.email)
+            .limit(1)
+            .maybeSingle();
+          if (created?.id) {
+            await affiliateUserToAssociation(tenant, {
+              id: Number(created.id),
+              name: created.name as string | null,
+              email: created.email as string | null,
+              user_name: created.user_name as string | null,
+              image: created.image as string | null,
+              typecompte: created.typecompte as number | null,
+            });
+          }
+        } catch {
+          /* l'affiliation ne bloque jamais la création du compte */
+        }
+      }
+      goToAccount();
+    } else {
+      setError(result.error || 'Erreur lors de l\u2019inscription.');
+    }
   };
 
   return (

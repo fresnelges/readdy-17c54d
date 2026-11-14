@@ -5,6 +5,7 @@ import { supabase } from '@/lib/supabase';
 import DataRecordModule from '@/components/feature/DataRecordModule';
 import { ASSOC_SECTIONS, getAssocSection } from '@/pages/association/sections';
 import AssociationOrganigramPage from '@/pages/association/organigramme/page';
+import AssocDashboard from '@/pages/association/components/AssocDashboard';
 import AffiliationPanel from '@/pages/dashboard/affiliation/components/AffiliationPanel';
 import {
   exportAssocFinanceReport,
@@ -135,6 +136,8 @@ export default function AssociationPage() {
 
       {section.key === 'gouvernance' && (
         <>
+          <AssocDashboard ownerId={Number(user?.id || 0)} currency={currency} />
+
           <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3 mb-5">
             {kpis.map((kpi) => (
               <div key={kpi.label} className="bg-background-50 border border-background-200/70 rounded-lg p-4">
@@ -147,8 +150,39 @@ export default function AssociationPage() {
             ))}
           </div>
 
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mb-5">
+            <Link
+              to="/association/appstore"
+              className="bg-background-50 border border-primary-200/70 rounded-lg p-4 hover:border-primary-300 transition-colors cursor-pointer flex items-start gap-3"
+            >
+              <span className="w-9 h-9 rounded-lg bg-primary-100 text-primary-700 flex items-center justify-center flex-shrink-0">
+                <i className="ri-apps-2-line"></i>
+              </span>
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-foreground-900">AppStore</p>
+                <p className="text-[11px] text-foreground-500 line-clamp-2">
+                  Installez Zifek Finance, GestionPro, Communauté et les autres applications dans votre espace.
+                </p>
+              </div>
+            </Link>
+            <Link
+              to="/association/users"
+              className="bg-background-50 border border-background-200/70 rounded-lg p-4 hover:border-primary-300 transition-colors cursor-pointer flex items-start gap-3"
+            >
+              <span className="w-9 h-9 rounded-lg bg-accent-100 text-accent-900 flex items-center justify-center flex-shrink-0">
+                <i className="ri-user-settings-line"></i>
+              </span>
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-foreground-900">Gestion d&apos;utilisateurs</p>
+                <p className="text-[11px] text-foreground-500 line-clamp-2">
+                  Créez les rôles de votre association et attribuez-les à vos membres.
+                </p>
+              </div>
+            </Link>
+          </div>
+
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mb-5">
-            {ASSOC_SECTIONS.filter((s) => ['administration', 'finances', 'projets'].includes(s.key)).map((s) => (
+            {ASSOC_SECTIONS.filter((s) => ['administration', 'communication', 'archives'].includes(s.key)).map((s) => (
               <Link
                 key={s.key}
                 to={`/association/${s.key}`}

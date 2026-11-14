@@ -262,7 +262,7 @@ export default function AppStorePage() {
       if (installed) {
         const newStatus = installed.status === 1 ? 0 : 1;
         const patch: Record<string, unknown> = { status: newStatus };
-        if (newStatus === 1 && app.nompage === 'community') patch.afficher_menu = 1;
+        if (newStatus === 1) patch.afficher_menu = 1;
         const { error: updateError } = await supabase
           .from('appvendeur')
           .update(patch)
@@ -287,8 +287,8 @@ export default function AppStorePage() {
             status: 1,
             nompage: app.nompage,
             contenu: '',
-            // Les applications structurantes apparaissent directement au menu.
-            afficher_menu: app.nompage === 'community' ? 1 : 0,
+            // Toute application installée apparaît dans le menu latéral.
+            afficher_menu: 1,
           })
           .select('id, idapp, status')
           .single();

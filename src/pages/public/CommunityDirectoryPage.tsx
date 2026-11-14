@@ -137,9 +137,12 @@ export default function CommunityDirectoryPage() {
                       </div>
 
                       <div className="p-4 flex flex-col flex-1">
-                        <h3 className="text-sm font-bold font-heading text-foreground-950 line-clamp-1">
+                        <Link
+                          to={`/communautes/${community.slug || community.id}`}
+                          className="text-sm font-bold font-heading text-foreground-950 line-clamp-1 no-underline hover:text-primary-700 transition-colors"
+                        >
                           {community.name}
-                        </h3>
+                        </Link>
                         <p className="mt-1 text-xs text-foreground-500 leading-relaxed line-clamp-2 flex-1">
                           {community.description || 'Un espace d’échange autour d’un centre d’intérêt commun.'}
                         </p>
@@ -155,13 +158,22 @@ export default function CommunityDirectoryPage() {
                           </span>
                         </div>
 
-                        <Link
-                          to={`/community/${community.slug || community.id}`}
-                          className="mt-3 inline-flex items-center justify-center gap-1.5 w-full px-4 py-2.5 rounded-full bg-primary-500 text-background-50 text-xs font-semibold no-underline hover:bg-primary-600 transition-colors whitespace-nowrap"
-                        >
-                          <i className="ri-login-circle-line"></i>
-                          Rejoindre
-                        </Link>
+                        <div className="mt-3 flex items-center gap-2">
+                          <Link
+                            to={`/communautes/${community.slug || community.id}`}
+                            className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-full bg-background-100 text-foreground-700 text-xs font-semibold no-underline hover:bg-background-200/70 transition-colors whitespace-nowrap"
+                          >
+                            <i className="ri-eye-line"></i>
+                            Voir
+                          </Link>
+                          <Link
+                            to={`/community/${community.slug || community.id}`}
+                            className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-full bg-primary-500 text-background-50 text-xs font-semibold no-underline hover:bg-primary-600 transition-colors whitespace-nowrap"
+                          >
+                            <i className="ri-login-circle-line"></i>
+                            Rejoindre
+                          </Link>
+                        </div>
                       </div>
                     </article>
                   );

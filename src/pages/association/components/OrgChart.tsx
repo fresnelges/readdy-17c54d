@@ -36,9 +36,10 @@ function kindMeta(kind: string | null) {
 interface NodeCardProps {
   organ: OrganNode;
   children?: ReactNode;
+  actions?: ReactNode;
 }
 
-function NodeCard({ organ, children }: NodeCardProps) {
+function NodeCard({ organ, children, actions }: NodeCardProps) {
   const meta = kindMeta(organ.kind);
   return (
     <li className="relative">
@@ -72,6 +73,7 @@ function NodeCard({ organ, children }: NodeCardProps) {
               <p className="text-xs text-foreground-500 mt-1.5 leading-relaxed line-clamp-3">{organ.description}</p>
             )}
           </div>
+          {actions && <div className="flex items-center gap-1 flex-shrink-0">{actions}</div>}
         </div>
       </div>
       {children}
@@ -80,7 +82,14 @@ function NodeCard({ organ, children }: NodeCardProps) {
 }
 
 /** Construit et affiche l'organigramme complet. */
-export default function OrgChart({ organs }: { organs: OrganNode[] }) {
+export default function OrgChart({
+  organs,
+  renderActions,
+}: {
+  organs: OrganNode[];
+  /** Boutons optionnels (modifier / supprimer) affichés sur chaque carte. */
+  renderActions?: (organ: OrganNode) => ReactNode;
+}) {
   const byParent = new Map<number, OrganNode[]>();
   const ids = new Set(organs.map((o) => o.id));
   organs.forEach((o) => {
@@ -100,7 +109,7 @@ export default function OrgChart({ organs }: { organs: OrganNode[] }) {
           const next = new Set(visited);
           next.add(organ.id);
           return (
-            <NodeCard key={organ.id} organ={organ}>
+            <NodeCard key={organ.id} organ={organ} actions={renderActions ? renderActions(organ) : undefined}>
               {renderList(organ.id, depth + 1, next)}
             </NodeCard>
           );

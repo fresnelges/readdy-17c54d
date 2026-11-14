@@ -220,6 +220,22 @@ export default function CommunityManagePage() {
     }
   };
 
+  /** Lien direct vers un salon précis (…/community/mon-lien?channel=12). */
+  const copyChannelLink = async (channel: CommunityChannel) => {
+    if (!community?.slug) {
+      flash('Le lien du salon sera disponible une fois la communauté enregistrée.');
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(
+        `${window.location.origin}/community/${community.slug}?channel=${channel.id}`,
+      );
+      flash(`Lien du salon #${channel.name} copié.`);
+    } catch {
+      flash('Copie impossible depuis ce navigateur.');
+    }
+  };
+
   const pending = members.filter((m) => m.status === 'pending');
   const approved = members.filter((m) => m.status === 'approved');
 
@@ -543,6 +559,14 @@ export default function CommunityManagePage() {
                     <span className="px-2 py-0.5 rounded-full bg-background-50 text-[10px] font-semibold text-foreground-500 whitespace-nowrap">
                       {CHANNEL_META[ch.kind]?.label || 'Texte'}
                     </span>
+                    <button
+                      type="button"
+                      onClick={() => void copyChannelLink(ch)}
+                      className="w-7 h-7 rounded-md flex items-center justify-center text-foreground-400 hover:text-primary-600 hover:bg-background-50 cursor-pointer"
+                      title="Copier le lien de ce salon"
+                    >
+                      <i className="ri-link text-xs"></i>
+                    </button>
                     <button
                       type="button"
                       onClick={() => removeChannel(ch.id)}

@@ -333,7 +333,29 @@ export default function AssociationOrganigramPage() {
         </div>
       ) : (
         <>
-          <OrgChart organs={organs} />
+          <OrgChart
+            organs={organs}
+            renderActions={(organ) => (
+              <>
+                <button
+                  type="button"
+                  onClick={() => openEdit(organ)}
+                  className="w-7 h-7 flex items-center justify-center rounded-md text-foreground-400 hover:text-primary-600 hover:bg-primary-50 transition-colors cursor-pointer"
+                  title="Modifier cet organe"
+                >
+                  <i className="ri-edit-line text-xs"></i>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDeleteId(organ.id)}
+                  className="w-7 h-7 flex items-center justify-center rounded-md text-foreground-400 hover:text-red-500 hover:bg-red-50 transition-colors cursor-pointer"
+                  title="Supprimer cet organe"
+                >
+                  <i className="ri-delete-bin-line text-xs"></i>
+                </button>
+              </>
+            )}
+          />
 
           {organs.length > 0 && (
             <div className="mt-6 bg-background-50 border border-background-200/70 rounded-lg overflow-hidden">
@@ -379,8 +401,12 @@ export default function AssociationOrganigramPage() {
           <div className="absolute inset-0 bg-black/40" onClick={() => setDeleteId(null)}></div>
           <div className="relative bg-background-50 rounded-xl p-5 w-full max-w-sm border border-background-200/70">
             <h3 className="text-sm font-bold text-foreground-950 mb-2">Supprimer cet organe ?</h3>
+            <p className="text-xs text-foreground-600 mb-2 font-medium truncate">
+              {organs.find((o) => o.id === deleteId)?.name || 'Organe sélectionné'}
+            </p>
             <p className="text-xs text-foreground-500 mb-4 leading-relaxed">
-              Les organes qui en dépendent remonteront au niveau supérieur. Les membres ne sont pas supprimés.
+              Cette action est définitive. Les organes qui en dépendent remonteront au niveau supérieur et les membres
+              ne sont pas supprimés.
             </p>
             <div className="flex items-center justify-end gap-2">
               <button onClick={() => setDeleteId(null)} className="px-4 py-2 rounded-full bg-background-100 text-foreground-600 text-xs font-semibold cursor-pointer hover:bg-background-200/70 transition-colors">

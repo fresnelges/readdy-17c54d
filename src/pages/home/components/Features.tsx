@@ -57,13 +57,13 @@ export default function Features() {
           )}
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 md:gap-4 auto-rows-fr">
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 md:gap-4 auto-rows-fr">
           {features.items.map((feature, index) => {
             const colors = colorClass(feature.color);
             return (
               <div
                 key={index}
-                className={`group h-full flex flex-col p-4 rounded-lg bg-background-50 border border-background-200/70 ${colors.border} hover:-translate-y-0.5 transition-all duration-300 cursor-pointer ${
+                className={`group h-full flex flex-col p-3 md:p-4 rounded-lg bg-background-50 border border-background-200/70 ${colors.border} hover:-translate-y-0.5 transition-all duration-300 cursor-pointer ${
                   isVisible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-6'
                 }`}
                 style={{ transitionDelay: `${index * 80}ms`, transitionDuration: '600ms' }}

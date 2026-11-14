@@ -26,6 +26,11 @@ import CreatorProfessionalsPage from "../pages/creator/professionnels/page";
 import CreatorProfilePage from "../pages/creator/profil/page";
 import AssociationLayout from "../pages/association/AssociationLayout";
 import AssociationPage from "../pages/association/page";
+import AssociationUsersPage from "../pages/association/users/page";
+import AssociationMembersPage from "../pages/association/membres/page";
+import AssociationFinancePage from "../pages/association/finance/page";
+import AssociationAdministrationPage from "../pages/association/administration/page";
+import AssociationArchivesPage from "../pages/association/archives/page";
 import DashboardLayout from "../components/feature/DashboardLayout";
 import ProductsPage from "../pages/dashboard/products/page";
 import NewProductPage from "../pages/dashboard/products/new/page";
@@ -224,6 +229,7 @@ import MerchantTestimonialsPage from "../pages/dashboard/temoignages/page";
 import CommunityManagePage from "../pages/dashboard/community/page";
 import CommunityServerPage from "../pages/public/CommunityServerPage";
 import CommunityDirectoryPage from "../pages/public/CommunityDirectoryPage";
+import CommunityDetailPage from "../pages/public/CommunityDetailPage";
 
 const routes: RouteObject[] = [
   {
@@ -265,6 +271,10 @@ const routes: RouteObject[] = [
   {
     path: "/communautes",
     element: <CommunityDirectoryPage />,
+  },
+  {
+    path: "/communautes/:slug",
+    element: <CommunityDetailPage />,
   },
   {
     path: "/community/:slug",
@@ -527,6 +537,14 @@ const routes: RouteObject[] = [
     element: <AssociationLayout />,
     children: [
       { index: true, element: <AssociationPage /> },
+      { path: "users", element: <AssociationUsersPage /> },
+      { path: "membres", element: <AssociationMembersPage /> },
+      { path: "finance", element: <AssociationFinancePage /> },
+      { path: "administration", element: <AssociationAdministrationPage /> },
+      { path: "archives", element: <AssociationArchivesPage /> },
+      { path: "appstore", element: <AppStorePage /> },
+      { path: "apps", element: <AppsManagementPage /> },
+      { path: "themestore", element: <ThemeStorePage /> },
       { path: ":section", element: <AssociationPage /> },
     ],
   },

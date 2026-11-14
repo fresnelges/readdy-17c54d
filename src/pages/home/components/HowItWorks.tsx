@@ -77,7 +77,7 @@ export default function HowItWorks() {
         </div>
 
         <div className="relative">
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 md:gap-4 auto-rows-fr">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 md:gap-4 auto-rows-fr">
             {steps.items.map((step, index) => {
               const colors = getColorClasses(step.color);
               return (
@@ -89,7 +89,7 @@ export default function HowItWorks() {
                   style={{ transitionDelay: `${index * 150}ms`, transitionDuration: '600ms' }}
                 >
                   {/* illustration image */}
-                  <div className="relative w-full h-28 md:h-32 overflow-hidden">
+                  <div className="relative w-full h-24 md:h-28 overflow-hidden">
                     <img
                       src={step.image}
                       alt={step.title}
@@ -97,7 +97,7 @@ export default function HowItWorks() {
                     />
                   </div>
 
-                  <div className="p-4 relative flex-1">
+                  <div className="p-3 md:p-4 relative flex-1">
                     {/* step number */}
                     <div className="absolute top-2.5 right-3">
                       <span className={`text-2xl md:text-3xl font-bold font-heading ${colors.number} select-none`}>
