@@ -31,6 +31,14 @@ import AssociationMembersPage from "../pages/association/membres/page";
 import AssociationFinancePage from "../pages/association/finance/page";
 import AssociationAdministrationPage from "../pages/association/administration/page";
 import AssociationArchivesPage from "../pages/association/archives/page";
+import AssociationMandatesPage from "../pages/association/mandats/page";
+import SportTeamSportsPage from "../pages/sportteam/SportsPage";
+import SportTeamTeamsPage from "../pages/sportteam/TeamsPage";
+import SportTeamTeamPage from "../pages/sportteam/TeamPage";
+import GkHomePage from "../pages/gksimulator/HomePage";
+import GkGamePage from "../pages/gksimulator/GamePage";
+import GkHistoryPage from "../pages/gksimulator/HistoryPage";
+import GkAdminPage from "../pages/gksimulator/AdminPage";
 import DashboardLayout from "../components/feature/DashboardLayout";
 import ProductsPage from "../pages/dashboard/products/page";
 import NewProductPage from "../pages/dashboard/products/new/page";
@@ -189,6 +197,9 @@ import PortfolioPublic from "../pages/public/PortfolioPage";
 import DetailPortfolioPublicPage from "../pages/public/DetailPortfolioPage";
 import OrganigramPublicPage from "../pages/public/OrganigramPage";
 import EquipePublic from "../pages/public/EquipePage";
+import SportTeamPublicPage from "../pages/public/SportTeamPublicPage";
+import SportTeamPublicTeamPage from "../pages/public/SportTeamPublicTeamPage";
+import SportTeamPublicPlayerPage from "../pages/public/SportTeamPublicPlayerPage";
 import PublicFormPage from "../pages/public/FormPage";
 import BookingPage from "../pages/public/BookingPage";
 import BusinessProfilePage from "../pages/public/BusinessProfilePage";
@@ -471,6 +482,19 @@ const routes: RouteObject[] = [
     path: "/equipe",
     element: <EquipePublic />,
   },
+  // ── Application SPORT TEAM sur le site public du commerce ──
+  {
+    path: "/sportteam",
+    element: <SportTeamPublicPage />,
+  },
+  {
+    path: "/sportteam/equipe/:teamId",
+    element: <SportTeamPublicTeamPage />,
+  },
+  {
+    path: "/sportteam/joueur/:playerId",
+    element: <SportTeamPublicPlayerPage />,
+  },
   {
     path: "/forms/:id",
     element: <PublicFormPage />,
@@ -542,6 +566,14 @@ const routes: RouteObject[] = [
       { path: "finance", element: <AssociationFinancePage /> },
       { path: "administration", element: <AssociationAdministrationPage /> },
       { path: "archives", element: <AssociationArchivesPage /> },
+      { path: "mandats", element: <AssociationMandatesPage /> },
+      { path: "sportteam", element: <SportTeamSportsPage /> },
+      { path: "sportteam/:sportId", element: <SportTeamTeamsPage /> },
+      { path: "sportteam/:sportId/team/:teamId", element: <SportTeamTeamPage /> },
+      { path: "gksimulator", element: <GkHomePage /> },
+      { path: "gksimulator/historique", element: <GkHistoryPage /> },
+      { path: "gksimulator/configuration", element: <GkAdminPage /> },
+      { path: "gksimulator/:game", element: <GkGamePage /> },
       { path: "appstore", element: <AppStorePage /> },
       { path: "apps", element: <AppsManagementPage /> },
       { path: "themestore", element: <ThemeStorePage /> },
@@ -661,6 +693,13 @@ const routes: RouteObject[] = [
       { path: "zifekbi", element: <ZifekBIPage /> },
       { path: "gestionpro", element: <GestionProPage /> },
       { path: "gestionpro/:id", element: <GestionProDetailPage /> },
+      { path: "sportteam", element: <SportTeamSportsPage /> },
+      { path: "sportteam/:sportId", element: <SportTeamTeamsPage /> },
+      { path: "sportteam/:sportId/team/:teamId", element: <SportTeamTeamPage /> },
+      { path: "gksimulator", element: <GkHomePage /> },
+      { path: "gksimulator/historique", element: <GkHistoryPage /> },
+      { path: "gksimulator/configuration", element: <GkAdminPage /> },
+      { path: "gksimulator/:game", element: <GkGamePage /> },
       { path: "zcall", element: <ZCallPage /> },
       { path: "formation", element: <FormationAppPage /> },
       { path: "formation/:id", element: <FormationDetailPage /> },

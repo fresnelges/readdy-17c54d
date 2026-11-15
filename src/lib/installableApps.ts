@@ -33,6 +33,8 @@ export const INSTALLABLE_APPS: InstallableApp[] = [
   { nompage: 'formation', label: 'Formation', icon: 'ri-graduation-cap-line' },
   { nompage: 'hebergement', label: 'Hébergement', icon: 'ri-hotel-line' },
   { nompage: 'finance', label: 'Zifek Finance', icon: 'ri-funds-line' },
+  { nompage: 'sportteam', label: 'SPORT TEAM', icon: 'ri-basketball-line' },
+  { nompage: 'gksimulator', label: 'GK Simulator', icon: 'ri-line-chart-line' },
   { nompage: 'content-studio', label: 'Content Studio', icon: 'ri-quill-pen-ai-line' },
   { nompage: 'zstudio', label: 'ZStudio', icon: 'ri-magic-line' },
 ];

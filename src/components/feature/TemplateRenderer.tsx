@@ -12,6 +12,7 @@ import PartnersTag from '@/components/feature/template-tags/PartnersTag';
 import TeamTag from '@/components/feature/template-tags/TeamTag';
 import PortfolioTag from '@/components/feature/template-tags/PortfolioTag';
 import OrganigrammeTag from '@/components/feature/template-tags/OrganigrammeTag';
+import SportTeamsTag from '@/components/feature/template-tags/SportTeamsTag';
 import ContactFormTag from '@/components/feature/template-tags/ContactFormTag';
 import BookingFormTag from '@/components/feature/template-tags/BookingFormTag';
 import TestimonialsTag from '@/components/feature/template-tags/TestimonialsTag';
@@ -72,6 +73,8 @@ const KNOWN_BLOCK_TAGS = new Set([
   'team',
   'portfolio',
   'organigramme',
+  'sport_teams',
+  'sport_team_players',
   'contact_form',
   'booking_form',
   'testimonials',
@@ -120,6 +123,8 @@ const ROUTE_ALIASES: Record<string, string> = {
   'routes.team': '/equipe',
   'routes.partners': '/partenaires',
   'routes.booking': '/booking',
+  'routes.sportteam': '/sportteam',
+  'routes.sport_team': '/sportteam',
   'routes.account': '/connexion',
 };
 
@@ -308,6 +313,10 @@ function renderBlock(block: BlockRef, key: string): ReactNode {
       return <PortfolioTag key={key} />;
     case 'organigramme':
       return <OrganigrammeTag key={key} />;
+    case 'sport_teams':
+      return <SportTeamsTag key={key} mode="teams" limit={parseLimit(attrs.limit)} />;
+    case 'sport_team_players':
+      return <SportTeamsTag key={key} mode="players" limit={parseLimit(attrs.limit)} />;
     case 'contact_form':
       return <ContactFormTag key={key} />;
     case 'booking_form':

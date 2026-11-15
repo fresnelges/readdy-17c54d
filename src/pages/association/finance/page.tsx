@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
 import { supabase } from '@/lib/supabase';
@@ -8,6 +8,9 @@ import {
   computeLatePayments,
   generateYearCotisations,
   getAssocSettings,
+  getReminderSettings,
+  sendMonthlyReminders,
+  setRemindersEnabled,
   listCotisations,
   markCotisationPaid,
   periodKey,
@@ -53,6 +56,9 @@ export default function AssociationFinancePage() {
   const [feedback, setFeedback] = useState('');
   const [search, setSearch] = useState('');
   const [emailing, setEmailing] = useState('');
+  const [reminderEnabled, setReminderEnabled] = useState(true);
+  const [reminderBusy, setReminderBusy] = useState(false);
+  const autoReminderDone = useRef(false);
 
   const period = periodKey(year, monthIndex);
 
@@ -117,6 +123,63 @@ export default function AssociationFinancePage() {
   }, [members, rows, period, defaultAmount]);
 
   const monthRows = useMemo(() => rows.filter((r) => String(r.category || '') === period), [rows, period]);
+
+  // Réglage des rappels mensuels.
+  useEffect(() => {
+    if (!ownerId) return;
+    getReminderSettings(ownerId)
+      .then((settings) => setReminderEnabled(settings.enabled))
+      .catch(() => undefined);
+  }, [ownerId]);
+
+  // Rappel automatique : une seule fois par mois, aux membres dont la
+  // cotisation du mois courant n'a pas été reçue.
+  useEffect(() => {
+    if (!ownerId || loading || autoReminderDone.current) return;
+    if (members.length === 0) return;
+    const rowsOfMonth = rows.filter((r) => String(r.category || '') === period);
+    if (rowsOfMonth.length === 0) return;
+    autoReminderDone.current = true;
+    void (async () => {
+      try {
+        const result = await sendMonthlyReminders(ownerId, orgName, currency, members, rowsOfMonth);
+        if (!result.alreadyDone && result.sent > 0) {
+          flash(`${result.sent} rappel(s) mensuel(s) envoyé(s) automatiquement aux membres en attente.`);
+        }
+      } catch {
+        autoReminderDone.current = false;
+      }
+    })();
+  }, [ownerId, loading, members, rows, period, orgName, currency]);
+
+  const toggleReminders = async (value: boolean) => {
+    setReminderEnabled(value);
+    try {
+      await setRemindersEnabled(ownerId, value);
+      flash(value ? 'Rappels mensuels automatiques activés.' : 'Rappels mensuels automatiques désactivés.');
+    } catch {
+      setReminderEnabled(!value);
+      setError("Le réglage des rappels n'a pas pu être enregistré.");
+    }
+  };
+
+  const sendRemindersNow = async () => {
+    if (reminderBusy || !ownerId) return;
+    setReminderBusy(true);
+    setError('');
+    try {
+      const result = await sendMonthlyReminders(ownerId, orgName, currency, members, monthRows, true);
+      flash(
+        result.sent > 0
+          ? `${result.sent} rappel(s) envoyé(s) pour ${periodLabel(period)}${result.skipped > 0 ? ` (${result.skipped} membre(s) sans compte Zifek)` : ''}.`
+          : 'Aucun membre à relancer pour ce mois.',
+      );
+    } catch {
+      setError("Les rappels n'ont pas pu être envoyés.");
+    } finally {
+      setReminderBusy(false);
+    }
+  };
 
   const monthTotals = useMemo(() => {
     const totals: Record<string, number> = {};
@@ -362,6 +425,43 @@ export default function AssociationFinancePage() {
           </button>
         </div>
       )}
+
+      <div className="bg-background-50 border border-background-200/70 rounded-lg p-4 mb-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-start gap-2.5 min-w-0">
+          <span className="w-9 h-9 rounded-lg bg-secondary-100 text-secondary-900 flex items-center justify-center flex-shrink-0">
+            <i className="ri-notification-badge-line"></i>
+          </span>
+          <div className="min-w-0">
+            <p className="text-xs font-bold text-foreground-950">Rappel mensuel automatique</p>
+            <p className="text-[11px] text-foreground-500 max-w-xl">
+              Au début de chaque mois, ZIFEK prévient automatiquement les membres dont la cotisation du mois reste
+              impayée (notification dans leur espace).
+            </p>
+          </div>
+        </div>
+        <div className="flex items-center gap-2 flex-wrap">
+          <button
+            type="button"
+            onClick={() => void toggleReminders(!reminderEnabled)}
+            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-full text-[11px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+              reminderEnabled ? 'bg-accent-100 text-accent-900 hover:bg-accent-200' : 'bg-background-100 text-foreground-600 hover:bg-background-200/70'
+            }`}
+            title={reminderEnabled ? 'Désactiver les rappels' : 'Activer les rappels'}
+          >
+            <i className={reminderEnabled ? 'ri-toggle-fill' : 'ri-toggle-line'}></i>
+            {reminderEnabled ? 'Activé' : 'Désactivé'}
+          </button>
+          <button
+            type="button"
+            onClick={() => void sendRemindersNow()}
+            disabled={reminderBusy}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-full bg-primary-500 text-background-50 text-[11px] font-semibold whitespace-nowrap hover:bg-primary-600 disabled:opacity-60 cursor-pointer"
+          >
+            {reminderBusy ? <i className="ri-loader-4-line animate-spin"></i> : <i className="ri-send-plane-line"></i>}
+            Envoyer les rappels du mois
+          </button>
+        </div>
+      </div>
 
       <ContributionControls
         year={year}

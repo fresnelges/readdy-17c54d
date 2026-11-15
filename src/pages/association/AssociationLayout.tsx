@@ -113,6 +113,9 @@ export default function AssociationLayout() {
     });
   };
 
+  const installedAppPath = (nompage: string) =>
+    nompage === 'sportteam' ? '/association/sportteam' : appPath(nompage);
+
   const isActive = (to: string) =>
     to === '/association'
       ? location.pathname === '/association' || location.pathname === '/association/gouvernance'
@@ -276,7 +279,7 @@ export default function AssociationLayout() {
                     type="button"
                     onClick={() => toggleGroup('apps')}
                     className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-md text-sm font-medium transition-colors cursor-pointer ${
-                      filteredApps.some((app) => isActive(appPath(app.nompage)))
+                      filteredApps.some((app) => isActive(installedAppPath(app.nompage)))
                         ? 'text-primary-700 font-semibold'
                         : 'text-foreground-700 hover:bg-background-100 hover:text-foreground-950'
                     }`}
@@ -296,7 +299,7 @@ export default function AssociationLayout() {
                   {(query || openGroups.apps) && (
                     <div className="mt-0.5 ml-4 pl-2 border-l border-background-200/70 space-y-0.5">
                       {filteredApps.map((app) =>
-                        renderLink({ label: app.label, icon: app.icon, to: appPath(app.nompage) }),
+                        renderLink({ label: app.label, icon: app.icon, to: installedAppPath(app.nompage) }),
                       )}
                     </div>
                   )}

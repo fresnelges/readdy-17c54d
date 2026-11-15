@@ -19,6 +19,11 @@ import {
   type AssocMemberRow,
   type MemberExportRow,
 } from '@/lib/assocMembers';
+import {
+  getMemberCotisationHistory,
+  type MemberCotisationHistory,
+  type MemberMonthState,
+} from '@/lib/assocContributions';
 
 // ─────────────────────────────────────────────────────────────
 // /association/membres
@@ -98,6 +103,10 @@ export default function AssociationMembersPage() {
   const [saving, setSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<DisplayRow | null>(null);
   const [exporting, setExporting] = useState<'pdf' | 'excel' | null>(null);
+  const [detailRow, setDetailRow] = useState<DisplayRow | null>(null);
+  const [history, setHistory] = useState<MemberCotisationHistory | null>(null);
+  const [historyYear, setHistoryYear] = useState(new Date().getFullYear());
+  const [historyLoading, setHistoryLoading] = useState(false);
 
   const flash = (text: string) => {
     setFeedback(text);
@@ -199,6 +208,33 @@ export default function AssociationMembersPage() {
     }),
     [allRows],
   );
+
+  const loadHistory = useCallback(
+    async (row: DisplayRow, year: number) => {
+      if (!ownerId) return;
+      setHistoryLoading(true);
+      setHistory(null);
+      try {
+        const data = await getMemberCotisationHistory(ownerId, row.fullName, year);
+        setHistory(data);
+      } catch {
+        setHistory(null);
+      } finally {
+        setHistoryLoading(false);
+      }
+    },
+    [ownerId],
+  );
+
+  const openDetail = (row: DisplayRow) => {
+    setDetailRow(row);
+    void loadHistory(row, historyYear);
+  };
+
+  const closeDetail = () => {
+    setDetailRow(null);
+    setHistory(null);
+  };
 
   const openCreate = () => {
     setEditingId(null);
@@ -534,12 +570,17 @@ export default function AssociationMembersPage() {
                           <span className="w-8 h-8 rounded-full bg-primary-100 text-primary-700 flex items-center justify-center text-xs font-bold flex-shrink-0">
                             {row.fullName.charAt(0).toUpperCase()}
                           </span>
-                          <div className="min-w-0">
-                            <p className="text-sm font-semibold text-foreground-900 truncate max-w-[180px]">{row.fullName}</p>
+                          <button
+                            type="button"
+                            onClick={() => openDetail(row)}
+                            className="min-w-0 text-left cursor-pointer"
+                            title="Voir la fiche et l’historique des cotisations"
+                          >
+                            <p className="text-sm font-semibold text-foreground-900 truncate max-w-[180px] hover:text-primary-700">{row.fullName}</p>
                             <p className="text-[11px] text-foreground-500 truncate max-w-[180px]">
                               {row.email || row.phone || '—'}
                             </p>
-                          </div>
+                          </button>
                         </div>
                       </td>
                       <td className="px-4 py-2.5">
@@ -603,8 +644,17 @@ export default function AssociationMembersPage() {
                           : '—'}
                       </td>
                       <td className="px-4 py-2.5">
-                        {row.memberId && (
-                          <div className="flex items-center gap-1 justify-end">
+                        <div className="flex items-center gap-1 justify-end">
+                          <button
+                            type="button"
+                            onClick={() => openDetail(row)}
+                            className="w-8 h-8 flex items-center justify-center rounded-md text-foreground-500 hover:bg-background-200/70 hover:text-foreground-900 transition-colors cursor-pointer"
+                            title="Fiche & historique de cotisations"
+                          >
+                            <i className="ri-eye-line text-sm"></i>
+                          </button>
+                          {row.memberId && (
+                            <>
                             <button
                               type="button"
                               onClick={() => openEdit(row)}
@@ -621,8 +671,9 @@ export default function AssociationMembersPage() {
                             >
                               <i className="ri-delete-bin-line text-sm"></i>
                             </button>
-                          </div>
-                        )}
+                            </>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );
@@ -782,6 +833,153 @@ export default function AssociationMembersPage() {
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Fiche du membre : historique annuel de cotisations */}
+      {detailRow && (
+        <div className="fixed inset-0 z-[72] flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="absolute inset-0 bg-black/45" onClick={closeDetail}></div>
+          <div className="relative w-full sm:max-w-2xl bg-background-50 rounded-t-2xl sm:rounded-xl border border-background-200/70 max-h-[92vh] overflow-y-auto">
+            <div className="sticky top-0 z-10 bg-background-50 border-b border-background-200/70 px-5 py-3 flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="w-10 h-10 rounded-full bg-primary-100 text-primary-700 flex items-center justify-center text-sm font-bold flex-shrink-0">
+                  {detailRow.fullName.charAt(0).toUpperCase()}
+                </span>
+                <div className="min-w-0">
+                  <p className="text-sm font-bold text-foreground-950 truncate">{detailRow.fullName}</p>
+                  <p className="text-[10px] text-foreground-500 truncate">
+                    {[detailRow.role, detailRow.email || detailRow.phone].filter(Boolean).join(' · ') || 'Membre de l’association'}
+                  </p>
+                </div>
+              </div>
+              <button onClick={closeDetail} className="w-8 h-8 flex items-center justify-center rounded-md hover:bg-background-100 cursor-pointer flex-shrink-0" title="Fermer">
+                <i className="ri-close-line text-foreground-500"></i>
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <h4 className="text-xs font-bold text-foreground-950 flex items-center gap-1.5">
+                  <i className="ri-calendar-check-line text-primary-500"></i>
+                  Historique annuel des cotisations
+                </h4>
+                <select
+                  value={historyYear}
+                  onChange={(e) => {
+                    const year = Number(e.target.value);
+                    setHistoryYear(year);
+                    void loadHistory(detailRow, year);
+                  }}
+                  className="px-2.5 py-1.5 rounded-md bg-background-100 border border-background-200/70 text-[11px] text-foreground-800 focus:outline-none cursor-pointer"
+                >
+                  {[0, 1, 2].map((offset) => {
+                    const year = new Date().getFullYear() - offset;
+                    return <option key={year} value={year}>{year}</option>;
+                  })}
+                </select>
+              </div>
+
+              {historyLoading ? (
+                <div className="flex items-center justify-center py-10">
+                  <i className="ri-loader-4-line animate-spin text-primary-500"></i>
+                </div>
+              ) : !history ? (
+                <p className="text-[11px] text-foreground-500 py-6 text-center">
+                  Impossible de charger l’historique de ce membre.
+                </p>
+              ) : (
+                <>
+                  <div className="grid grid-cols-3 gap-2">
+                    <div className="rounded-lg bg-accent-100 p-3">
+                      <p className="text-[10px] text-accent-900/80">Mois payés</p>
+                      <p className="text-base font-bold font-heading text-accent-900">{history.paidCount} / 12</p>
+                    </div>
+                    <div className="rounded-lg bg-red-50 p-3">
+                      <p className="text-[10px] text-red-700/80">Mois en retard</p>
+                      <p className="text-base font-bold font-heading text-red-700">{history.lateCount}</p>
+                    </div>
+                    <div className="rounded-lg bg-background-100 p-3">
+                      <p className="text-[10px] text-foreground-500">Total reçu</p>
+                      <p className="text-base font-bold font-heading text-foreground-900">
+                        {history.totalPaid.toLocaleString('fr-FR')} {currency}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                    {history.months.map((month: MemberMonthState) => {
+                      const tone =
+                        month.state === 'paye'
+                          ? 'bg-accent-100 text-accent-900'
+                          : month.state === 'retard'
+                            ? 'bg-red-100 text-red-700'
+                            : month.state === 'attente'
+                              ? 'bg-secondary-100 text-secondary-900'
+                              : 'bg-background-100 text-foreground-400';
+                      const label =
+                        month.state === 'paye'
+                          ? 'Payé'
+                          : month.state === 'retard'
+                            ? 'En retard'
+                            : month.state === 'attente'
+                              ? 'À venir'
+                              : 'Non généré';
+                      return (
+                        <div key={month.period} className={`rounded-lg p-2.5 ${tone}`}>
+                          <div className="flex items-center justify-between gap-1">
+                            <p className="text-[11px] font-semibold truncate">{month.monthLabel}</p>
+                            <i
+                              className={
+                                month.state === 'paye'
+                                  ? 'ri-checkbox-circle-fill text-[11px]'
+                                  : month.state === 'retard'
+                                    ? 'ri-alarm-warning-line text-[11px]'
+                                    : month.state === 'attente'
+                                      ? 'ri-time-line text-[11px]'
+                                      : 'ri-subtract-line text-[11px]'
+                              }
+                            ></i>
+                          </div>
+                          <p className="text-[10px] mt-0.5 opacity-80">
+                            {month.amount != null ? `${month.amount.toLocaleString('fr-FR')} ${currency}` : label}
+                          </p>
+                          <p className="text-[9px] uppercase tracking-wide mt-0.5 opacity-70">{label}</p>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {history.totalDue > 0 && (
+                    <div className="px-3 py-2.5 rounded-lg bg-secondary-50 text-secondary-900 text-[11px] font-medium flex items-center gap-2">
+                      <i className="ri-information-line"></i>
+                      Reste à régulariser : {history.totalDue.toLocaleString('fr-FR')} {currency}
+                    </div>
+                  )}
+
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <Link
+                      to="/association/finance"
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-full bg-primary-500 text-background-50 text-[11px] font-semibold hover:bg-primary-600 no-underline whitespace-nowrap"
+                    >
+                      <i className="ri-wallet-3-line"></i>
+                      Gérer les cotisations
+                    </Link>
+                    {detailRow.memberId && (
+                      <button
+                        type="button"
+                        onClick={() => { closeDetail(); openEdit(detailRow); }}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-full bg-background-100 text-foreground-700 text-[11px] font-semibold hover:bg-background-200/70 cursor-pointer whitespace-nowrap"
+                      >
+                        <i className="ri-edit-line"></i>
+                        Modifier la fiche
+                      </button>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
         </div>
       )}
 

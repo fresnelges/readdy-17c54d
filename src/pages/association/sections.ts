@@ -483,6 +483,7 @@ export interface AssocNavGroup {
 export const ASSOC_PRIMARY_NAV: AssocNavItem[] = [
   { key: 'gouvernance', label: 'Gouvernance', icon: 'ri-government-line', to: '/association' },
   { key: 'organigramme', label: 'Organigramme', icon: 'ri-organization-chart', to: '/association/organigramme' },
+  { key: 'mandats', label: 'Mandats', icon: 'ri-calendar-todo-line', to: '/association/mandats' },
   { key: 'affiliation', label: 'Affiliation', icon: 'ri-links-line', to: '/association/affiliation' },
   { key: 'membres', label: 'Membres', icon: 'ri-team-line', to: '/association/membres' },
   { key: 'finance', label: 'Cotisations', icon: 'ri-wallet-3-line', to: '/association/finance' },
@@ -552,6 +553,8 @@ export const ASSOC_NAV_GROUPS: AssocNavGroup[] = [
     icon: 'ri-line-chart-line',
     items: [
       { key: 'statistiques', label: 'Statistiques', icon: 'ri-line-chart-line', to: '/dashboard/analytics' },
+      { key: 'sportteam', label: 'SPORT TEAM', icon: 'ri-basketball-line', to: '/association/sportteam' },
+      { key: 'gksimulator', label: 'GK Simulator', icon: 'ri-line-chart-line', to: '/association/gksimulator' },
       { key: 'appstore', label: 'AppStore', icon: 'ri-apps-2-line', to: '/association/appstore' },
       { key: 'mes-apps', label: 'Mes Apps', icon: 'ri-toggle-line', to: '/association/apps' },
     ],
@@ -566,6 +569,12 @@ export function findAssocNavLabel(pathname: string): { title: string; descriptio
       return {
         title: primary.label,
         description: 'Cotisations mensuelles des membres, encaissements et retards de paiement.',
+      };
+    }
+    if (primary.key === 'mandats') {
+      return {
+        title: 'Mandats',
+        description: 'Mandat en cours, clôture et consultation des mandats passés.',
       };
     }
     const section = ASSOC_SECTIONS.find((s) => s.key === primary.key);

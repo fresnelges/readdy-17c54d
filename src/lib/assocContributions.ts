@@ -1,4 +1,5 @@
 import { supabase } from '@/lib/supabase';
+import { resolveUserIdByEmail } from '@/lib/assocMembers';
 
 // ─────────────────────────────────────────────────────────────
 // ZIFEK — Cotisations mensuelles d'une association
@@ -261,4 +262,185 @@ export async function generateYearCotisations(
     if (error) throw error;
   }
   return { created: rows.length, skipped };
+}
+
+// ── Historique annuel d'un membre ─────────────────────────────
+
+export type MonthPaymentState = 'paye' | 'retard' | 'attente' | 'vide';
+
+export interface MemberMonthState {
+  monthIndex: number;
+  monthLabel: string;
+  period: string;
+  amount: number | null;
+  state: MonthPaymentState;
+}
+
+export interface MemberCotisationHistory {
+  year: number;
+  months: MemberMonthState[];
+  totalPaid: number;
+  totalDue: number;
+  paidCount: number;
+  lateCount: number;
+}
+
+/**
+ * Historique annuel de cotisations d'un membre :
+ * • payé   → cotisation reçue,
+ * • retard → mois échu et non reçu,
+ * • attente→ mois en cours non encore réglé,
+ * • vide   → aucune cotisation enregistrée pour ce mois.
+ */
+export async function getMemberCotisationHistory(
+  ownerId: number,
+  memberName: string,
+  year: number,
+): Promise<MemberCotisationHistory> {
+  const periods = MONTHS_FR.map((_, index) => periodKey(year, index));
+  const { data, error } = await supabase
+    .from('assoc_finances')
+    .select('amount, category, validated')
+    .eq('owner_id', ownerId)
+    .eq('kind', 'cotisation')
+    .ilike('label', memberName.trim())
+    .in('category', periods);
+  if (error) throw error;
+
+  const byPeriod = new Map<string, { amount: number; validated: boolean }>();
+  ((data || []) as Array<Record<string, unknown>>).forEach((row) => {
+    byPeriod.set(String(row.category || ''), {
+      amount: Number(row.amount || 0),
+      validated: row.validated === true,
+    });
+  });
+
+  const today = new Date();
+  const currentPeriod = periodKey(today.getFullYear(), today.getMonth());
+
+  const months: MemberMonthState[] = periods.map((period, index) => {
+    const found = byPeriod.get(period);
+    let state: MonthPaymentState = 'vide';
+    if (found) {
+      if (found.validated) state = 'paye';
+      else if (period < currentPeriod) state = 'retard';
+      else state = 'attente';
+    }
+    return {
+      monthIndex: index,
+      monthLabel: MONTHS_FR[index],
+      period,
+      amount: found ? found.amount : null,
+      state,
+    };
+  });
+
+  const totalPaid = months.filter((m) => m.state === 'paye').reduce((sum, m) => sum + Number(m.amount || 0), 0);
+  const totalDue = months
+    .filter((m) => m.state === 'retard' || m.state === 'attente')
+    .reduce((sum, m) => sum + Number(m.amount || 0), 0);
+
+  return {
+    year,
+    months,
+    totalPaid,
+    totalDue,
+    paidCount: months.filter((m) => m.state === 'paye').length,
+    lateCount: months.filter((m) => m.state === 'retard').length,
+  };
+}
+
+// ── Rappels mensuels automatiques ────────────────────────────
+
+export interface ReminderSettings {
+  enabled: boolean;
+  lastPeriod: string | null;
+}
+
+export async function getReminderSettings(ownerId: number): Promise<ReminderSettings> {
+  const { data, error } = await supabase
+    .from('assoc_settings')
+    .select('last_reminder_period, reminders_enabled')
+    .eq('owner_id', ownerId)
+    .maybeSingle();
+  if (error || !data) return { enabled: true, lastPeriod: null };
+  return {
+    enabled: data.reminders_enabled !== false,
+    lastPeriod: (data.last_reminder_period as string | null) ?? null,
+  };
+}
+
+export async function setRemindersEnabled(ownerId: number, enabled: boolean): Promise<void> {
+  const { error } = await supabase.from('assoc_settings').upsert(
+    { owner_id: ownerId, reminders_enabled: enabled, updated_at: new Date().toISOString() },
+    { onConflict: 'owner_id' },
+  );
+  if (error) throw error;
+}
+
+export interface MonthlyReminderResult {
+  sent: number;
+  skipped: number;
+  alreadyDone: boolean;
+}
+
+/**
+ * Envoie, au plus une fois par mois, un rappel aux membres dont la cotisation
+ * du mois courant n'a pas été reçue. Le mois du dernier envoi est mémorisé
+ * dans les paramètres de l'association.
+ */
+export async function sendMonthlyReminders(
+  ownerId: number,
+  orgName: string,
+  currency: string,
+  members: Array<{ full_name: string; email?: string | null }>,
+  monthRows: CotisationRow[],
+  force = false,
+): Promise<MonthlyReminderResult> {
+  const today = new Date();
+  const period = periodKey(today.getFullYear(), today.getMonth());
+  const settings = await getReminderSettings(ownerId);
+
+  if (!settings.enabled && !force) return { sent: 0, skipped: 0, alreadyDone: true };
+  if (settings.lastPeriod === period && !force) return { sent: 0, skipped: 0, alreadyDone: true };
+
+  const unpaid = monthRows.filter((row) => row.validated !== true);
+  let sent = 0;
+  let skipped = 0;
+
+  for (const row of unpaid) {
+    const member = members.find(
+      (m) => String(m.full_name || '').trim().toLowerCase() === String(row.label || '').trim().toLowerCase(),
+    );
+    const userId = await resolveUserIdByEmail(member?.email);
+    if (!userId) {
+      skipped += 1;
+      continue;
+    }
+    const { error } = await supabase.from('notifications').insert({
+      user_id: userId,
+      sender_id: ownerId,
+      publication_id: 0,
+      type: 'payment',
+      message: `Rappel : la cotisation de ${periodLabel(period)} (${Number(row.amount || 0).toLocaleString('fr-FR')} ${currency}) n'a pas encore été reçue par ${orgName}. Merci de régulariser.`,
+      is_read: 0,
+    });
+    if (error) {
+      skipped += 1;
+    } else {
+      sent += 1;
+    }
+  }
+
+  await supabase.from('assoc_settings').upsert(
+    { owner_id: ownerId, last_reminder_period: period, updated_at: new Date().toISOString() },
+    { onConflict: 'owner_id' },
+  );
+
+  return { sent, skipped, alreadyDone: false };
+}
+
+/** Membres en retard sur le mois courant (utilisé par les rappels). */
+export function unpaidForPeriod(rows: CotisationRow[], period: string): CotisationRow[] {
+  return rows.filter((r) => String(r.category || '') === period && r.validated !== true);
 }

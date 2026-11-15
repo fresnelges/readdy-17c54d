@@ -39,7 +39,7 @@ function AppPreviewModal({ app, installed, active, actionLoading, onToggle, onCl
       crm: 'CRM', ai: 'IA', support: 'Support', payment: 'Paiement',
       finance: 'Finance',
       media: 'Médias', forms: 'Formulaires', booking: 'Réservation',
-      project: 'Projet', training: 'Formation',
+      project: 'Projet', training: 'Formation', sport: 'Sport',
     };
     return labels[type] || type;
   };
@@ -325,7 +325,7 @@ export default function AppStorePage() {
       crm: 'CRM', ai: 'IA', support: 'Support', payment: 'Paiement',
       finance: 'Finance',
       media: 'Médias', forms: 'Formulaires', booking: 'Réservation',
-      project: 'Projet', training: 'Formation',
+      project: 'Projet', training: 'Formation', sport: 'Sport',
     };
     return labels[type] || type;
   };

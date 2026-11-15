@@ -43,6 +43,8 @@ export const THEME_TAGS: ThemeTagDef[] = [
   { name: 'team', category: 'block', usage: '{{team}}', description: "Membres de l'équipe", supportsLimit: true },
   { name: 'portfolio', category: 'block', usage: '{{portfolio}}', description: 'Projets / réalisations', supportsLimit: true },
   { name: 'organigramme', category: 'block', usage: '{{organigramme}}', description: "Organigramme du commerce ou de l'association : assemblée, bureau, conseil, commissions, responsables et mandats" },
+  { name: 'sport_teams', category: 'block', usage: '{{sport_teams}}', description: "Équipes sportives du commerce (application SPORT TEAM) : chaque équipe affiche son effectif avec nom et poste de chaque joueur ; un clic ouvre la fiche publique du joueur (photos, vidéos, statistiques).", supportsLimit: true },
+  { name: 'sport_team_players', category: 'block', usage: '{{sport_team_players limit="10"}}', description: "Tous les joueurs du commerce (SPORT TEAM) en grille : photo, nom et poste, avec lien vers la fiche détaillée de chaque joueur.", supportsLimit: true },
   { name: 'testimonials', category: 'block', usage: '{{testimonials}}', description: 'Témoignages clients', supportsLimit: true },
   { name: 'stats', category: 'block', usage: '{{stats}}', description: 'Chiffres clés du commerce : produits, services, projets et réalisations (comptés en direct)', supportsLimit: true },
   { name: 'stat_products', category: 'block', usage: '{{stat_products}}', description: 'Nombre réel de produits actifs du commerce. Affiche le chiffre seul : à placer dans un titre, un texte ou une carte. Attributs : suffix="+", label="Produits"', extraAttrs: ['suffix', 'label'] },
