@@ -21,6 +21,29 @@ interface NotionStatus {
   last_check_at: string | null;
 }
 
+interface McpCall {
+  id: number;
+  tool: string;
+  status: string | null;
+  created_at: string | null;
+}
+
+const TOOL_LABELS: Record<string, string> = {
+  account_overview: 'Vue du compte',
+  list_orders: 'Consultation des commandes',
+  list_products: 'Consultation des produits',
+  create_product: 'Création d’un produit',
+  create_product_category: 'Création d’une catégorie produit',
+  create_service_category: 'Création d’une catégorie service',
+  list_blog_articles: 'Consultation des articles',
+  create_blog_article: 'Rédaction d’un article',
+  list_themes: 'Consultation des thèmes',
+  get_theme: 'Lecture d’un thème',
+  create_theme: 'Création d’un thème',
+  update_theme_code: 'Modification du code du thème',
+  import_theme: 'Import d’un thème',
+};
+
 const SCOPE_LABELS: Record<string, string> = {
   'account.read': 'Compte',
   'orders.read': 'Commandes',
@@ -28,6 +51,8 @@ const SCOPE_LABELS: Record<string, string> = {
   'catalog.write': 'Catalogue (écriture)',
   'blog.read': 'Blog (lecture)',
   'blog.write': 'Blog (écriture)',
+  'theme.read': 'Thèmes (lecture)',
+  'theme.write': 'Thèmes (écriture)',
 };
 
 function formatDate(value: string | null): string {
@@ -46,6 +71,7 @@ export default function MyIntegrationsCard() {
   const { user } = useAuth();
   const [tokens, setTokens] = useState<McpToken[]>([]);
   const [notion, setNotion] = useState<NotionStatus | null>(null);
+  const [calls, setCalls] = useState<McpCall[]>([]);
   const [mcpUrl, setMcpUrl] = useState('');
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<number | null>(null);
@@ -65,9 +91,10 @@ export default function MyIntegrationsCard() {
       if (data && typeof data === 'object' && 'error' in data) {
         throw new Error(String((data as { error: unknown }).error));
       }
-      const payload = (data || {}) as { tokens?: McpToken[]; notion?: NotionStatus | null; url?: string };
+      const payload = (data || {}) as { tokens?: McpToken[]; notion?: NotionStatus | null; calls?: McpCall[]; url?: string };
       setTokens(payload.tokens || []);
       setNotion(payload.notion || null);
+      setCalls(payload.calls || []);
       setMcpUrl(payload.url || '');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Impossible de charger vos intégrations.');
@@ -242,9 +269,34 @@ export default function MyIntegrationsCard() {
             })}
           </div>
         )}
-      </div>
 
-      {/* Notion */}
+        {/* Derniers appels reçus par le jeton MCP */}
+        <div className="mt-3 pt-3 border-t border-background-200/60">
+          <p className="text-[11px] font-semibold text-foreground-800 flex items-center gap-1.5 mb-1.5">
+            <i className="ri-history-line text-secondary-600"></i>Derniers appels reçus
+          </p>
+          {calls.length === 0 ? (
+            <p className="text-[10px] text-foreground-400">
+              Aucun appel pour le moment. Les actions de votre agent apparaîtront ici.
+            </p>
+          ) : (
+            <ul className="space-y-1">
+              {calls.slice(0, 8).map((call) => {
+                const failed = (call.status || '').toLowerCase() !== 'ok';
+                return (
+                  <li key={call.id} className="flex items-center gap-2 text-[10px]">
+                    <span className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${failed ? 'bg-red-400' : 'bg-accent-500'}`}></span>
+                    <span className="flex-1 min-w-0 truncate text-foreground-700">
+                      {TOOL_LABELS[call.tool] || call.tool}
+                    </span>
+                    <span className="text-foreground-400 whitespace-nowrap">{formatDate(call.created_at)}</span>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+      </div>
       <div className="rounded-lg border border-background-200/70 bg-background-50 p-4">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">

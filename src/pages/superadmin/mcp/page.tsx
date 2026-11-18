@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 
 interface McpToken {
@@ -28,6 +29,8 @@ const SCOPE_META: { key: string; label: string; icon: string; hint: string }[] =
   { key: 'catalog.write', label: 'Catalogue (écriture)', icon: 'ri-add-box-line', hint: 'Créer produits et catégories' },
   { key: 'blog.read', label: 'Blog (lecture)', icon: 'ri-article-line', hint: 'Lister les articles' },
   { key: 'blog.write', label: 'Blog (écriture)', icon: 'ri-quill-pen-line', hint: 'Rédiger des articles' },
+  { key: 'theme.read', label: 'Thèmes (lecture)', icon: 'ri-palette-line', hint: 'Lister les thèmes du commerce' },
+  { key: 'theme.write', label: 'Thèmes (création / code)', icon: 'ri-code-s-slash-line', hint: 'Créer, importer et modifier le thème' },
 ];
 
 function formatDate(value: string | null): string {
@@ -186,7 +189,8 @@ export default function SuperAdminMcpPage() {
           </h2>
           <p className="text-sm text-foreground-500 mt-1 max-w-2xl">
             Connectez la boutique d’un commerçant à Claude, Codex ou tout autre agent compatible MCP. Chaque jeton
-            donne accès à <strong>un seul commerce</strong> : les données des autres commerces restent invisibles.
+            donne accès à <strong>un seul commerce</strong> : les données des autres commerces restent invisibles, et
+            l’agent peut aussi créer son site dans son propre Theme Builder.
           </p>
         </div>
         <button
@@ -239,8 +243,7 @@ export default function SuperAdminMcpPage() {
       </div>
 
       {error && (
-        <div className="flex items-center gap-2 px-4 py-2.5 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs mb-4">
-          <i className="ri-error-warning-line"></i>
+        <div className="flex items-center gap-2 px-4 py-2.5 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs mb-4">          <i className="ri-error-warning-line"></i>
           <span className="flex-1">{error}</span>
           <button onClick={() => setError(null)} className="cursor-pointer" title="Fermer">
             <i className="ri-close-line"></i>
@@ -254,6 +257,47 @@ export default function SuperAdminMcpPage() {
           <span className="flex-1">{notice}</span>
         </div>
       )}
+
+      {/* Site & thème : l'agent peut construire le site du commerce */}
+      <div className="rounded-xl border border-background-200/70 bg-background-50 p-4 md:p-5 mb-6">
+        <div className="flex items-start gap-2.5 mb-3">
+          <span className="w-8 h-8 rounded-md bg-accent-100 text-accent-700 flex items-center justify-center flex-shrink-0">
+            <i className="ri-window-line"></i>
+          </span>
+          <div className="min-w-0">
+            <h3 className="text-sm font-bold font-heading text-foreground-950">Site & thème du commerce (Theme Builder)</h3>
+            <p className="text-[11px] text-foreground-500 leading-relaxed mt-0.5">
+              Avec la portée <strong>Thèmes (création / code)</strong>, l’agent peut créer un thème propre au
+              commerce, l’importer ou modifier son code CSS et ses pages. Le thème est toujours créé en brouillon :
+              le commerçant le vérifie puis l’active depuis sa boutique.
+            </p>
+            <Link
+              to="/superadmin/themes"
+              className="mt-1.5 inline-flex items-center gap-1 text-[11px] font-semibold text-primary-600 hover:text-primary-700 whitespace-nowrap"
+            >
+              <i className="ri-external-link-line"></i>
+              Ouvrir le Theme Builder
+            </Link>
+          </div>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+          {[
+            { icon: 'ri-code-s-slash-line', title: 'Outils disponibles', text: 'get_theme_guide · list_themes · get_theme · create_theme · update_theme_code · import_theme' },
+            { icon: 'ri-shield-keyhole-line', title: 'Filtre anti-code malveillant', text: 'Scripts, iframes, handlers onclick, eval et imports distants sont refusés.' },
+            { icon: 'ri-lock-2-line', title: 'Cloisonnement strict', text: 'Un agent ne lit et ne modifie que les thèmes du commerce de son jeton.' },
+          ].map((item) => (
+            <div key={item.title} className="flex items-start gap-2 px-3 py-2.5 rounded-lg bg-secondary-50 border border-secondary-200/60">
+              <span className="w-7 h-7 rounded-md bg-secondary-100 text-secondary-900 flex items-center justify-center flex-shrink-0">
+                <i className={`${item.icon} text-xs`}></i>
+              </span>
+              <div className="min-w-0">
+                <p className="text-[11px] font-semibold text-foreground-900">{item.title}</p>
+                <p className="text-[10px] text-foreground-500 leading-snug">{item.text}</p>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         {/* Création */}

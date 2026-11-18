@@ -14,6 +14,15 @@ export interface PresentationMeta {
   endDate: string;
 }
 
+/** Marque affichée dans la présentation (nom + logo des paramètres du site). */
+export interface PresentationBrand {
+  name: string;
+  logoUrl: string | null;
+}
+
+let BRAND_NAME = 'Zifek';
+let BRAND_LOGO: string | null = null;
+
 export interface BuiltPresentation {
   fileName: string;
   content: Record<string, unknown>;
@@ -110,11 +119,26 @@ function richText(
   return `<div style="font-size:${size}px;color:${color};font-weight:${bold ? 700 : 400};line-height:${line}">${content}</div>`;
 }
 
-/** Logo Zifek dessiné (marque « Z » + wordmark) — adapté au fond clair/sombre. */
+/** Logo de marque (image réelle si configurée, sinon pastille dessinée). */
 function logoEls(theme: 'light' | 'dark', x: number, y: number, w = 4.6): SlideElement[] {
-  const h = Math.round((w / 0.5625) * 10) / 10;
   const markFill = theme === 'dark' ? TERRACOTTA : PRIMARY;
   const nameColor = theme === 'dark' ? WHITE : NAVY;
+  if (BRAND_LOGO) {
+    const h = Math.round(w * 10) / 10;
+    return [
+      { id: uid('im'), type: 'image', x, y, w, h, src: BRAND_LOGO },
+      text(
+        x + w + 1,
+        y,
+        22,
+        h,
+        `<div style="font-size:${Math.round(w * 3.4)}px;font-weight:800;letter-spacing:0.5px;color:${nameColor};line-height:1.1">${esc(BRAND_NAME)}</div>`,
+        'left',
+        'middle',
+      ),
+    ];
+  }
+  const h = Math.round((w / 0.5625) * 10) / 10;
   const zSize = Math.round(w * 4.4);
   const nameSize = Math.round(w * 3.9);
   return [
@@ -124,7 +148,7 @@ function logoEls(theme: 'light' | 'dark', x: number, y: number, w = 4.6): SlideE
       y,
       w,
       h,
-      `<div style="text-align:center;font-size:${zSize}px;font-weight:800;color:${WHITE};line-height:1">Z</div>`,
+      `<div style="text-align:center;font-size:${zSize}px;font-weight:800;color:${WHITE};line-height:1">${esc(BRAND_NAME.charAt(0).toUpperCase())}</div>`,
       'center',
       'middle',
     ),
@@ -133,7 +157,7 @@ function logoEls(theme: 'light' | 'dark', x: number, y: number, w = 4.6): SlideE
       y,
       18,
       h,
-      `<div style="font-size:${nameSize}px;font-weight:800;letter-spacing:0.5px;color:${nameColor};line-height:1.1">Zifek</div>`,
+      `<div style="font-size:${nameSize}px;font-weight:800;letter-spacing:0.5px;color:${nameColor};line-height:1.1">${esc(BRAND_NAME)}</div>`,
       'left',
       'middle',
     ),
@@ -208,8 +232,14 @@ function tileGrid(items: [string, string, boolean?][], startY = 12.5): SlideElem
   return els;
 }
 
-export function buildZifekPresentation(stats: SuperStats, meta: PresentationMeta): BuiltPresentation {
+export function buildZifekPresentation(
+  stats: SuperStats,
+  meta: PresentationMeta,
+  brand?: PresentationBrand,
+): BuiltPresentation {
   seq = 0;
+  BRAND_NAME = (brand?.name || 'Zifek').trim() || 'Zifek';
+  BRAND_LOGO = brand?.logoUrl || null;
   const slides: Slide[] = [];
 
   // ── 1. Couverture ─────────────────────────────────────────
@@ -549,6 +579,6 @@ export function buildZifekPresentation(stats: SuperStats, meta: PresentationMeta
     ],
   });
 
-  const fileName = `Zifek — Présentation investisseurs (${meta.scopeLabel}) ${meta.startDate}_${meta.endDate}`;
+  const fileName = `${BRAND_NAME} — Présentation investisseurs (${meta.scopeLabel}) ${meta.startDate}_${meta.endDate}`;
   return { fileName, content: { slides } };
 }

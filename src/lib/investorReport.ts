@@ -1,6 +1,7 @@
 import { jsPDF } from 'jspdf';
 import type { SuperStats } from '@/hooks/useSuperStats';
 import { ZIFEK_SWATCHES } from '@/lib/presentationExport';
+import { DEFAULT_EXPORT_BRAND, type ExportBrand } from '@/lib/exportBrand';
 
 // ─────────────────────────────────────────────────────────────
 // Rapport investisseurs — PDF mis en page (KPI, traction, trafic,
@@ -51,7 +52,11 @@ function formatDateFr(value: string): string {
   return d.toLocaleDateString('fr-FR', { day: '2-digit', month: 'long', year: 'numeric' });
 }
 
-export function generateInvestorReport(stats: SuperStats, meta: ReportMeta): void {
+export function generateInvestorReport(
+  stats: SuperStats,
+  meta: ReportMeta,
+  brand: ExportBrand = DEFAULT_EXPORT_BRAND,
+): void {
   const doc = new jsPDF('p', 'mm', 'a4');
   const pageW = doc.internal.pageSize.getWidth();
   const pageH = doc.internal.pageSize.getHeight();
@@ -82,18 +87,42 @@ export function generateInvestorReport(stats: SuperStats, meta: ReportMeta): voi
   doc.setFillColor(...ACCENT);
   doc.rect(0, 80, pageW, 2.5, 'F');
 
-  // Logo Zifek (marque dessinée : pastille « Z » + wordmark)
+  // Logo du site (Paramètres SuperAdmin) + nom de la marque.
   const markX = MARGIN;
-  const markY = 14;
+  const markY = 12;
   const markSize = 15;
-  doc.setFillColor(...ZIFEK_TERRACOTTA);
-  doc.roundedRect(markX, markY, markSize, markSize, 3, 3, 'F');
-  doc.setTextColor(255, 255, 255);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(19);
-  doc.text('Z', markX + markSize / 2, markY + markSize / 2 + 6.5, { align: 'center' });
-  doc.setFontSize(26);
-  doc.text('ZIFEK', markX + markSize + 5, markY + markSize / 2 + 4);
+  const brandName = (brand.name || 'ZIFEK').trim();
+  let logoDrawn = false;
+  if (brand.logoDataUrl) {
+    try {
+      const props = doc.getImageProperties(brand.logoDataUrl);
+      const ratio = props.height > 0 ? props.width / props.height : 1;
+      let h = 14;
+      let w = h * ratio;
+      if (w > 34) {
+        w = 34;
+        h = w / (ratio || 1);
+      }
+      doc.addImage(brand.logoDataUrl, 'PNG', markX, markY, w, h, undefined, 'FAST');
+      doc.setTextColor(255, 255, 255);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(22);
+      doc.text(brandName.toUpperCase(), markX + w + 6, markY + h / 2 + 3.5);
+      logoDrawn = true;
+    } catch {
+      logoDrawn = false;
+    }
+  }
+  if (!logoDrawn) {
+    doc.setFillColor(...ZIFEK_TERRACOTTA);
+    doc.roundedRect(markX, markY, markSize, markSize, 3, 3, 'F');
+    doc.setTextColor(255, 255, 255);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(19);
+    doc.text(brandName.charAt(0).toUpperCase(), markX + markSize / 2, markY + markSize / 2 + 6.5, { align: 'center' });
+    doc.setFontSize(26);
+    doc.text(brandName.toUpperCase(), markX + markSize + 5, markY + markSize / 2 + 4);
+  }
 
   doc.setFontSize(15);
   doc.setFont('helvetica', 'normal');
@@ -378,7 +407,7 @@ export function generateInvestorReport(stats: SuperStats, meta: ReportMeta): voi
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(8);
     doc.setTextColor(...MUTED);
-    doc.text('Zifek — Rapport investisseurs', MARGIN, pageH - 7);
+    doc.text(`${brandName} — Rapport investisseurs`, MARGIN, pageH - 7);
     doc.text(`Page ${p} / ${totalPages}`, pageW - MARGIN, pageH - 7, { align: 'right' });
   }
 

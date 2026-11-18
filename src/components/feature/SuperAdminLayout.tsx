@@ -28,6 +28,7 @@ const NAV_ITEMS: NavItem[] = [
   { icon: 'ri-dashboard-line', label: 'Tableau de bord', tkey: 'sa.dashboard', path: '/superadmin', permission: null },
   { icon: 'ri-bar-chart-box-line', label: 'Statistiques & vue globale', tkey: 'sa.stats', path: '/superadmin/stats', permission: null },
   { icon: 'ri-user-line', label: 'Utilisateurs', tkey: 'sa.users', path: '/superadmin/users', permission: 'users.read' },
+  { icon: 'ri-file-list-3-line', label: 'Commandes commerçants', tkey: 'sa.commandes', path: '/superadmin/commande', permission: null },
   { icon: 'ri-admin-line', label: 'Équipe plateforme', tkey: 'sa.team', path: '/superadmin/team', permission: 'team.read' },
   { icon: 'ri-history-line', label: "Journal d'activité", tkey: 'sa.activity', path: '/superadmin/activity', permission: 'activity.read' },
   { icon: 'ri-organization-chart', label: 'Zifek Core', tkey: 'sa.core', path: '/superadmin/core', permission: 'core.read' },

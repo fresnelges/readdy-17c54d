@@ -193,40 +193,40 @@ export default function MarkPaidModal({ open, onClose, onSaved }: MarkPaidModalP
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start md:items-center justify-center p-4 overflow-y-auto">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
       <div
         className="absolute inset-0 bg-foreground-950/50"
         onClick={onClose}
         role="presentation"
       ></div>
-      <div className="relative w-full max-w-xl bg-background-50 border border-background-200/70 rounded-xl p-5 my-8">
-        <div className="flex items-start justify-between gap-3 mb-4">
+      <div className="relative w-full max-w-xl bg-background-50 border border-background-200/70 rounded-xl my-4 max-h-[92vh] sm:max-h-[90vh] flex flex-col overflow-hidden">
+        <div className="flex items-start justify-between gap-3 px-4 sm:px-5 py-3.5 border-b border-background-200/60 flex-shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-9 h-9 rounded-lg bg-accent-100 flex items-center justify-center flex-shrink-0">
               <i className="ri-checkbox-circle-line text-accent-700"></i>
             </div>
             <div className="min-w-0">
-              <h2 className="text-base font-bold font-heading text-foreground-950">Enregistrer un paiement</h2>
-              <p className="text-xs text-foreground-500">Choisissez l’utilisateur et la formule qu’il a prise.</p>
+              <h2 className="text-sm sm:text-base font-bold font-heading text-foreground-950 truncate">Enregistrer un paiement</h2>
+              <p className="text-[11px] sm:text-xs text-foreground-500 truncate">Choisissez l’utilisateur et la formule qu’il a prise.</p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="w-8 h-8 rounded-full flex items-center justify-center text-foreground-500 hover:bg-background-100 transition-colors cursor-pointer flex-shrink-0"
+            className="w-9 h-9 rounded-full flex items-center justify-center text-foreground-500 hover:bg-background-100 transition-colors cursor-pointer flex-shrink-0"
             aria-label="Fermer"
           >
             <i className="ri-close-line"></i>
           </button>
         </div>
 
-        {loadError && (
-          <div className="mb-3 px-3 py-2.5 rounded-lg bg-red-50 text-red-600 text-xs flex items-center gap-2">
-            <i className="ri-error-warning-line"></i>{loadError}
-          </div>
-        )}
-
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <form onSubmit={handleSubmit} className="flex flex-col min-h-0 flex-1">
+          <div className="overflow-y-auto overscroll-contain px-4 sm:px-5 py-4 space-y-4 flex-1 min-h-0">
+            {loadError && (
+              <div className="px-3 py-2.5 rounded-lg bg-red-50 text-red-600 text-xs flex items-center gap-2">
+                <i className="ri-error-warning-line"></i>{loadError}
+              </div>
+            )}
           {/* Utilisateur */}
           <div>
             <label htmlFor="mp-user" className="block text-[11px] font-semibold text-foreground-600 mb-1">
@@ -405,7 +405,9 @@ export default function MarkPaidModal({ open, onClose, onSaved }: MarkPaidModalP
             </div>
           )}
 
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-end gap-2 pt-1">
+          </div>
+
+          <div className="flex flex-col-reverse sm:flex-row sm:items-center justify-end gap-2 px-4 sm:px-5 py-3 border-t border-background-200/60 bg-background-50 flex-shrink-0">
             <button
               type="button"
               onClick={onClose}

@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '@/lib/supabase';
 import UserDetailModal from './components/UserDetailModal';
+import DeleteUserModal from './components/DeleteUserModal';
 import { fetchAccountTypeOptions, type AccountTypeOption } from '@/lib/userDetails';
 
 interface User {
@@ -30,6 +31,7 @@ export default function SuperAdminUsersPage() {
   const [toggling, setToggling] = useState<number | null>(null);
   const [accountTypes, setAccountTypes] = useState<AccountTypeOption[]>([]);
   const [selectedUser, setSelectedUser] = useState<User | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<User | null>(null);
   const perPage = 15;
 
   useEffect(() => { fetchAccountTypeOptions().then(setAccountTypes); }, []);
@@ -212,29 +214,38 @@ export default function SuperAdminUsersPage() {
                         </span>
                       </td>
                       <td className="px-4 py-3 text-right">
-                        <button
-                          onClick={(e) => { e.stopPropagation(); toggleActive(u.id, u.active); }}
-                          disabled={toggling === u.id}
-                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition-colors cursor-pointer disabled:opacity-50 ${
-                            u.active === 1
-                              ? 'bg-foreground-100 text-foreground-700 hover:bg-foreground-200/70'
-                              : 'bg-accent-100 text-accent-700 hover:bg-accent-200/70'
-                          }`}
-                        >
-                          {toggling === u.id ? (
-                            <i className="ri-loader-4-line animate-spin text-xs"></i>
-                          ) : u.active === 1 ? (
-                            <>
-                              <i className="ri-close-circle-line text-xs"></i>
-                              Désactiver
-                            </>
-                          ) : (
-                            <>
-                              <i className="ri-checkbox-circle-line text-xs"></i>
-                              Activer
-                            </>
-                          )}
-                        </button>
+                        <div className="flex items-center justify-end gap-1.5">
+                          <button
+                            onClick={(e) => { e.stopPropagation(); toggleActive(u.id, u.active); }}
+                            disabled={toggling === u.id}
+                            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition-colors cursor-pointer disabled:opacity-50 ${
+                              u.active === 1
+                                ? 'bg-foreground-100 text-foreground-700 hover:bg-foreground-200/70'
+                                : 'bg-accent-100 text-accent-700 hover:bg-accent-200/70'
+                            }`}
+                          >
+                            {toggling === u.id ? (
+                              <i className="ri-loader-4-line animate-spin text-xs"></i>
+                            ) : u.active === 1 ? (
+                              <>
+                                <i className="ri-close-circle-line text-xs"></i>
+                                Désactiver
+                              </>
+                            ) : (
+                              <>
+                                <i className="ri-checkbox-circle-line text-xs"></i>
+                                Activer
+                              </>
+                            )}
+                          </button>
+                          <button
+                            onClick={(e) => { e.stopPropagation(); setDeleteTarget(u); }}
+                            className="w-8 h-8 flex items-center justify-center rounded-full bg-red-50 text-red-600 hover:bg-red-100 transition-colors cursor-pointer"
+                            title="Supprimer le compte"
+                          >
+                            <i className="ri-delete-bin-line text-xs"></i>
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -293,6 +304,22 @@ export default function SuperAdminUsersPage() {
             </div>
           )}
         </>
+      )}
+
+      {deleteTarget && (
+        <DeleteUserModal
+          user={{
+            id: deleteTarget.id,
+            name: deleteTarget.name || '',
+            nomcommerce: deleteTarget.nomcommerce || '',
+            email: deleteTarget.email || '',
+          }}
+          onClose={() => setDeleteTarget(null)}
+          onDeleted={(userId) => {
+            setUsers((prev) => prev.filter((u) => u.id !== userId));
+            setDeleteTarget(null);
+          }}
+        />
       )}
 
       {selectedUser && (

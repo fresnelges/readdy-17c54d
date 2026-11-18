@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { supabase } from '@/lib/supabase';
+import { computeFeexPayAmount, resolveXofRateFor, type FeexPayConfig } from '@/lib/feexpay';
 
 // ─────────────────────────────────────────────────────────────
 // Centre de vue globale — SuperAdmin
@@ -115,6 +116,15 @@ export interface TractionStats {
   views30d: number;
 }
 
+/** Abonnements : comptes payants, comptes en essai et revenu récurrent mensuel. */
+export interface SubscriptionKpis {
+  payingAccounts: number;
+  trialAccounts: number;
+  trialRate: number;
+  mrrMad: number;
+  payingCurrencies: string[];
+}
+
 export interface SuperStats {
   visitsAllTime: number;
   uniqueAllTime: number;
@@ -165,6 +175,7 @@ export interface SuperStats {
   acquisition: AcquisitionPoint[];
   sourceEvolution: SourceEvolutionPoint[];
   traction: TractionStats;
+  subscriptionKpis: SubscriptionKpis;
   deltas: DeltaBundle;
 }
 
@@ -260,6 +271,13 @@ const EMPTY_STATS: SuperStats = {
     totalVisitors: 0,
     views7d: 0,
     views30d: 0,
+  },
+  subscriptionKpis: {
+    payingAccounts: 0,
+    trialAccounts: 0,
+    trialRate: 0,
+    mrrMad: 0,
+    payingCurrencies: [],
   },
   deltas: { visits: null, unique: null, orders: null, revenue: null },
 };
@@ -651,6 +669,71 @@ export function useSuperStats(params: Params, commerces: CommerceOption[]) {
       }
       const allUsersRows = ((sitesRes.data || []) as { id: number; typecompte: number | null; datecreation: string | null }[]);
       const siteIdSet = new Set(shopUsers.map((u) => u.id));
+
+      // ── Abonnements : comptes payants, comptes en essai, MRR ──
+      // Règle métier : tout compte dont l'abonnement n'est pas marqué « payé »
+      // (et non expiré) est considéré comme étant en période d'essai.
+      let subscriptionKpis: SubscriptionKpis = {
+        payingAccounts: 0,
+        trialAccounts: sitesCount,
+        trialRate: sitesCount > 0 ? 100 : 0,
+        mrrMad: 0,
+        payingCurrencies: [],
+      };
+      try {
+        const [subsRes, feexCfgRes] = await Promise.all([
+          supabase
+            .from('package_subscriptions')
+            .select('user_id, prix, monaie, status, period, next_billing_date')
+            .limit(20000),
+          supabase.from('payment_providers').select('config').eq('provider', 'feexpay').maybeSingle(),
+        ]);
+        const cfg = ((feexCfgRes.data?.config || {}) as FeexPayConfig);
+        const rawRate = Number(cfg.xof_rate);
+        const xofRate = Number.isFinite(rawRate) && rawRate > 0 ? rawRate : 1;
+        const madRate = resolveXofRateFor('MAD', cfg);
+        const todayKey = toDateInput(new Date());
+        const latestPaid = new Map<number, { monthly: number; currency: string }>();
+        const subRows = (subsRes.data || []) as {
+          user_id: number | null;
+          prix: number | string | null;
+          monaie: string | null;
+          status: string | null;
+          period: string | null;
+          next_billing_date: string | null;
+        }[];
+        subRows.forEach((row) => {
+          if ((row.status || '').toLowerCase() !== 'paid') return;
+          const uid = Number(row.user_id);
+          if (!Number.isFinite(uid) || uid <= 0) return;
+          if (!siteIdSet.has(uid)) return;
+          if (row.next_billing_date && String(row.next_billing_date).slice(0, 10) < todayKey) return;
+          const months = (row.period || '').toLowerCase() === 'yearly' ? 12 : 1;
+          const monthly = (Number(row.prix) || 0) / months;
+          const prev = latestPaid.get(uid);
+          if (!prev || monthly > prev.monthly) {
+            latestPaid.set(uid, { monthly, currency: (row.monaie || 'MAD').toUpperCase() });
+          }
+        });
+        let mrrMad = 0;
+        const currencies = new Set<string>();
+        latestPaid.forEach((entry) => {
+          currencies.add(entry.currency);
+          const xof = computeFeexPayAmount(entry.monthly, xofRate, entry.currency);
+          mrrMad += madRate > 0 ? xof / madRate : xof;
+        });
+        const payingAccounts = latestPaid.size;
+        const trialAccounts = Math.max(0, sitesCount - payingAccounts);
+        subscriptionKpis = {
+          payingAccounts,
+          trialAccounts,
+          trialRate: sitesCount > 0 ? (trialAccounts / sitesCount) * 100 : 0,
+          mrrMad,
+          payingCurrencies: Array.from(currencies),
+        };
+      } catch {
+        /* indicateurs d'abonnement best-effort */
+      }
       const accountByMonth = new Map<string, number>();
       const siteByMonth = new Map<string, number>();
       const monthOf = (value: string | null): string => {
@@ -1210,6 +1293,7 @@ export function useSuperStats(params: Params, commerces: CommerceOption[]) {
         acquisition,
         sourceEvolution,
         traction,
+        subscriptionKpis,
         deltas: {
           visits: pctChange(siteRows.length + prodRows.length + servRows.length + landRows.length, prevVisits),
           unique: pctChange(periodIps.size, prevIps.size),

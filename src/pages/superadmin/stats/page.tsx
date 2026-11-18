@@ -2,11 +2,14 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useSuperStats, useCommerceList, type AccountTypeKey } from '@/hooks/useSuperStats';
 import { useAuth } from '@/hooks/useAuth';
+import { useBrand } from '@/hooks/useBrand';
 import { downloadSuperStatsCsv } from '@/lib/statsExport';
 import { generateInvestorReport } from '@/lib/investorReport';
 import { buildZifekPresentation } from '@/lib/presentationExport';
+import { prepareExportBrand } from '@/lib/exportBrand';
 import { createDocumentWithContent } from '@/lib/documents';
 import KpiCard from './components/KpiCard';
+import SubscriptionRevenuePanel from './components/SubscriptionRevenuePanel';
 import StatsFilterHero from './components/StatsFilterHero';
 import TractionPanel from './components/TractionPanel';
 import ContentsStats from './components/ContentsStats';
@@ -82,6 +85,7 @@ function saveFilter(filter: AppliedFilter): void {
 
 export default function SuperAdminStatsPage() {
   const { user } = useAuth();
+  const { brand } = useBrand();
   const navigate = useNavigate();
   const today = useMemo(() => new Date(), []);
   const defaultStart = useMemo(() => {
@@ -173,11 +177,15 @@ export default function SuperAdminStatsPage() {
   };
 
   const handleExport = () => {
-    downloadSuperStatsCsv(stats, { ...meta, scopeId: applied.scopeId });
+    downloadSuperStatsCsv(stats, { ...meta, scopeId: applied.scopeId }, {
+      name: brand.name,
+      logoUrl: brand.logo,
+    });
   };
 
-  const handleExportPdf = () => {
-    generateInvestorReport(stats, meta);
+  const handleExportPdf = async () => {
+    const exportBrand = await prepareExportBrand();
+    generateInvestorReport(stats, meta, exportBrand);
   };
 
   const handleExportPptx = async () => {
@@ -187,7 +195,11 @@ export default function SuperAdminStatsPage() {
     }
     setExportingPptx(true);
     try {
-      const { fileName, content } = buildZifekPresentation(stats, meta);
+      const exportBrand = await prepareExportBrand();
+      const { fileName, content } = buildZifekPresentation(stats, meta, {
+        name: exportBrand.name,
+        logoUrl: exportBrand.logoDataUrl || exportBrand.logoUrl,
+      });
       await createDocumentWithContent(user.id, fileName, 'powerpoint', content);
       setSavedDocName(fileName);
       setToast({
@@ -404,6 +416,9 @@ export default function SuperAdminStatsPage() {
           sub="vs période précédente"
         />
       </div>
+
+      {/* ── Revenus d'abonnement (payants / essais / MRR) ───── */}
+      <SubscriptionRevenuePanel data={stats.subscriptionKpis} loading={inProgress} />
 
       {/* ── Contenus & publications ──────────────────────────── */}
       <ContentsStats data={stats.marketplace} loading={inProgress} />

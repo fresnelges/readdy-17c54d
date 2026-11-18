@@ -20,6 +20,8 @@ const ALL_SCOPES = [
   "catalog.write",
   "blog.read",
   "blog.write",
+  "theme.read",
+  "theme.write",
 ];
 
 function json(body: unknown, status = 200): Response {
@@ -68,7 +70,7 @@ Deno.serve(async (req: Request) => {
 
   try {
     if (action === "list") {
-      const [tokensRes, notionRes] = await Promise.all([
+      const [tokensRes, notionRes, callsRes] = await Promise.all([
         admin
           .from("mcp_access_tokens")
           .select(PUBLIC_FIELDS)
@@ -80,6 +82,12 @@ Deno.serve(async (req: Request) => {
           .select("workspace_name, database_id, status, last_check_at, updated_at")
           .eq("user_id", userId)
           .maybeSingle(),
+        admin
+          .from("mcp_call_logs")
+          .select("id, tool, status, created_at")
+          .eq("user_id", userId)
+          .order("created_at", { ascending: false })
+          .limit(15),
       ]);
 
       if (tokensRes.error) throw tokensRes.error;
@@ -87,6 +95,7 @@ Deno.serve(async (req: Request) => {
       return json({
         tokens: tokensRes.data || [],
         notion: notionRes.data || null,
+        calls: callsRes.data || [],
         scopes: ALL_SCOPES,
         url: mcpUrl,
       });

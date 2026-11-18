@@ -6,6 +6,7 @@ import { getCommerceId } from '@/lib/ownership';
 import { buildSubdomain, buildSubdomainHost } from '@/lib/domain';
 import InstallAppCard from '@/components/feature/InstallAppCard';
 import SiteClosedBanner from '@/pages/dashboard/components/SiteClosedBanner';
+import ShopMiniPreviewCard from '@/pages/dashboard/components/ShopMiniPreviewCard';
 
 interface DashboardStats {
   todayVisits: number;
@@ -384,42 +385,18 @@ export default function DashboardPage() {
         </div>
       </div>
 
-      {/* Liens de la boutique */}
-      <div className="bg-background-50 border border-background-200/70 rounded-lg p-3 mb-4">
-        <div className="flex flex-col sm:flex-row sm:items-center gap-2">
-          <div className="flex items-center gap-2 min-w-0 flex-1">
-            <span className="px-1.5 py-0.5 rounded-full bg-accent-100 text-accent-900 text-[10px] font-semibold whitespace-nowrap">Sous-domaine</span>
-            <span className="text-xs text-foreground-800 truncate">{buildSubdomainHost(user.user_name)}</span>
-          </div>
-          <div className="flex items-center gap-1.5 flex-wrap">
-            {customDomain && (
-              <span
-                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium whitespace-nowrap ${
-                  domainActive ? 'bg-accent-100 text-accent-900' : 'bg-amber-100 text-amber-800'
-                }`}
-              >
-                <i className={domainActive ? 'ri-shield-check-line' : 'ri-time-line'}></i>
-                {customDomain}
-              </span>
-            )}
-            {myLinksUrl && (
-              <button
-                onClick={() => copy(myLinksUrl, 'mylinks')}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-background-100 text-foreground-600 text-[10px] font-medium whitespace-nowrap hover:bg-background-200/70 cursor-pointer"
-              >
-                <i className={copied === 'mylinks' ? 'ri-check-line text-accent-600' : 'ri-links-line'}></i>
-                MyLinks
-              </button>
-            )}
-            <Link
-              to="/dashboard/settings?tab=domain"
-              className="inline-flex items-center gap-1 text-[10px] font-medium text-foreground-500 hover:text-foreground-800 whitespace-nowrap"
-            >
-              <i className="ri-settings-3-line"></i>Domaine
-            </Link>
-          </div>
-        </div>
-      </div>
+      <ShopMiniPreviewCard
+        name={user.nomcommerce || user.name}
+        logo={user.image || ''}
+        description={`Bienvenue chez ${user.nomcommerce || user.name}`}
+        shopUrl={shopUrl}
+        host={buildSubdomainHost(user.user_name)}
+        myLinksUrl={myLinksUrl}
+        customDomain={customDomain}
+        domainActive={domainActive}
+        copied={copied}
+        onCopy={copy}
+      />
 
       <InstallAppCard variant="merchant" />
     </div>

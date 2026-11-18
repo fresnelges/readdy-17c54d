@@ -91,6 +91,8 @@ export default function MerchantBlogPage() {
   const [aiBusy, setAiBusy] = useState(false);
   const [coverUploading, setCoverUploading] = useState(false);
   const [notionBusy, setNotionBusy] = useState<number | null>(null);
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [bulkNotion, setBulkNotion] = useState<{ done: number; total: number } | null>(null);
   const coverInput = useRef<HTMLInputElement | null>(null);
 
   const load = useCallback(async () => {
@@ -281,6 +283,47 @@ export default function MerchantBlogPage() {
     }
   };
 
+  const toggleSelected = (id: number) => {
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
+
+  /** Envoie plusieurs articles vers la base Notion connectée, un par un. */
+  const sendBulkToNotion = async () => {
+    const targets = articles.filter((a) => selectedIds.includes(a.id));
+    if (targets.length === 0) return;
+    setBulkNotion({ done: 0, total: targets.length });
+    let ok = 0;
+    let failed = 0;
+    for (const article of targets) {
+      try {
+        const articleUrl = `${window.location.origin}/blog/${article.slug || article.id}`;
+        const { data, error: fnError } = await supabase.functions.invoke('notion-connect', {
+          body: {
+            action: 'push-article',
+            title: article.title,
+            excerpt: article.excerpt || '',
+            content: article.content || '',
+            tags: article.tags || '',
+            url: articleUrl,
+            coverImage: article.cover_image || '',
+          },
+        });
+        if (fnError) throw new Error(fnError.message || 'Envoi impossible');
+        const payload = (data || {}) as { ok?: boolean; error?: string };
+        if (payload.ok !== true) throw new Error(payload.error || 'Notion a refusé l’article.');
+        ok += 1;
+      } catch {
+        failed += 1;
+      }
+      setBulkNotion({ done: ok + failed, total: targets.length });
+    }
+    setBulkNotion(null);
+    setSelectedIds([]);
+    toast(
+      `${ok} article${ok > 1 ? 's' : ''} envoyé${ok > 1 ? 's' : ''} vers Notion${failed > 0 ? ` · ${failed} échec${failed > 1 ? 's' : ''}` : ''}.`,
+    );
+  };
+
   const remove = async (id: number) => {
     try {
       const { error: e } = await supabase.from('blog_articles').delete().eq('id', id);
@@ -360,6 +403,38 @@ export default function MerchantBlogPage() {
         </div>
       </div>
 
+      {selectedIds.length > 0 && (
+        <div className="mb-4 flex flex-col sm:flex-row sm:items-center gap-2 rounded-lg border border-secondary-200/70 bg-secondary-50 px-3 py-2.5">
+          <span className="text-xs font-semibold text-secondary-900 flex items-center gap-1.5">
+            <i className="ri-checkbox-multiple-line"></i>
+            {selectedIds.length} article{selectedIds.length > 1 ? 's' : ''} sélectionné{selectedIds.length > 1 ? 's' : ''}
+          </span>
+          {bulkNotion && (
+            <span className="text-[11px] text-foreground-500">
+              Envoi {bulkNotion.done} / {bulkNotion.total}…
+            </span>
+          )}
+          <div className="flex items-center gap-1.5 sm:ml-auto">
+            <button
+              type="button"
+              onClick={() => setSelectedIds([])}
+              className="px-3 py-1.5 rounded-full bg-background-50 text-foreground-600 text-[11px] font-medium whitespace-nowrap cursor-pointer hover:bg-background-100"
+            >
+              Tout désélectionner
+            </button>
+            <button
+              type="button"
+              onClick={() => void sendBulkToNotion()}
+              disabled={bulkNotion !== null}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-secondary-600 text-background-50 text-[11px] font-semibold whitespace-nowrap cursor-pointer hover:bg-secondary-700 disabled:opacity-60"
+            >
+              {bulkNotion ? <i className="ri-loader-4-line animate-spin"></i> : <i className="ri-sticky-note-2-line"></i>}
+              Envoyer vers Notion
+            </button>
+          </div>
+        </div>
+      )}
+
       {error && (
         <div className="mb-4 flex items-center gap-2 px-4 py-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-700">
           <i className="ri-error-warning-line"></i>
@@ -403,6 +478,18 @@ export default function MerchantBlogPage() {
                 <span className={`absolute top-2 left-2 px-2 py-0.5 rounded-full text-[10px] font-bold ${a.status === 'published' ? 'bg-accent-500 text-background-50' : 'bg-background-50/95 text-foreground-700'}`}>
                   {a.status === 'published' ? 'Publié' : 'Brouillon'}
                 </span>
+                <button
+                  type="button"
+                  onClick={() => toggleSelected(a.id)}
+                  className={`absolute top-2 right-2 w-6 h-6 rounded-md flex items-center justify-center cursor-pointer transition-colors ${
+                    selectedIds.includes(a.id)
+                      ? 'bg-primary-500 text-background-50'
+                      : 'bg-background-50/90 text-foreground-500 hover:text-foreground-800'
+                  }`}
+                  title={selectedIds.includes(a.id) ? 'Retirer de la sélection' : 'Sélectionner pour Notion'}
+                >
+                  <i className={`text-xs ${selectedIds.includes(a.id) ? 'ri-check-line' : 'ri-checkbox-blank-line'}`}></i>
+                </button>
               </div>
               <div className="p-3 flex flex-col flex-1">
                 <h2 className="text-sm font-semibold text-foreground-900 line-clamp-2">{a.title}</h2>

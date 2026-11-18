@@ -151,6 +151,7 @@ import SuperAdminLayout from "../components/feature/SuperAdminLayout";
 import SuperAdminDashboard from "../pages/superadmin/page";
 import SuperAdminStats from "../pages/superadmin/stats/page";
 import SuperAdminUsers from "../pages/superadmin/users/page";
+import SuperAdminCommandes from "../pages/superadmin/commande/page";
 import SuperAdminThemes from "../pages/superadmin/themes/page";
 import ThemeGeneratePage from "../pages/superadmin/themes/generate/page";
 import ThemeCategoriesPage from "../pages/superadmin/themes/categories/page";
@@ -757,6 +758,7 @@ const routes: RouteObject[] = [
       { index: true, element: <SuperAdminDashboard /> },
       { path: "stats", element: <SuperAdminStats /> },
       { path: "users", element: <SuperAdminUsers /> },
+      { path: "commande", element: <SuperAdminCommandes /> },
       { path: "themes", element: <SuperAdminThemes /> },
       { path: "themes/generate", element: <ThemeGeneratePage /> },
       { path: "themes/categories", element: <ThemeCategoriesPage /> },

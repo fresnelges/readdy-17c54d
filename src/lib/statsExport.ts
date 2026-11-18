@@ -12,6 +12,12 @@ export interface ExportMeta {
   scopeId: number;
 }
 
+/** Marque affichée en tête du fichier exporté. */
+export interface ExportBrandInfo {
+  name: string;
+  logoUrl?: string | null;
+}
+
 function csvCell(value: string | number | null | undefined): string {
   const text = value == null ? '' : String(value);
   if (/[";\n]/.test(text)) {
@@ -33,10 +39,19 @@ function pct(value: number | null): string {
   return `${value >= 0 ? '+' : ''}${value.toFixed(1)}%`;
 }
 
-export function buildSuperStatsCsv(stats: SuperStats, meta: ExportMeta): string {
+export function buildSuperStatsCsv(
+  stats: SuperStats,
+  meta: ExportMeta,
+  brand?: ExportBrandInfo,
+): string {
+  const brandName = (brand?.name || 'Zifek').trim() || 'Zifek';
   const lines: string[] = [];
 
-  lines.push(row(['Zifek — Statistiques & vue globale']));
+  lines.push(row([`${brandName} — Statistiques & vue globale`]));
+  // Le CSV ne peut pas contenir d'image : on inscrit le logo (URL) et le nom
+  // de la marque pour que le fichier reste identifié une fois partagé.
+  lines.push(row(['Marque', brandName]));
+  if (brand?.logoUrl) lines.push(row(['Logo', brand.logoUrl]));
   lines.push(row(['Périmètre', meta.scopeLabel]));
   lines.push(row(['Période', `${meta.startDate} → ${meta.endDate}`]));
   lines.push(row(['Généré le', new Date().toLocaleString('fr-FR')]));
@@ -96,13 +111,18 @@ export function buildSuperStatsCsv(stats: SuperStats, meta: ExportMeta): string 
   return lines.join('\n');
 }
 
-export function downloadSuperStatsCsv(stats: SuperStats, meta: ExportMeta): void {
-  const csv = buildSuperStatsCsv(stats, meta);
+export function downloadSuperStatsCsv(
+  stats: SuperStats,
+  meta: ExportMeta,
+  brand?: ExportBrandInfo,
+): void {
+  const brandName = (brand?.name || 'Zifek').trim() || 'Zifek';
+  const csv = buildSuperStatsCsv(stats, meta, brand);
   const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
-  link.download = `zifek-stats_${meta.startDate}_${meta.endDate}.csv`;
+  link.download = `${brandName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-stats_${meta.startDate}_${meta.endDate}.csv`;
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
