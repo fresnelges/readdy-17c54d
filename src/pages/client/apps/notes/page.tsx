@@ -247,7 +247,7 @@ export default function ZifekNotesPage() {
     return (
       <div
         key={notebook.id}
-        className={`group relative rounded-lg border p-3 min-h-[124px] flex flex-col transition-colors ${
+        className={`group relative rounded-lg border p-2.5 min-h-[98px] flex flex-col transition-colors ${
           activeNotebookId === notebook.id && !notebook.closed
             ? 'border-accent-300 bg-accent-50/60'
             : 'border-background-200/60 bg-background-50 hover:border-foreground-300/60'
@@ -264,10 +264,10 @@ export default function ZifekNotesPage() {
           }}
           className="text-left flex-1 cursor-pointer"
         >
-          <span className={`w-8 h-8 rounded-md ${notebook.color || NOTEBOOK_COLORS[0]} flex items-center justify-center mb-2`}>
-            <i className={`${periodIcon(notebook.periodType)} text-sm`}></i>
+          <span className={`w-7 h-7 rounded-md ${notebook.color || NOTEBOOK_COLORS[0]} flex items-center justify-center mb-1.5`}>
+            <i className={`${periodIcon(notebook.periodType)} text-[11px]`}></i>
           </span>
-          <p className="text-xs font-semibold text-foreground-900 leading-snug line-clamp-2">{notebook.name}</p>
+          <p className="text-[11px] font-semibold text-foreground-900 leading-snug line-clamp-2">{notebook.name}</p>
           <p className="text-[10px] text-foreground-500 mt-0.5 truncate">{notebook.subject}</p>
           <p className="text-[10px] text-foreground-400 mt-1 truncate">
             {notebook.year} · {notebook.periodLabel}
@@ -441,7 +441,7 @@ export default function ZifekNotesPage() {
               </button>
             </div>
           ) : (
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-2.5">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
               {openNotebooks.map(notebookCard)}
             </div>
           )}
@@ -457,7 +457,7 @@ export default function ZifekNotesPage() {
                 {t('notes.closed')} ({closedNotebooks.length})
               </button>
               {showClosed && (
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-2.5 mt-2">
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2 mt-2">
                   {closedNotebooks.map(notebookCard)}
                 </div>
               )}
@@ -531,12 +531,12 @@ export default function ZifekNotesPage() {
                   <p className="text-xs text-foreground-500 mt-2">{t('notes.emptyNotes')}</p>
                 </div>
               ) : (
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5 p-3">
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2 p-2.5">
                   {notesOfNotebook.map((note) => (
                     <div
                       key={note.id}
                       onClick={() => (selectionMode ? toggleSelected(note.id) : setActiveNoteId(note.id))}
-                      className={`group relative rounded-lg border p-3 min-h-[112px] cursor-pointer transition-colors ${
+                      className={`group relative rounded-lg border p-2.5 min-h-[92px] cursor-pointer transition-colors ${
                         selectedNoteIds.includes(note.id)
                           ? 'border-accent-400 bg-accent-50/70'
                           : 'border-background-200/60 bg-background-50 hover:border-foreground-300/60'
@@ -552,11 +552,11 @@ export default function ZifekNotesPage() {
                             className="mt-0.5 w-3.5 h-3.5 accent-accent-600 cursor-pointer flex-shrink-0"
                           />
                         )}
-                        <p className="text-xs font-semibold text-foreground-900 line-clamp-2 flex-1">
+                        <p className="text-[11px] font-semibold text-foreground-900 line-clamp-2 flex-1">
                           {note.title || t('notes.untitled')}
                         </p>
                       </div>
-                      <p className="text-[10px] text-foreground-500 line-clamp-3 leading-relaxed">
+                      <p className="text-[10px] text-foreground-500 line-clamp-2 leading-relaxed">
                         {note.content || '—'}
                       </p>
                       <div className="flex items-center gap-1 mt-1.5">

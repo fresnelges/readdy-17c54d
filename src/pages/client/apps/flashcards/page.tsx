@@ -341,11 +341,11 @@ export default function ZifekFlashcardsPage() {
                   <p className="text-sm text-foreground-500">{t('cards.emptyDeck')}</p>
                 </div>
               ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
                   {activeDeck.cards.map((card) => (
                     <div
                       key={card.id}
-                      className="zf-flip-card bg-background-50 border border-background-200/50 rounded-xl p-4 flex flex-col min-h-[150px]"
+                      className="zf-flip-card bg-background-50 border border-background-200/50 rounded-xl p-3 flex flex-col min-h-[120px]"
                     >
                       <div className="flex items-center justify-between mb-2">
                         <span className="px-2 py-0.5 rounded-full bg-secondary-100 text-secondary-900 text-[9px] font-bold whitespace-nowrap">
@@ -490,7 +490,7 @@ export default function ZifekFlashcardsPage() {
                   </div>
                 </div>
               ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
                   {data.decks.map((deck) => (
                     <DeckCard
                       key={deck.id}

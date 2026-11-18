@@ -99,6 +99,7 @@ import ReseauxSociauxPage from "../pages/dashboard/apps/reseaux-sociaux/page";
 import SauvegardeAutoPage from "../pages/dashboard/apps/sauvegarde-auto/page";
 import AnalyticsProPage from "../pages/dashboard/apps/analytics-pro/page";
 import MonAssistantPage from "../pages/dashboard/apps/mon-assistant/page";
+import NotionAppPage from "../pages/dashboard/apps/notion/page";
 import PayPalPage from "../pages/dashboard/apps/paypal/page";
 import FileManagerPage from "../pages/dashboard/apps/file-manager/page";
 import DocumentsPage from "../pages/dashboard/apps/documents/page";
@@ -168,6 +169,7 @@ import TranslationsPage from "../pages/superadmin/translations/page";
 import SuperAdminSupport from "../pages/superadmin/support/page";
 import SuperAdminDomains from "../pages/superadmin/domains/page";
 import SuperAdminTestimonials from "../pages/superadmin/temoignages/page";
+import SuperAdminMcpPage from "../pages/superadmin/mcp/page";
 import SuperAdminFormations from "../pages/superadmin/formations/page";
 import SuperAdminFormationDetail from "../pages/superadmin/formations/detail/page";
 import SuperAdminAiUsage from "../pages/superadmin/ai-usage/page";
@@ -241,6 +243,8 @@ import CommunityManagePage from "../pages/dashboard/community/page";
 import CommunityServerPage from "../pages/public/CommunityServerPage";
 import CommunityDirectoryPage from "../pages/public/CommunityDirectoryPage";
 import CommunityDetailPage from "../pages/public/CommunityDetailPage";
+import WorldLife3DPage from "../pages/dashboard/world-life-3d/page";
+import WorldLifeDemoPage from "../pages/public/WorldLifeDemoPage";
 
 const routes: RouteObject[] = [
   {
@@ -294,6 +298,10 @@ const routes: RouteObject[] = [
   {
     path: "/status",
     element: <StatusPage />,
+  },
+  {
+    path: "/monde-virtuel",
+    element: <WorldLifeDemoPage />,
   },
   // ── Accès via domaine personnalisé ──────────────────────────
   // https://nomdedomaine.com/admin  → dashboard du marchand
@@ -361,6 +369,12 @@ const routes: RouteObject[] = [
   },
   {
     path: "/mon-compte/documents/:id",
+    element: <ClientDocumentDetailPage />,
+  },
+  {
+    // Alias : un document ouvert depuis l'app Zifek Documents reste dans
+    // l'espace personnel de l'utilisateur (jamais /dashboard).
+    path: "/mon-compte/apps/zifek-documents/:id",
     element: <ClientDocumentDetailPage />,
   },
   {
@@ -658,6 +672,7 @@ const routes: RouteObject[] = [
       { path: "media", element: <MediaPage /> },
       { path: "analytics", element: <AnalyticsPage /> },
       { path: "settings", element: <SettingsPage /> },
+      { path: "world-life-3d", element: <WorldLife3DPage /> },
       { path: "appstore", element: <AppStorePage /> },
       { path: "storage", element: <DashboardStoragePage /> },
       { path: "themestore", element: <ThemeStorePage /> },
@@ -681,6 +696,7 @@ const routes: RouteObject[] = [
       { path: "sauvegarde-auto", element: <SauvegardeAutoPage /> },
       { path: "analytics-pro", element: <AnalyticsProPage /> },
       { path: "mon-assistant", element: <MonAssistantPage /> },
+      { path: "notion", element: <NotionAppPage /> },
       { path: "paypal", element: <PayPalPage /> },
       { path: "file-manager", element: <FileManagerPage /> },
       { path: "documents", element: <DocumentsPage /> },
@@ -746,6 +762,7 @@ const routes: RouteObject[] = [
       { path: "themes/categories", element: <ThemeCategoriesPage /> },
       { path: "themes/references", element: <ThemeReferenceFilesPage /> },
       { path: "apps", element: <SuperAdminApps /> },
+      { path: "mcp", element: <SuperAdminMcpPage /> },
       { path: "formations", element: <SuperAdminFormations /> },
       { path: "formations/:id", element: <SuperAdminFormationDetail /> },
       { path: "ai-usage", element: <SuperAdminAiUsage /> },

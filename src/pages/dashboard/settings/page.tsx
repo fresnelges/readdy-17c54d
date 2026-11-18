@@ -12,14 +12,18 @@ import NotificationSoundSettings from './components/NotificationSoundSettings';
 import AssistantVoiceSettings from './components/AssistantVoiceSettings';
 import SiteVisibilitySettings from './components/SiteVisibilitySettings';
 import ZifekNetworkCard from '@/components/feature/marketplace/ZifekNetworkCard';
+import WorldLifePartnershipCard from '@/components/feature/WorldLifePartnershipCard';
+import WorldLifeApiHealthCard from '@/components/feature/WorldLifeApiHealthCard';
+import WorldLifeApiStatsCard from '@/components/feature/WorldLifeApiStatsCard';
+import MyIntegrationsCard from '@/components/feature/MyIntegrationsCard';
 import AffiliationPanel from '@/pages/dashboard/affiliation/components/AffiliationPanel';
 import { convertAccountBalance } from '@/lib/currencySwitch';
 
 // Ancienne UI « Domaine » conservée mais désactivée (remplacée par <DomainSettings />).
 const DOMAIN_LEGACY_DISABLED = false;
 
-type SettingsTab = 'profile' | 'password' | 'domain' | 'site' | 'apparence' | 'notifications' | 'assistant' | 'reseau' | 'affiliation' | 'maintenance' | 'danger';
-const SETTINGS_TABS: SettingsTab[] = ['profile', 'password', 'domain', 'site', 'apparence', 'notifications', 'assistant', 'reseau', 'affiliation', 'maintenance', 'danger'];
+type SettingsTab = 'profile' | 'password' | 'domain' | 'site' | 'apparence' | 'notifications' | 'assistant' | 'integrations' | 'reseau' | 'monde3d' | 'affiliation' | 'maintenance' | 'danger';
+const SETTINGS_TABS: SettingsTab[] = ['profile', 'password', 'domain', 'site', 'apparence', 'notifications', 'assistant', 'integrations', 'reseau', 'monde3d', 'affiliation', 'maintenance', 'danger'];
 
 function cleanDisplayUrl(url: string): string {
   return url.replace(/^https?:\/\//, '');
@@ -595,7 +599,9 @@ export default function SettingsPage() {
             { id: 'apparence' as const, label: t('settings.tab_appearance', { defaultValue: 'Apparence' }), icon: 'ri-palette-line' },
             { id: 'notifications' as const, label: t('settings.tab_notifications', { defaultValue: 'Notifications' }), icon: 'ri-notification-3-line' },
             { id: 'assistant' as const, label: 'Assistant', icon: 'ri-robot-2-line' },
+            { id: 'integrations' as const, label: 'Mes intégrations', icon: 'ri-plug-line' },
             { id: 'reseau' as const, label: 'Réseau Zifek', icon: 'ri-share-forward-line' },
+            { id: 'monde3d' as const, label: 'World Life 3D', icon: 'ri-earth-line' },
             { id: 'affiliation' as const, label: 'Affiliation', icon: 'ri-links-line' },
             { id: 'maintenance' as const, label: t('settings.tab_maintenance', { defaultValue: 'Réparer' }), icon: 'ri-refresh-line' },
             { id: 'danger' as const, label: t('settings.tab_danger', { defaultValue: 'Zone danger' }), icon: 'ri-error-warning-line' },
@@ -1284,6 +1290,8 @@ export default function SettingsPage() {
 
         {activeTab === 'assistant' && <AssistantVoiceSettings />}
 
+        {activeTab === 'integrations' && <MyIntegrationsCard />}
+
         {activeTab === 'reseau' && (
           <div className="space-y-4">
             <div className="mb-2">
@@ -1293,6 +1301,21 @@ export default function SettingsPage() {
               </p>
             </div>
             <ZifekNetworkCard role="commerce" />
+          </div>
+        )}
+
+        {activeTab === 'monde3d' && (
+          <div className="space-y-4">
+            <WorldLifePartnershipCard />
+            <WorldLifeApiHealthCard />
+            <WorldLifeApiStatsCard storeId={Number(user?.id || 0)} />
+            <div className="rounded-lg bg-background-100/70 border border-background-200/70 p-4">
+              <p className="text-[11px] text-foreground-600 leading-relaxed">
+                <i className="ri-information-line mr-1"></i>
+                Le jeu récupère uniquement vos informations publiques et seulement celles autorisées ci-dessus.
+                Vos clients, commandes, factures et données privées ne sont jamais transmis.
+              </p>
+            </div>
           </div>
         )}
 

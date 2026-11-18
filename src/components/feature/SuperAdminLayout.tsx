@@ -40,6 +40,7 @@ const NAV_ITEMS: NavItem[] = [
   { icon: 'ri-article-line', label: 'Blog', tkey: 'sa.blog', path: '/superadmin/blog', permission: null },
   { icon: 'ri-file-text-line', label: 'Documents', tkey: 'sa.documents', path: '/superadmin/documents', permission: null },
   { icon: 'ri-apps-2-line', label: 'AppStore', tkey: 'sa.appstore', path: '/superadmin/appstore', permission: null },
+  { icon: 'ri-plug-line', label: 'MCP & agents IA', tkey: 'sa.mcp', path: '/superadmin/mcp', permission: null },
   { icon: 'ri-toggle-line', label: 'Mes applications', tkey: 'sa.myApps', path: '/dashboard/apps', permission: null },
   { icon: 'ri-chat-quote-line', label: 'Témoignages', tkey: 'sa.testimonials', path: '/superadmin/temoignages', permission: null },
   { icon: 'ri-translate', label: 'Langues & Traductions', tkey: 'sa.translations', path: '/superadmin/translations', permission: 'translations.manage' },

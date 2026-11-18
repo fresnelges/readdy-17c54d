@@ -37,6 +37,7 @@ export const INSTALLABLE_APPS: InstallableApp[] = [
   { nompage: 'gksimulator', label: 'GK Simulator', icon: 'ri-line-chart-line' },
   { nompage: 'content-studio', label: 'Content Studio', icon: 'ri-quill-pen-ai-line' },
   { nompage: 'zstudio', label: 'ZStudio', icon: 'ri-magic-line' },
+  { nompage: 'notion', label: 'API Notion', icon: 'ri-sticky-note-2-line' },
 ];
 
 /** Icône et libellé d'une application à partir de son identifiant de page. */

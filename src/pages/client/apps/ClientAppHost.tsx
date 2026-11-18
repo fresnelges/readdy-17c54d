@@ -1,16 +1,15 @@
 import { useParams } from 'react-router-dom';
-import AppShell from '@/pages/client/apps/components/AppShell';
 import ZifekNotesPage from '@/pages/client/apps/notes/page';
 import ZifekTasksPage from '@/pages/client/apps/tasks/page';
 import ZifekFlashcardsPage from '@/pages/client/apps/flashcards/page';
 import ZifekStudyAiPage from '@/pages/client/apps/study-ai/page';
-import DocumentsPage from '@/pages/dashboard/apps/documents/page';
+import ClientDocumentsPage from '@/pages/client/documents/page';
 import { getClientApp } from '@/lib/clientApps';
 
 /**
  * Hôte des mini-applications du compte utilisateur.
  * Chaque app a sa propre page ; l'installation et la disponibilité sont
- * vérifiées par AppShell (Zifek Documents n'exige pas d'installation).
+ * vérifiées par la coque commune des applications.
  */
 export default function ClientAppHost() {
   const { slug } = useParams<{ slug: string }>();
@@ -21,11 +20,11 @@ export default function ClientAppHost() {
   if (appSlug === 'zifek-flashcards') return <ZifekFlashcardsPage />;
   if (appSlug === 'zifek-study-ai') return <ZifekStudyAiPage />;
   if (appSlug === 'zifek-documents') {
-    return (
-      <AppShell slug="zifek-documents">
-        <DocumentsPage />
-      </AppShell>
-    );
+    // Les documents de l'utilisateur normal vivent dans SON espace :
+    // /mon-compte/documents et /mon-compte/apps/zifek-documents/:id.
+    // La bibliothèque professionnelle (/dashboard/documents) ne doit jamais
+    // être affichée ici.
+    return <ClientDocumentsPage />;
   }
 
   const known = getClientApp(appSlug);

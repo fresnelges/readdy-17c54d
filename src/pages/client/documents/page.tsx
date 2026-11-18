@@ -115,7 +115,7 @@ export default function ClientDocumentsPage() {
       setShowCreateDoc(false);
       setNewDocName('');
       setNewDocType('word');
-      navigate(`/mon-compte/documents/${doc.id}`);
+      navigate(`/mon-compte/apps/zifek-documents/${doc.id}`);
     } catch {
       setError('Impossible de créer ce document.');
     }
@@ -377,7 +377,7 @@ export default function ClientDocumentsPage() {
                         <i className={`${meta.icon} text-sm ${meta.iconClass}`}></i>
                       </span>
                       <button
-                        onClick={() => navigate(`/mon-compte/documents/${doc.id}`)}
+                        onClick={() => navigate(`/mon-compte/apps/zifek-documents/${doc.id}`)}
                         className="flex-1 min-w-0 text-left cursor-pointer"
                         title={doc.name}
                       >

@@ -1,0 +1,491 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { supabase } from '@/lib/supabase';
+
+interface McpToken {
+  id: number;
+  user_id: number;
+  label: string;
+  token_prefix: string;
+  scopes: string[];
+  status: string;
+  last_used_at: string | null;
+  calls_count: number;
+  created_at: string;
+}
+
+interface Merchant {
+  id: number;
+  name: string | null;
+  nomcommerce: string | null;
+  user_name: string | null;
+  image: string | null;
+}
+
+const SCOPE_META: { key: string; label: string; icon: string; hint: string }[] = [
+  { key: 'account.read', label: 'Vue du compte', icon: 'ri-dashboard-line', hint: 'Lire les compteurs du commerce' },
+  { key: 'orders.read', label: 'Commandes', icon: 'ri-shopping-bag-3-line', hint: 'Consulter les commandes reçues' },
+  { key: 'catalog.read', label: 'Catalogue (lecture)', icon: 'ri-list-check', hint: 'Lister les produits' },
+  { key: 'catalog.write', label: 'Catalogue (écriture)', icon: 'ri-add-box-line', hint: 'Créer produits et catégories' },
+  { key: 'blog.read', label: 'Blog (lecture)', icon: 'ri-article-line', hint: 'Lister les articles' },
+  { key: 'blog.write', label: 'Blog (écriture)', icon: 'ri-quill-pen-line', hint: 'Rédiger des articles' },
+];
+
+function formatDate(value: string | null): string {
+  if (!value) return '—';
+  try {
+    return new Date(value).toLocaleString('fr-FR', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return value;
+  }
+}
+
+/**
+ * Console MCP : le Super Admin crée un jeton par commerce. Chaque jeton est
+ * cloisonné (cluster) sur un seul commerce — l'agent Claude / Codex ne peut
+ * lire ni écrire les données d'un autre commerce.
+ */
+export default function SuperAdminMcpPage() {
+  const [tokens, setTokens] = useState<McpToken[]>([]);
+  const [merchants, setMerchants] = useState<Record<number, Merchant>>({});
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const [directory, setDirectory] = useState<Merchant[]>([]);
+  const [search, setSearch] = useState('');
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [label, setLabel] = useState('Claude Desktop');
+  const [scopes, setScopes] = useState<string[]>(SCOPE_META.map((s) => s.key));
+  const [creating, setCreating] = useState(false);
+  const [secret, setSecret] = useState<{ token: string; url: string; merchant: string } | null>(null);
+
+  const mcpUrl = `${import.meta.env.VITE_PUBLIC_SUPABASE_URL}/functions/v1/zifek-mcp`;
+
+  const call = useCallback(async (body: Record<string, unknown>) => {
+    const { data, error: fnError } = await supabase.functions.invoke('mcp-admin', { body });
+    if (fnError) throw new Error(fnError.message || 'Appel impossible');
+    if (data && typeof data === 'object' && 'error' in data) {
+      throw new Error(String((data as { error: unknown }).error));
+    }
+    return data as Record<string, unknown>;
+  }, []);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const data = await call({ action: 'list' });
+      setTokens((data.tokens as McpToken[]) || []);
+      setMerchants((data.merchants as Record<number, Merchant>) || {});
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Impossible de charger les jetons MCP.');
+    } finally {
+      setLoading(false);
+    }
+  }, [call]);
+
+  const loadDirectory = useCallback(async () => {
+    try {
+      const data = await call({ action: 'merchants', search });
+      setDirectory((data.merchants as Merchant[]) || []);
+    } catch {
+      /* silencieux */
+    }
+  }, [call, search]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void loadDirectory();
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [loadDirectory]);
+
+  const selectedMerchant = useMemo(
+    () => directory.find((m) => m.id === selectedId) || null,
+    [directory, selectedId],
+  );
+
+  const toggleScope = (key: string) => {
+    setScopes((prev) => (prev.includes(key) ? prev.filter((s) => s !== key) : [...prev, key]));
+  };
+
+  const copy = async (value: string, message: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setNotice(message);
+    } catch {
+      setError('Copie impossible : sélectionnez le texte manuellement.');
+    }
+    window.setTimeout(() => setNotice(null), 4000);
+  };
+
+  const createToken = async () => {
+    if (!selectedId) {
+      setError('Choisissez d’abord le commerce à connecter.');
+      return;
+    }
+    if (scopes.length === 0) {
+      setError('Sélectionnez au moins une autorisation.');
+      return;
+    }
+    setCreating(true);
+    setError(null);
+    try {
+      const data = await call({ action: 'create', userId: selectedId, label, scopes });
+      setSecret({
+        token: String(data.secret || ''),
+        url: String(data.url || mcpUrl),
+        merchant: selectedMerchant?.nomcommerce || selectedMerchant?.name || 'Commerce',
+      });
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Création impossible.');
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const changeStatus = async (token: McpToken) => {
+    setError(null);
+    try {
+      await call({ action: token.status === 'active' ? 'revoke' : 'activate', id: token.id });
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Action impossible.');
+    }
+  };
+
+  const removeToken = async (token: McpToken) => {
+    if (!window.confirm(`Supprimer définitivement le jeton de ${merchants[token.user_id]?.nomcommerce || 'ce commerce'} ?`)) return;
+    setError(null);
+    try {
+      await call({ action: 'delete', id: token.id });
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Suppression impossible.');
+    }
+  };
+
+  return (
+    <div className="p-4 md:p-6">
+      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4 mb-6">
+        <div>
+          <h2 className="text-xl md:text-2xl font-bold font-heading text-foreground-950 flex items-center gap-2">
+            <i className="ri-plug-line text-primary-500"></i>
+            MCP & agents IA
+          </h2>
+          <p className="text-sm text-foreground-500 mt-1 max-w-2xl">
+            Connectez la boutique d’un commerçant à Claude, Codex ou tout autre agent compatible MCP. Chaque jeton
+            donne accès à <strong>un seul commerce</strong> : les données des autres commerces restent invisibles.
+          </p>
+        </div>
+        <button
+          onClick={() => void load()}
+          className="flex items-center gap-1.5 px-4 py-2 rounded-full bg-background-100 text-foreground-700 text-xs font-semibold whitespace-nowrap cursor-pointer hover:bg-background-200/70"
+        >
+          <i className="ri-refresh-line"></i>
+          Rafraîchir
+        </button>
+      </div>
+
+      {/* Adresse du serveur */}
+      <div className="rounded-xl border border-background-200/70 bg-background-50 p-4 md:p-5 mb-6">
+        <div className="flex flex-col md:flex-row md:items-center gap-3">
+          <div className="min-w-0 flex-1">
+            <p className="text-[10px] font-semibold uppercase tracking-wider text-foreground-400 mb-1">
+              Adresse du serveur MCP (transport HTTP)
+            </p>
+            <code className="block text-xs md:text-sm text-foreground-900 break-all bg-background-100/70 rounded-md px-3 py-2">
+              {mcpUrl}
+            </code>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => void copy(mcpUrl, 'Adresse copiée.')}
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-foreground-950 text-background-50 text-xs font-semibold whitespace-nowrap cursor-pointer hover:bg-foreground-800"
+            >
+              <i className="ri-file-copy-line"></i>
+              Copier l’adresse
+            </button>
+          </div>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 mt-4">
+          {[
+            { icon: 'ri-lock-2-line', title: 'Cloisonné', text: 'Un jeton = un commerce, aucune fuite entre comptes.' },
+            { icon: 'ri-user-settings-line', title: 'Portées précises', text: 'Vous choisissez les actions autorisées.' },
+            { icon: 'ri-shield-check-line', title: 'Révocable', text: 'Un jeton se révoque immédiatement.' },
+          ].map((item) => (
+            <div key={item.title} className="flex items-start gap-2 px-3 py-2.5 rounded-lg bg-secondary-50 border border-secondary-200/60">
+              <span className="w-7 h-7 rounded-md bg-secondary-100 text-secondary-900 flex items-center justify-center flex-shrink-0">
+                <i className={`${item.icon} text-xs`}></i>
+              </span>
+              <div className="min-w-0">
+                <p className="text-[11px] font-semibold text-foreground-900">{item.title}</p>
+                <p className="text-[10px] text-foreground-500 leading-snug">{item.text}</p>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {error && (
+        <div className="flex items-center gap-2 px-4 py-2.5 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs mb-4">
+          <i className="ri-error-warning-line"></i>
+          <span className="flex-1">{error}</span>
+          <button onClick={() => setError(null)} className="cursor-pointer" title="Fermer">
+            <i className="ri-close-line"></i>
+          </button>
+        </div>
+      )}
+
+      {notice && (
+        <div className="flex items-center gap-2 px-4 py-2.5 rounded-lg bg-accent-100 border border-accent-200 text-accent-900 text-xs mb-4">
+          <i className="ri-checkbox-circle-line"></i>
+          <span className="flex-1">{notice}</span>
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        {/* Création */}
+        <div className="lg:col-span-1 rounded-xl border border-background-200/70 bg-background-50 p-4">
+          <h3 className="text-sm font-bold font-heading text-foreground-950 mb-3">Nouveau jeton</h3>
+
+          <label className="block text-[10px] font-semibold uppercase tracking-wider text-foreground-400 mb-1.5">
+            Commerce
+          </label>
+          <div className="relative mb-2">
+            <i className="ri-search-line absolute left-3 top-1/2 -translate-y-1/2 text-foreground-400 text-xs"></i>
+            <input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Rechercher un commerce…"
+              className="w-full pl-8 pr-3 py-2 bg-background-50 border border-background-200/70 rounded-md text-xs text-foreground-900 focus:outline-none focus:border-primary-300"
+            />
+          </div>
+          <select
+            value={selectedId ?? ''}
+            onChange={(e) => setSelectedId(e.target.value ? Number(e.target.value) : null)}
+            className="w-full px-3 py-2 bg-background-50 border border-background-200/70 rounded-md text-xs text-foreground-900 focus:outline-none focus:border-primary-300 cursor-pointer mb-3"
+          >
+            <option value="">— Choisir un commerce —</option>
+            {directory.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.nomcommerce || m.name || `Commerce #${m.id}`}
+              </option>
+            ))}
+          </select>
+
+          <label className="block text-[10px] font-semibold uppercase tracking-wider text-foreground-400 mb-1.5">
+            Nom du jeton
+          </label>
+          <input
+            value={label}
+            onChange={(e) => setLabel(e.target.value)}
+            placeholder="Claude Desktop"
+            className="w-full px-3 py-2 bg-background-50 border border-background-200/70 rounded-md text-xs text-foreground-900 focus:outline-none focus:border-primary-300 mb-3"
+          />
+
+          <p className="text-[10px] font-semibold uppercase tracking-wider text-foreground-400 mb-1.5">
+            Autorisations
+          </p>
+          <div className="space-y-1.5 mb-4">
+            {SCOPE_META.map((scope) => {
+              const active = scopes.includes(scope.key);
+              return (
+                <button
+                  key={scope.key}
+                  onClick={() => toggleScope(scope.key)}
+                  className={`w-full flex items-start gap-2 px-2.5 py-2 rounded-md border text-left cursor-pointer transition-colors ${
+                    active
+                      ? 'border-primary-300 bg-primary-50'
+                      : 'border-background-200/70 bg-background-50 hover:bg-background-100'
+                  }`}
+                >
+                  <i className={`${scope.icon} text-xs mt-0.5 ${active ? 'text-primary-700' : 'text-foreground-400'}`}></i>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-[11px] font-semibold text-foreground-900">{scope.label}</span>
+                    <span className="block text-[10px] text-foreground-500">{scope.hint}</span>
+                  </span>
+                  <i className={`${active ? 'ri-checkbox-circle-fill text-primary-600' : 'ri-checkbox-blank-circle-line text-foreground-300'} text-xs mt-0.5`}></i>
+                </button>
+              );
+            })}
+          </div>
+
+          <button
+            onClick={() => void createToken()}
+            disabled={creating || !selectedId}
+            className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-full bg-primary-500 text-background-50 text-xs font-semibold whitespace-nowrap cursor-pointer hover:bg-primary-600 disabled:opacity-50"
+          >
+            {creating ? <i className="ri-loader-4-line animate-spin"></i> : <i className="ri-key-2-line"></i>}
+            Générer le jeton
+          </button>
+          <p className="text-[10px] text-foreground-400 mt-2 leading-relaxed">
+            Le jeton n’est affiché qu’une seule fois. Copiez-le immédiatement dans votre client MCP.
+          </p>
+        </div>
+
+        {/* Liste */}
+        <div className="lg:col-span-2 rounded-xl border border-background-200/70 bg-background-50 overflow-hidden">
+          <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-background-200/60">
+            <h3 className="text-sm font-bold font-heading text-foreground-950">Jetons MCP</h3>
+            <span className="px-2 py-0.5 rounded-full bg-background-100 text-[10px] font-semibold text-foreground-600">
+              {tokens.length} jeton(s)
+            </span>
+          </div>
+
+          {loading ? (
+            <div className="flex items-center justify-center py-16">
+              <i className="ri-loader-4-line animate-spin text-xl text-foreground-400"></i>
+            </div>
+          ) : tokens.length === 0 ? (
+            <div className="flex flex-col items-center justify-center py-16 px-6 text-center">
+              <div className="w-12 h-12 rounded-xl bg-background-100 flex items-center justify-center mb-3">
+                <i className="ri-plug-line text-lg text-foreground-400"></i>
+              </div>
+              <p className="text-sm text-foreground-700 font-medium">Aucun jeton MCP</p>
+              <p className="text-xs text-foreground-500 mt-1 max-w-sm">
+                Créez le premier jeton pour permettre à un commerçant de connecter sa boutique à Claude ou Codex.
+              </p>
+            </div>
+          ) : (
+            <ul className="divide-y divide-background-200/60">
+              {tokens.map((token) => {
+                const merchant = merchants[token.user_id];
+                const active = token.status === 'active';
+                return (
+                  <li key={token.id} className="px-4 py-3">
+                    <div className="flex flex-wrap items-start gap-2">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <p className="text-xs font-semibold text-foreground-900">
+                            {merchant?.nomcommerce || merchant?.name || `Commerce #${token.user_id}`}
+                          </p>
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wide whitespace-nowrap ${
+                              active ? 'bg-accent-100 text-accent-900' : 'bg-background-200/70 text-foreground-500'
+                            }`}
+                          >
+                            {active ? 'Actif' : 'Révoqué'}
+                          </span>
+                        </div>
+                        <p className="text-[10px] text-foreground-500 mt-0.5">
+                          {token.label} · <code>{token.token_prefix}…</code> · créé le {formatDate(token.created_at)}
+                        </p>
+                        <div className="flex flex-wrap gap-1 mt-1.5">
+                          {(token.scopes || []).map((scope) => (
+                            <span key={scope} className="px-1.5 py-0.5 rounded bg-background-100 text-[9px] font-medium text-foreground-600">
+                              {SCOPE_META.find((s) => s.key === scope)?.label || scope}
+                            </span>
+                          ))}
+                        </div>
+                        <p className="text-[10px] text-foreground-400 mt-1">
+                          Dernier appel : {formatDate(token.last_used_at)}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          onClick={() => void changeStatus(token)}
+                          className="px-2.5 py-1.5 rounded-full bg-background-100 text-foreground-700 text-[10px] font-semibold whitespace-nowrap cursor-pointer hover:bg-background-200/70"
+                        >
+                          {active ? 'Révoquer' : 'Réactiver'}
+                        </button>
+                        <button
+                          onClick={() => void removeToken(token)}
+                          className="w-7 h-7 rounded-md flex items-center justify-center text-foreground-400 hover:text-red-600 hover:bg-red-50 cursor-pointer"
+                          title="Supprimer"
+                        >
+                          <i className="ri-delete-bin-line text-xs"></i>
+                        </button>
+                      </div>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+      </div>
+
+      {/* Secret affiché une seule fois */}
+      {secret && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center p-4">
+          <div className="absolute inset-0 bg-foreground-950/50" onClick={() => setSecret(null)} aria-hidden="true" />
+          <div className="relative w-full max-w-xl bg-background-50 rounded-xl border border-background-200/70 p-5 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-start justify-between gap-3 mb-3">
+              <div>
+                <h3 className="text-sm font-bold font-heading text-foreground-950">Jeton créé pour {secret.merchant}</h3>
+                <p className="text-[11px] text-foreground-500 mt-0.5">
+                  Copiez-le maintenant : il ne sera plus jamais affiché.
+                </p>
+              </div>
+              <button
+                onClick={() => setSecret(null)}
+                className="w-8 h-8 rounded-full flex items-center justify-center text-foreground-500 hover:bg-background-100 cursor-pointer flex-shrink-0"
+                title="Fermer"
+              >
+                <i className="ri-close-line"></i>
+              </button>
+            </div>
+
+            <p className="text-[10px] font-semibold uppercase tracking-wider text-foreground-400 mb-1">Jeton</p>
+            <div className="flex items-center gap-2 mb-4">
+              <code className="flex-1 min-w-0 text-[11px] break-all bg-background-100/70 rounded-md px-3 py-2 text-foreground-900">
+                {secret.token}
+              </code>
+              <button
+                onClick={() => void copy(secret.token, 'Jeton copié.')}
+                className="w-9 h-9 rounded-md bg-foreground-950 text-background-50 flex items-center justify-center cursor-pointer flex-shrink-0"
+                title="Copier le jeton"
+              >
+                <i className="ri-file-copy-line text-sm"></i>
+              </button>
+            </div>
+
+            <p className="text-[10px] font-semibold uppercase tracking-wider text-foreground-400 mb-1">
+              Configuration (Claude Desktop / Codex)
+            </p>
+            <pre className="text-[10px] leading-relaxed bg-foreground-950 text-background-50 rounded-md p-3 overflow-x-auto whitespace-pre">
+{`{
+  "mcpServers": {
+    "zifek": {
+      "type": "http",
+      "url": "${secret.url}",
+      "headers": {
+        "Authorization": "Bearer ${secret.token}"
+      }
+    }
+  }
+}`}
+            </pre>
+
+            <div className="flex items-center justify-end gap-2 mt-4">
+              <button
+                onClick={() => void copy(`{"mcpServers":{"zifek":{"type":"http","url":"${secret.url}","headers":{"Authorization":"Bearer ${secret.token}"}}}}`, 'Configuration copiée.')}
+                className="px-4 py-2 rounded-full bg-background-100 text-foreground-700 text-xs font-semibold whitespace-nowrap cursor-pointer hover:bg-background-200/70"
+              >
+                Copier la configuration
+              </button>
+              <button
+                onClick={() => setSecret(null)}
+                className="px-4 py-2 rounded-full bg-primary-500 text-background-50 text-xs font-semibold whitespace-nowrap cursor-pointer hover:bg-primary-600"
+              >
+                J’ai terminé
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

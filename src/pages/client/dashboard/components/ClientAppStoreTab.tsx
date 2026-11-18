@@ -210,7 +210,7 @@ export default function ClientAppStoreTab({ user, mode = 'store' }: Props) {
           )}
         </div>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 md:gap-3">
           {visibleApps.map((app) => {
             const isInstalled = installed.includes(app.slug);
             return (
@@ -220,7 +220,7 @@ export default function ClientAppStoreTab({ user, mode = 'store' }: Props) {
               >
                 <button
                   onClick={() => setSelected(app)}
-                  className="relative w-full h-36 bg-background-100 overflow-hidden cursor-pointer group"
+                  className="relative w-full aspect-[16/10] bg-background-100 overflow-hidden cursor-pointer group"
                   title={`Voir ${app.name}`}
                 >
                   <img
@@ -229,39 +229,31 @@ export default function ClientAppStoreTab({ user, mode = 'store' }: Props) {
                     title={`${app.name} — mini-application Zifek`}
                     className="w-full h-full object-cover object-top transition-transform duration-500 group-hover:scale-[1.03]"
                   />
-                  <div className="absolute top-2.5 left-2.5 flex items-center gap-1.5">
-                    <span className="px-2 py-0.5 rounded-full bg-background-50/90 backdrop-blur-sm text-[10px] font-semibold text-foreground-700">
-                      {app.category}
-                    </span>
-                    <span className="px-2 py-0.5 rounded-full bg-foreground-950/80 text-background-50 text-[10px] font-bold">
-                      {appPriority(app, overrides)}
-                    </span>
-                  </div>
+                  <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded-full bg-background-50/90 backdrop-blur-sm text-[9px] font-semibold text-foreground-700">
+                    {app.category}
+                  </span>
                   {app.offline && (
-                    <span className="absolute top-2.5 right-2.5 w-7 h-7 rounded-full bg-background-50/90 backdrop-blur-sm flex items-center justify-center text-foreground-700">
-                      <i className="ri-cloud-off-line text-xs" title="Disponible hors ligne"></i>
+                    <span className="absolute top-1.5 right-1.5 w-5 h-5 rounded-full bg-background-50/90 backdrop-blur-sm flex items-center justify-center text-foreground-700">
+                      <i className="ri-cloud-off-line text-[10px]" title="Disponible hors ligne"></i>
                     </span>
                   )}
                 </button>
 
-                <div className="p-4 flex flex-col flex-1">
-                  <div className="flex items-start gap-2 mb-1.5">
-                    <span className="w-8 h-8 rounded-lg bg-secondary-100 text-secondary-900 flex items-center justify-center flex-shrink-0">
-                      <i className={`${app.icon} text-sm`}></i>
+                <div className="p-2.5 flex flex-col flex-1">
+                  <div className="flex items-center gap-1.5 mb-1">
+                    <span className="w-6 h-6 rounded-md bg-secondary-100 text-secondary-900 flex items-center justify-center flex-shrink-0">
+                      <i className={`${app.icon} text-[11px]`}></i>
                     </span>
-                    <div className="min-w-0">
-                      <h3 className="text-sm font-semibold text-foreground-900 truncate">{app.name}</h3>
-                      <p className="text-[11px] text-foreground-500 truncate">{app.tagline}</p>
-                    </div>
+                    <h3 className="text-[11px] font-semibold text-foreground-900 truncate">{app.name}</h3>
                   </div>
-                  <p className="text-xs text-foreground-600 leading-relaxed line-clamp-3 mb-3 flex-1">{app.description}</p>
+                  <p className="text-[10px] text-foreground-500 leading-snug line-clamp-2 mb-2 flex-1">{app.tagline}</p>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-1.5">
                     {isInstalled ? (
                       <>
                         <Link
                           to={app.route}
-                          className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-full bg-primary-500 text-background-50 text-xs font-semibold whitespace-nowrap no-underline hover:bg-primary-600 transition-colors"
+                          className="flex-1 flex items-center justify-center gap-1 px-2 py-1.5 rounded-full bg-primary-500 text-background-50 text-[10px] font-semibold whitespace-nowrap no-underline hover:bg-primary-600 transition-colors"
                         >
                           <i className="ri-external-link-line"></i>
                           Ouvrir
@@ -269,13 +261,13 @@ export default function ClientAppStoreTab({ user, mode = 'store' }: Props) {
                         <button
                           onClick={() => uninstall(app)}
                           disabled={busy === app.slug}
-                          className="w-10 h-10 flex items-center justify-center rounded-full bg-background-100 text-foreground-500 hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer disabled:opacity-50"
+                          className="w-7 h-7 flex items-center justify-center rounded-full bg-background-100 text-foreground-500 hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer disabled:opacity-50 flex-shrink-0"
                           title="Désinstaller"
                         >
                           {busy === app.slug ? (
-                            <i className="ri-loader-4-line animate-spin text-sm"></i>
+                            <i className="ri-loader-4-line animate-spin text-[11px]"></i>
                           ) : (
-                            <i className="ri-delete-bin-line text-sm"></i>
+                            <i className="ri-delete-bin-line text-[11px]"></i>
                           )}
                         </button>
                       </>
@@ -283,15 +275,15 @@ export default function ClientAppStoreTab({ user, mode = 'store' }: Props) {
                       <>
                         <button
                           onClick={() => setSelected(app)}
-                          className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-full bg-background-100 text-foreground-600 text-xs font-medium whitespace-nowrap hover:bg-background-200/70 transition-colors cursor-pointer"
+                          className="w-7 h-7 flex items-center justify-center rounded-full bg-background-100 text-foreground-600 hover:bg-background-200/70 transition-colors cursor-pointer flex-shrink-0"
+                          title="Détails"
                         >
-                          <i className="ri-information-line"></i>
-                          Détails
+                          <i className="ri-information-line text-[11px]"></i>
                         </button>
                         <button
                           onClick={() => install(app)}
                           disabled={busy === app.slug}
-                          className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-full bg-accent-100 text-accent-900 text-xs font-semibold whitespace-nowrap hover:bg-accent-200 transition-colors cursor-pointer disabled:opacity-50"
+                          className="flex-1 flex items-center justify-center gap-1 px-2 py-1.5 rounded-full bg-accent-100 text-accent-900 text-[10px] font-semibold whitespace-nowrap hover:bg-accent-200 transition-colors cursor-pointer disabled:opacity-50"
                         >
                           {busy === app.slug ? (
                             <i className="ri-loader-4-line animate-spin"></i>

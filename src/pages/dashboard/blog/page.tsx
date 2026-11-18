@@ -90,6 +90,7 @@ export default function MerchantBlogPage() {
   const [deleteId, setDeleteId] = useState<number | null>(null);
   const [aiBusy, setAiBusy] = useState(false);
   const [coverUploading, setCoverUploading] = useState(false);
+  const [notionBusy, setNotionBusy] = useState<number | null>(null);
   const coverInput = useRef<HTMLInputElement | null>(null);
 
   const load = useCallback(async () => {
@@ -253,6 +254,33 @@ export default function MerchantBlogPage() {
     }
   };
 
+  /** Envoie l'article dans la base Notion connectée du commerce. */
+  const sendToNotion = async (a: BlogArticle) => {
+    setNotionBusy(a.id);
+    try {
+      const articleUrl = `${window.location.origin}/blog/${a.slug || a.id}`;
+      const { data, error: fnError } = await supabase.functions.invoke('notion-connect', {
+        body: {
+          action: 'push-article',
+          title: a.title,
+          excerpt: a.excerpt || '',
+          content: a.content || '',
+          tags: a.tags || '',
+          url: articleUrl,
+          coverImage: a.cover_image || '',
+        },
+      });
+      if (fnError) throw new Error(fnError.message || 'Envoi impossible');
+      const payload = (data || {}) as { ok?: boolean; error?: string };
+      if (payload.ok !== true) throw new Error(payload.error || 'Notion n’a pas accepté l’article.');
+      toast('Article envoyé dans votre base Notion.');
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Envoi vers Notion impossible.');
+    } finally {
+      setNotionBusy(null);
+    }
+  };
+
   const remove = async (id: number) => {
     try {
       const { error: e } = await supabase.from('blog_articles').delete().eq('id', id);
@@ -382,10 +410,10 @@ export default function MerchantBlogPage() {
                 <p className="text-[10px] text-foreground-400 mt-2">
                   {formatArticleDate(a.published_at || a.created_at)}
                 </p>
-                <div className="mt-2.5 flex items-center gap-1.5">
+                <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
                   <button
                     onClick={() => setEditing(a)}
-                    className="flex-1 py-2 rounded-full bg-background-100 text-foreground-700 text-[11px] font-semibold whitespace-nowrap cursor-pointer hover:bg-background-200/70 transition-colors"
+                    className="flex-1 min-w-[90px] py-2 rounded-full bg-background-100 text-foreground-700 text-[11px] font-semibold whitespace-nowrap cursor-pointer hover:bg-background-200/70 transition-colors"
                   >
                     <i className="ri-edit-line mr-1"></i>Modifier
                   </button>
@@ -395,6 +423,14 @@ export default function MerchantBlogPage() {
                     title={a.status === 'published' ? 'Dépublier' : 'Publier'}
                   >
                     <i className={a.status === 'published' ? 'ri-eye-off-line' : 'ri-send-plane-line'}></i>
+                  </button>
+                  <button
+                    onClick={() => void sendToNotion(a)}
+                    disabled={notionBusy === a.id}
+                    className="py-2 px-2.5 rounded-full bg-background-100 text-foreground-600 text-[11px] font-semibold whitespace-nowrap cursor-pointer hover:bg-background-200/70 transition-colors disabled:opacity-50"
+                    title="Envoyer vers Notion"
+                  >
+                    <i className={notionBusy === a.id ? 'ri-loader-4-line animate-spin' : 'ri-sticky-note-2-line'}></i>
                   </button>
                   <button
                     onClick={() => setDeleteId(a.id)}

@@ -65,13 +65,13 @@ export default function ClientDocumentDetailPage() {
   const handleDelete = async () => {
     if (!document) return;
     await deleteDocument(document.id);
-    navigate('/mon-compte/documents', { replace: true });
+    navigate('/mon-compte/apps/zifek-documents', { replace: true });
   };
 
   const handleDuplicate = async (content: Record<string, unknown>, name: string) => {
     if (!document) return;
     const copy = await duplicateDocument({ ...document, content, name });
-    navigate(`/mon-compte/documents/${copy.id}`, { replace: true });
+    navigate(`/mon-compte/apps/zifek-documents/${copy.id}`, { replace: true });
   };
 
   if (loading) {
@@ -88,7 +88,7 @@ export default function ClientDocumentDetailPage() {
         <i className="ri-error-warning-line text-3xl text-foreground-300"></i>
         <p className="text-sm text-foreground-600">{error || 'Document introuvable.'}</p>
         <button
-          onClick={() => navigate('/mon-compte/documents')}
+          onClick={() => navigate('/mon-compte/apps/zifek-documents')}
           className="px-4 py-2 rounded-full bg-background-100 text-foreground-700 text-sm font-medium cursor-pointer hover:bg-background-200/70"
         >
           Retour à mes documents
@@ -106,7 +106,7 @@ export default function ClientDocumentDetailPage() {
         saving={saving}
         currentUser={{ id: user?.id ?? 0, name: user?.name ?? '' }}
         onSave={handleSave}
-        onClose={() => navigate('/mon-compte/documents')}
+        onClose={() => navigate('/mon-compte/apps/zifek-documents')}
         onDelete={handleDelete}
         onDuplicate={handleDuplicate}
         showFormButton={false}

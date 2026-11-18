@@ -19,6 +19,7 @@ const RESOURCE_LINKS = [
   { label: 'Blog', to: '/blog', icon: 'ri-article-line' },
   { label: 'Documentation', to: '/documentation', icon: 'ri-book-open-line' },
   { label: 'API', to: '/api', icon: 'ri-terminal-line' },
+  { label: 'Monde virtuel 3D', to: '/monde-virtuel', icon: 'ri-earth-line' },
   { label: 'Communauté', to: '/communaute', icon: 'ri-team-line' },
   { label: 'Status', to: '/status', icon: 'ri-pulse-line' },
 ];
