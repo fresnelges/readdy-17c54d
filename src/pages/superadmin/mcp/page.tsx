@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
+import { useAuth } from '@/hooks/useAuth';
 
 interface McpToken {
   id: number;
@@ -53,7 +54,40 @@ function formatDate(value: string | null): string {
  * cloisonné (cluster) sur un seul commerce — l'agent Claude / Codex ne peut
  * lire ni écrire les données d'un autre commerce.
  */
+interface McpCommerceStat {
+  user_id: number;
+  merchant: string;
+  total: number;
+  ok: number;
+  errors: number;
+  forbidden: number;
+  tools: Record<string, number>;
+  last_call_at: string | null;
+  active_tokens: number;
+}
+
+interface McpCallRow {
+  id: number;
+  user_id: number;
+  tool: string;
+  status: string;
+  created_at: string | null;
+  merchant: string;
+}
+
+interface McpJournal {
+  days: number;
+  totals: { calls: number; errors: number; merchants: number; active_tokens: number };
+  byCommerce: McpCommerceStat[];
+  tools: { tool: string; total: number; errors: number }[];
+  recent: McpCallRow[];
+}
+
 export default function SuperAdminMcpPage() {
+  const { user } = useAuth();
+  const [journal, setJournal] = useState<McpJournal | null>(null);
+  const [journalLoading, setJournalLoading] = useState(false);
+  const [search, setSearch] = useState('');
   const [tokens, setTokens] = useState<McpToken[]>([]);
   const [merchants, setMerchants] = useState<Record<number, Merchant>>({});
   const [loading, setLoading] = useState(true);
@@ -61,7 +95,6 @@ export default function SuperAdminMcpPage() {
   const [notice, setNotice] = useState<string | null>(null);
 
   const [directory, setDirectory] = useState<Merchant[]>([]);
-  const [search, setSearch] = useState('');
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [label, setLabel] = useState('Claude Desktop');
   const [scopes, setScopes] = useState<string[]>(SCOPE_META.map((s) => s.key));
@@ -71,13 +104,28 @@ export default function SuperAdminMcpPage() {
   const mcpUrl = `${import.meta.env.VITE_PUBLIC_SUPABASE_URL}/functions/v1/zifek-mcp`;
 
   const call = useCallback(async (body: Record<string, unknown>) => {
-    const { data, error: fnError } = await supabase.functions.invoke('mcp-admin', { body });
+    const { data, error: fnError } = await supabase.functions.invoke('mcp-admin', {
+      body: { ...body, callerId: user?.id ?? 0 },
+    });
     if (fnError) throw new Error(fnError.message || 'Appel impossible');
     if (data && typeof data === 'object' && 'error' in data) {
       throw new Error(String((data as { error: unknown }).error));
     }
     return data as Record<string, unknown>;
-  }, []);
+  }, [user?.id]);
+
+  /** Charge le journal des appels MCP (volume, outils, erreurs) sur 30 jours. */
+  const loadJournal = useCallback(async (days = 30) => {
+    setJournalLoading(true);
+    try {
+      const data = await call({ action: 'calls', days, limit: 150 });
+      setJournal(data as unknown as McpJournal);
+    } catch {
+      setJournal(null);
+    } finally {
+      setJournalLoading(false);
+    }
+  }, [call]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -104,7 +152,8 @@ export default function SuperAdminMcpPage() {
 
   useEffect(() => {
     void load();
-  }, [load]);
+    void loadJournal();
+  }, [load, loadJournal]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -459,6 +508,141 @@ export default function SuperAdminMcpPage() {
             </ul>
           )}
         </div>
+      </div>
+
+      {/* ── Journal des appels MCP par commerce ── */}
+      <div className="mt-6 rounded-xl border border-background-200/70 bg-background-50 overflow-hidden">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b border-background-200/60">
+          <div className="min-w-0">
+            <h3 className="text-sm font-bold font-heading text-foreground-950 flex items-center gap-1.5">
+              <i className="ri-history-line text-secondary-600"></i>
+              Journal des appels MCP
+            </h3>
+            <p className="text-[11px] text-foreground-500 mt-0.5">
+              Volume, outils utilisés et erreurs — {journal?.days ?? 30} derniers jours.
+            </p>
+          </div>
+          <div className="flex items-center gap-1.5">
+            {[7, 30, 90].map((d) => (
+              <button
+                key={d}
+                onClick={() => void loadJournal(d)}
+                className={`px-2.5 py-1.5 rounded-full text-[10px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                  (journal?.days ?? 30) === d
+                    ? 'bg-foreground-950 text-background-50'
+                    : 'bg-background-100 text-foreground-600 hover:bg-background-200/70'
+                }`}
+              >
+                {d} j
+              </button>
+            ))}
+            <button
+              onClick={() => void loadJournal(journal?.days ?? 30)}
+              className="w-7 h-7 rounded-full bg-background-100 text-foreground-600 flex items-center justify-center cursor-pointer hover:bg-background-200/70"
+              title="Actualiser le journal"
+            >
+              <i className="ri-refresh-line text-xs"></i>
+            </button>
+          </div>
+        </div>
+
+        {journalLoading ? (
+          <div className="flex items-center justify-center py-12">
+            <i className="ri-loader-4-line animate-spin text-xl text-foreground-400"></i>
+          </div>
+        ) : !journal || journal.totals.calls === 0 ? (
+          <div className="flex flex-col items-center justify-center py-12 px-6 text-center">
+            <div className="w-11 h-11 rounded-xl bg-background-100 flex items-center justify-center mb-2.5">
+              <i className="ri-history-line text-lg text-foreground-400"></i>
+            </div>
+            <p className="text-xs text-foreground-600">Aucun appel enregistré sur cette période.</p>
+            <p className="text-[11px] text-foreground-400 mt-1">Dès qu’un agent utilisera son jeton, ses actions apparaîtront ici.</p>
+          </div>
+        ) : (
+          <>
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5 p-4 border-b border-background-200/60">
+              {[
+                { icon: 'ri-pulse-line', label: 'Appels', value: journal.totals.calls, tone: 'bg-primary-100 text-primary-700' },
+                { icon: 'ri-error-warning-line', label: 'Erreurs', value: journal.totals.errors, tone: 'bg-red-50 text-red-600' },
+                { icon: 'ri-store-2-line', label: 'Commerces actifs', value: journal.totals.merchants, tone: 'bg-secondary-100 text-secondary-700' },
+                { icon: 'ri-key-2-line', label: 'Jetons actifs', value: journal.totals.active_tokens, tone: 'bg-accent-100 text-accent-700' },
+              ].map((kpi) => (
+                <div key={kpi.label} className="rounded-lg border border-background-200/70 bg-background-50 p-2.5">
+                  <div className={`w-6 h-6 rounded-md flex items-center justify-center mb-1 ${kpi.tone}`}>
+                    <i className={`${kpi.icon} text-[11px]`}></i>
+                  </div>
+                  <p className="text-base font-bold font-heading text-foreground-950 tabular-nums">{kpi.value}</p>
+                  <p className="text-[10px] text-foreground-500">{kpi.label}</p>
+                </div>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-0">
+              {/* Par commerce */}
+              <div className="lg:col-span-2 border-b lg:border-b-0 lg:border-r border-background-200/60">
+                <p className="px-4 pt-3 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-foreground-400">
+                  Volume par commerce
+                </p>
+                <ul className="divide-y divide-background-200/50">
+                  {journal.byCommerce.map((row) => (
+                    <li key={row.user_id} className="px-4 py-2.5 flex items-center gap-2 flex-wrap">
+                      <div className="min-w-0 flex-1">
+                        <p className="text-[11px] font-semibold text-foreground-900 truncate">{row.merchant}</p>
+                        <p className="text-[10px] text-foreground-400 truncate">
+                          {Object.entries(row.tools).slice(0, 3).map(([t, n]) => `${t} (${n})`).join(' · ') || '—'}
+                        </p>
+                      </div>
+                      <span className="px-1.5 py-0.5 rounded-full bg-background-100 text-[9px] font-semibold text-foreground-600 whitespace-nowrap">
+                        {row.total} appel(s)
+                      </span>
+                      {row.errors > 0 && (
+                        <span className="px-1.5 py-0.5 rounded-full bg-red-50 text-[9px] font-semibold text-red-600 whitespace-nowrap">
+                          {row.errors} err.
+                        </span>
+                      )}
+                      <span className="text-[9px] text-foreground-400 whitespace-nowrap w-full sm:w-auto sm:text-right">
+                        {formatDate(row.last_call_at)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              {/* Outils + derniers appels */}
+              <div>
+                <p className="px-4 pt-3 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-foreground-400">
+                  Outils les plus utilisés
+                </p>
+                <ul className="px-4 pb-3 space-y-1">
+                  {journal.tools.slice(0, 6).map((tool) => (
+                    <li key={tool.tool} className="flex items-center gap-2 text-[10px]">
+                      <span className="min-w-0 flex-1 truncate text-foreground-700">{tool.tool}</span>
+                      <span className="text-foreground-900 font-semibold tabular-nums">{tool.total}</span>
+                      {tool.errors > 0 && <span className="text-red-500 tabular-nums">{tool.errors} err.</span>}
+                    </li>
+                  ))}
+                </ul>
+                <p className="px-4 pt-2 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-foreground-400 border-t border-background-200/60">
+                  Derniers appels
+                </p>
+                <ul className="px-4 pb-3 space-y-1 max-h-48 overflow-y-auto">
+                  {journal.recent.slice(0, 12).map((callRow) => {
+                    const failed = (callRow.status || '').toLowerCase() !== 'ok';
+                    return (
+                      <li key={callRow.id} className="flex items-center gap-2 text-[10px]">
+                        <span className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${failed ? 'bg-red-400' : 'bg-accent-500'}`}></span>
+                        <span className="min-w-0 flex-1 truncate text-foreground-700">
+                          {callRow.merchant} · {callRow.tool}
+                        </span>
+                        <span className="text-foreground-400 whitespace-nowrap">{formatDate(callRow.created_at)}</span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            </div>
+          </>
+        )}
       </div>
 
       {/* Secret affiché une seule fois */}

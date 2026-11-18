@@ -1,13 +1,9 @@
 // Zifek — API partenaire WORLD LIFE 3D (serveur à serveur, lecture seule)
 // Authentification : en-tête `x-api-key`, ou `Authorization: Bearer <clé>`.
-//
-// ROUTAGE — l'adresse d'une fonction serveur ne supporte pas de sous-chemin
-// (`/functions/v1/world-life-api/v1/health` est rejeté par la passerelle avec
-// `FUNCTION_NOT_FOUND`). La route logique est donc lue, dans cet ordre :
-//   1. `?route=/stores/12/products` (forme recommandée pour le jeu)
-//   2. `?path=` / `?endpoint=` / en-tête `x-wl3d-route`
-//   3. `?resource=stores&id=12&sub=products`
-//   4. le chemin de l'URL, si un sous-chemin arrive malgré tout (domaine dédié)
+// La route logique est lue dans `?route=` (recommandé), sinon `?path=`,
+// `?resource=` ou le chemin de l'URL.
+// L'identifiant de boutique accepte : l'id numérique, `ZFK-123` ou le slug
+// (user_name) de la boutique — l'ancien format renvoyait 400 sur un slug.
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
 const CORS = {
@@ -121,6 +117,29 @@ function toInt(value: string | null | undefined): number {
   return Number.isFinite(n) && n > 0 ? n : 0;
 }
 
+/**
+ * Résout une boutique depuis son id (123), son code (ZFK-123) ou son slug
+ * (user_name). C'est ce qui évite le 400 « invalid_store_id » lorsque le jeu
+ * interroge /stores/afrosouk/products.
+ */
+async function resolveStoreId(supabase: Db, raw: string): Promise<number> {
+  const direct = toInt(raw);
+  if (direct) {
+    const { data } = await supabase.from('users').select('id').eq('id', direct).maybeSingle();
+    if (data?.id) return Number(data.id);
+  }
+  let slug = String(raw || '').trim();
+  try { slug = decodeURIComponent(slug); } catch { /* déjà décodé */ }
+  slug = slug.replace(/^ZFK-?/i, '').trim();
+  if (!slug) return 0;
+  const { data } = await supabase
+    .from('users')
+    .select('id')
+    .ilike('user_name', slug)
+    .maybeSingle();
+  return data?.id ? Number(data.id) : 0;
+}
+
 function mapAccountType(rawName: string | null, typeId: number | null): string {
   const name = (rawName || '').toLowerCase();
   if (name.includes('marketplace')) return 'marketplace';
@@ -166,8 +185,7 @@ function buildStorePayload(
   store: Row,
   partnership: Row | null,
   geo: GeoLookups,
-  productCount: number,
-  serviceCount: number,
+  counts: { products: number; services: number; forms: number; bookings: number },
 ): Row {
   const typeId = store.typecompte != null ? Number(store.typecompte) : null;
   const typeName = typeId != null ? geo.typeMap.get(String(typeId)) || null : null;
@@ -194,8 +212,10 @@ function buildStorePayload(
     hours: store.horaires_json || store.horaires || null,
     partnership_status: permissions.status || 'not_registered',
     publication_status: Number(store.active) === 1 || store.active === true ? 'published' : 'inactive',
-    products_count: productCount,
-    services_count: serviceCount,
+    products_count: counts.products,
+    services_count: counts.services,
+    forms_count: counts.forms,
+    bookings_count: counts.bookings,
     updated_at: permissions.updated_at || null,
   };
 }
@@ -208,22 +228,27 @@ async function fetchPartnerships(supabase: Db, ownerIds: number[]): Promise<Map<
   return map;
 }
 
-async function countByOwner(
-  supabase: Db,
-  table: string,
-  ownerIds: number[],
-  onlyActive: boolean,
-): Promise<Map<number, number>> {
-  const map = new Map<number, number>();
-  if (!ownerIds.length) return map;
-  let query = supabase.from(table).select('owner').in('owner', ownerIds);
-  if (onlyActive) query = query.eq('status', 'active');
-  const { data } = await query.limit(5000);
-  (data || []).forEach((row: Row) => {
-    const owner = Number(row.owner);
-    map.set(owner, (map.get(owner) || 0) + 1);
+/** Vendors rattachés à une marketplace (accès vendeur + comptes liés). */
+async function vendorIdsOf(supabase: Db, marketplaceId: number): Promise<number[]> {
+  const ids = new Set<number>();
+  const { data: acces } = await supabase
+    .from('appvendeur_acces')
+    .select('idvendeur')
+    .eq('idcommerce', marketplaceId);
+  (acces || []).forEach((r: Row) => {
+    const id = Number(r.idvendeur);
+    if (id) ids.add(id);
   });
-  return map;
+  const { data: linked } = await supabase
+    .from('users')
+    .select('id')
+    .eq('idcommerce', marketplaceId);
+  (linked || []).forEach((r: Row) => {
+    const id = Number(r.id);
+    if (id && id !== marketplaceId) ids.add(id);
+  });
+  ids.delete(marketplaceId);
+  return [...ids];
 }
 
 function productStatus(stock: unknown): string {
@@ -238,7 +263,7 @@ function mapProduct(row: Row): Row {
   return {
     product_id: `ZFK-P-${row.id}`,
     internal_id: row.id,
-    store_id: `ZFK-${row.owner}`,
+    store_id: `ZFK-${row.owner || row.idcommerce}`,
     name: row.name,
     description: row.description || null,
     images,
@@ -252,19 +277,35 @@ function mapProduct(row: Row): Row {
   };
 }
 
-function mapService(row: Row): Row {
+function mapService(row: Row, source: 'services' | 'nos'): Row {
+  const owner = row.owner || row.idcommerce;
   return {
     service_id: `ZFK-S-${row.id}`,
     internal_id: row.id,
-    store_id: `ZFK-${row.owner}`,
+    store_id: `ZFK-${owner}`,
     name: row.titre || `Service ${row.id}`,
     description: row.description || row.detailssup || null,
     images: [resolveImage(row.product_image)].filter(Boolean),
     price: row.prix != null ? Number(row.prix) : null,
-    currency: 'MAD',
+    currency: row.currency || row.monaie || 'MAD',
     category: row.categorie_id || null,
-    availability: 'available',
+    availability: source === 'nos' && row.status ? String(row.status) : 'available',
     updated_at: row.created_at || null,
+  };
+}
+
+function mapForm(row: Row): Row {
+  return {
+    form_id: `ZFK-F-${row.id}`,
+    internal_id: row.id,
+    store_id: `ZFK-${row.commerceid || row.user_id}`,
+    title: row.title || `Formulaire ${row.id}`,
+    description: row.description || null,
+    cover_url: resolveImage(row.coverimage),
+    form_type_id: row.form_type_id || null,
+    direct_checkout: row.directcheckout === true,
+    url: `${MAIN_SITE}/forms/${row.id}`,
+    updated_at: row.updated_at || row.created_at || null,
   };
 }
 
@@ -288,23 +329,40 @@ async function logCall(
   }
 }
 
-async function readProducts(supabase: Db, ownerId: number, limit: number, offset: number) {
-  const { data, error } = await supabase
-    .from('product_items')
-    .select('*')
-    .eq('owner', ownerId)
-    .eq('status', 'active')
-    .order('updated_at', { ascending: false })
-    .range(offset, offset + limit - 1);
-  if (error) throw error;
-  const rows = (data || []) as Row[];
-  const ids = rows.map((r) => Number(r.id));
+/** Produits publiés de plusieurs commerces (boutique + vendeurs d'une marketplace). */
+async function readProducts(supabase: Db, ownerIds: number[], limit: number, offset: number) {
+  const ids = ownerIds.filter((n) => Number.isFinite(n) && n > 0);
+  if (!ids.length) return [];
+  const [byOwner, byCommerce] = await Promise.all([
+    supabase
+      .from('product_items')
+      .select('*')
+      .in('owner', ids)
+      .eq('status', 'active')
+      .order('updated_at', { ascending: false })
+      .limit(offset + limit),
+    supabase
+      .from('product_items')
+      .select('*')
+      .in('idcommerce', ids)
+      .eq('status', 'active')
+      .order('updated_at', { ascending: false })
+      .limit(offset + limit),
+  ]);
+  const merged = new Map<number, Row>();
+  [...(byOwner.data || []), ...(byCommerce.data || [])].forEach((row: Row) => {
+    const id = Number(row.id);
+    if (id && !merged.has(id)) merged.set(id, row);
+  });
+  const rows = [...merged.values()].slice(offset, offset + limit);
+
+  const productIds = rows.map((r) => Number(r.id));
   const variantsByProduct = new Map<number, Row[]>();
-  if (ids.length) {
+  if (productIds.length) {
     const { data: variants } = await supabase
       .from('product_variants')
       .select('product_id, name, options, sort_order')
-      .in('product_id', ids);
+      .in('product_id', productIds);
     (variants || []).forEach((v: Row) => {
       const pid = Number(v.product_id);
       const list = variantsByProduct.get(pid) || [];
@@ -319,36 +377,131 @@ async function readProducts(supabase: Db, ownerId: number, limit: number, offset
   });
 }
 
-async function readServices(supabase: Db, ownerId: number, limit: number, offset: number) {
-  const { data, error } = await supabase
-    .from('services')
-    .select('*')
-    .eq('owner', ownerId)
-    .order('created_at', { ascending: false })
-    .range(offset, offset + limit - 1);
-  if (error) throw error;
-  return ((data || []) as Row[]).map(mapService);
+/** Annonces marketplace publiées (catalogue du marketplace lui-même). */
+async function readMarketplaceListings(
+  supabase: Db,
+  store: Row,
+  vendorNames: string[],
+  limit: number,
+  offset: number,
+) {
+  const names = new Set<string>();
+  [store.user_name, store.nomcommerce, store.name].forEach((v) => {
+    if (typeof v === 'string' && v.trim()) names.add(v.trim());
+  });
+  vendorNames.forEach((v) => { if (v && v.trim()) names.add(v.trim()); });
+
+  const queries = [
+    supabase.from('annonce').select('*').eq('publique', 1).eq('idvendeur', Number(store.id)).limit(offset + limit),
+  ];
+  if (names.size) {
+    queries.push(
+      supabase.from('annonce').select('*').eq('publique', 1).in('owner', [...names]).limit(offset + limit),
+    );
+  }
+  const results = await Promise.all(queries);
+  const merged = new Map<number, Row>();
+  results.forEach(({ data }) => {
+    (data || []).forEach((row: Row) => {
+      const id = Number(row.id);
+      if (id && !merged.has(id)) merged.set(id, row);
+    });
+  });
+  return [...merged.values()]
+    .sort((a, b) => String(b.created || '').localeCompare(String(a.created || '')))
+    .slice(offset, offset + limit)
+    .map((row) => ({
+      product_id: `ZFK-A-${row.id}`,
+      internal_id: row.id,
+      store_id: `ZFK-${store.id}`,
+      name: row.titre || `Annonce ${row.id}`,
+      description: row.description || null,
+      images: [resolveImage(row.image)].filter(Boolean),
+      price: row.prix != null ? Number(row.prix) : null,
+      currency: store.monaie || 'MAD',
+      category: row.idcategorie || null,
+      stock_status: row.disponible === false || row.disponible === 0 ? 'out_of_stock' : 'in_stock',
+      product_status: 'active',
+      listing_type: row.type || null,
+      city: row.ville || null,
+      variants: [] as Row[],
+      updated_at: row.created || null,
+    }));
 }
 
-async function vendorIdsOf(supabase: Db, marketplaceId: number): Promise<number[]> {
-  const ids = new Set<number>();
-  const { data: acces } = await supabase
-    .from('appvendeur_acces')
-    .select('idvendeur')
-    .eq('idcommerce', marketplaceId);
-  (acces || []).forEach((r: Row) => {
-    const id = Number(r.idvendeur);
-    if (id) ids.add(id);
+/** Services publiés : table historique `services` + `nospartenairesservices`. */
+async function readServices(supabase: Db, ownerIds: number[], limit: number, offset: number) {
+  const ids = ownerIds.filter((n) => Number.isFinite(n) && n > 0);
+  if (!ids.length) return [];
+  const [legacy, modern, modernCommerce] = await Promise.all([
+    supabase.from('services').select('*').in('owner', ids).limit(offset + limit),
+    supabase.from('nospartenairesservices').select('*').in('owner', ids).limit(offset + limit),
+    supabase.from('nospartenairesservices').select('*').in('idcommerce', ids).limit(offset + limit),
+  ]);
+  const merged = new Map<string, Row>();
+  (legacy.data || []).forEach((row: Row) => merged.set(`s-${row.id}`, mapService(row, 'services')));
+  (modern.data || []).forEach((row: Row) => merged.set(`n-${row.id}`, mapService(row, 'nos')));
+  (modernCommerce.data || []).forEach((row: Row) => merged.set(`n-${row.id}`, mapService(row, 'nos')));
+  return [...merged.values()].slice(offset, offset + limit);
+}
+
+/** Formulaires du commerce (contact, réservation, commande…). */
+async function readForms(supabase: Db, ownerIds: number[], limit: number, offset: number) {
+  const ids = ownerIds.filter((n) => Number.isFinite(n) && n > 0);
+  if (!ids.length) return [];
+  const [byCommerce, byUser] = await Promise.all([
+    supabase.from('forms').select('*').in('commerceid', ids).limit(offset + limit),
+    supabase.from('forms').select('*').in('user_id', ids).limit(offset + limit),
+  ]);
+  const merged = new Map<number, Row>();
+  [...(byCommerce.data || []), ...(byUser.data || [])].forEach((row: Row) => {
+    const id = Number(row.id);
+    if (id && !merged.has(id)) merged.set(id, row);
   });
-  const { data: linked } = await supabase
-    .from('users')
-    .select('id')
-    .eq('idcommerce', marketplaceId);
-  (linked || []).forEach((r: Row) => {
-    const id = Number(r.id);
-    if (id && id !== marketplaceId) ids.add(id);
-  });
-  return [...ids];
+  return [...merged.values()].slice(offset, offset + limit).map(mapForm);
+}
+
+/** Calendrier : services réservables + disponibilités. */
+async function readCalendar(supabase: Db, ownerIds: number[], limit: number, offset: number) {
+  const ids = ownerIds.filter((n) => Number.isFinite(n) && n > 0);
+  if (!ids.length) return [];
+  const { data: services } = await supabase
+    .from('booking_services')
+    .select('*')
+    .in('owner', ids)
+    .limit(offset + limit);
+  const rows = ((services || []) as Row[]).slice(offset, offset + limit);
+  const serviceIds = rows.map((r) => Number(r.id)).filter(Boolean);
+  const availabilityByService = new Map<number, Row[]>();
+  if (serviceIds.length) {
+    const { data: slots } = await supabase
+      .from('booking_availabilities')
+      .select('service_id, day_of_week, start_time, end_time')
+      .in('service_id', serviceIds);
+    (slots || []).forEach((s: Row) => {
+      const sid = Number(s.service_id);
+      const list = availabilityByService.get(sid) || [];
+      list.push({ day_of_week: s.day_of_week, start_time: s.start_time, end_time: s.end_time });
+      availabilityByService.set(sid, list);
+    });
+  }
+  return rows.map((row) => ({
+    booking_id: `ZFK-B-${row.id}`,
+    internal_id: row.id,
+    store_id: `ZFK-${row.owner}`,
+    service_name: row.service_name || `Réservation ${row.id}`,
+    description: row.description || null,
+    image: resolveImage(row.image),
+    duration: row.duration != null ? Number(row.duration) : null,
+    price: row.price != null ? Number(row.price) : null,
+    currency: row.currency || 'MAD',
+    location: row.location || null,
+    status: row.statut || 'active',
+    booking_kind: row.booking_kind || 'appointment',
+    booking_url: row.calendly_link || `${MAIN_SITE}/booking/${row.owner}`,
+    availability: availabilityByService.get(Number(row.id)) || [],
+    updated_at: row.created_at || null,
+  }));
 }
 
 const STORE_COLUMNS = 'id, nomcommerce, name, user_name, description, aboutus, Pays, Ville, adresse, telephone, image, imageaboutus, typecompte, active, monaie, horaires, horaires_json';
@@ -358,10 +511,13 @@ function routeList(): string[] {
     'GET /health',
     'GET /openapi.json',
     'GET /stores?limit=&cursor=&city=&account_type=&q=&updated_since=',
-    'GET /stores/{store_id}',
-    'GET /stores/{store_id}/products',
-    'GET /stores/{store_id}/services',
-    'GET /stores/{store_id}/eligibility',
+    'GET /stores/{store_id|slug}',
+    'GET /stores/{store_id|slug}/products',
+    'GET /stores/{store_id|slug}/services',
+    'GET /stores/{store_id|slug}/forms',
+    'GET /stores/{store_id|slug}/calendar',
+    'GET /stores/{store_id|slug}/catalog  (produits + services + formulaires + calendrier)',
+    'GET /stores/{store_id|slug}/eligibility',
     'GET /marketplaces/{store_id}/vendors',
     'GET /vendors/{vendor_id}',
     'GET /vendors/{vendor_id}/products',
@@ -376,11 +532,11 @@ function openApiDocument(baseUrl: string) {
     openapi: '3.1.0',
     info: {
       title: 'Zifek — API partenaire WORLD LIFE 3D',
-      version: '1.1.0',
+      version: '1.2.0',
       description:
-        'Lecture seule des boutiques consentantes, produits, services et vendeurs de marketplace. '
-        + 'L’adresse de la fonction n’accepte pas de sous-chemin : la route logique est transmise dans le paramètre `route`. '
-        + 'Exemple : `GET <base>?route=/stores&limit=50`.',
+        'Lecture seule des boutiques consentantes, produits, services, formulaires et calendrier. '
+        + 'Le paramètre {store_id} accepte l\'id numérique, ZFK-<id> ou le slug de la boutique. '
+        + 'Exemple : `GET <base>?route=/stores/afrosouk/products`.',
     },
     servers: [{ url: baseUrl, description: 'Base de la fonction. Utilisez ?route=… pour la route logique.' }],
     components: {
@@ -396,6 +552,9 @@ function openApiDocument(baseUrl: string) {
       '/stores/{store_id}': { get: { summary: 'Détail public d’une boutique' } },
       '/stores/{store_id}/products': { get: { summary: 'Produits publiés' } },
       '/stores/{store_id}/services': { get: { summary: 'Services publiés' } },
+      '/stores/{store_id}/forms': { get: { summary: 'Formulaires du commerce' } },
+      '/stores/{store_id}/calendar': { get: { summary: 'Services réservables et disponibilités' } },
+      '/stores/{store_id}/catalog': { get: { summary: 'Catalogue complet (produits, services, formulaires, calendrier)' } },
       '/stores/{store_id}/eligibility': { get: { summary: 'Éligibilité' } },
       '/marketplaces/{store_id}/vendors': { get: { summary: 'Vendeurs de la marketplace' } },
       '/vendors/{vendor_id}': { get: { summary: 'Fiche vendeur' } },
@@ -403,13 +562,6 @@ function openApiDocument(baseUrl: string) {
       '/sync': { get: { summary: 'Synchronisation incrémentale' } },
       '/webhooks/dispatch': { post: { summary: 'Livraison des événements signés' } },
     },
-    'x-webhook-events': [
-      'store.created', 'store.updated', 'store.deleted', 'store.published', 'store.suspended',
-      'partnership.activated', 'partnership.revoked',
-      'product.created', 'product.updated', 'product.deleted', 'product.stock_updated',
-      'service.created', 'service.updated', 'service.deleted',
-      'vendor.created', 'vendor.updated', 'vendor.deleted',
-    ],
   };
 }
 
@@ -448,7 +600,7 @@ Deno.serve(async (req: Request) => {
       return json({
         ok: true,
         service: 'zifek-world-life-api',
-        version: '1.1.0',
+        version: '1.2.0',
         key_configured: keys.length > 0,
         routing: 'query',
         routes: routeList(),
@@ -512,8 +664,13 @@ Deno.serve(async (req: Request) => {
         .in('id', ownerIds)
         .eq('active', 1);
 
-      const productCounts = await countByOwner(supabase, 'product_items', ownerIds, true);
-      const serviceCounts = await countByOwner(supabase, 'services', ownerIds, false);
+      const productRows = await supabase.from('product_items').select('owner').in('owner', ownerIds).limit(5000);
+      const serviceRows = await supabase.from('nospartenairesservices').select('owner').in('owner', ownerIds).limit(5000);
+      const formRows = await supabase.from('forms').select('commerceid').in('commerceid', ownerIds).limit(5000);
+      const bookingRows = await supabase.from('booking_services').select('owner').in('owner', ownerIds).limit(5000);
+
+      const count = (rowsIn: Row[], key: string, id: number) =>
+        rowsIn.filter((r) => Number(r[key]) === id).length;
       const partnershipByOwner = new Map<number, Row>();
       rows.forEach((r) => partnershipByOwner.set(Number(r.owner_id), r));
 
@@ -521,7 +678,12 @@ Deno.serve(async (req: Request) => {
         .filter((s) => String(s.nomcommerce || '').trim() !== '' || String(s.name || '').trim() !== '')
         .map((s) => {
           const id = Number(s.id);
-          return buildStorePayload(s, partnershipByOwner.get(id) || null, geo, productCounts.get(id) || 0, serviceCounts.get(id) || 0);
+          return buildStorePayload(s, partnershipByOwner.get(id) || null, geo, {
+            products: count((productRows.data || []) as Row[], 'owner', id),
+            services: count((serviceRows.data || []) as Row[], 'owner', id),
+            forms: count((formRows.data || []) as Row[], 'commerceid', id),
+            bookings: count((bookingRows.data || []) as Row[], 'owner', id),
+          });
         });
 
       const q = (url.searchParams.get('q') || '').toLowerCase().trim();
@@ -542,10 +704,14 @@ Deno.serve(async (req: Request) => {
     }
 
     if (root === 'stores' && segs.length >= 2) {
-      const currentStoreId = toInt(segs[1]);
+      const currentStoreId = await resolveStoreId(supabase, segs[1]);
       if (!currentStoreId) {
         await log(400);
-        return json({ error: 'invalid_store_id', message: 'Identifiant de boutique invalide.' }, 400);
+        return json({
+          error: 'invalid_store_id',
+          message: 'Boutique introuvable : utilisez son identifiant, ZFK-<id> ou son slug (user_name).',
+          received: segs[1],
+        }, 400);
       }
       const geo = await loadGeoLookups(supabase);
 
@@ -597,14 +763,39 @@ Deno.serve(async (req: Request) => {
         }, 403);
       }
 
+      const vendors = await vendorIdsOf(supabase, currentStoreId);
+      const ownerIds = [currentStoreId, ...vendors];
+
       if (segs[2] === 'products') {
         if (!shareProducts) {
           await log(200);
           return json({ data: [], cursor: String(offset), has_more: false, total: 0 });
         }
-        const products = await readProducts(supabase, currentStoreId, limit, offset);
+        const products = await readProducts(supabase, ownerIds, limit, offset);
+        let data = products;
+        let total = products.length;
+        // Une marketplace diffuse aussi ses propres annonces.
+        if (mapAccountType(geo.typeMap.get(String(storeRow.typecompte)) || null, Number(storeRow.typecompte)) === 'marketplace') {
+          const vendorNames: string[] = [];
+          if (vendors.length) {
+            const { data: vendorUsers } = await supabase
+              .from('users')
+              .select('user_name, nomcommerce, name')
+              .in('id', vendors);
+            ((vendorUsers || []) as Row[]).forEach((v) => {
+              [v.user_name, v.nomcommerce, v.name].forEach((val) => {
+                if (typeof val === 'string' && val.trim()) vendorNames.push(val.trim());
+              });
+            });
+          }
+          const listings = await readMarketplaceListings(supabase, storeRow, vendorNames, limit, offset);
+          const seen = new Set(data.map((p) => String(p.product_id)));
+          const extra = listings.filter((l) => !seen.has(String(l.product_id)));
+          data = [...data, ...extra].slice(0, limit);
+          total = data.length;
+        }
         await log(200);
-        return json({ data: products, cursor: String(offset + products.length), has_more: products.length === limit });
+        return json({ data, cursor: String(offset + data.length), has_more: data.length === limit, total });
       }
 
       if (segs[2] === 'services') {
@@ -612,14 +803,44 @@ Deno.serve(async (req: Request) => {
           await log(200);
           return json({ data: [], cursor: String(offset), has_more: false, total: 0 });
         }
-        const services = await readServices(supabase, currentStoreId, limit, offset);
+        const services = await readServices(supabase, ownerIds, limit, offset);
         await log(200);
         return json({ data: services, cursor: String(offset + services.length), has_more: services.length === limit });
       }
 
-      const productCounts = await countByOwner(supabase, 'product_items', [currentStoreId], true);
-      const serviceCounts = await countByOwner(supabase, 'services', [currentStoreId], false);
-      const payload = buildStorePayload(storeRow, partnership, geo, productCounts.get(currentStoreId) || 0, serviceCounts.get(currentStoreId) || 0);
+      if (segs[2] === 'forms') {
+        const forms = await readForms(supabase, ownerIds, limit, offset);
+        await log(200);
+        return json({ data: forms, cursor: String(offset + forms.length), has_more: forms.length === limit });
+      }
+
+      if (segs[2] === 'calendar') {
+        const calendar = await readCalendar(supabase, ownerIds, limit, offset);
+        await log(200);
+        return json({ data: calendar, cursor: String(offset + calendar.length), has_more: calendar.length === limit });
+      }
+
+      if (segs[2] === 'catalog') {
+        const [products, services, forms, calendar] = await Promise.all([
+          shareProducts ? readProducts(supabase, ownerIds, limit, offset) : Promise.resolve([]),
+          shareServices ? readServices(supabase, ownerIds, limit, offset) : Promise.resolve([]),
+          readForms(supabase, ownerIds, limit, offset),
+          readCalendar(supabase, ownerIds, limit, offset),
+        ]);
+        await log(200);
+        return json({ products, services, forms, calendar });
+      }
+
+      const productCount = (await readProducts(supabase, ownerIds, 200, 0)).length;
+      const serviceCount = (await readServices(supabase, ownerIds, 200, 0)).length;
+      const formCount = (await readForms(supabase, ownerIds, 200, 0)).length;
+      const bookingCount = (await readCalendar(supabase, ownerIds, 200, 0)).length;
+      const payload = buildStorePayload(storeRow, partnership, geo, {
+        products: productCount,
+        services: serviceCount,
+        forms: formCount,
+        bookings: bookingCount,
+      });
       await log(200);
       return json(payload);
     }
@@ -636,8 +857,8 @@ Deno.serve(async (req: Request) => {
         .from('users')
         .select('id, nomcommerce, name, user_name, description, aboutus, image, active, typecompte')
         .in('id', vendorIds);
-      const counts = await countByOwner(supabase, 'product_items', vendorIds, true);
-      const serviceCounts = await countByOwner(supabase, 'services', vendorIds, false);
+      const productRows = await supabase.from('product_items').select('owner').in('owner', vendorIds).limit(5000);
+      const serviceRows = await supabase.from('nospartenairesservices').select('owner').in('owner', vendorIds).limit(5000);
       const rows = ((vendors || []) as Row[]).map((v) => ({
         marketplace_id: `ZFK-${marketplaceId}`,
         vendor_id: `ZFK-${v.id}`,
@@ -647,8 +868,8 @@ Deno.serve(async (req: Request) => {
         vendor_description: v.description || v.aboutus || null,
         vendor_status: Number(v.active) === 1 || v.active === true ? 'active' : 'inactive',
         account_type: mapAccountType(geo.typeMap.get(String(v.typecompte)) || null, Number(v.typecompte)),
-        products_count: counts.get(Number(v.id)) || 0,
-        services_count: serviceCounts.get(Number(v.id)) || 0,
+        products_count: ((productRows.data || []) as Row[]).filter((p) => Number(p.owner) === Number(v.id)).length,
+        services_count: ((serviceRows.data || []) as Row[]).filter((p) => Number(p.owner) === Number(v.id)).length,
         public_url: `${MAIN_SITE}/vendeur/${v.user_name || v.id}`,
       }));
       await log(200);
@@ -668,12 +889,12 @@ Deno.serve(async (req: Request) => {
         return json({ error: 'vendor_not_found', message: 'Vendeur introuvable.' }, 404);
       }
       if (segs[2] === 'products') {
-        const products = await readProducts(supabase, vendorId, limit, offset);
+        const products = await readProducts(supabase, [vendorId], limit, offset);
         await log(200);
         return json({ data: products, cursor: String(offset + products.length), has_more: products.length === limit });
       }
-      const counts = await countByOwner(supabase, 'product_items', [vendorId], true);
-      const serviceCounts = await countByOwner(supabase, 'services', [vendorId], false);
+      const products = await readProducts(supabase, [vendorId], 200, 0);
+      const services = await readServices(supabase, [vendorId], 200, 0);
       await log(200);
       return json({
         vendor_id: `ZFK-${vendorId}`,
@@ -686,8 +907,8 @@ Deno.serve(async (req: Request) => {
         account_type: mapAccountType(geo.typeMap.get(String(vendor.typecompte)) || null, Number(vendor.typecompte)),
         city: geoName(vendor.Ville, geo.villeMap),
         country: geoName(vendor.Pays, geo.paysMap),
-        products_count: counts.get(vendorId) || 0,
-        services_count: serviceCounts.get(vendorId) || 0,
+        products_count: products.length,
+        services_count: services.length,
         public_url: `${MAIN_SITE}/vendeur/${vendor.user_name || vendorId}`,
       });
     }

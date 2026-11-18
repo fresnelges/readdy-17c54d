@@ -85,6 +85,8 @@ export default function OrdersPage() {
   const [employees, setEmployees] = useState<CoreEmployee[]>([]);
   const [coreOrderStatuses, setCoreOrderStatuses] = useState<CoreStatus[]>([]);
   const [attrBusy, setAttrBusy] = useState<number | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<CommandeRow | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const { equivalence } = useDisplayCurrency(user?.monaie || 'MAD');
   const company = useCompanyProfile();
 
@@ -116,6 +118,8 @@ export default function OrdersPage() {
         .from('commande')
         .select('*')
         .eq('idvendeur', commerceId)
+        // Les commandes placées à la corbeille ne sont plus comptabilisées.
+        .is('deleted_at', null)
         .order('date_time', { ascending: false });
 
       if (statusFilter !== 'all') {
@@ -211,6 +215,34 @@ export default function OrdersPage() {
       setActionMsg("Impossible de créer le fichier Excel. Réessayez.");
     } finally {
       setCreatingExcel(false);
+    }
+  };
+
+  /**
+   * Supprime une commande du compte du commerçant.
+   * La ligne part en corbeille (30 jours) : elle disparaît des listes et des
+   * statistiques, mais reste récupérable par le SuperAdmin.
+   */
+  const deleteOrder = async () => {
+    if (!deleteTarget || !commerceId) return;
+    setDeleting(true);
+    setActionMsg(null);
+    try {
+      const { error: delError } = await supabase
+        .from('commande')
+        .update({ deleted_at: new Date().toISOString(), deleted_by: commerceId })
+        .eq('id', deleteTarget.id)
+        .eq('idvendeur', commerceId);
+      if (delError) throw delError;
+      setOrders((prev) => prev.filter((o) => o.id !== deleteTarget.id));
+      window.dispatchEvent(new Event('orders-changed'));
+      logOrderAction('delete', deleteTarget.id, 'order', { deleted: true });
+      setActionMsg(`Commande #${deleteTarget.id} supprimée (récupérable 30 jours par l'administration).`);
+      setDeleteTarget(null);
+    } catch (err: unknown) {
+      setActionMsg(err instanceof Error ? err.message : 'Suppression impossible.');
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -680,6 +712,15 @@ export default function OrdersPage() {
                           <i className="ri-download-cloud-2-line"></i>Commande digitale
                         </span>
                       )}
+                      <button
+                        type="button"
+                        onClick={(e) => { e.stopPropagation(); setDeleteTarget(order); }}
+                        className="ml-auto flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold bg-red-50 text-red-600 hover:bg-red-100 transition-colors cursor-pointer whitespace-nowrap"
+                        title="Supprimer cette commande"
+                      >
+                        <i className="ri-delete-bin-line"></i>
+                        Supprimer
+                      </button>
                     </div>
                     <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-4 text-sm">
                       {order.email && (
@@ -798,6 +839,48 @@ export default function OrdersPage() {
       {orders.length > 0 && (
         <div className="flex items-center justify-between mt-4 text-sm text-foreground-500">
           <span>{orders.length} commande{orders.length > 1 ? 's' : ''}</span>
+        </div>
+      )}
+
+      {deleteTarget && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center p-4">
+          <div className="absolute inset-0 bg-foreground-950/50" onClick={() => (deleting ? undefined : setDeleteTarget(null))} aria-hidden="true"></div>
+          <div className="relative w-full max-w-md bg-background-50 rounded-xl border border-background-200/70 p-5 max-h-[92vh] overflow-y-auto">
+            <div className="flex items-start gap-3 mb-3">
+              <span className="w-10 h-10 rounded-full bg-red-50 text-red-600 flex items-center justify-center flex-shrink-0">
+                <i className="ri-alert-line text-lg"></i>
+              </span>
+              <div className="min-w-0">
+                <h3 className="text-sm font-bold font-heading text-foreground-950">Supprimer la commande #{deleteTarget.id} ?</h3>
+                <p className="text-xs text-foreground-500 mt-0.5">
+                  {deleteTarget.nomclient || 'Client'} · {toAmount(deleteTarget.totalttc).toLocaleString()} {deleteTarget.monaie || user?.monaie || 'MAD'}
+                </p>
+              </div>
+            </div>
+            <div className="rounded-lg bg-red-50/70 border border-red-200/60 px-3 py-2.5 text-[11px] text-red-700 mb-4">
+              La commande disparaîtra de vos listes et ne sera plus comptabilisée dans vos statistiques.
+              Elle restera récupérable <strong>30 jours</strong> par l&apos;administration avant suppression définitive.
+            </div>
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(null)}
+                disabled={deleting}
+                className="px-4 py-2.5 rounded-full bg-background-100 text-foreground-700 text-sm font-medium whitespace-nowrap cursor-pointer hover:bg-background-200/70 disabled:opacity-60"
+              >
+                Annuler
+              </button>
+              <button
+                type="button"
+                onClick={() => void deleteOrder()}
+                disabled={deleting}
+                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-full bg-red-600 text-white text-sm font-semibold whitespace-nowrap cursor-pointer hover:bg-red-700 disabled:opacity-60"
+              >
+                {deleting ? <i className="ri-loader-4-line animate-spin"></i> : <i className="ri-delete-bin-line"></i>}
+                Supprimer la commande
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

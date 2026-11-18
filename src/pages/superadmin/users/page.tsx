@@ -326,6 +326,15 @@ export default function SuperAdminUsersPage() {
         <UserDetailModal
           userId={selectedUser.id}
           onClose={() => setSelectedUser(null)}
+          onRequestDelete={(target) => {
+            setSelectedUser(null);
+            setDeleteTarget({
+              id: target.id,
+              name: target.name,
+              nomcommerce: target.nomcommerce,
+              email: target.email,
+            } as User);
+          }}
           onAccountTypeSaved={(typeId, label) => {
             setUsers((prev) => prev.map((u) => (u.id === selectedUser.id ? { ...u, typecompte: typeId, type: label } : u)));
           }}

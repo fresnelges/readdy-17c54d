@@ -86,14 +86,15 @@ async function loadCoreDashboardData(orgId: number, commerceId: number | null, c
   try {
     const { data } = await supabase
       .from('commande')
-      .select('totalttc, statut, created_at')
+      .select('totalttc, statut_com_vendeur, date_time')
       .eq('idvendeur', commerceId)
-      .gte('created_at', t0)
-      .lte('created_at', t1);
-    const rows = (data || []) as { totalttc: string | null; statut: string | null }[];
+      .is('deleted_at', null)
+      .gte('date_time', t0)
+      .lte('date_time', t1);
+    const rows = (data || []) as { totalttc: string | null; statut_com_vendeur: string | null }[];
     today.orders = rows.length;
     today.sales = rows.length;
-    today.payments = rows.filter((r) => (r.statut || '').toLowerCase().includes('pay')).length;
+    today.payments = rows.filter((r) => (r.statut_com_vendeur || '').toLowerCase().includes('pay')).length;
   } catch { /* module absent */ }
 
   // ── Tâches du jour (événements calendrier type task) ──

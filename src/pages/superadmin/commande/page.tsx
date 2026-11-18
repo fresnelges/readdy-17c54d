@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { supabase } from '@/lib/supabase';
+import { useAuth } from '@/hooks/useAuth';
 
 // ─────────────────────────────────────────────────────────────
 // SuperAdmin — Commandes des commerçants
-// Vue globale de toutes les commandes, avec suppression contrôlée
-// (utile pour retirer les données de test restées en production).
+// Vue globale de toutes les commandes, avec mise à la corbeille
+// (30 jours) puis restauration ou suppression définitive.
 // ─────────────────────────────────────────────────────────────
 
 interface OrderRow {
@@ -22,6 +23,9 @@ interface OrderRow {
   date_time: string | null;
   statut_com_vendeur: string | null;
   methodepayment: string | null;
+  deleted_at?: string | null;
+  deleted_by?: number | null;
+  days_left?: number;
 }
 
 interface MerchantInfo {
@@ -30,6 +34,10 @@ interface MerchantInfo {
   commerce: string;
   email: string;
 }
+
+type TabKey = 'orders' | 'trash';
+
+const TRASH_DAYS = 30;
 
 function amount(value: string | null): number {
   const n = parseFloat(String(value ?? '0'));
@@ -44,36 +52,60 @@ function formatDate(value: string | null): string {
 }
 
 export default function SuperAdminCommandesPage() {
+  const { user } = useAuth();
+  const callerId = user?.id ?? 0;
+  const [tab, setTab] = useState<TabKey>('orders');
   const [orders, setOrders] = useState<OrderRow[]>([]);
+  const [trash, setTrash] = useState<OrderRow[]>([]);
   const [merchants, setMerchants] = useState<Record<string, MerchantInfo>>({});
   const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [search, setSearch] = useState('');
   const [merchantFilter, setMerchantFilter] = useState('all');
   const [pendingDelete, setPendingDelete] = useState<OrderRow | null>(null);
-  const [deleting, setDeleting] = useState(false);
+  const [pendingPurge, setPendingPurge] = useState<OrderRow | null>(null);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    try {
+  const call = useCallback(
+    async (action: string, extra: Record<string, unknown> = {}) => {
       const { data, error: fnError } = await supabase.functions.invoke('admin-data', {
-        body: { action: 'list-orders', limit: 500 },
+        body: { action, callerId, ...extra },
       });
-      if (fnError) throw new Error(fnError.message || 'Chargement impossible');
+      if (fnError) throw new Error(fnError.message || 'Appel serveur impossible');
       if (data && typeof data === 'object' && 'error' in data) {
         throw new Error(String((data as { error: unknown }).error));
       }
-      const payload = (data || {}) as { orders?: OrderRow[]; merchants?: Record<string, MerchantInfo> };
-      setOrders(payload.orders || []);
-      setMerchants(payload.merchants || {});
+      return (data || {}) as Record<string, unknown>;
+    },
+    [callerId],
+  );
+
+  const load = useCallback(async () => {
+    if (!callerId) {
+      setError("Vous devez être connecté pour consulter les commandes.");
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    setError('');
+    try {
+      const [ordersPayload, trashPayload] = await Promise.all([
+        call('list-orders', { limit: 800 }),
+        call('list-trash', { limit: 400 }),
+      ]);
+      setOrders((ordersPayload.orders as OrderRow[]) || []);
+      setTrash((trashPayload.orders as OrderRow[]) || []);
+      setMerchants({
+        ...((trashPayload.merchants as Record<string, MerchantInfo>) || {}),
+        ...((ordersPayload.merchants as Record<string, MerchantInfo>) || {}),
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Impossible de charger les commandes.');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [call, callerId]);
 
   useEffect(() => {
     void load();
@@ -90,42 +122,88 @@ export default function SuperAdminCommandesPage() {
     return m?.commerce || m?.name || `Commerce #${id}`;
   };
 
+  const source = tab === 'orders' ? orders : trash;
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return orders.filter((o) => {
+    return source.filter((o) => {
       if (merchantFilter !== 'all' && String(o.idvendeur) !== merchantFilter) return false;
       if (!q) return true;
       return `${o.id} ${o.nomclient || ''} ${o.email || ''} ${o.tel || ''} ${o.ville || ''} ${merchantLabel(o.idvendeur)}`
         .toLowerCase()
         .includes(q);
     });
-  }, [orders, search, merchantFilter, merchants]);
+  }, [source, search, merchantFilter, merchants]);
 
   const totals = useMemo(() => {
     const sum = filtered.reduce((acc, o) => acc + amount(o.totalttc), 0);
     return { count: filtered.length, sum };
   }, [filtered]);
 
-  const confirmDelete = async () => {
+  const flash = (text: string) => {
+    setNotice(text);
+    window.setTimeout(() => setNotice(''), 4500);
+  };
+
+  const moveToTrash = async () => {
     if (!pendingDelete) return;
-    setDeleting(true);
+    setBusy(true);
     setError('');
     try {
-      const { data, error: fnError } = await supabase.functions.invoke('admin-data', {
-        body: { action: 'delete-order', orderId: pendingDelete.id },
-      });
-      if (fnError) throw new Error(fnError.message || 'Suppression impossible');
-      if (data && typeof data === 'object' && 'error' in data) {
-        throw new Error(String((data as { error: unknown }).error));
-      }
+      await call('delete-order', { orderId: pendingDelete.id });
       setOrders((prev) => prev.filter((o) => o.id !== pendingDelete.id));
-      setNotice(`Commande #${pendingDelete.id} supprimée.`);
       setPendingDelete(null);
-      window.setTimeout(() => setNotice(''), 4000);
+      await load();
+      flash(`Commande #${pendingDelete.id} placée dans la corbeille (${TRASH_DAYS} jours).`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Suppression impossible.');
     } finally {
-      setDeleting(false);
+      setBusy(false);
+    }
+  };
+
+  const restore = async (order: OrderRow) => {
+    setBusy(true);
+    setError('');
+    try {
+      await call('restore-order', { orderId: order.id });
+      setTrash((prev) => prev.filter((o) => o.id !== order.id));
+      flash(`Commande #${order.id} restaurée.`);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Restauration impossible.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const purge = async () => {
+    if (!pendingPurge) return;
+    setBusy(true);
+    setError('');
+    try {
+      await call('purge-order', { orderId: pendingPurge.id });
+      setTrash((prev) => prev.filter((o) => o.id !== pendingPurge.id));
+      setPendingPurge(null);
+      flash(`Commande #${pendingPurge.id} supprimée définitivement.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Suppression impossible.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const purgeExpired = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const result = await call('purge-expired');
+      flash(`${Number(result.purged) || 0} commande(s) expirée(s) supprimée(s) définitivement.`);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Purge impossible.');
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -138,7 +216,7 @@ export default function SuperAdminCommandesPage() {
             Commandes des commerçants
           </h2>
           <p className="text-sm text-foreground-500 mt-1">
-            Toutes les commandes de la plateforme. Vous pouvez retirer les commandes de test restées en base.
+            Toutes les commandes de la plateforme. Les commandes supprimées restent {TRASH_DAYS} jours dans la corbeille.
           </p>
         </div>
         <button
@@ -151,18 +229,44 @@ export default function SuperAdminCommandesPage() {
         </button>
       </div>
 
-      <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 mb-5">
-        <div className="bg-background-50 border border-background-200/70 rounded-lg p-3.5">
-          <p className="text-[11px] text-foreground-500 mb-1">Commandes affichées</p>
+      {/* Onglets */}
+      <div className="flex items-center gap-1 bg-background-100 rounded-full p-1 w-fit mb-4">
+        <button
+          type="button"
+          onClick={() => setTab('orders')}
+          className={`flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+            tab === 'orders' ? 'bg-background-50 text-foreground-950' : 'text-foreground-500 hover:text-foreground-800'
+          }`}
+        >
+          <i className="ri-list-check-2"></i>
+          Commandes
+          <span className="px-1.5 rounded-full bg-background-200/70 text-[10px]">{orders.length}</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab('trash')}
+          className={`flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+            tab === 'trash' ? 'bg-background-50 text-foreground-950' : 'text-foreground-500 hover:text-foreground-800'
+          }`}
+        >
+          <i className="ri-delete-bin-6-line"></i>
+          Corbeille ({TRASH_DAYS} j)
+          <span className="px-1.5 rounded-full bg-background-200/70 text-[10px]">{trash.length}</span>
+        </button>
+      </div>
+
+      <div className="grid grid-cols-2 lg:grid-cols-3 gap-2.5 mb-4">
+        <div className="bg-background-50 border border-background-200/70 rounded-lg p-3">
+          <p className="text-[11px] text-foreground-500 mb-1">{tab === 'orders' ? 'Commandes affichées' : 'Éléments en corbeille'}</p>
           <p className="text-lg font-bold font-heading text-foreground-950 tabular-nums">{totals.count}</p>
         </div>
-        <div className="bg-background-50 border border-background-200/70 rounded-lg p-3.5">
+        <div className="bg-background-50 border border-background-200/70 rounded-lg p-3">
           <p className="text-[11px] text-foreground-500 mb-1">Montant cumulé (toutes devises)</p>
           <p className="text-lg font-bold font-heading text-foreground-950 tabular-nums">
             {totals.sum.toLocaleString('fr-FR', { maximumFractionDigits: 2 })}
           </p>
         </div>
-        <div className="bg-background-50 border border-background-200/70 rounded-lg p-3.5 col-span-2 lg:col-span-1">
+        <div className="bg-background-50 border border-background-200/70 rounded-lg p-3 col-span-2 lg:col-span-1">
           <p className="text-[11px] text-foreground-500 mb-1">Commerçants concernés</p>
           <p className="text-lg font-bold font-heading text-foreground-950 tabular-nums">
             {new Set(filtered.map((o) => o.idvendeur)).size}
@@ -192,6 +296,18 @@ export default function SuperAdminCommandesPage() {
             </option>
           ))}
         </select>
+        {tab === 'trash' && trash.length > 0 && (
+          <button
+            type="button"
+            onClick={() => void purgeExpired()}
+            disabled={busy}
+            className="h-10 px-4 rounded-full bg-background-100 text-foreground-700 text-xs font-semibold whitespace-nowrap cursor-pointer hover:bg-background-200/70 disabled:opacity-50 self-start"
+            title={`Supprime définitivement les commandes en corbeille depuis plus de ${TRASH_DAYS} jours`}
+          >
+            <i className="ri-delete-bin-2-line mr-1"></i>
+            Vider les expirées
+          </button>
+        )}
       </div>
 
       {error && (
@@ -220,7 +336,9 @@ export default function SuperAdminCommandesPage() {
             <div className="w-14 h-14 rounded-full bg-background-100 flex items-center justify-center mb-3">
               <i className="ri-file-list-3-line text-xl text-foreground-400"></i>
             </div>
-            <p className="text-sm text-foreground-600">Aucune commande ne correspond à ces filtres.</p>
+            <p className="text-sm text-foreground-600">
+              {tab === 'trash' ? 'La corbeille est vide.' : 'Aucune commande ne correspond à ces filtres.'}
+            </p>
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -230,7 +348,7 @@ export default function SuperAdminCommandesPage() {
                   <th className="py-2.5 px-4 font-semibold">#</th>
                   <th className="py-2.5 px-3 font-semibold">Commerçant</th>
                   <th className="py-2.5 px-3 font-semibold">Client</th>
-                  <th className="py-2.5 px-3 font-semibold hidden md:table-cell">Date</th>
+                  <th className="py-2.5 px-3 font-semibold hidden md:table-cell">{tab === 'trash' ? 'Supprimée le' : 'Date'}</th>
                   <th className="py-2.5 px-3 font-semibold text-right">Montant</th>
                   <th className="py-2.5 px-3 font-semibold hidden lg:table-cell">Statut</th>
                   <th className="py-2.5 px-4 font-semibold text-right">Action</th>
@@ -257,7 +375,10 @@ export default function SuperAdminCommandesPage() {
                       </div>
                     </td>
                     <td className="py-2.5 px-3 text-xs text-foreground-500 whitespace-nowrap hidden md:table-cell">
-                      {formatDate(o.date_time)}
+                      {tab === 'trash' ? formatDate(o.deleted_at || null) : formatDate(o.date_time)}
+                      {tab === 'trash' && typeof o.days_left === 'number' && (
+                        <span className="block text-[10px] text-foreground-400">{o.days_left} j restant(s)</span>
+                      )}
                     </td>
                     <td className="py-2.5 px-3 text-right text-xs font-semibold text-foreground-900 whitespace-nowrap">
                       {amount(o.totalttc).toLocaleString('fr-FR')} {o.monaie || 'MAD'}
@@ -268,15 +389,37 @@ export default function SuperAdminCommandesPage() {
                       </span>
                     </td>
                     <td className="py-2.5 px-4 text-right">
-                      <button
-                        type="button"
-                        onClick={() => setPendingDelete(o)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-red-50 text-red-600 text-[11px] font-semibold whitespace-nowrap cursor-pointer hover:bg-red-100 transition-colors"
-                        title="Supprimer cette commande"
-                      >
-                        <i className="ri-delete-bin-line"></i>
-                        Supprimer
-                      </button>
+                      {tab === 'orders' ? (
+                        <button
+                          type="button"
+                          onClick={() => setPendingDelete(o)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-red-50 text-red-600 text-[11px] font-semibold whitespace-nowrap cursor-pointer hover:bg-red-100 transition-colors"
+                          title="Mettre cette commande à la corbeille"
+                        >
+                          <i className="ri-delete-bin-line"></i>
+                          Supprimer
+                        </button>
+                      ) : (
+                        <div className="flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => void restore(o)}
+                            disabled={busy}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-accent-100 text-accent-800 text-[11px] font-semibold whitespace-nowrap cursor-pointer hover:bg-accent-200/70 disabled:opacity-50"
+                          >
+                            <i className="ri-arrow-go-back-line"></i>
+                            Restaurer
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setPendingPurge(o)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-red-50 text-red-600 text-[11px] font-semibold whitespace-nowrap cursor-pointer hover:bg-red-100"
+                            title="Supprimer définitivement"
+                          >
+                            <i className="ri-close-circle-line"></i>
+                          </button>
+                        </div>
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -288,8 +431,8 @@ export default function SuperAdminCommandesPage() {
 
       <p className="mt-3 text-[11px] text-foreground-400 flex items-start gap-1.5">
         <i className="ri-information-line mt-0.5"></i>
-        La suppression est définitive et retire la commande du tableau de bord du commerçant. Vérifiez bien qu’il
-        s’agit d’une commande de test avant de confirmer.
+        Supprimer une commande la retire immédiatement des statistiques et du compte du commerçant, mais elle reste
+        récupérable {TRASH_DAYS} jours dans la corbeille avant suppression définitive.
       </p>
 
       {pendingDelete && (
@@ -308,25 +451,61 @@ export default function SuperAdminCommandesPage() {
               </div>
             </div>
             <div className="rounded-lg bg-red-50/70 border border-red-200/60 px-3 py-2.5 text-[11px] text-red-700 mb-4">
-              Cette action est <strong>irréversible</strong>. La commande disparaîtra définitivement du compte du
-              commerçant. Confirmez uniquement s’il s’agit d’une commande de test ou d’un doublon.
+              La commande sera retirée du compte du commerçant et ne sera plus comptabilisée. Elle restera
+              récupérable <strong>{TRASH_DAYS} jours</strong> dans la corbeille.
             </div>
             <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setPendingDelete(null)}
-                disabled={deleting}
+                disabled={busy}
                 className="px-4 py-2.5 rounded-full bg-background-100 text-foreground-700 text-sm font-medium whitespace-nowrap cursor-pointer hover:bg-background-200/70 disabled:opacity-60"
               >
                 Annuler
               </button>
               <button
                 type="button"
-                onClick={() => void confirmDelete()}
-                disabled={deleting}
+                onClick={() => void moveToTrash()}
+                disabled={busy}
                 className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-full bg-red-600 text-white text-sm font-semibold whitespace-nowrap cursor-pointer hover:bg-red-700 disabled:opacity-60"
               >
-                {deleting ? <i className="ri-loader-4-line animate-spin"></i> : <i className="ri-delete-bin-line"></i>}
+                {busy ? <i className="ri-loader-4-line animate-spin"></i> : <i className="ri-delete-bin-line"></i>}
+                Mettre à la corbeille
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {pendingPurge && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center p-4">
+          <div className="absolute inset-0 bg-foreground-950/50" onClick={() => setPendingPurge(null)} aria-hidden="true"></div>
+          <div className="relative w-full max-w-md bg-background-50 rounded-xl border border-background-200/70 p-5 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-start gap-3 mb-3">
+              <span className="w-10 h-10 rounded-full bg-red-50 text-red-600 flex items-center justify-center flex-shrink-0">
+                <i className="ri-alert-line text-lg"></i>
+              </span>
+              <div className="min-w-0">
+                <h3 className="text-sm font-bold font-heading text-foreground-950">Supprimer définitivement #{pendingPurge.id} ?</h3>
+                <p className="text-xs text-foreground-500 mt-0.5">Cette action est irréversible.</p>
+              </div>
+            </div>
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPendingPurge(null)}
+                disabled={busy}
+                className="px-4 py-2.5 rounded-full bg-background-100 text-foreground-700 text-sm font-medium whitespace-nowrap cursor-pointer hover:bg-background-200/70 disabled:opacity-60"
+              >
+                Annuler
+              </button>
+              <button
+                type="button"
+                onClick={() => void purge()}
+                disabled={busy}
+                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-full bg-red-600 text-white text-sm font-semibold whitespace-nowrap cursor-pointer hover:bg-red-700 disabled:opacity-60"
+              >
+                {busy ? <i className="ri-loader-4-line animate-spin"></i> : <i className="ri-close-circle-line"></i>}
                 Supprimer définitivement
               </button>
             </div>

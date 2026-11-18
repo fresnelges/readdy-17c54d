@@ -278,6 +278,9 @@ export default function SuperAdminStatsPage() {
         </div>
       )}
 
+      {/* ── Revenus d'abonnement — affiché en premier ───────── */}
+      <SubscriptionRevenuePanel data={stats.subscriptionKpis} loading={inProgress} />
+
       {/* ── Traction (investisseurs) ─────────────────────────── */}
       <TractionPanel
         traction={stats.traction}
@@ -286,7 +289,7 @@ export default function SuperAdminStatsPage() {
       />
 
       {/* ── KPI depuis la création / période ─────────────────── */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4 mb-3 md:mb-4">
+      <div className="grid grid-cols-2 md:grid-cols-3 gap-2.5 md:gap-3 mb-3 md:mb-4">
         <KpiCard
           icon="ri-line-chart-line"
           label="Visites totales (depuis la création)"
@@ -318,7 +321,7 @@ export default function SuperAdminStatsPage() {
       </div>
 
       {/* ── KPI par type de visite ───────────────────────────── */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4 mb-3 md:mb-4">
+      <div className="grid grid-cols-2 md:grid-cols-3 gap-2.5 md:gap-3 mb-3 md:mb-4">
         <KpiCard
           icon="ri-home-8-line"
           label="Visites de la page d'accueil Zifek"
@@ -346,7 +349,7 @@ export default function SuperAdminStatsPage() {
       </div>
 
       {/* ── KPI des pages de contenu publiques ───────────────── */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4 mb-5 md:mb-6">
+      <div className="grid grid-cols-2 md:grid-cols-3 gap-2.5 md:gap-3 mb-5 md:mb-6">
         <KpiCard
           icon="ri-calendar-check-line"
           label="Visites des pages de réservation"
@@ -375,7 +378,7 @@ export default function SuperAdminStatsPage() {
       </div>
 
       {/* ── Conversion fiche produit → commande (symétrique de service → réservation) ── */}
-      <div className="grid grid-cols-1 lg:grid-cols-4 gap-3 md:gap-4 mb-5 md:mb-6">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 md:gap-3 mb-4">
         <KpiCard
           icon="ri-shopping-bag-3-line"
           label="Conversion fiche produit → commande"
@@ -386,7 +389,7 @@ export default function SuperAdminStatsPage() {
       </div>
 
       {/* ── KPI plateforme ───────────────────────────────────── */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4 mb-5 md:mb-6">
+      <div className="grid grid-cols-2 md:grid-cols-3 gap-2.5 md:gap-3 mb-5 md:mb-6">
         <KpiCard
           icon="ri-group-line"
           label="Comptes utilisateurs des sites"
@@ -416,9 +419,6 @@ export default function SuperAdminStatsPage() {
           sub="vs période précédente"
         />
       </div>
-
-      {/* ── Revenus d'abonnement (payants / essais / MRR) ───── */}
-      <SubscriptionRevenuePanel data={stats.subscriptionKpis} loading={inProgress} />
 
       {/* ── Contenus & publications ──────────────────────────── */}
       <ContentsStats data={stats.marketplace} loading={inProgress} />

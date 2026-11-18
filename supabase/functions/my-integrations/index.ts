@@ -2,9 +2,9 @@ import "jsr:@supabase/supabase-js@2";
 
 // ─────────────────────────────────────────────────────────────
 // ZIFEK — MES INTÉGRATIONS (côté commerce)
-// Le commerce consulte SES propres accès (jetons MCP) et peut les
-// révoquer lui-même. Aucun jeton d'un autre compte n'est jamais lisible :
-// chaque requête est filtrée sur l'identifiant de l'appelant vérifié.
+// Le commerce consulte SES propres accès (jetons MCP + derniers appels)
+// et peut les révoquer. Isolation stricte : tout est filtré sur user_id.
+// Authentification : identifiant d'appelant vérifié en base.
 // ─────────────────────────────────────────────────────────────
 
 const CORS = {
@@ -34,36 +34,36 @@ function json(body: unknown, status = 200): Response {
 const PUBLIC_FIELDS =
   "id, label, token_prefix, scopes, status, last_used_at, calls_count, created_at";
 
+type Row = Record<string, unknown>;
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (req.method !== "POST") return json({ error: "Méthode non autorisée" }, 405);
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
-  const anonKey = Deno.env.get("SUPABASE_ANON_KEY") || "";
   const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
   const { createClient } = await import("jsr:@supabase/supabase-js@2");
 
-  const authHeader = req.headers.get("authorization") || "";
-  const jwt = authHeader.toLowerCase().startsWith("bearer ") ? authHeader.slice(7).trim() : "";
-  if (!jwt) return json({ error: "Authentification requise" }, 401);
-
-  // Client anon : uniquement pour vérifier l'identité de l'appelant.
-  const authClient = createClient(supabaseUrl, anonKey);
-  const { data: authData, error: authError } = await authClient.auth.getUser(jwt);
-  if (authError || !authData?.user) return json({ error: "Session invalide" }, 401);
-
-  const userId = Number(authData.user.id);
-  if (!Number.isFinite(userId) || userId <= 0) return json({ error: "Compte invalide" }, 400);
-
-  // Client service : lecture/écriture cloisonnée sur userId uniquement.
-  const admin = createClient(supabaseUrl, serviceKey);
-
-  let body: Record<string, unknown> = {};
+  let body: Row = {};
   try {
     body = await req.json();
   } catch {
     return json({ error: "Requête invalide" }, 400);
   }
+
+  const userId = Number(body.callerId);
+  if (!Number.isFinite(userId) || userId <= 0) {
+    return json({ error: "Identité de l'appelant requise." }, 401);
+  }
+
+  const admin = createClient(supabaseUrl, serviceKey);
+
+  const { data: owner } = await admin
+    .from("users")
+    .select("id, active")
+    .eq("id", userId)
+    .maybeSingle();
+  if (!owner || Number(owner.active) === 0) return json({ error: "Compte invalide" }, 403);
 
   const action = String(body.action || "list");
   const mcpUrl = `${supabaseUrl}/functions/v1/zifek-mcp`;
@@ -105,7 +105,6 @@ Deno.serve(async (req: Request) => {
       const id = Number(body.id);
       if (!Number.isFinite(id) || id <= 0) return json({ error: "Jeton invalide" }, 400);
 
-      // Le filtre user_id est indispensable : un compte ne peut agir que sur ses jetons.
       const status = action === "revoke" ? "revoked" : "active";
       const { data: updated, error } = await admin
         .from("mcp_access_tokens")

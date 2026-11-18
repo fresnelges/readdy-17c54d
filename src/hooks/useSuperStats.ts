@@ -121,9 +121,20 @@ export interface SubscriptionKpis {
   payingAccounts: number;
   trialAccounts: number;
   trialRate: number;
+  /** Revenu annuel encaissé : nombre d'abonnements payés × prix annuel. */
+  annualMad: number;
   mrrMad: number;
   payingCurrencies: string[];
+  /** Prix annuel unitaire appliqué au calcul (en MAD). */
+  annualPriceMad: number;
 }
+
+/**
+ * Prix de référence d'un abonnement payant : 300 MAD pour une année.
+ * Le revenu annuel est donc simplement « nombre d'abonnements payés × 300 »,
+ * et le MRR correspond à ce revenu annuel divisé par 12 mois.
+ */
+export const SUBSCRIPTION_ANNUAL_PRICE_MAD = 300;
 
 export interface SuperStats {
   visitsAllTime: number;
@@ -276,8 +287,10 @@ const EMPTY_STATS: SuperStats = {
     payingAccounts: 0,
     trialAccounts: 0,
     trialRate: 0,
+    annualMad: 0,
     mrrMad: 0,
     payingCurrencies: [],
+    annualPriceMad: SUBSCRIPTION_ANNUAL_PRICE_MAD,
   },
   deltas: { visits: null, unique: null, orders: null, revenue: null },
 };
@@ -673,27 +686,26 @@ export function useSuperStats(params: Params, commerces: CommerceOption[]) {
       // ── Abonnements : comptes payants, comptes en essai, MRR ──
       // Règle métier : tout compte dont l'abonnement n'est pas marqué « payé »
       // (et non expiré) est considéré comme étant en période d'essai.
+      // Règle métier simple et vérifiable : un abonnement = 300 MAD par an.
+      // Revenu annuel = nombre d'abonnements PAYÉS × 300 ; MRR = revenu / 12.
+      // On ne déduplique que par commerce (un commerce = un abonnement).
       let subscriptionKpis: SubscriptionKpis = {
         payingAccounts: 0,
         trialAccounts: sitesCount,
         trialRate: sitesCount > 0 ? 100 : 0,
+        annualMad: 0,
         mrrMad: 0,
         payingCurrencies: [],
+        annualPriceMad: SUBSCRIPTION_ANNUAL_PRICE_MAD,
       };
       try {
-        const [subsRes, feexCfgRes] = await Promise.all([
-          supabase
-            .from('package_subscriptions')
-            .select('user_id, prix, monaie, status, period, next_billing_date')
-            .limit(20000),
-          supabase.from('payment_providers').select('config').eq('provider', 'feexpay').maybeSingle(),
-        ]);
-        const cfg = ((feexCfgRes.data?.config || {}) as FeexPayConfig);
-        const rawRate = Number(cfg.xof_rate);
-        const xofRate = Number.isFinite(rawRate) && rawRate > 0 ? rawRate : 1;
-        const madRate = resolveXofRateFor('MAD', cfg);
+        const subsRes = await supabase
+          .from('package_subscriptions')
+          .select('user_id, prix, monaie, status, period, next_billing_date')
+          .limit(20000);
         const todayKey = toDateInput(new Date());
-        const latestPaid = new Map<number, { monthly: number; currency: string }>();
+        const payingUsers = new Set<number>();
+        const currencies = new Set<string>();
         const subRows = (subsRes.data || []) as {
           user_id: number | null;
           prix: number | string | null;
@@ -707,29 +719,22 @@ export function useSuperStats(params: Params, commerces: CommerceOption[]) {
           const uid = Number(row.user_id);
           if (!Number.isFinite(uid) || uid <= 0) return;
           if (!siteIdSet.has(uid)) return;
+          // Un abonnement payé mais arrivé à échéance n'est plus actif.
           if (row.next_billing_date && String(row.next_billing_date).slice(0, 10) < todayKey) return;
-          const months = (row.period || '').toLowerCase() === 'yearly' ? 12 : 1;
-          const monthly = (Number(row.prix) || 0) / months;
-          const prev = latestPaid.get(uid);
-          if (!prev || monthly > prev.monthly) {
-            latestPaid.set(uid, { monthly, currency: (row.monaie || 'MAD').toUpperCase() });
-          }
+          payingUsers.add(uid);
+          currencies.add(String(row.monaie || 'MAD').toUpperCase());
         });
-        let mrrMad = 0;
-        const currencies = new Set<string>();
-        latestPaid.forEach((entry) => {
-          currencies.add(entry.currency);
-          const xof = computeFeexPayAmount(entry.monthly, xofRate, entry.currency);
-          mrrMad += madRate > 0 ? xof / madRate : xof;
-        });
-        const payingAccounts = latestPaid.size;
+        const payingAccounts = payingUsers.size;
+        const annualMad = payingAccounts * SUBSCRIPTION_ANNUAL_PRICE_MAD;
         const trialAccounts = Math.max(0, sitesCount - payingAccounts);
         subscriptionKpis = {
           payingAccounts,
           trialAccounts,
           trialRate: sitesCount > 0 ? (trialAccounts / sitesCount) * 100 : 0,
-          mrrMad,
+          annualMad,
+          mrrMad: annualMad / 12,
           payingCurrencies: Array.from(currencies),
+          annualPriceMad: SUBSCRIPTION_ANNUAL_PRICE_MAD,
         };
       } catch {
         /* indicateurs d'abonnement best-effort */

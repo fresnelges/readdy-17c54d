@@ -137,7 +137,7 @@ export function useFinance() {
         supabase.from('finance_budgets').select('*').eq('merchant_id', merchantId),
         supabase.from('finance_recurring_expenses').select('*').eq('merchant_id', merchantId),
         supabase.from('finance_settings').select('*').eq('merchant_id', merchantId).maybeSingle(),
-        supabase.from('commande').select('*').eq('idvendeur', merchantId).order('date_time', { ascending: false }),
+        supabase.from('commande').select('*').eq('idvendeur', merchantId).is('deleted_at', null).order('date_time', { ascending: false }),
       ]);
 
       if (accRes.error) throw accRes.error;

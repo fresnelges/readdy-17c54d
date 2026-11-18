@@ -509,6 +509,7 @@ export default function DashboardLayout() {
       .from('commande')
       .select('id', { count: 'exact', head: true })
       .eq('idvendeur', commerceId)
+      .is('deleted_at', null)
       .eq('statut_com_vendeur', 'En attente')
       .then(({ count }) => setNewOrdersCount(count || 0))
       .catch(() => {});

@@ -85,7 +85,7 @@ export default function MyIntegrationsCard() {
     setError('');
     try {
       const { data, error: fnError } = await supabase.functions.invoke('my-integrations', {
-        body: { action: 'list' },
+        body: { action: 'list', callerId: user.id },
       });
       if (fnError) throw new Error(fnError.message || 'Chargement impossible');
       if (data && typeof data === 'object' && 'error' in data) {
@@ -115,7 +115,7 @@ export default function MyIntegrationsCard() {
     setError('');
     try {
       const { data, error: fnError } = await supabase.functions.invoke('my-integrations', {
-        body: { action: revoke ? 'revoke' : 'activate', id: token.id },
+        body: { action: revoke ? 'revoke' : 'activate', id: token.id, callerId: user?.id ?? 0 },
       });
       if (fnError) throw new Error(fnError.message || 'Action impossible');
       if (data && typeof data === 'object' && 'error' in data) {

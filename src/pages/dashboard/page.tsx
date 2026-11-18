@@ -72,6 +72,7 @@ export default function DashboardPage() {
                 .from('commande')
                 .select('nomclient, email, tel, user_id, totalttc, date_time')
                 .eq('idvendeur', commerceId)
+                .is('deleted_at', null)
                 .order('date_time', { ascending: false })
                 .limit(1000)
             : Promise.resolve({ data: [] as Array<{ nomclient: string | null; email: string | null; tel: string | null; user_id: string | null; totalttc: string | null; date_time: string | null }> }),

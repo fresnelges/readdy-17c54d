@@ -24,6 +24,7 @@ import {
 import { CSS } from '@dnd-kit/utilities';
 import { activateNativeDesign } from '@/lib/themeActivation';
 import { buildDemoDocument, normalizeDemoBundle, type ThemeDemoBundle } from '@/lib/themeDemo';
+import AgentThemesPanel from './components/AgentThemesPanel';
 
 const THEME_DEMO_DEVICES = [
   { key: 'desktop', label: 'Bureau', icon: 'ri-computer-line', width: 1280 },
@@ -1781,6 +1782,9 @@ export default function ThemeStorePage() {
           )}
         </div>
       </div>
+
+      {/* Thèmes proposés par l'agent IA — à prévisualiser avant activation */}
+      <AgentThemesPanel commerceId={commerceId} onActivated={fetchData} />
 
       {/* Success toast */}
       {successMsg && (

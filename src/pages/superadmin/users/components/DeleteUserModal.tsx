@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { supabase } from '@/lib/supabase';
+import { useAuth } from '@/hooks/useAuth';
 
 // ─────────────────────────────────────────────────────────────
 // Suppression d'un compte SuperAdmin — trois avertissements successifs.
@@ -39,6 +40,7 @@ const STEPS = [
 ];
 
 export default function DeleteUserModal({ user, onClose, onDeleted }: DeleteUserModalProps) {
+  const { user: caller } = useAuth();
   const [step, setStep] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -59,7 +61,7 @@ export default function DeleteUserModal({ user, onClose, onDeleted }: DeleteUser
     setError('');
     try {
       const { data, error: fnError } = await supabase.functions.invoke('admin-data', {
-        body: { action: 'delete-user', userId: user.id },
+        body: { action: 'delete-user', userId: user.id, callerId: caller?.id ?? 0 },
       });
       if (fnError) throw new Error(fnError.message || 'Suppression impossible');
       if (data && typeof data === 'object' && 'error' in data) {

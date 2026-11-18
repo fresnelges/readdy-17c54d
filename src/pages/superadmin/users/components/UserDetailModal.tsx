@@ -31,6 +31,8 @@ interface Props {
   userId: number;
   onClose: () => void;
   onAccountTypeSaved?: (typeId: number, label: string) => void;
+  /** Demande la suppression du compte (confirmations gérées par la page). */
+  onRequestDelete?: (user: { id: number; name: string; nomcommerce: string; email: string }) => void;
 }
 
 type TabKey = 'apercu' | 'audit' | 'commandes' | 'annonces' | 'marketplace' | 'apps' | 'notifications';
@@ -50,7 +52,7 @@ function statusTone(statut: string): string {
   return 'bg-secondary-100 text-secondary-900';
 }
 
-export default function UserDetailModal({ userId, onClose, onAccountTypeSaved }: Props) {
+export default function UserDetailModal({ userId, onClose, onAccountTypeSaved, onRequestDelete }: Props) {
   const [tab, setTab] = useState<TabKey>('apercu');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -186,10 +188,10 @@ export default function UserDetailModal({ userId, onClose, onAccountTypeSaved }:
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
       <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={onClose} />
-      <div className="relative w-full sm:max-w-4xl bg-background-50 border border-background-200/70 rounded-t-2xl sm:rounded-2xl max-h-[92vh] flex flex-col overflow-hidden">
-        {/* En-tête */}
-        <div className="flex items-start gap-4 px-5 py-4 border-b border-background-200/70">
-          <div className="w-12 h-12 rounded-full bg-foreground-100 overflow-hidden flex items-center justify-center flex-shrink-0">
+      <div className="relative w-full sm:max-w-4xl bg-background-50 border border-background-200/70 rounded-t-2xl sm:rounded-2xl max-h-[96dvh] sm:max-h-[92vh] flex flex-col overflow-hidden">
+        {/* En-tête — toujours visible, repliable sur mobile */}
+        <div className="flex flex-wrap items-start gap-3 px-4 sm:px-5 py-3.5 border-b border-background-200/70 flex-shrink-0">
+          <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-foreground-100 overflow-hidden flex items-center justify-center flex-shrink-0">
             {avatar ? (
               <img src={avatar} alt={profile?.name || ''} className="w-full h-full object-cover" />
             ) : (
@@ -197,7 +199,7 @@ export default function UserDetailModal({ userId, onClose, onAccountTypeSaved }:
             )}
           </div>
           <div className="min-w-0 flex-1">
-            <h3 className="text-base md:text-lg font-bold font-heading text-foreground-950 truncate">
+            <h3 className="text-sm sm:text-base md:text-lg font-bold font-heading text-foreground-950 truncate">
               {profile?.name || 'Utilisateur'}
             </h3>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-foreground-500 mt-0.5">
@@ -209,29 +211,32 @@ export default function UserDetailModal({ userId, onClose, onAccountTypeSaved }:
               </span>
             </div>
           </div>
-          {isMerchant && (
-            <button
-              onClick={openStats}
-              className="hidden sm:flex items-center gap-1.5 px-3 py-2 rounded-full bg-primary-100 text-primary-900 text-xs font-semibold hover:bg-primary-200/70 transition-colors cursor-pointer whitespace-nowrap flex-shrink-0"
-              title="Ouvrir les statistiques de ce site"
-            >
-              <i className="ri-bar-chart-box-line"></i>
-              Statistiques
-            </button>
-          )}
-          {isMerchant && (
-            <button
-              onClick={openShop}
-              className="hidden sm:flex items-center gap-1.5 px-3 py-2 rounded-full bg-secondary-100 text-secondary-900 text-xs font-semibold hover:bg-secondary-200/70 transition-colors cursor-pointer whitespace-nowrap flex-shrink-0"
-              title="Ouvrir la boutique publique de ce commerçant"
-            >
-              <i className="ri-store-2-line"></i>
-              Voir la boutique
-            </button>
-          )}
+          <div className="hidden sm:flex items-center gap-2 flex-wrap">
+            {isMerchant && (
+              <button
+                onClick={openStats}
+                className="flex items-center gap-1.5 px-3 py-2 rounded-full bg-primary-100 text-primary-900 text-xs font-semibold hover:bg-primary-200/70 transition-colors cursor-pointer whitespace-nowrap"
+                title="Ouvrir les statistiques de ce site"
+              >
+                <i className="ri-bar-chart-box-line"></i>
+                Statistiques
+              </button>
+            )}
+            {isMerchant && (
+              <button
+                onClick={openShop}
+                className="flex items-center gap-1.5 px-3 py-2 rounded-full bg-secondary-100 text-secondary-900 text-xs font-semibold hover:bg-secondary-200/70 transition-colors cursor-pointer whitespace-nowrap"
+                title="Ouvrir la boutique publique de ce commerçant"
+              >
+                <i className="ri-store-2-line"></i>
+                Boutique
+              </button>
+            )}
+          </div>
           <button
             onClick={onClose}
-            className="w-8 h-8 flex items-center justify-center rounded-full text-foreground-500 hover:bg-background-100 transition-colors cursor-pointer flex-shrink-0"
+            className="w-8 h-8 flex items-center justify-center rounded-full text-foreground-500 hover:bg-background-100 transition-colors cursor-pointer flex-shrink-0 ml-auto"
+            aria-label="Fermer"
           >
             <i className="ri-close-line text-lg"></i>
           </button>
@@ -586,6 +591,38 @@ export default function UserDetailModal({ userId, onClose, onAccountTypeSaved }:
               )}
             </>
           ) : null}
+        </div>
+
+        {/* Pied — actions toujours accessibles */}
+        <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-2 px-4 sm:px-5 py-3 border-t border-background-200/70 bg-background-50 flex-shrink-0">
+          <div className="min-w-0 text-[11px] text-foreground-400 truncate">
+            Compte #{profile?.id ?? userId} · {profile?.email || '—'}
+          </div>
+          <div className="flex items-center gap-2 justify-end">
+            {onRequestDelete && profile && (
+              <button
+                type="button"
+                onClick={() => onRequestDelete({
+                  id: profile.id,
+                  name: profile.name || '',
+                  nomcommerce: profile.nomcommerce || '',
+                  email: profile.email || '',
+                })}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-red-50 text-red-600 text-xs font-semibold whitespace-nowrap cursor-pointer hover:bg-red-100 transition-colors"
+                title="Supprimer ce compte"
+              >
+                <i className="ri-delete-bin-line"></i>
+                Supprimer le compte
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-2 rounded-full bg-background-100 text-foreground-700 text-xs font-semibold whitespace-nowrap cursor-pointer hover:bg-background-200/70 transition-colors"
+            >
+              Fermer
+            </button>
+          </div>
         </div>
       </div>
     </div>
