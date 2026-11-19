@@ -83,10 +83,36 @@ interface McpJournal {
   recent: McpCallRow[];
 }
 
+/** Télécharge le journal des appels MCP au format CSV (séparateur « ; »). */
+function exportJournalCsv(rows: McpCallRow[], days: number, merchantLabel: string): void {
+  const esc = (value: unknown) => `"${String(value ?? '').replace(/"/g, '""')}"`;
+  const header = ['Date', 'Commerce', 'Outil', 'Statut'];
+  const lines = [
+    header.map(esc).join(';'),
+    ...rows.map((row) => [
+      row.created_at ? new Date(row.created_at).toLocaleString('fr-FR') : '',
+      row.merchant,
+      row.tool,
+      row.status,
+    ].map(esc).join(';')),
+  ];
+  const blob = new Blob([`\uFEFF${lines.join('\r\n')}`], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `journal-mcp_${merchantLabel}_${days}j.csv`.replace(/[^a-zA-Z0-9._-]/g, '-');
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+
 export default function SuperAdminMcpPage() {
   const { user } = useAuth();
   const [journal, setJournal] = useState<McpJournal | null>(null);
   const [journalLoading, setJournalLoading] = useState(false);
+  // Filtre du journal par commerce (« all » = tous les commerces).
+  const [journalMerchant, setJournalMerchant] = useState<number | 'all'>('all');
   const [search, setSearch] = useState('');
   const [tokens, setTokens] = useState<McpToken[]>([]);
   const [merchants, setMerchants] = useState<Record<number, Merchant>>({});
@@ -166,6 +192,25 @@ export default function SuperAdminMcpPage() {
     () => directory.find((m) => m.id === selectedId) || null,
     [directory, selectedId],
   );
+
+  // Journal filtré par le commerce sélectionné (volume, outils et appels).
+  const journalCommerceRows = useMemo(() => {
+    if (!journal) return [];
+    return journalMerchant === 'all'
+      ? journal.byCommerce
+      : journal.byCommerce.filter((row) => row.user_id === journalMerchant);
+  }, [journal, journalMerchant]);
+
+  const journalRecentRows = useMemo(() => {
+    if (!journal) return [];
+    return journalMerchant === 'all'
+      ? journal.recent
+      : journal.recent.filter((row) => row.user_id === journalMerchant);
+  }, [journal, journalMerchant]);
+
+  const journalFilterLabel = journalMerchant === 'all'
+    ? 'tous-commerces'
+    : (journal?.byCommerce.find((row) => row.user_id === journalMerchant)?.merchant || `commerce-${journalMerchant}`);
 
   const toggleScope = (key: string) => {
     setScopes((prev) => (prev.includes(key) ? prev.filter((s) => s !== key) : [...prev, key]));
@@ -546,6 +591,40 @@ export default function SuperAdminMcpPage() {
           </div>
         </div>
 
+        {journal && journal.totals.calls > 0 && (
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2 px-4 py-2.5 border-b border-background-200/60 bg-background-100/40">
+            <label className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-foreground-400">
+              <i className="ri-filter-3-line"></i>
+              Commerce
+            </label>
+            <select
+              value={journalMerchant === 'all' ? 'all' : String(journalMerchant)}
+              onChange={(e) => setJournalMerchant(e.target.value === 'all' ? 'all' : Number(e.target.value))}
+              className="h-8 px-2.5 rounded-md border border-background-200/70 bg-background-50 text-[11px] text-foreground-900 cursor-pointer focus:outline-none focus:border-primary-300 max-w-full sm:max-w-xs"
+            >
+              <option value="all">Tous les commerces</option>
+              {journal.byCommerce.map((row) => (
+                <option key={row.user_id} value={row.user_id}>
+                  {row.merchant} ({row.total})
+                </option>
+              ))}
+            </select>
+            <span className="text-[10px] text-foreground-400">
+              {journalCommerceRows.reduce((sum, row) => sum + row.total, 0)} appel(s) sur {journal.days} j
+            </span>
+            <button
+              type="button"
+              onClick={() => exportJournalCsv(journalRecentRows, journal.days, journalFilterLabel)}
+              disabled={journalRecentRows.length === 0}
+              className="sm:ml-auto inline-flex items-center justify-center gap-1.5 h-8 px-3 rounded-full bg-background-50 border border-background-200/70 text-[11px] font-semibold text-foreground-700 whitespace-nowrap cursor-pointer hover:bg-background-100 disabled:opacity-50"
+              title="Exporter les appels affichés au format CSV"
+            >
+              <i className="ri-file-excel-2-line"></i>
+              Exporter CSV
+            </button>
+          </div>
+        )}
+
         {journalLoading ? (
           <div className="flex items-center justify-center py-12">
             <i className="ri-loader-4-line animate-spin text-xl text-foreground-400"></i>
@@ -584,7 +663,7 @@ export default function SuperAdminMcpPage() {
                   Volume par commerce
                 </p>
                 <ul className="divide-y divide-background-200/50">
-                  {journal.byCommerce.map((row) => (
+                  {journalCommerceRows.map((row) => (
                     <li key={row.user_id} className="px-4 py-2.5 flex items-center gap-2 flex-wrap">
                       <div className="min-w-0 flex-1">
                         <p className="text-[11px] font-semibold text-foreground-900 truncate">{row.merchant}</p>
@@ -626,7 +705,7 @@ export default function SuperAdminMcpPage() {
                   Derniers appels
                 </p>
                 <ul className="px-4 pb-3 space-y-1 max-h-48 overflow-y-auto">
-                  {journal.recent.slice(0, 12).map((callRow) => {
+                  {journalRecentRows.slice(0, 20).map((callRow) => {
                     const failed = (callRow.status || '').toLowerCase() !== 'ok';
                     return (
                       <li key={callRow.id} className="flex items-center gap-2 text-[10px]">

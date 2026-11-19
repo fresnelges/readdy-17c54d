@@ -87,6 +87,10 @@ export default function OrdersPage() {
   const [attrBusy, setAttrBusy] = useState<number | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<CommandeRow | null>(null);
   const [deleting, setDeleting] = useState(false);
+  // Sélection multiple pour supprimer plusieurs commandes en une seule action.
+  const [selectedOrders, setSelectedOrders] = useState<number[]>([]);
+  const [bulkConfirmOpen, setBulkConfirmOpen] = useState(false);
+  const [bulkDeleting, setBulkDeleting] = useState(false);
   const { equivalence } = useDisplayCurrency(user?.monaie || 'MAD');
   const company = useCompanyProfile();
 
@@ -129,6 +133,7 @@ export default function OrdersPage() {
       const { data, error: fetchError } = await query;
       if (fetchError) throw fetchError;
       setOrders((data as CommandeRow[]) || []);
+      setSelectedOrders([]);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Erreur lors du chargement des commandes');
     } finally {
@@ -243,6 +248,46 @@ export default function OrdersPage() {
       setActionMsg(err instanceof Error ? err.message : 'Suppression impossible.');
     } finally {
       setDeleting(false);
+    }
+  };
+
+  const toggleSelected = (orderId: number) => {
+    setSelectedOrders((prev) => (prev.includes(orderId) ? prev.filter((id) => id !== orderId) : [...prev, orderId]));
+  };
+
+  const allSelected = orders.length > 0 && selectedOrders.length === orders.length;
+
+  const toggleSelectAll = () => {
+    setSelectedOrders(allSelected ? [] : orders.map((o) => o.id));
+  };
+
+  /**
+   * Supprime plusieurs commandes d'un coup. Elles partent toutes en corbeille
+   * (30 jours) et ne sont plus comptabilisées dans les statistiques.
+   */
+  const deleteSelectedOrders = async () => {
+    if (!commerceId || selectedOrders.length === 0) return;
+    setBulkDeleting(true);
+    setActionMsg(null);
+    try {
+      const { error: delError } = await supabase
+        .from('commande')
+        .update({ deleted_at: new Date().toISOString(), deleted_by: commerceId })
+        .in('id', selectedOrders)
+        .eq('idvendeur', commerceId)
+        .is('deleted_at', null);
+      if (delError) throw delError;
+      const count = selectedOrders.length;
+      setOrders((prev) => prev.filter((o) => !selectedOrders.includes(o.id)));
+      selectedOrders.forEach((id) => logOrderAction('delete', id, 'order', { deleted: true, bulk: true }));
+      setSelectedOrders([]);
+      setBulkConfirmOpen(false);
+      window.dispatchEvent(new Event('orders-changed'));
+      setActionMsg(`${count} commande(s) supprimée(s) — récupérables 30 jours par l'administration.`);
+    } catch (err: unknown) {
+      setActionMsg(err instanceof Error ? err.message : 'Suppression groupée impossible.');
+    } finally {
+      setBulkDeleting(false);
     }
   };
 
@@ -618,6 +663,31 @@ export default function OrdersPage() {
         </div>
       ) : (
         <div className="space-y-3">
+          <div className="flex flex-wrap items-center gap-2 px-3.5 py-2.5 rounded-lg bg-background-100/70 border border-background-200/70">
+            <label className="flex items-center gap-2 text-xs font-medium text-foreground-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={allSelected}
+                onChange={toggleSelectAll}
+                className="w-4 h-4 rounded border-background-300 text-primary-500 cursor-pointer accent-primary-500"
+              />
+              Tout sélectionner
+            </label>
+            <span className="text-[11px] text-foreground-500">
+              {selectedOrders.length} sélectionnée(s)
+            </span>
+            {selectedOrders.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setBulkConfirmOpen(true)}
+                className="ml-auto inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-red-50 text-red-600 text-xs font-semibold whitespace-nowrap cursor-pointer hover:bg-red-100 transition-colors"
+              >
+                <i className="ri-delete-bin-6-line"></i>
+                Supprimer la sélection ({selectedOrders.length})
+              </button>
+            )}
+          </div>
+
           {orders.map((order) => {
             const statusCfg = { label: order.statut_com_vendeur || 'En attente', className: statusClassOf(order.statut_com_vendeur) };
             const isExpanded = expandedOrder === order.id;
@@ -631,6 +701,14 @@ export default function OrdersPage() {
                   className="flex flex-wrap items-center gap-3 px-5 py-4 cursor-pointer hover:bg-background-50/80 transition-colors"
                   onClick={() => setExpandedOrder(isExpanded ? null : order.id)}
                 >
+                  <input
+                    type="checkbox"
+                    checked={selectedOrders.includes(order.id)}
+                    onChange={() => toggleSelected(order.id)}
+                    onClick={(e) => e.stopPropagation()}
+                    className="w-4 h-4 rounded border-background-300 cursor-pointer accent-primary-500 flex-shrink-0"
+                    aria-label={`Sélectionner la commande ${order.id}`}
+                  />
                   <div className="min-w-[80px]">
                     <span className="text-xs text-foreground-400">#{order.id}</span>
                   </div>
@@ -839,6 +917,53 @@ export default function OrdersPage() {
       {orders.length > 0 && (
         <div className="flex items-center justify-between mt-4 text-sm text-foreground-500">
           <span>{orders.length} commande{orders.length > 1 ? 's' : ''}</span>
+        </div>
+      )}
+
+      {bulkConfirmOpen && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center p-4">
+          <div
+            className="absolute inset-0 bg-foreground-950/50"
+            onClick={() => (bulkDeleting ? undefined : setBulkConfirmOpen(false))}
+            aria-hidden="true"
+          ></div>
+          <div className="relative w-full max-w-md bg-background-50 rounded-xl border border-background-200/70 p-5 max-h-[92vh] overflow-y-auto">
+            <div className="flex items-start gap-3 mb-3">
+              <span className="w-10 h-10 rounded-full bg-red-50 text-red-600 flex items-center justify-center flex-shrink-0">
+                <i className="ri-alert-line text-lg"></i>
+              </span>
+              <div className="min-w-0">
+                <h3 className="text-sm font-bold font-heading text-foreground-950">
+                  Supprimer {selectedOrders.length} commande(s) ?
+                </h3>
+                <p className="text-xs text-foreground-500 mt-0.5">
+                  Cette action retire toutes les commandes sélectionnées de vos listes et de vos statistiques.
+                </p>
+              </div>
+            </div>
+            <div className="rounded-lg bg-red-50/70 border border-red-200/60 px-3 py-2.5 text-[11px] text-red-700 mb-4">
+              Elles resteront récupérables <strong>30 jours</strong> par l&apos;administration avant suppression définitive.
+            </div>
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setBulkConfirmOpen(false)}
+                disabled={bulkDeleting}
+                className="px-4 py-2.5 rounded-full bg-background-100 text-foreground-700 text-sm font-medium whitespace-nowrap cursor-pointer hover:bg-background-200/70 disabled:opacity-60"
+              >
+                Annuler
+              </button>
+              <button
+                type="button"
+                onClick={() => void deleteSelectedOrders()}
+                disabled={bulkDeleting}
+                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-full bg-red-600 text-white text-sm font-semibold whitespace-nowrap cursor-pointer hover:bg-red-700 disabled:opacity-60"
+              >
+                {bulkDeleting ? <i className="ri-loader-4-line animate-spin"></i> : <i className="ri-delete-bin-6-line"></i>}
+                Supprimer {selectedOrders.length} commande(s)
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

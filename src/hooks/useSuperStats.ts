@@ -208,14 +208,32 @@ interface VisitRow {
   id_produit?: number | null;
 }
 
-interface OrderRow {
+/**
+ * Commandes marchandes : la table `commande` est la source de vérité (c'est
+ * elle que le commerçant voit et celle qui porte la corbeille `deleted_at`).
+ */
+interface ShopOrderRow {
   subtotal_items: number | null;
   shipping_total: number | null;
   tax_total: number | null;
   discount_price: number | null;
   currency: string | null;
-  created_at: string | null;
-  status: string | null;
+}
+
+interface OrderRow {
+  totalttc?: string | number | null;
+  monaie?: string | null;
+  date_time?: string | null;
+  statut_com_vendeur?: string | null;
+  created_at?: string | null;
+  currency?: string | null;
+  status?: string | null;
+}
+
+/** Montant d'une commande marchande (`totalttc` est stocké en texte). */
+function orderAmount(row: OrderRow): number {
+  const n = typeof row.totalttc === 'number' ? row.totalttc : parseFloat(String(row.totalttc ?? '0'));
+  return Number.isFinite(n) ? n : 0;
 }
 
 interface GeoBundle {
@@ -912,23 +930,48 @@ export function useSuperStats(params: Params, commerces: CommerceOption[]) {
       });
 
       // ── Commandes de la période ────────────────────────────
-      const ordersRes = await supabase
-        .from('order_headers')
-        .select('subtotal_items, shipping_total, tax_total, discount_price, currency, created_at, status')
-        .gte('created_at', startIso)
-        .lte('created_at', endIso)
+      // Source : table marchande `commande`. Les commandes parties à la
+      // corbeille (`deleted_at` renseigné) sont exclues du CA et du comptage.
+      let ordersQuery = supabase
+        .from('commande')
+        .select('id, totalttc, monaie, date_time, statut_com_vendeur, deleted_at')
+        .is('deleted_at', null)
+        .gte('date_time', startIso)
+        .lte('date_time', endIso)
         .limit(50000);
+      if (siteIds && siteIds.length > 0) ordersQuery = ordersQuery.in('idvendeur', siteIds);
+      const ordersRes = await ordersQuery;
       const orderRows = (ordersRes.data || []) as OrderRow[];
       let revenue = 0;
       let currency = 'MAD';
       orderRows.forEach((order) => {
-        revenue +=
-          (order.subtotal_items || 0)
-          + (order.shipping_total || 0)
-          + (order.tax_total || 0)
-          - (order.discount_price || 0);
-        if (order.currency) currency = order.currency;
+        revenue += orderAmount(order);
+        if (order.monaie) currency = order.monaie;
       });
+
+      // Ventes de la boutique intégrée (`order_headers`) : elles restent
+      // comptées, mais uniquement sur la vue globale (pas d'attribution
+      // fiable à un commerce précis dans cette table).
+      let shopOrdersCount = 0;
+      if (!siteIds) {
+        const shopRes = await supabase
+          .from('order_headers')
+          .select('subtotal_items, shipping_total, tax_total, discount_price, currency')
+          .gte('created_at', startIso)
+          .lte('created_at', endIso)
+          .limit(50000);
+        const shopRows = (shopRes.data || []) as ShopOrderRow[];
+        shopOrdersCount = shopRows.length;
+        shopRows.forEach((order) => {
+          revenue +=
+            (order.subtotal_items || 0)
+            + (order.shipping_total || 0)
+            + (order.tax_total || 0)
+            - (order.discount_price || 0);
+          if (order.currency) currency = order.currency;
+        });
+      }
+      const totalOrders = orderRows.length + shopOrdersCount;
 
       // ── Réservations créées sur la période (conversion fiche service → RDV) ──
       let bookings = 0;
@@ -971,21 +1014,38 @@ export function useSuperStats(params: Params, commerces: CommerceOption[]) {
       prevAll.forEach((row) => {
         if (row.ip && row.ip.trim()) prevIps.add(row.ip.trim());
       });
-      const prevOrdersRes = await supabase
-        .from('order_headers')
-        .select('subtotal_items, shipping_total, tax_total, discount_price, currency, created_at, status')
-        .gte('created_at', prevStartIso)
-        .lte('created_at', prevEndIso)
+      let prevOrdersQuery = supabase
+        .from('commande')
+        .select('id, totalttc, monaie, date_time, statut_com_vendeur, deleted_at')
+        .is('deleted_at', null)
+        .gte('date_time', prevStartIso)
+        .lte('date_time', prevEndIso)
         .limit(50000);
+      if (siteIds && siteIds.length > 0) prevOrdersQuery = prevOrdersQuery.in('idvendeur', siteIds);
+      const prevOrdersRes = await prevOrdersQuery;
       const prevOrderRows = (prevOrdersRes.data || []) as OrderRow[];
       let prevRevenue = 0;
       prevOrderRows.forEach((order) => {
-        prevRevenue +=
-          (order.subtotal_items || 0)
-          + (order.shipping_total || 0)
-          + (order.tax_total || 0)
-          - (order.discount_price || 0);
+        prevRevenue += orderAmount(order);
       });
+      let prevTotalOrders = prevOrderRows.length;
+      if (!siteIds) {
+        const prevShopRes = await supabase
+          .from('order_headers')
+          .select('subtotal_items, shipping_total, tax_total, discount_price, currency')
+          .gte('created_at', prevStartIso)
+          .lte('created_at', prevEndIso)
+          .limit(50000);
+        const prevShopRows = (prevShopRes.data || []) as ShopOrderRow[];
+        prevTotalOrders += prevShopRows.length;
+        prevShopRows.forEach((order) => {
+          prevRevenue +=
+            (order.subtotal_items || 0)
+            + (order.shipping_total || 0)
+            + (order.tax_total || 0)
+            - (order.discount_price || 0);
+        });
+      }
 
       // ── Évolution quotidienne ──────────────────────────────
       const dayTotals = new Map<string, number>();
@@ -1269,13 +1329,13 @@ export function useSuperStats(params: Params, commerces: CommerceOption[]) {
           ? (bookings / (servRows.length + themeKindCount.service)) * 100
           : null,
         productConversion: (prodRows.length + themeKindCount.product) > 0
-          ? (orderRows.length / (prodRows.length + themeKindCount.product)) * 100
+          ? (totalOrders / (prodRows.length + themeKindCount.product)) * 100
           : null,
         siteUsers: userWebsiteRows.length,
         sites: sitesCount,
         products: prodCount,
         services: servCount,
-        orders: orderRows.length,
+        orders: totalOrders,
         revenue,
         currency,
         visitsByDay,
@@ -1302,7 +1362,7 @@ export function useSuperStats(params: Params, commerces: CommerceOption[]) {
         deltas: {
           visits: pctChange(siteRows.length + prodRows.length + servRows.length + landRows.length, prevVisits),
           unique: pctChange(periodIps.size, prevIps.size),
-          orders: pctChange(orderRows.length, prevOrderRows.length),
+          orders: pctChange(totalOrders, prevTotalOrders),
           revenue: pctChange(revenue, prevRevenue),
         },
       });

@@ -46,6 +46,14 @@ function extractKey(req: Request): string {
   if (direct.trim()) return direct.trim();
   const auth = req.headers.get('authorization') || '';
   if (auth.toLowerCase().startsWith('bearer ')) return auth.slice(7).trim();
+  // Certains serveurs de jeu ne peuvent envoyer que des paramètres d'URL.
+  try {
+    const url = new URL(req.url);
+    const fromQuery = url.searchParams.get('api_key')
+      || url.searchParams.get('apikey')
+      || url.searchParams.get('key');
+    if (fromQuery && fromQuery.trim()) return fromQuery.trim();
+  } catch { /* URL illisible */ }
   return '';
 }
 
@@ -66,6 +74,11 @@ const KNOWN_ROOTS = new Set([
   'health', 'openapi.json', 'stores', 'shops', 'marketplaces', 'vendors', 'sync', 'webhooks',
 ]);
 
+/** Sous-ressources d'une boutique, acceptées avec ou sans le préfixe /stores. */
+const STORE_SUBROUTES = new Set([
+  'products', 'services', 'forms', 'calendar', 'catalog', 'eligibility',
+]);
+
 function normalizeSegments(raw: string): string[] {
   const segs = raw.split('?')[0].split('#')[0].split('/').filter(Boolean);
   const idx = segs.findIndex((s) => KNOWN_ROOTS.has(s));
@@ -75,33 +88,93 @@ function normalizeSegments(raw: string): string[] {
   return out;
 }
 
+/** Paramètre désignant la boutique, quel que soit le nom choisi par le jeu. */
+function storeParamOf(url: URL): string {
+  const raw = url.searchParams.get('store')
+    || url.searchParams.get('store_id')
+    || url.searchParams.get('store_slug')
+    || url.searchParams.get('shop')
+    || url.searchParams.get('boutique')
+    || url.searchParams.get('vendor')
+    || url.searchParams.get('vendor_id')
+    || url.searchParams.get('merchant')
+    || url.searchParams.get('slug')
+    || '';
+  return raw.trim();
+}
+
+/**
+ * Résout la route logique, en acceptant TOUS les formats d'intégration :
+ *   ?route=/stores/afrosouk/products      (recommandé)
+ *   ?route=/stores/ZFK-134/products
+ *   ?route=/afrosouk/products            (préfixe oublié)
+ *   ?resource=products&store=afrosouk
+ *   /stores/afrosouk/products            (chemin direct)
+ *   /products?store=afrosouk
+ * Le but : aucune combinaison raisonnable ne doit produire un 400.
+ */
 function resolveSegments(url: URL, req: Request): string[] {
   const explicit = url.searchParams.get('route')
     || url.searchParams.get('path')
     || url.searchParams.get('endpoint')
     || req.headers.get('x-wl3d-route')
     || '';
+  const storeParam = storeParamOf(url);
+  const resourceParam = url.searchParams.get('resource')
+    || url.searchParams.get('action')
+    || url.searchParams.get('type')
+    || url.searchParams.get('sub')
+    || '';
+
+  let segs: string[] = [];
   if (explicit.trim()) {
-    const segs = normalizeSegments(explicit.trim());
-    if (segs.length) return segs;
+    segs = normalizeSegments(explicit.trim());
   }
-
-  const fromPath = normalizeSegments(url.pathname);
-  if (fromPath.length && KNOWN_ROOTS.has(fromPath[0])) return fromPath;
-
-  const resource = url.searchParams.get('resource') || url.searchParams.get('action');
-  if (resource) {
-    const out = normalizeSegments(resource);
+  if (!segs.length) {
+    const fromPath = normalizeSegments(url.pathname);
+    if (fromPath.length && KNOWN_ROOTS.has(fromPath[0])) segs = fromPath;
+    else if (fromPath.length && STORE_SUBROUTES.has(fromPath[0])) segs = fromPath;
+  }
+  if (!segs.length && resourceParam.trim()) {
+    const normalizedResource = resourceParam.trim().toLowerCase().startsWith('store.')
+      ? resourceParam.trim().slice(6)
+      : resourceParam.trim();
+    segs = normalizeSegments(normalizedResource);
     const id = url.searchParams.get('id')
       || url.searchParams.get('store_id')
-      || url.searchParams.get('vendor_id');
-    if (id) out.push(id);
-    const sub = url.searchParams.get('sub') || url.searchParams.get('resource_path');
-    if (sub) out.push(...sub.split('/').filter(Boolean));
-    return out;
+      || url.searchParams.get('vendor_id')
+      || storeParam;
+    if (id && !STORE_SUBROUTES.has(segs[0])) segs.push(id);
+    const sub = url.searchParams.get('resource_path');
+    if (sub) segs.push(...sub.split('/').filter(Boolean));
   }
+  if (!segs.length && storeParam) {
+    return ['stores', storeParam];
+  }
+  if (!segs.length) return [];
 
-  return [];
+  if (segs[0] === 'shops') segs[0] = 'stores';
+
+  // /stores/products?store=afrosouk → /stores/afrosouk/products
+  if (segs[0] === 'stores' && STORE_SUBROUTES.has(segs[1] || '') && storeParam) {
+    return ['stores', storeParam, segs[1], ...segs.slice(2)];
+  }
+  // /products?store=afrosouk → /stores/afrosouk/products
+  if (STORE_SUBROUTES.has(segs[0]) && storeParam) {
+    return ['stores', storeParam, segs[0], ...segs.slice(1)];
+  }
+  // /products/afrosouk (ordre inverse) ou /afrosouk/products
+  if (STORE_SUBROUTES.has(segs[0]) && segs[1]) {
+    return ['stores', segs[1], segs[0], ...segs.slice(2)];
+  }
+  if (!KNOWN_ROOTS.has(segs[0])) {
+    // La route commence directement par la boutique : /afrosouk/products
+    return ['stores', ...segs];
+  }
+  if (segs[0] === 'stores' && segs.length === 1 && storeParam) {
+    return ['stores', storeParam];
+  }
+  return segs;
 }
 
 function resolveImage(value: unknown): string | null {
@@ -123,21 +196,53 @@ function toInt(value: string | null | undefined): number {
  * interroge /stores/afrosouk/products.
  */
 async function resolveStoreId(supabase: Db, raw: string): Promise<number> {
-  const direct = toInt(raw);
+  let slug = String(raw || '').trim();
+  try { slug = decodeURIComponent(slug); } catch { /* déjà décodé */ }
+  // Nettoie les guillemets, espaces et éventuels crochets d'un placeholder.
+  slug = slug.replace(/["'“”‘’]/g, '').replace(/^[<{[]+|[>}\]]+$/g, '').trim();
+  if (!slug) return 0;
+
+  // 1) Identifiant numérique direct (134, ZFK-134, store-134…).
+  const direct = toInt(slug);
   if (direct) {
     const { data } = await supabase.from('users').select('id').eq('id', direct).maybeSingle();
     if (data?.id) return Number(data.id);
   }
-  let slug = String(raw || '').trim();
-  try { slug = decodeURIComponent(slug); } catch { /* déjà décodé */ }
-  slug = slug.replace(/^ZFK-?/i, '').trim();
-  if (!slug) return 0;
-  const { data } = await supabase
+
+  // 2) Slug user_name (insensible à la casse), en échappant les jokers SQL.
+  const safe = slug.replace(/[%_]/g, (m) => `\\${m}`);
+  const { data: bySlug } = await supabase
     .from('users')
     .select('id')
-    .ilike('user_name', slug)
-    .maybeSingle();
-  return data?.id ? Number(data.id) : 0;
+    .ilike('user_name', safe)
+    .limit(1);
+  const slugId = (bySlug || [])[0]?.id;
+  if (slugId) return Number(slugId);
+
+  // 3) Nom commercial ou nom affiché (le jeu peut envoyer « Fes store »).
+  const { data: byCommerce } = await supabase
+    .from('users')
+    .select('id')
+    .ilike('nomcommerce', safe)
+    .limit(1);
+  const commerceId = (byCommerce || [])[0]?.id;
+  if (commerceId) return Number(commerceId);
+
+  const { data: byName } = await supabase
+    .from('users')
+    .select('id')
+    .ilike('name', safe)
+    .limit(1);
+  const nameId = (byName || [])[0]?.id;
+  if (nameId) return Number(nameId);
+
+  // 4) Code ZFK- restant (ex. « ZFK 134 »).
+  const code = toInt(slug.replace(/^ZFK[-\s]*/i, ''));
+  if (code) {
+    const { data } = await supabase.from('users').select('id').eq('id', code).maybeSingle();
+    if (data?.id) return Number(data.id);
+  }
+  return 0;
 }
 
 function mapAccountType(rawName: string | null, typeId: number | null): string {
@@ -518,6 +623,7 @@ function routeList(): string[] {
     'GET /stores/{store_id|slug}/calendar',
     'GET /stores/{store_id|slug}/catalog  (produits + services + formulaires + calendrier)',
     'GET /stores/{store_id|slug}/eligibility',
+    'Formes acceptées : ?route=/stores/afrosouk/products · ?resource=products&store=afrosouk · /stores/afrosouk/products · /products?store=afrosouk',
     'GET /marketplaces/{store_id}/vendors',
     'GET /vendors/{vendor_id}',
     'GET /vendors/{vendor_id}/products',
@@ -664,13 +770,15 @@ Deno.serve(async (req: Request) => {
         .in('id', ownerIds)
         .eq('active', 1);
 
-      const productRows = await supabase.from('product_items').select('owner').in('owner', ownerIds).limit(5000);
+      const productRows = await supabase.from('product_items').select('owner, idcommerce').in('owner', ownerIds).limit(5000);
       const serviceRows = await supabase.from('nospartenairesservices').select('owner').in('owner', ownerIds).limit(5000);
       const formRows = await supabase.from('forms').select('commerceid').in('commerceid', ownerIds).limit(5000);
       const bookingRows = await supabase.from('booking_services').select('owner').in('owner', ownerIds).limit(5000);
 
       const count = (rowsIn: Row[], key: string, id: number) =>
         rowsIn.filter((r) => Number(r[key]) === id).length;
+      const countProductRows = (rowsIn: Row[], id: number) =>
+        rowsIn.filter((r) => Number(r.owner) === id || Number(r.idcommerce) === id).length;
       const partnershipByOwner = new Map<number, Row>();
       rows.forEach((r) => partnershipByOwner.set(Number(r.owner_id), r));
 
@@ -679,7 +787,7 @@ Deno.serve(async (req: Request) => {
         .map((s) => {
           const id = Number(s.id);
           return buildStorePayload(s, partnershipByOwner.get(id) || null, geo, {
-            products: count((productRows.data || []) as Row[], 'owner', id),
+            products: countProductRows((productRows.data || []) as Row[], id),
             services: count((serviceRows.data || []) as Row[], 'owner', id),
             forms: count((formRows.data || []) as Row[], 'commerceid', id),
             bookings: count((bookingRows.data || []) as Row[], 'owner', id),
@@ -706,11 +814,30 @@ Deno.serve(async (req: Request) => {
     if (root === 'stores' && segs.length >= 2) {
       const currentStoreId = await resolveStoreId(supabase, segs[1]);
       if (!currentStoreId) {
+        // On renvoie la liste des boutiques connues pour que le jeu puisse
+        // corriger immédiatement l'identifiant utilisé (plus de 400 muet).
+        const { data: known } = await supabase
+          .from('users')
+          .select('id, user_name, nomcommerce')
+          .eq('active', 1)
+          .not('nomcommerce', 'is', null)
+          .limit(20);
         await log(400);
         return json({
           error: 'invalid_store_id',
-          message: 'Boutique introuvable : utilisez son identifiant, ZFK-<id> ou son slug (user_name).',
+          message: 'Boutique introuvable. Utilisez store_id (ZFK-134, 134), le slug (user_name) ou le nom du commerce.',
           received: segs[1],
+          try: [
+            'GET /stores',
+            'GET /stores/ZFK-134/products',
+            'GET /stores?route=/stores/afrosouk/products',
+          ],
+          known_stores: ((known || []) as Row[]).map((s) => ({
+            store_id: `ZFK-${s.id}`,
+            internal_id: Number(s.id),
+            slug: s.user_name || null,
+            name: s.nomcommerce || null,
+          })),
         }, 400);
       }
       const geo = await loadGeoLookups(supabase);

@@ -36,8 +36,22 @@ function hexToRgbTuple(hex: string): [number, number, number] {
   ];
 }
 
+/**
+ * Les polices standard de jsPDF ne connaissent pas l'espace fine insécable
+ * (U+202F) utilisée par la locale fr-FR : elle s'affiche « 1/222 ».
+ * On formate donc les nombres avec une espace ASCII normale, et on nettoie
+ * toute chaîne envoyée au PDF pour retirer ces caractères invisibles.
+ */
+function clean(value: string): string {
+  return value.replace(/[\u202F\u00A0\u2009\u2007]/g, ' ');
+}
+
 function num(value: number): string {
-  return Math.round(value).toLocaleString('fr-FR');
+  return String(Math.round(value)).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+}
+
+function amount(value: number, currency: string): string {
+  return `${Math.round(value).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ')} ${currency}`;
 }
 
 function pct(value: number | null): string {
@@ -58,6 +72,18 @@ export function generateInvestorReport(
   brand: ExportBrand = DEFAULT_EXPORT_BRAND,
 ): void {
   const doc = new jsPDF('p', 'mm', 'a4');
+
+  // Filet de sécurité : toute chaîne écrite dans le PDF est nettoyée des
+  // espaces insécables qui se transforment en « / » avec les polices PDF.
+  const originalText = doc.text.bind(doc);
+  doc.text = ((content: string | string[], x: number, y: number, options?: Parameters<typeof doc.text>[3]) =>
+    originalText(
+      typeof content === 'string' ? clean(content) : content.map(clean),
+      x,
+      y,
+      options,
+    )) as typeof doc.text;
+
   const pageW = doc.internal.pageSize.getWidth();
   const pageH = doc.internal.pageSize.getHeight();
   const contentW = pageW - MARGIN * 2;
@@ -169,7 +195,7 @@ export function generateInvestorReport(
     { label: 'Commandes (période)', value: num(stats.orders), sub: pct(stats.deltas.orders) },
     {
       label: 'CA commandes (période)',
-      value: `${num(stats.revenue)} ${stats.currency}`,
+      value: amount(stats.revenue, stats.currency),
       sub: pct(stats.deltas.revenue),
     },
   ];
