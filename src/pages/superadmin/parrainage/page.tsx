@@ -20,6 +20,7 @@ import {
   fetchGlobalReferralPercent,
   saveGlobalReferralPercent,
 } from '@/lib/referralCode';
+import CommissionsHistory from './components/CommissionsHistory';
 
 // ─────────────────────────────────────────────────────────────
 // SuperAdmin — Codes de parrainage & revendeurs.
@@ -46,15 +47,6 @@ const EMPTY_FORM: CodeParrainageInput = {
   actif: true,
   description: '',
 };
-
-function formatDate(value: string | null): string {
-  if (!value) return '—';
-  try {
-    return new Date(value).toLocaleDateString('fr-FR', { day: '2-digit', month: 'short', year: 'numeric' });
-  } catch {
-    return '—';
-  }
-}
 
 export default function SuperAdminParrainagePage() {
   const [codes, setCodes] = useState<CodeParrainage[]>([]);
@@ -424,49 +416,7 @@ export default function SuperAdminParrainagePage() {
         </div>
       )}
 
-      {/* Historique des commissions */}
-      <div className="mt-10">
-        <h3 className="text-base font-semibold text-foreground-950 mb-3 flex items-center gap-2">
-          <i className="ri-history-line text-foreground-500"></i>
-          Historique des commissions
-        </h3>
-        {commissions.length === 0 ? (
-          <p className="text-sm text-foreground-500 py-6 text-center bg-background-50 border border-background-200/70 rounded-lg">
-            Aucune commission enregistrée pour le moment.
-          </p>
-        ) : (
-          <div className="bg-background-50 border border-background-200/70 rounded-lg overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="text-left text-xs text-foreground-500 border-b border-background-200/70">
-                    <th className="px-4 py-3 font-medium whitespace-nowrap">Date</th>
-                    <th className="px-4 py-3 font-medium whitespace-nowrap">Parrain</th>
-                    <th className="px-4 py-3 font-medium whitespace-nowrap">Filleul</th>
-                    <th className="px-4 py-3 font-medium whitespace-nowrap">Code</th>
-                    <th className="px-4 py-3 font-medium whitespace-nowrap text-right">Montant</th>
-                    <th className="px-4 py-3 font-medium whitespace-nowrap text-right">Commission</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {commissions.slice(0, 50).map((c) => (
-                    <tr key={c.id} className="border-b border-background-100 last:border-0">
-                      <td className="px-4 py-3 text-foreground-500 whitespace-nowrap">{formatDate(c.createdAt)}</td>
-                      <td className="px-4 py-3 text-foreground-800 truncate max-w-[160px]">{c.parrainName || (c.parrainId ? ownerNames[c.parrainId] : '') || '—'}</td>
-                      <td className="px-4 py-3 text-foreground-600 truncate max-w-[160px]">{c.filleulName || (c.filleulId ? `#${c.filleulId}` : '—')}</td>
-                      <td className="px-4 py-3 font-mono text-xs text-foreground-500 whitespace-nowrap">{c.code}</td>
-                      <td className="px-4 py-3 text-right text-foreground-600 whitespace-nowrap">{c.montant.toLocaleString()}</td>
-                      <td className="px-4 py-3 text-right font-semibold text-primary-600 whitespace-nowrap">
-                        {c.commission.toLocaleString()} <span className="text-[10px] text-foreground-400">({c.pourcentage}%)</span>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        )}
-      </div>
+      <CommissionsHistory commissions={commissions} ownerNames={ownerNames} />
 
       {/* Formulaire */}
       {formOpen && (

@@ -289,6 +289,153 @@ export async function ensurePersonalCode(params: {
   }
 }
 
+export interface PersonalCodeState {
+  code: string;
+  actif: boolean;
+  registryId: number | null;
+}
+
+/** État du code personnel : valeur et activation dans le registre. */
+export async function fetchPersonalCodeState(userId: number): Promise<PersonalCodeState> {
+  const empty: PersonalCodeState = { code: '', actif: true, registryId: null };
+  if (!userId) return empty;
+  try {
+    const [userRes, codeRes] = await Promise.all([
+      supabase.from('users').select('referral_code').eq('id', userId).maybeSingle(),
+      supabase
+        .from('parrainage_codes')
+        .select('id, code, actif')
+        .eq('owner_id', userId)
+        .order('id', { ascending: true })
+        .limit(1),
+    ]);
+    const row = (codeRes.data as { id: number; code: string; actif: boolean }[] | null)?.[0];
+    return {
+      code: String((userRes.data as { referral_code?: string } | null)?.referral_code || row?.code || ''),
+      actif: row ? row.actif !== false : true,
+      registryId: row ? Number(row.id) : null,
+    };
+  } catch {
+    return empty;
+  }
+}
+
+/**
+ * Régénère le code personnel d'un compte.
+ *
+ * Afin que les filleuls EXISTANTS continuent de générer des commissions,
+ * on met aussi à jour le code enregistré sur leur fiche (`code_parrainage`).
+ * L'historique des commissions conserve l'ancien code (valeur historique).
+ */
+export async function regeneratePersonalCode(params: {
+  userId: number;
+  userName?: string;
+  displayName?: string;
+}): Promise<string> {
+  const { userId } = params;
+  if (!userId) throw new Error('Compte introuvable.');
+
+  const { data: userRow } = await supabase
+    .from('users')
+    .select('user_name, nomcommerce, name')
+    .eq('id', userId)
+    .maybeSingle();
+  const row = (userRow || {}) as {
+    user_name?: string | null;
+    nomcommerce?: string | null;
+    name?: string | null;
+  };
+  const displayName = params.displayName || row.nomcommerce || row.name || '';
+
+  const code = await generateUniqueReferralCode(row.user_name || params.userName || '', userId);
+  const upper = code.toUpperCase();
+
+  const { error: userError } = await supabase
+    .from('users')
+    .update({ referral_code: code })
+    .eq('id', userId);
+  if (userError) throw userError;
+
+  // Registre : on renomme la ligne du compte (ou on la crée si absente).
+  const { data: existing } = await supabase
+    .from('parrainage_codes')
+    .select('id')
+    .eq('owner_id', userId)
+    .order('id', { ascending: true })
+    .limit(1);
+  const registryId = (existing as { id: number }[] | null)?.[0]?.id;
+
+  if (registryId) {
+    const { error } = await supabase
+      .from('parrainage_codes')
+      .update({ code: upper, actif: true, updated_at: new Date().toISOString() })
+      .eq('id', registryId);
+    if (error) throw error;
+  } else {
+    await ensureRegistryRow({ code, userId, displayName });
+  }
+
+  // Les filleuls existants basculent sur le nouveau code : leurs commissions
+  // continuent d'arriver sur le portefeuille du parrain.
+  await supabase
+    .from('users')
+    .update({ code_parrainage: upper })
+    .eq('parrain_id', userId);
+
+  return code;
+}
+
+/**
+ * Active ou désactive le code personnel.
+ * Désactivé : plus aucune nouvelle inscription ne peut l'utiliser, mais les
+ * commissions des filleuls déjà rattachés continuent d'être versées.
+ */
+export async function setPersonalCodeActive(params: {
+  userId: number;
+  active: boolean;
+  userName?: string;
+  displayName?: string;
+  code?: string;
+}): Promise<void> {
+  const { userId, active } = params;
+  if (!userId) throw new Error('Compte introuvable.');
+
+  const { data: existing } = await supabase
+    .from('parrainage_codes')
+    .select('id')
+    .eq('owner_id', userId)
+    .order('id', { ascending: true })
+    .limit(1);
+  const registryId = (existing as { id: number }[] | null)?.[0]?.id;
+
+  if (registryId) {
+    const { error } = await supabase
+      .from('parrainage_codes')
+      .update({ actif: active, updated_at: new Date().toISOString() })
+      .eq('id', registryId);
+    if (error) throw error;
+    return;
+  }
+
+  // Aucune ligne de registre : on la crée pour pouvoir l'activer/désactiver.
+  const code = params.code
+    || (await ensurePersonalCode({ userId, userName: params.userName, displayName: params.displayName }))
+    || '';
+  if (!code) throw new Error('Aucun code à mettre à jour.');
+  const { data: created } = await supabase
+    .from('parrainage_codes')
+    .select('id')
+    .eq('owner_id', userId)
+    .limit(1);
+  const createdId = (created as { id: number }[] | null)?.[0]?.id;
+  if (createdId) {
+    await supabase
+      .from('parrainage_codes')
+      .update({ actif: active })
+      .eq('id', createdId);
+  }
+}
+
 /**
  * Applique le code de parrainage saisi à l'inscription :
  * enregistre le parrain et les mois gratuits offerts au filleul.

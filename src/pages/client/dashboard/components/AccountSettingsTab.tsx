@@ -4,8 +4,11 @@ import { useAuth } from '@/hooks/useAuth';
 import { md5 } from '@/lib/md5';
 import {
   ensurePersonalCode,
+  fetchPersonalCodeState,
   fetchReferralFilleuls,
   fetchReferralStat,
+  regeneratePersonalCode,
+  setPersonalCodeActive,
   type ReferralFilleul,
   type ReferralStat,
 } from '@/lib/referralCode';
@@ -54,6 +57,10 @@ export default function AccountSettingsTab() {
   const [filleuls, setFilleuls] = useState<ReferralFilleul[]>([]);
   const [statLoading, setStatLoading] = useState(true);
   const [copied, setCopied] = useState<'code' | 'link' | null>(null);
+  const [codeActive, setCodeActive] = useState(true);
+  const [codeAction, setCodeAction] = useState<'regenerate' | 'toggle' | null>(null);
+  const [codeBusy, setCodeBusy] = useState(false);
+  const [codeNotice, setCodeNotice] = useState('');
 
   const [pwOpen, setPwOpen] = useState(false);
   const [pwCurrent, setPwCurrent] = useState('');
@@ -98,6 +105,8 @@ export default function AccountSettingsTab() {
       ]);
       setStat(data);
       setFilleuls(list);
+      const state = await fetchPersonalCodeState(user.id);
+      setCodeActive(state.actif);
       if (data.code && data.code !== user.referral_code) updateUser({ referral_code: data.code });
     } catch {
       setStat((prev) => ({ ...prev, code: prev.code || user.referral_code || '' }));
@@ -125,6 +134,46 @@ export default function AccountSettingsTab() {
       window.setTimeout(() => setCopied(null), 2000);
     } catch {
       setError('La copie automatique est indisponible. Sélectionnez le texte à la main.');
+    }
+  };
+
+  const runCodeAction = async () => {
+    if (!user || !codeAction) return;
+    setCodeBusy(true);
+    setError('');
+    setCodeNotice('');
+    try {
+      if (codeAction === 'regenerate') {
+        const nextCode = await regeneratePersonalCode({
+          userId: user.id,
+          userName: user.user_name,
+          displayName: user.nomcommerce || user.name,
+        });
+        setStat((prev) => ({ ...prev, code: nextCode }));
+        setCodeActive(true);
+        updateUser({ referral_code: nextCode });
+        setCodeNotice('Nouveau code généré. Vos filleuls existants restent rattachés.');
+      } else {
+        const nextActive = !codeActive;
+        await setPersonalCodeActive({
+          userId: user.id,
+          active: nextActive,
+          userName: user.user_name,
+          displayName: user.nomcommerce || user.name,
+          code: stat.code,
+        });
+        setCodeActive(nextActive);
+        setCodeNotice(
+          nextActive
+            ? 'Votre code est de nouveau actif : de nouveaux filleuls peuvent l’utiliser.'
+            : 'Votre code est désactivé : plus aucune nouvelle inscription ne peut l’utiliser.',
+        );
+      }
+      setCodeAction(null);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Impossible de mettre à jour votre code.');
+    } finally {
+      setCodeBusy(false);
     }
   };
 
@@ -318,6 +367,44 @@ export default function AccountSettingsTab() {
             <p className="text-[11px] text-foreground-500 mt-3 leading-relaxed">
               Votre code commence par votre nom d’utilisateur, suivi de 1 à 3 chiffres. Il est unique et personnel.
             </p>
+
+            <div className="flex flex-wrap items-center gap-2 mt-3">
+              <span
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-semibold whitespace-nowrap ${
+                  codeActive ? 'bg-accent-100 text-accent-900' : 'bg-background-100 text-foreground-600'
+                }`}
+              >
+                <i className={codeActive ? 'ri-checkbox-circle-line' : 'ri-pause-circle-line'}></i>
+                {codeActive ? 'Code actif' : 'Code désactivé'}
+              </span>
+              <button
+                type="button"
+                onClick={() => { setCodeNotice(''); setCodeAction('regenerate'); }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-background-100 text-foreground-700 text-[11px] font-semibold whitespace-nowrap cursor-pointer hover:bg-background-200/70 transition-colors"
+              >
+                <i className="ri-refresh-line"></i>
+                Régénérer
+              </button>
+              <button
+                type="button"
+                onClick={() => { setCodeNotice(''); setCodeAction('toggle'); }}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                  codeActive
+                    ? 'bg-secondary-100 text-secondary-900 hover:bg-secondary-200/70'
+                    : 'bg-accent-100 text-accent-900 hover:bg-accent-200/70'
+                }`}
+              >
+                <i className={codeActive ? 'ri-eye-off-line' : 'ri-eye-line'}></i>
+                {codeActive ? 'Désactiver' : 'Réactiver'}
+              </button>
+            </div>
+
+            {codeNotice && (
+              <p className="text-[11px] text-accent-800 bg-accent-100/70 rounded-md px-3 py-2 mt-3 flex items-start gap-1.5">
+                <i className="ri-information-line mt-0.5"></i>
+                <span>{codeNotice}</span>
+              </p>
+            )}
           </div>
 
           <div className="grid grid-cols-2 gap-2 content-start">
@@ -405,6 +492,71 @@ export default function AccountSettingsTab() {
           </div>
         )}
       </section>
+
+      {codeAction && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40"
+          onClick={() => { if (!codeBusy) setCodeAction(null); }}
+        >
+          <div
+            className="bg-background-50 rounded-xl w-full max-w-md overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-5 py-4 border-b border-background-200/60">
+              <h3 className="text-sm font-bold font-heading text-foreground-950">
+                {codeAction === 'regenerate' ? 'Régénérer mon code' : codeActive ? 'Désactiver mon code' : 'Réactiver mon code'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => { if (!codeBusy) setCodeAction(null); }}
+                className="w-8 h-8 flex items-center justify-center rounded-full text-foreground-500 hover:bg-background-100 cursor-pointer"
+              >
+                <i className="ri-close-line text-lg"></i>
+              </button>
+            </div>
+
+            <div className="p-5 space-y-3">
+              <div className="rounded-lg bg-secondary-100/70 px-3 py-2.5">
+                <div className="text-[10px] font-semibold uppercase tracking-[0.1em] text-secondary-900">
+                  Filleuls concernés
+                </div>
+                <div className="text-xl font-bold font-heading text-secondary-900">{filleuls.length}</div>
+                <p className="text-[11px] text-secondary-900/80 mt-0.5">
+                  Compte(s) déjà rattaché(s) à votre code actuel.
+                </p>
+              </div>
+
+              <p className="text-xs text-foreground-600 leading-relaxed">
+                {codeAction === 'regenerate'
+                  ? 'Un nouveau code (nom d’utilisateur + chiffres) remplacera le code actuel. Vos filleuls existants restent rattachés : leurs commissions continuent d’arriver sur votre portefeuille, et l’ancien code ne sera plus accepté pour de nouvelles inscriptions.'
+                  : codeActive
+                    ? 'Votre code restera visible mais ne pourra plus être utilisé pour de nouvelles inscriptions. Les commissions des filleuls déjà rattachés continuent d’être versées.'
+                    : 'Votre code redeviendra utilisable pour de nouvelles inscriptions et vos commissions reprendront normalement.'}
+              </p>
+
+              <div className="flex gap-3 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setCodeAction(null)}
+                  disabled={codeBusy}
+                  className="flex-1 px-4 py-2.5 rounded-full text-xs font-semibold whitespace-nowrap bg-background-100 text-foreground-600 hover:bg-background-200/70 transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  Annuler
+                </button>
+                <button
+                  type="button"
+                  onClick={runCodeAction}
+                  disabled={codeBusy}
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-full text-xs font-semibold whitespace-nowrap bg-primary-500 text-background-50 hover:bg-primary-600 transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  {codeBusy ? <i className="ri-loader-4-line animate-spin"></i> : <i className="ri-check-line"></i>}
+                  Confirmer
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Informations personnelles */}
       <section className="rounded-xl border border-background-200/60 bg-background-50 overflow-hidden">

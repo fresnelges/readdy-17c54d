@@ -234,6 +234,28 @@ export async function ensureRevendeurCode(userId: number, typeName: string, part
   }
 }
 
+/**
+ * Trouve le code d'un filleul DÉJÀ rattaché, même s'il a été désactivé par
+ * son parrain. La désactivation bloque les NOUVELLES inscriptions, mais ne
+ * prive pas le parrain des commissions déjà acquises.
+ */
+async function findCodeForCommission(code: string): Promise<CodeParrainage | null> {
+  const normalized = normalizeCode(code);
+  if (!normalized) return null;
+  try {
+    const { data, error } = await supabase
+      .from('parrainage_codes')
+      .select(CODE_COLUMNS)
+      .ilike('code', normalized)
+      .order('id', { ascending: true })
+      .limit(1);
+    if (error || !data || data.length === 0) return null;
+    return mapCode(data[0] as Record<string, unknown>);
+  } catch {
+    return null;
+  }
+}
+
 // ── Commissions ────────────────────────────────────────────────
 
 const COMMISSION_COLUMNS = 'id, code, code_id, parrain_id, parrain_name, filleul_id, filleul_name, plan, montant, pourcentage, commission, mois_gratuits, statut, created_at';
@@ -309,7 +331,7 @@ export async function recordReferralCommission(params: {
     const parrainId = user?.parrain_id != null ? Number(user.parrain_id) : null;
     if (!code || !parrainId) return;
 
-    const codeRow = await findActiveCode(code);
+    const codeRow = await findCodeForCommission(code);
     if (!codeRow) return;
 
     // Le pourcentage GLOBAL réglé par le SuperAdmin s'applique aux codes

@@ -32,12 +32,14 @@ export default function SuperAdminUsersPage() {
   const [accountTypes, setAccountTypes] = useState<AccountTypeOption[]>([]);
   const [selectedUser, setSelectedUser] = useState<User | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<User | null>(null);
+  const [loadError, setLoadError] = useState('');
   const perPage = 15;
 
   useEffect(() => { fetchAccountTypeOptions().then(setAccountTypes); }, []);
 
   const fetchUsers = useCallback(async () => {
     setLoading(true);
+    setLoadError('');
     try {
       let query = supabase
         .from('users')
@@ -51,10 +53,17 @@ export default function SuperAdminUsersPage() {
       if (statusFilter === 'active') query = query.eq('active', 1);
       if (statusFilter === 'inactive') query = query.eq('active', 0);
 
-      const { data } = await query;
+      const { data, error } = await query;
+      if (error) throw error;
       setUsers((data as User[]) || []);
-    } catch { /* */ }
-    finally { setLoading(false); }
+    } catch (e) {
+      setUsers([]);
+      setLoadError(
+        e instanceof Error && e.message
+          ? e.message
+          : 'Impossible de charger les utilisateurs.',
+      );
+    } finally { setLoading(false); }
   }, [search, statusFilter]);
 
   useEffect(() => { fetchUsers(); }, [fetchUsers]);
@@ -150,8 +159,25 @@ export default function SuperAdminUsersPage() {
         </div>
       </div>
 
+      {loadError && (
+        <div className="mb-5 flex flex-col sm:flex-row sm:items-center gap-3 p-4 bg-red-50 border border-red-200 rounded-lg">
+          <i className="ri-error-warning-line text-red-500 text-lg"></i>
+          <div className="flex-1 min-w-0">
+            <p className="text-sm font-medium text-red-700">Chargement impossible</p>
+            <p className="text-xs text-red-600 break-words mt-0.5">{loadError}</p>
+          </div>
+          <button
+            onClick={fetchUsers}
+            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-full bg-red-600 text-white text-xs font-semibold whitespace-nowrap hover:bg-red-700 transition-colors cursor-pointer"
+          >
+            <i className="ri-refresh-line"></i>
+            Réessayer
+          </button>
+        </div>
+      )}
+
       {/* Users Table */}
-      {paginatedUsers.length === 0 ? (
+      {!loadError && paginatedUsers.length === 0 ? (
         <div className="text-center py-16">
           <i className="ri-user-search-line text-4xl text-foreground-300 mb-3 block"></i>
           <p className="text-foreground-500 text-sm">Aucun utilisateur trouvé</p>

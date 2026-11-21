@@ -5,6 +5,7 @@ import { EDGE_FUNCTIONS } from '@/lib/edgeFunctions';
 import DocsPanel from './components/DocsPanel';
 import ExportPanel from './components/ExportPanel';
 import FunctionsPanel from './components/FunctionsPanel';
+import MigrationPackagePanel from './components/MigrationPackagePanel';
 import TableExplorer from './components/TableExplorer';
 
 export default function SuperAdminDatabasePage() {
@@ -100,6 +101,7 @@ export default function SuperAdminDatabasePage() {
 
           {identity && (
             <div className="space-y-6">
+              <MigrationPackagePanel identity={identity} />
               <DocsPanel />
               <ExportPanel identity={identity} tables={tables} />
               <FunctionsPanel />

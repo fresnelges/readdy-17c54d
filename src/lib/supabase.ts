@@ -3,54 +3,82 @@ import { createClient } from '@supabase/supabase-js';
 const supabaseUrl = import.meta.env.VITE_PUBLIC_SUPABASE_URL as string;
 const supabaseAnonKey = import.meta.env.VITE_PUBLIC_SUPABASE_ANON_KEY as string;
 
-// Timeout généreux (10 minutes) pour les opérations lourdes
-// (import de thèmes, gros payloads JSONB) afin d'éviter les erreurs
-// de timeout quand l'upload prend du temps.
-const REQUEST_TIMEOUT_MS = 10 * 60 * 1000;
+// ─────────────────────────────────────────────────────────────
+// Client Backend (singleton).
+//
+// ⚠️ Historique d'incident : ce client rejouait chaque requête jusqu'à
+// 3 fois avec un délai d'attente de 10 minutes. Comme plusieurs écrans
+// interrogent le back-office en boucle (notifications, messages, alertes),
+// une simple coupure réseau se transformait en rafale de requêtes dont les
+// minuteurs restaient actifs. Le navigateur finissait par épuiser ses
+// connexions HTTP/2 : TOUTES les requêtes échouaient (« Failed to fetch »),
+// d'où les pages vides et « Failed to send a request to the Edge Function ».
+//
+// Règle désormais appliquée :
+//   • une seule tentative (pas de rejeu),
+//   • délai d'attente court (45 s) pour libérer vite la connexion,
+//   • minuteur toujours nettoyé,
+//   • déduplication des lectures simultanées identiques (GET/HEAD).
+// ─────────────────────────────────────────────────────────────
 
-// Nombre de tentatives supplémentaires en cas d'erreur réseau transitoire
-// ("Failed to fetch" = connexion interrompue / keep-alive périmé).
-const MAX_RETRIES = 3;
-const RETRY_BASE_DELAY_MS = 400;
+const REQUEST_TIMEOUT_MS = 45 * 1000;
 
-/**
- * Erreurs réseau transitoires : la plateforme peut ponctuellement renvoyer
- * « Failed to fetch », « NetworkError » ou un échec de connexion (HTTP/2,
- * keep-alive). On rejoue alors la requête au lieu d'afficher une page vide.
- */
-const isNetworkError = (err: unknown): boolean => {
-  if (!(err instanceof Error)) return false;
-  const message = `${err.name} ${err.message}`.toLowerCase();
-  return (
-    message.includes('failed to fetch') ||
-    message.includes('networkerror') ||
-    message.includes('network request failed') ||
-    message.includes('load failed') ||
-    (err.name === 'TypeError' && message.includes('fetch'))
-  );
-};
+/** Durée pendant laquelle deux lectures identiques partagent la même requête. */
+const DEDUPE_WINDOW_MS = 1500;
+
+interface InFlightEntry {
+  promise: Promise<Response>;
+  startedAt: number;
+}
+
+const inFlight = new Map<string, InFlightEntry>();
+
+function requestKey(
+  input: Parameters<typeof fetch>[0],
+  init?: Parameters<typeof fetch>[1],
+): string | null {
+  const method = (init?.method || 'GET').toUpperCase();
+  // On ne déduplique que les lectures : jamais les écritures.
+  if (method !== 'GET' && method !== 'HEAD') return null;
+  const url = typeof input === 'string'
+    ? input
+    : String((input as { url?: string }).url || input);
+  return `${method} ${url}`;
+}
 
 const fetchWithTimeout: typeof fetch = async (input, init) => {
-  let lastError: unknown;
-  for (let attempt = 0; attempt <= MAX_RETRIES; attempt += 1) {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-    try {
-      return await fetch(input, { ...init, signal: controller.signal });
-    } catch (err) {
-      lastError = err;
-      // On relance uniquement sur une erreur réseau transitoire, pas sur
-      // notre propre timeout (qui est déjà très généreux).
-      if (attempt < MAX_RETRIES && isNetworkError(err)) {
-        clearTimeout(timeoutId);
-        await new Promise((resolve) => setTimeout(resolve, RETRY_BASE_DELAY_MS * (attempt + 1)));
-        continue;
-      }
-      clearTimeout(timeoutId);
-      throw err;
+  const key = requestKey(input, init);
+
+  if (key) {
+    const existing = inFlight.get(key);
+    if (existing && Date.now() - existing.startedAt < DEDUPE_WINDOW_MS) {
+      return existing.promise;
     }
   }
-  throw lastError;
+
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+
+  const promise = (async () => {
+    try {
+      return await fetch(input, { ...init, signal: controller.signal });
+    } finally {
+      clearTimeout(timeoutId);
+    }
+  })();
+
+  if (key) {
+    inFlight.set(key, { promise, startedAt: Date.now() });
+    // Nettoyage systématique : aucune entrée ne doit rester en mémoire.
+    void promise
+      .catch(() => undefined)
+      .finally(() => {
+        const current = inFlight.get(key);
+        if (current && current.promise === promise) inFlight.delete(key);
+      });
+  }
+
+  return promise;
 };
 
 export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
