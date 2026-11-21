@@ -251,28 +251,33 @@ export default function ZifekStudyAiPage() {
     setSelectedSourceIds((prev) => (prev.includes(id) ? prev.filter((value) => value !== id) : [...prev, id]));
   };
 
-  const askRemote = async (asked: string, context: Source[]): Promise<string | null> => {
+  const askRemote = async (asked: string, context: Source[]): Promise<{ reply: string | null; error: string | null }> => {
     try {
       const call = supabase.functions
-        .invoke('zifek-client-chat', {
+        .invoke('zifek-study-ai', {
           body: {
             message: asked,
             context: context.map((source) => ({ title: source.title, text: source.text.slice(0, 3000) })),
             mode: context.length > 0 ? 'study' : 'general',
-            assistant: 'study-ai',
           },
         })
         .then(({ data: response, error: fnError }) => {
-          if (fnError) return null;
-          const payload = response as { reply?: string; answer?: string; message?: string } | null;
-          const text = payload?.reply || payload?.answer || payload?.message;
-          return typeof text === 'string' && text.trim().length > 0 ? text.trim() : null;
+          if (fnError) {
+            return { reply: null, error: "Le service IA est momentanément injoignable. Vérifiez votre connexion et réessayez." };
+          }
+          const payload = response as { reply?: string | null; error?: string } | null;
+          const text = typeof payload?.reply === 'string' ? payload.reply.trim() : '';
+          if (text) return { reply: text, error: null };
+          return { reply: null, error: payload?.error || 'Le service IA n’a renvoyé aucune réponse.' };
         })
-        .catch(() => null);
-      const timeout = new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 25000));
+        .catch(() => ({ reply: null, error: 'Le service IA est momentanément injoignable.' }));
+      const timeout = new Promise<{ reply: null; error: string }>((resolve) => window.setTimeout(
+        () => resolve({ reply: null, error: 'Le service IA met trop de temps à répondre.' }),
+        30000,
+      ));
       return await Promise.race([call, timeout]);
     } catch {
-      return null;
+      return { reply: null, error: 'Le service IA est momentanément injoignable.' };
     }
   };
 
@@ -318,17 +323,16 @@ export default function ZifekStudyAiPage() {
     const remote = await askRemote(asked, context);
     let answer: { content: string; references: Reference[] };
 
-    if (remote) {
-      answer = { content: remote, references: context.length > 0 ? buildLocalAnswer(context, asked).references : [] };
+    if (remote.reply) {
+      answer = { content: remote.reply, references: context.length > 0 ? buildLocalAnswer(context, asked).references : [] };
     } else if (context.length > 0) {
       answer = buildLocalAnswer(context, asked);
     } else {
       answer = {
-        content:
-          "Le service IA est momentanément injoignable. Vérifiez votre connexion et réessayez — ou sélectionnez une source pour obtenir une réponse locale immédiate.",
+        content: remote.error || 'Le service IA est injoignable pour le moment.',
         references: [],
       };
-      setError('Le service IA est injoignable pour le moment.');
+      setError(remote.error || 'Le service IA est injoignable pour le moment.');
     }
 
     const assistantMessage: Message = {

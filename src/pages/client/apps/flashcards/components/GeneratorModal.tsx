@@ -17,7 +17,15 @@ interface SourceNote {
   id: string;
   title: string;
   notebook: string;
+  notebookId: string;
+  subject: string;
   text: string;
+}
+
+interface NotebookOption {
+  id: string;
+  name: string;
+  subject: string;
 }
 
 interface DraftCard {
@@ -78,6 +86,8 @@ function localDraft(text: string, title: string): DraftCard[] {
 export default function GeneratorModal({ userId, t, onClose, onCreate }: Props) {
   const [tab, setTab] = useState<'notes' | 'doc'>('notes');
   const [notes, setNotes] = useState<SourceNote[]>([]);
+  const [notebooks, setNotebooks] = useState<NotebookOption[]>([]);
+  const [selectedNotebook, setSelectedNotebook] = useState<string>('');
   const [docs, setDocs] = useState<DocDocument[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedNotes, setSelectedNotes] = useState<string[]>([]);
@@ -94,13 +104,19 @@ export default function GeneratorModal({ userId, t, onClose, onCreate }: Props) 
       const state = await localGet<NotesState>(`user::${userId}:client_notes_v2`);
       if (state) {
         const notebookName = (id: string) => state.notebooks.find((nb) => nb.id === id)?.name || '';
+        const notebookSubject = (id: string) => state.notebooks.find((nb) => nb.id === id)?.subject || '';
+        setNotebooks(
+          state.notebooks.map((nb) => ({ id: nb.id, name: nb.name, subject: nb.subject || '' })),
+        );
         setNotes(
           state.notes
-            .filter((note) => note.content.trim().length > 60)
+            .filter((note) => note.content.trim().length > 30)
             .map((note) => ({
               id: note.id,
               title: note.title || t('notes.untitled'),
               notebook: notebookName(note.notebookId),
+              notebookId: note.notebookId,
+              subject: notebookSubject(note.notebookId),
               text: `${note.title}\n${note.content}`,
             })),
         );
@@ -118,10 +134,31 @@ export default function GeneratorModal({ userId, t, onClose, onCreate }: Props) 
     void load();
   }, [load]);
 
+  // Notes du carnet sélectionné (ou toutes si aucun carnet n'est choisi).
+  const visibleNotes = useMemo(
+    () => (selectedNotebook ? notes.filter((note) => note.notebookId === selectedNotebook) : notes),
+    [notes, selectedNotebook],
+  );
+
+  const pickNotebook = (notebookId: string) => {
+    setSelectedNotebook(notebookId);
+    setDrafts([]);
+    setError(null);
+    if (!notebookId) return;
+    // Sélectionner un carnet sélectionne automatiquement toutes ses notes.
+    const ids = notes.filter((note) => note.notebookId === notebookId).map((note) => note.id);
+    setSelectedNotes(ids);
+  };
+
   const { sourceText, currentLabel } = useMemo(() => {
     if (tab === 'notes') {
       const picked = notes.filter((note) => selectedNotes.includes(note.id));
-      const label = picked.length === 1 ? picked[0].title : picked.length > 1 ? `${picked.length} notes` : '';
+      const notebookName = picked.length > 0 ? picked[0].notebook : '';
+      const label = picked.length === 1
+        ? picked[0].title
+        : picked.length > 1
+          ? (notebookName || `${picked.length} notes`)
+          : '';
       return {
         sourceText: picked.map((note) => note.text).join('\n\n').slice(0, 8000),
         currentLabel: label,
@@ -155,21 +192,17 @@ CONTENU :
 ---
 ${sourceText}
 ---`;
-      const { data, error: fnError } = await supabase.functions.invoke('ollama-cloud', {
+      const { data, error: fnError } = await supabase.functions.invoke('zifek-study-ai', {
         body: {
-          messages: [
-            {
-              role: 'system',
-              content:
-                "Tu es un professeur qui prépare des quiz de révision. Tu réponds toujours en français, uniquement avec un tableau JSON valide.",
-            },
-            { role: 'user', content: prompt },
-          ],
+          system:
+            "Tu es un professeur qui prépare des quiz de révision. Tu réponds toujours en français, uniquement avec un tableau JSON valide, sans texte autour.",
+          message: prompt,
         },
       });
       if (fnError) throw new Error(fnError.message || 'IA indisponible');
-      const reply = (data as { reply?: string } | null)?.reply || '';
-      const parsed = parseCards(reply);
+      const payload = (data as { reply?: string | null; error?: string } | null) || null;
+      if (!payload?.reply) throw new Error(payload?.error || 'IA indisponible');
+      const parsed = parseCards(payload.reply);
       if (parsed.length >= 3) {
         setDrafts(parsed);
       } else {
@@ -189,11 +222,16 @@ ${sourceText}
   const createDeck = () => {
     if (drafts.length === 0) return;
     const cards: Card[] = drafts.map((draft) => makeCard(draft.question, draft.answer, draft.explanation));
+    const pickedNotebook = notebooks.find((nb) => nb.id === selectedNotebook) || null;
     onCreate({
       id: localId('deck'),
-      name: sourceLabel || 'Nouveau jeu',
-      subject: tab === 'doc' ? 'Document' : 'Mes notes',
-      chapter: tab === 'doc' ? 'Généré depuis un document' : 'Généré depuis mes notes',
+      name: sourceLabel || pickedNotebook?.name || 'Nouveau jeu',
+      subject: tab === 'doc'
+        ? 'Document'
+        : (pickedNotebook?.subject || 'Mes notes'),
+      chapter: tab === 'doc'
+        ? 'Généré depuis un document'
+        : (pickedNotebook?.name ? `Carnet : ${pickedNotebook.name}` : 'Généré depuis mes notes'),
       cards,
       origin: tab === 'doc' ? 'document' : 'notes',
     });
@@ -260,31 +298,54 @@ ${sourceText}
         ) : (
           <>
             {tab === 'notes' ? (
-              <div className="max-h-56 overflow-y-auto rounded-lg border border-background-200/60 divide-y divide-background-200/40">
-                {notes.length === 0 && (
-                  <p className="text-[11px] text-foreground-400 px-3 py-4">
-                    Aucune note exploitable. Créez des notes dans Zifek Notes.
-                  </p>
-                )}
-                {notes.map((note) => (
-                  <label
-                    key={note.id}
-                    className={`flex items-start gap-2 px-3 py-2.5 cursor-pointer ${
-                      selectedNotes.includes(note.id) ? 'bg-accent-50/70' : 'hover:bg-background-100/60'
-                    }`}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={selectedNotes.includes(note.id)}
-                      onChange={() => toggleNote(note.id)}
-                      className="mt-0.5 w-3.5 h-3.5 accent-accent-600 cursor-pointer"
-                    />
-                    <span className="min-w-0">
-                      <span className="block text-[11px] font-medium text-foreground-800 truncate">{note.title}</span>
-                      <span className="block text-[10px] text-foreground-400 truncate">{note.notebook}</span>
-                    </span>
+              <div className="space-y-2">
+                <div>
+                  <label className="block text-[10px] font-semibold uppercase tracking-wider text-foreground-400 mb-1">
+                    {t('notes.carnet') || 'Carnet'}
                   </label>
-                ))}
+                  <select
+                    value={selectedNotebook}
+                    onChange={(event) => pickNotebook(event.target.value)}
+                    className="w-full h-9 px-2.5 rounded-md border border-background-200/70 bg-background-50 text-[11px] text-foreground-900 cursor-pointer focus:outline-none focus:border-primary-300"
+                  >
+                    <option value="">Tous mes carnets ({notes.length} note(s))</option>
+                    {notebooks.map((notebook) => (
+                      <option key={notebook.id} value={notebook.id}>
+                        {notebook.name}{notebook.subject ? ` · ${notebook.subject}` : ''}
+                      </option>
+                    ))}
+                  </select>
+                  <p className="text-[10px] text-foreground-400 mt-1">
+                    Choisissez un carnet : toutes ses notes seront utilisées pour créer le quiz. Vous pouvez ensuite
+                    décocher certaines notes.
+                  </p>
+                </div>
+                <div className="max-h-56 overflow-y-auto rounded-lg border border-background-200/60 divide-y divide-background-200/40">
+                  {visibleNotes.length === 0 && (
+                    <p className="text-[11px] text-foreground-400 px-3 py-4">
+                      Aucune note exploitable dans ce carnet. Créez des notes dans Zifek Notes.
+                    </p>
+                  )}
+                  {visibleNotes.map((note) => (
+                    <label
+                      key={note.id}
+                      className={`flex items-start gap-2 px-3 py-2.5 cursor-pointer ${
+                        selectedNotes.includes(note.id) ? 'bg-accent-50/70' : 'hover:bg-background-100/60'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={selectedNotes.includes(note.id)}
+                        onChange={() => toggleNote(note.id)}
+                        className="mt-0.5 w-3.5 h-3.5 accent-accent-600 cursor-pointer"
+                      />
+                      <span className="min-w-0">
+                        <span className="block text-[11px] font-medium text-foreground-800 truncate">{note.title}</span>
+                        <span className="block text-[10px] text-foreground-400 truncate">{note.notebook}</span>
+                      </span>
+                    </label>
+                  ))}
+                </div>
               </div>
             ) : (
               <div className="max-h-56 overflow-y-auto rounded-lg border border-background-200/60 divide-y divide-background-200/40">

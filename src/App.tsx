@@ -22,6 +22,7 @@ import TenantStore from "./pages/tenant/TenantStore";
 import TenantNotFound from "./pages/tenant/TenantNotFound";
 import CreatorRefTracker from "./components/feature/CreatorRefTracker";
 import { loadAccountCapabilities } from "@/lib/accountCapabilities";
+import { isStoreSubdomain } from "@/lib/domain";
 
 // Chemins qui doivent toujours ouvrir l'application (dashboard marchand /
 // espace client), même lorsqu'on est sur le domaine personnalisé d'un marchand
@@ -32,7 +33,13 @@ import { loadAccountCapabilities } from "@/lib/accountCapabilities";
 const APP_PATH_RE = /^\/(admin|client|dashboard|superadmin|developpeur|mon-compte|mon-planning|abonnement|credit|createur|association|mot-de-passe-oublie|reinitialiser-mot-de-passe|zcall|call|partage)(\/|$)/;
 
 function AppShell() {
-  const { isTenant, loading, unknownDomain } = useTenant();
+  const { isTenant, loading, unknownDomain, error, refreshTenant } = useTenant();
+
+  // Hôte de boutique : sous-domaine (ex. acomfes.zifek.fr) ou domaine externe.
+  // Sur un tel hôte, on ne doit JAMAIS retomber sur le site principal zifek.fr :
+  // tant que la boutique n'est pas résolue, on affiche un écran de chargement.
+  const hostname = typeof window !== "undefined" ? window.location.hostname : "";
+  const onStoreHost = isStoreSubdomain(hostname) || unknownDomain;
 
   // Loading screen while resolving tenant
   if (loading) {
@@ -40,7 +47,7 @@ function AppShell() {
       <div className="min-h-screen bg-background-50 flex items-center justify-center">
         <div className="flex flex-col items-center gap-3">
           <i className="ri-loader-4-line animate-spin text-3xl text-primary-500"></i>
-          <p className="text-sm text-foreground-500">Chargement...</p>
+          <p className="text-sm text-foreground-500">Chargement du site en cours…</p>
         </div>
       </div>
     );
@@ -53,6 +60,47 @@ function AppShell() {
   // Domaine externe non associé à une boutique active → jamais de boutique au hasard
   if (unknownDomain && !onAppPath) {
     return <TenantNotFound />;
+  }
+
+  // Sous-domaine de boutique non résolu (panne, réseau lent, erreur serveur) :
+  // on reste sur un écran de chargement au lieu d'afficher la page d'accueil
+  // principale du site Zifek.
+  if (onStoreHost && !isTenant && !onAppPath) {
+    return (
+      <div className="min-h-screen bg-background-50 flex items-center justify-center px-4">
+        <div className="w-full max-w-md text-center">
+          <div className="w-16 h-16 rounded-full bg-background-100 flex items-center justify-center mx-auto mb-4">
+            <i className="ri-loader-4-line animate-spin text-2xl text-primary-500"></i>
+          </div>
+          <h1 className="text-lg font-bold font-heading text-foreground-950 mb-1.5">
+            Site en cours de chargement…
+          </h1>
+          <p className="text-sm text-foreground-500 leading-relaxed mb-5">
+            {error
+              ? "La plateforme a rencontré un souci temporaire. Votre boutique reste accessible, patientez un instant ou réessayez."
+              : "La boutique est en cours de préparation. Merci de patienter quelques instants."}
+          </p>
+          <div className="flex flex-col sm:flex-row gap-2.5 justify-center">
+            <button
+              type="button"
+              onClick={() => refreshTenant()}
+              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-full bg-primary-500 text-background-50 text-sm font-semibold whitespace-nowrap hover:bg-primary-600 transition-colors cursor-pointer"
+            >
+              <i className="ri-refresh-line"></i>
+              Réessayer
+            </button>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-full bg-background-100 border border-background-200/70 text-foreground-700 text-sm font-medium whitespace-nowrap hover:bg-background-200/70 transition-colors cursor-pointer"
+            >
+              <i className="ri-recycle-line"></i>
+              Recharger la page
+            </button>
+          </div>
+        </div>
+      </div>
+    );
   }
 
   // Tenant store (subdomain or custom domain) — sauf si l'URL cible le dashboard

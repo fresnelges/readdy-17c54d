@@ -114,11 +114,18 @@ export default function SuperAdminSettingsPage() {
 
   const fetchKeys = async () => {
     try {
-      const { data } = await supabase
+      // `select('*')` évite qu'une colonne manquante (migration partielle)
+      // fasse échouer toute la requête et vide la page.
+      const { data, error } = await supabase
         .from('zifek')
-        .select('xai_api_key, openrouter_api_key, ollama_api_key, openai_api_key, ollama_endpoint, google_analytics_id, active_ai_provider')
+        .select('*')
         .limit(1)
         .maybeSingle();
+
+      if (error) {
+        setAiError(`Impossible de lire la configuration : ${error.message}`);
+        return;
+      }
 
       if (data) {
         setKeys({
@@ -132,7 +139,9 @@ export default function SuperAdminSettingsPage() {
         const stored = String(data.active_ai_provider || '').trim() as AiProviderId;
         if (stored && stored in AI_PROVIDER_LABELS) setActiveAi(stored);
       }
-    } catch { /* keep defaults */ }
+    } catch (err: unknown) {
+      setAiError(err instanceof Error ? err.message : 'Impossible de lire la configuration.');
+    }
     finally { setLoading(false); }
   };
 
@@ -161,7 +170,7 @@ export default function SuperAdminSettingsPage() {
       setSavedKey(provider);
       const { data: refreshed } = await supabase
         .from('zifek')
-        .select('xai_api_key, openrouter_api_key, ollama_api_key, openai_api_key, ollama_endpoint')
+        .select('*')
         .limit(1)
         .maybeSingle();
       if (refreshed) {

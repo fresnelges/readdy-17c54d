@@ -10,11 +10,25 @@ const REQUEST_TIMEOUT_MS = 10 * 60 * 1000;
 
 // Nombre de tentatives supplémentaires en cas d'erreur réseau transitoire
 // ("Failed to fetch" = connexion interrompue / keep-alive périmé).
-const MAX_RETRIES = 2;
-const RETRY_BASE_DELAY_MS = 300;
+const MAX_RETRIES = 3;
+const RETRY_BASE_DELAY_MS = 400;
 
-const isNetworkError = (err: unknown): boolean =>
-  err instanceof TypeError && err.message === 'Failed to fetch';
+/**
+ * Erreurs réseau transitoires : la plateforme peut ponctuellement renvoyer
+ * « Failed to fetch », « NetworkError » ou un échec de connexion (HTTP/2,
+ * keep-alive). On rejoue alors la requête au lieu d'afficher une page vide.
+ */
+const isNetworkError = (err: unknown): boolean => {
+  if (!(err instanceof Error)) return false;
+  const message = `${err.name} ${err.message}`.toLowerCase();
+  return (
+    message.includes('failed to fetch') ||
+    message.includes('networkerror') ||
+    message.includes('network request failed') ||
+    message.includes('load failed') ||
+    (err.name === 'TypeError' && message.includes('fetch'))
+  );
+};
 
 const fetchWithTimeout: typeof fetch = async (input, init) => {
   let lastError: unknown;

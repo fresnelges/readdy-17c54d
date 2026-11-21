@@ -60,6 +60,21 @@ export function isPlatformHostname(hostname: string): boolean {
   return PLATFORM_HOSTS.some((p) => host === p || host.endsWith(`.${p}`));
 }
 
+/** Vrai si le hostname est le sous-domaine d'une boutique (ex: acomfes.zifek.fr). */
+export function isStoreSubdomain(hostname: string): boolean {
+  const host = (hostname || '').toLowerCase().replace(/^www\./, '');
+  if (!host) return false;
+  if (host.endsWith(`.${APP_DOMAIN}`)) {
+    const sub = host.slice(0, -(APP_DOMAIN.length + 1));
+    return sub.length > 0 && sub !== 'www';
+  }
+  if (host.endsWith('.localhost')) {
+    const sub = host.slice(0, -'.localhost'.length);
+    return sub.length > 0 && sub !== 'www';
+  }
+  return false;
+}
+
 /** URL du site principal (ex: https://zifek.fr). */
 export function getMainSiteUrl(): string {
   return `https://${APP_DOMAIN}`;
