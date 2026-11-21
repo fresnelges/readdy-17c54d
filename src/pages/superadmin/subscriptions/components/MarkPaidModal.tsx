@@ -5,6 +5,7 @@ import {
   priceForPeriod,
   type SubscriptionPlan,
 } from '@/lib/subscriptionPlans';
+import { recordReferralCommission } from '@/lib/parrainage';
 
 // ─────────────────────────────────────────────────────────────
 // SuperAdmin — Enregistrer un paiement d'abonnement manuel
@@ -179,6 +180,15 @@ export default function MarkPaidModal({ open, onClose, onSaved }: MarkPaidModalP
         note: `Paiement enregistré manuellement par le SuperAdmin${note.trim() ? ` — ${note.trim()}` : ''}`,
       });
       if (insertError) throw insertError;
+
+      // Parrainage : le parrain est crédité sur son portefeuille d'une
+      // commission calculée sur le montant encaissé. Best-effort.
+      await recordReferralCommission({
+        filleulId: userId,
+        filleulName: selectedUser ? displayName(selectedUser) : '',
+        plan: `${selectedPlan.nom} (${period === 'monthly' ? 'mensuel' : 'annuel'})`,
+        montant: price,
+      });
 
       setUserId(null);
       setSearch('');

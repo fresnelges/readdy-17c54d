@@ -2,8 +2,9 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import { fetchDocuments, type DocDocument } from '@/lib/documents';
 import { docHasText, extractDocText } from '@/lib/docText';
-import { localGet, localId } from '@/lib/appStorage';
-import { splitSentences, type NotesState } from '@/pages/client/apps/notes/notesUtils';
+import { localId } from '@/lib/appStorage';
+import { loadNotesState } from '@/lib/studySources';
+import { splitSentences } from '@/pages/client/apps/notes/notesUtils';
 import { makeCard, type Card, type Deck } from '../types';
 
 interface Props {
@@ -101,7 +102,7 @@ export default function GeneratorModal({ userId, t, onClose, onCreate }: Props) 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const state = await localGet<NotesState>(`user::${userId}:client_notes_v2`);
+      const state = await loadNotesState(userId);
       if (state) {
         const notebookName = (id: string) => state.notebooks.find((nb) => nb.id === id)?.name || '';
         const notebookSubject = (id: string) => state.notebooks.find((nb) => nb.id === id)?.subject || '';
@@ -301,20 +302,66 @@ ${sourceText}
               <div className="space-y-2">
                 <div>
                   <label className="block text-[10px] font-semibold uppercase tracking-wider text-foreground-400 mb-1">
-                    {t('notes.carnet') || 'Carnet'}
+                    {t('notes.carnet') || 'Carnet'} — matière du quiz
                   </label>
-                  <select
-                    value={selectedNotebook}
-                    onChange={(event) => pickNotebook(event.target.value)}
-                    className="w-full h-9 px-2.5 rounded-md border border-background-200/70 bg-background-50 text-[11px] text-foreground-900 cursor-pointer focus:outline-none focus:border-primary-300"
-                  >
-                    <option value="">Tous mes carnets ({notes.length} note(s))</option>
-                    {notebooks.map((notebook) => (
-                      <option key={notebook.id} value={notebook.id}>
-                        {notebook.name}{notebook.subject ? ` · ${notebook.subject}` : ''}
-                      </option>
-                    ))}
-                  </select>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-48 overflow-y-auto pr-1">
+                    <button
+                      type="button"
+                      onClick={() => pickNotebook('')}
+                      className={`text-left p-2.5 rounded-lg border transition-colors cursor-pointer ${
+                        !selectedNotebook
+                          ? 'border-accent-400 bg-accent-50/70'
+                          : 'border-background-200/60 bg-background-50 hover:bg-background-100/60'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2">
+                        <span className="w-8 h-8 rounded-md bg-background-200/70 text-foreground-700 flex items-center justify-center flex-shrink-0">
+                          <i className="ri-stack-line text-sm"></i>
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-[11px] font-semibold text-foreground-900 truncate">
+                            Tous mes carnets
+                          </span>
+                          <span className="block text-[10px] text-foreground-500">
+                            {notes.length} note(s) exploitable(s)
+                          </span>
+                        </span>
+                        {!selectedNotebook && <i className="ri-checkbox-circle-fill text-accent-600 text-sm"></i>}
+                      </div>
+                    </button>
+
+                    {notebooks.map((notebook) => {
+                      const active = notebook.id === selectedNotebook;
+                      const count = notes.filter((note) => note.notebookId === notebook.id).length;
+                      return (
+                        <button
+                          key={notebook.id}
+                          type="button"
+                          onClick={() => pickNotebook(notebook.id)}
+                          className={`text-left p-2.5 rounded-lg border transition-colors cursor-pointer ${
+                            active
+                              ? 'border-accent-400 bg-accent-50/70'
+                              : 'border-background-200/60 bg-background-50 hover:bg-background-100/60'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2">
+                            <span className="w-8 h-8 rounded-md bg-secondary-100 text-secondary-900 flex items-center justify-center flex-shrink-0">
+                              <i className="ri-book-2-line text-sm"></i>
+                            </span>
+                            <span className="min-w-0 flex-1">
+                              <span className="block text-[11px] font-semibold text-foreground-900 truncate">
+                                {notebook.name}
+                              </span>
+                              <span className="block text-[10px] text-foreground-500 truncate">
+                                {notebook.subject || 'Sans matière'} · {count} note(s)
+                              </span>
+                            </span>
+                            {active && <i className="ri-checkbox-circle-fill text-accent-600 text-sm"></i>}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
                   <p className="text-[10px] text-foreground-400 mt-1">
                     Choisissez un carnet : toutes ses notes seront utilisées pour créer le quiz. Vous pouvez ensuite
                     décocher certaines notes.

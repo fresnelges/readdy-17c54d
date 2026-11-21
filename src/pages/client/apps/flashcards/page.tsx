@@ -3,6 +3,8 @@ import { useAuth } from '@/hooks/useAuth';
 import { useAppsT } from '@/lib/appsI18n';
 import AppShell from '@/pages/client/apps/components/AppShell';
 import { localGet, localSet, localId, useAppData } from '@/lib/appStorage';
+import { loadNotesState } from '@/lib/studySources';
+import type { Notebook } from '@/pages/client/apps/notes/notesUtils';
 import DeckCard from './components/DeckCard';
 import GeneratorModal from './components/GeneratorModal';
 import QuizRunner from './components/QuizRunner';
@@ -34,6 +36,10 @@ export default function ZifekFlashcardsPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [deckDraft, setDeckDraft] = useState({ name: '', subject: '', chapter: '' });
   const [cardDraft, setCardDraft] = useState({ question: '', answer: '', explanation: '' });
+  // Carnets de Zifek Notes : la matière d'un nouveau jeu vient d'ici.
+  const [notebooks, setNotebooks] = useState<Notebook[]>([]);
+  const [notebooksLoading, setNotebooksLoading] = useState(false);
+  const [selectedNotebookId, setSelectedNotebookId] = useState('');
 
   const activeDeck = data.decks.find((deck) => deck.id === activeDeckId) || null;
   const level = levelFromXp(data.xp);
@@ -73,18 +79,56 @@ export default function ZifekFlashcardsPage() {
     pull();
   }, [ready, user, setData]);
 
+  const selectedNotebook = useMemo(
+    () => notebooks.find((nb) => nb.id === selectedNotebookId) || null,
+    [notebooks, selectedNotebookId],
+  );
+
+  // À l'ouverture du formulaire, on charge les carnets de Zifek Notes
+  // (appareil d'abord, puis Backend si besoin).
+  useEffect(() => {
+    if (!creatingDeck || !user) return;
+    let cancelled = false;
+    setNotebooksLoading(true);
+    loadNotesState(user.id)
+      .then((state) => {
+        if (cancelled) return;
+        setNotebooks(state.notebooks.filter((nb) => !nb.closed));
+      })
+      .catch(() => {
+        if (!cancelled) setNotebooks([]);
+      })
+      .finally(() => {
+        if (!cancelled) setNotebooksLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [creatingDeck, user]);
+
+  const pickNotebook = (notebook: Notebook) => {
+    setSelectedNotebookId(notebook.id);
+    setDeckDraft((prev) => ({
+      ...prev,
+      name: prev.name.trim() ? prev.name : notebook.name,
+      subject: notebook.subject || notebook.name,
+      chapter: notebook.name,
+    }));
+  };
+
   const createDeck = () => {
-    if (!deckDraft.name.trim()) return;
+    if (!deckDraft.name.trim() || !selectedNotebook) return;
     const deck: Deck = {
       id: localId('deck'),
       name: deckDraft.name.trim(),
-      subject: deckDraft.subject.trim() || 'Général',
-      chapter: deckDraft.chapter.trim(),
-      origin: 'manual',
+      subject: selectedNotebook.subject || selectedNotebook.name,
+      chapter: selectedNotebook.name,
+      origin: 'notes',
       cards: [],
     };
     setData((prev) => ({ ...prev, decks: [deck, ...prev.decks] }));
     setDeckDraft({ name: '', subject: '', chapter: '' });
+    setSelectedNotebookId('');
     setCreatingDeck(false);
     setActiveDeckId(deck.id);
     setMode('deck');
@@ -433,29 +477,98 @@ export default function ZifekFlashcardsPage() {
               </div>
 
               {creatingDeck && (
-                <div className="bg-background-50 border border-background-200/60 rounded-xl p-4 grid grid-cols-1 md:grid-cols-4 gap-3">
-                  <input
-                    value={deckDraft.name}
-                    onChange={(event) => setDeckDraft({ ...deckDraft, name: event.target.value })}
-                    placeholder={t('cards.newDeck')}
-                    className="md:col-span-2 px-3 py-2 rounded-lg border border-background-200/70 bg-background-50 text-sm text-foreground-900 focus:outline-none focus:border-foreground-300"
-                  />
-                  <input
-                    value={deckDraft.subject}
-                    onChange={(event) => setDeckDraft({ ...deckDraft, subject: event.target.value })}
-                    placeholder={t('notes.subject')}
-                    className="px-3 py-2 rounded-lg border border-background-200/70 bg-background-50 text-sm text-foreground-900 focus:outline-none focus:border-foreground-300"
-                  />
-                  <div className="flex items-center gap-2">
+                <div className="bg-background-50 border border-background-200/60 rounded-xl p-4 space-y-3">
+                  <div>
+                    <label className="block text-[10px] font-semibold uppercase tracking-wider text-foreground-400 mb-1">
+                      Nom du jeu
+                    </label>
                     <input
-                      value={deckDraft.chapter}
-                      onChange={(event) => setDeckDraft({ ...deckDraft, chapter: event.target.value })}
-                      placeholder={t('notes.periodLabel')}
-                      className="flex-1 min-w-0 px-3 py-2 rounded-lg border border-background-200/70 bg-background-50 text-sm text-foreground-900 focus:outline-none focus:border-foreground-300"
+                      value={deckDraft.name}
+                      onChange={(event) => setDeckDraft({ ...deckDraft, name: event.target.value })}
+                      placeholder={t('cards.newDeck')}
+                      className="w-full px-3 py-2 rounded-lg border border-background-200/70 bg-background-50 text-sm text-foreground-900 focus:outline-none focus:border-foreground-300"
                     />
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                      <label className="block text-[10px] font-semibold uppercase tracking-wider text-foreground-400">
+                        Matière — choisissez un carnet de Zifek Notes
+                      </label>
+                      <a
+                        href="/mon-compte/apps/zifek-notes"
+                        className="text-[10px] text-accent-700 font-semibold whitespace-nowrap hover:underline"
+                      >
+                        Gérer mes carnets
+                      </a>
+                    </div>
+
+                    {notebooksLoading ? (
+                      <div className="flex items-center justify-center py-8">
+                        <i className="ri-loader-4-line animate-spin text-lg text-foreground-400"></i>
+                      </div>
+                    ) : notebooks.length === 0 ? (
+                      <div className="rounded-lg border border-dashed border-background-300/70 px-4 py-6 text-center">
+                        <i className="ri-book-open-line text-xl text-foreground-300 mb-1.5 block"></i>
+                        <p className="text-xs font-medium text-foreground-600">Aucun carnet dans Zifek Notes</p>
+                        <p className="text-[11px] text-foreground-400 mt-0.5">
+                          Créez d’abord un carnet et ses notes, la matière apparaîtra ici automatiquement.
+                        </p>
+                        <a
+                          href="/mon-compte/apps/zifek-notes"
+                          className="inline-flex items-center gap-1.5 mt-3 px-3.5 py-2 rounded-full bg-foreground-950 text-background-50 text-[11px] font-semibold whitespace-nowrap hover:bg-foreground-800"
+                        >
+                          <i className="ri-add-line"></i>
+                          Ouvrir Zifek Notes
+                        </a>
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-60 overflow-y-auto pr-1">
+                        {notebooks.map((notebook) => {
+                          const active = notebook.id === selectedNotebookId;
+                          return (
+                            <button
+                              key={notebook.id}
+                              type="button"
+                              onClick={() => pickNotebook(notebook)}
+                              className={`text-left p-2.5 rounded-lg border transition-colors cursor-pointer ${
+                                active
+                                  ? 'border-accent-400 bg-accent-50/70'
+                                  : 'border-background-200/60 bg-background-50 hover:bg-background-100/60'
+                              }`}
+                            >
+                              <div className="flex items-start gap-2">
+                                <span className={`w-8 h-8 rounded-md flex items-center justify-center flex-shrink-0 ${notebook.color || 'bg-secondary-100 text-secondary-900'}`}>
+                                  <i className="ri-book-2-line text-sm"></i>
+                                </span>
+                                <span className="min-w-0 flex-1">
+                                  <span className="block text-xs font-semibold text-foreground-900 truncate">
+                                    {notebook.name}
+                                  </span>
+                                  <span className="block text-[10px] text-foreground-500 truncate">
+                                    {notebook.subject || 'Sans matière'}
+                                    {notebook.periodLabel ? ` · ${notebook.periodLabel}` : ''}
+                                  </span>
+                                </span>
+                                {active && <i className="ri-checkbox-circle-fill text-accent-600 text-sm"></i>}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <p className="text-[11px] text-foreground-400 flex-1">
+                      {selectedNotebook
+                        ? `Matière : ${selectedNotebook.subject || selectedNotebook.name}`
+                        : 'Sélectionnez un carnet pour définir la matière.'}
+                    </p>
                     <button
                       onClick={createDeck}
-                      className="px-3 py-2 rounded-full bg-accent-500 text-background-50 text-xs font-semibold whitespace-nowrap cursor-pointer hover:bg-accent-600"
+                      disabled={!selectedNotebook || !deckDraft.name.trim()}
+                      className="px-4 py-2 rounded-full bg-accent-500 text-background-50 text-xs font-semibold whitespace-nowrap cursor-pointer hover:bg-accent-600 disabled:opacity-50"
                     >
                       {t('app.create')}
                     </button>

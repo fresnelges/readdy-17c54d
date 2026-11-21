@@ -15,6 +15,11 @@ import {
   type CommissionParrainage,
   type TypePartenaire,
 } from '@/lib/parrainage';
+import {
+  DEFAULT_REFERRAL_PERCENT,
+  fetchGlobalReferralPercent,
+  saveGlobalReferralPercent,
+} from '@/lib/referralCode';
 
 // ─────────────────────────────────────────────────────────────
 // SuperAdmin — Codes de parrainage & revendeurs.
@@ -65,6 +70,12 @@ export default function SuperAdminParrainagePage() {
   const [formError, setFormError] = useState('');
   const [busyId, setBusyId] = useState<number | null>(null);
 
+  // Pourcentage de commission global appliqué à tous les codes personnels.
+  const [globalPercent, setGlobalPercent] = useState<string>(String(DEFAULT_REFERRAL_PERCENT));
+  const [savedPercent, setSavedPercent] = useState<number>(DEFAULT_REFERRAL_PERCENT);
+  const [savingPercent, setSavingPercent] = useState(false);
+  const [percentNotice, setPercentNotice] = useState('');
+
   const [userQuery, setUserQuery] = useState('');
   const [userHits, setUserHits] = useState<UserHit[]>([]);
   const [searchingUsers, setSearchingUsers] = useState(false);
@@ -73,9 +84,15 @@ export default function SuperAdminParrainagePage() {
     setLoading(true);
     setError('');
     try {
-      const [list, comms] = await Promise.all([listCodesParrainage(), listCommissions()]);
+      const [list, comms, percent] = await Promise.all([
+        listCodesParrainage(),
+        listCommissions(),
+        fetchGlobalReferralPercent(),
+      ]);
       setCodes(list);
       setCommissions(comms);
+      setGlobalPercent(String(percent));
+      setSavedPercent(percent);
       const ids = [...new Set(list.map((c) => c.ownerId).filter((n): n is number => !!n))];
       if (ids.length > 0) {
         const { data } = await supabase
@@ -98,6 +115,25 @@ export default function SuperAdminParrainagePage() {
   }, []);
 
   useEffect(() => { load(); }, [load]);
+
+  const savePercent = async () => {
+    const value = Number(globalPercent);
+    if (!Number.isFinite(value) || value < 0 || value > 100) {
+      setPercentNotice('Indiquez un pourcentage entre 0 et 100.');
+      return;
+    }
+    setSavingPercent(true);
+    setPercentNotice('');
+    try {
+      await saveGlobalReferralPercent(value);
+      setSavedPercent(value);
+      setPercentNotice('Pourcentage global enregistré. Il s’applique à tous les codes personnels.');
+    } catch {
+      setPercentNotice('Impossible d’enregistrer le pourcentage.');
+    } finally {
+      setSavingPercent(false);
+    }
+  };
 
   const totals = useMemo(() => {
     const sum = commissions.reduce((acc, c) => acc + (c.commission || 0), 0);
@@ -129,7 +165,7 @@ export default function SuperAdminParrainagePage() {
 
   const openCreate = () => {
     setEditing(null);
-    setForm({ ...EMPTY_FORM });
+    setForm({ ...EMPTY_FORM, pourcentage: savedPercent });
     setFormError('');
     setUserQuery('');
     setUserHits([]);
@@ -240,6 +276,65 @@ export default function SuperAdminParrainagePage() {
             <div className="text-xl font-bold font-heading text-foreground-950">{totals.parrains}</div>
             <div className="text-xs text-foreground-500">Parrains actifs</div>
           </div>
+        </div>
+      </div>
+
+      {/* Pourcentage global */}
+      <div className="mb-6 bg-background-50 border border-background-200/70 rounded-lg p-4 md:p-5">
+        <div className="flex flex-col lg:flex-row lg:items-center gap-4">
+          <div className="flex items-start gap-3 flex-1 min-w-0">
+            <div className="w-10 h-10 rounded-lg bg-primary-100 text-primary-700 flex items-center justify-center flex-shrink-0">
+              <i className="ri-percent-line text-lg"></i>
+            </div>
+            <div className="min-w-0">
+              <h3 className="text-sm font-semibold text-foreground-950">Commission globale de parrainage</h3>
+              <p className="text-xs text-foreground-500 leading-relaxed mt-0.5">
+                Ce pourcentage s’applique à <strong>tous les codes personnels</strong> (nom d’utilisateur + chiffres).
+                Les codes créés manuellement ci-dessous gardent leur propre pourcentage.
+              </p>
+            </div>
+          </div>
+          <div className="flex items-end gap-2 flex-shrink-0">
+            <div>
+              <label htmlFor="global-percent" className="block text-[11px] font-semibold text-foreground-600 mb-1">
+                Pourcentage
+              </label>
+              <div className="flex items-center gap-1.5">
+                <input
+                  id="global-percent"
+                  type="number"
+                  min={0}
+                  max={100}
+                  step="0.5"
+                  value={globalPercent}
+                  onChange={(e) => setGlobalPercent(e.target.value)}
+                  className="w-24 h-10 px-3 rounded-md border border-background-200/70 bg-background-50 text-sm text-foreground-900 focus:outline-none focus:border-primary-300"
+                />
+                <span className="text-sm font-bold text-foreground-500">%</span>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={savePercent}
+              disabled={savingPercent}
+              className="h-10 px-4 rounded-full bg-foreground-950 text-background-50 text-xs font-semibold whitespace-nowrap cursor-pointer hover:bg-foreground-800 disabled:opacity-50 flex items-center gap-1.5"
+            >
+              {savingPercent ? <i className="ri-loader-4-line animate-spin"></i> : <i className="ri-save-line"></i>}
+              Enregistrer
+            </button>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 mt-3">
+          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-accent-100 text-accent-900">
+            <i className="ri-checkbox-circle-line"></i>
+            Actif : {savedPercent}%
+          </span>
+          {percentNotice && (
+            <span className="text-[11px] text-foreground-600 flex items-center gap-1">
+              <i className="ri-information-line"></i>
+              {percentNotice}
+            </span>
+          )}
         </div>
       </div>
 

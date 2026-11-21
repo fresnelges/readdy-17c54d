@@ -9,7 +9,8 @@ import { TYPE_COMPTE_VENDEUR } from '@/lib/marketplace';
 import { fetchMarketplaceSettings } from '@/lib/marketplaceSettings';
 import { normalizeCurrency } from '@/lib/currency';
 import { logUserAudit } from '@/lib/userAudit';
-import { findActiveCode, ensureRevendeurCode } from '@/lib/parrainage';
+import { ensureRevendeurCode } from '@/lib/parrainage';
+import { attachReferralCode, ensurePersonalCode } from '@/lib/referralCode';
 import { fetchSubscriptionPlans } from '@/lib/subscriptionPlans';
 import type { OpeningHours } from '@/lib/restaurantHours';
 
@@ -56,6 +57,8 @@ export interface ZifekUser {
   reseau_zifek: number;
   /** Code de parrainage utilisé à l'inscription (le cas échéant). */
   code_parrainage: string;
+  /** Code de parrainage personnel de ce compte (username + 1 à 3 chiffres). */
+  referral_code: string;
   /** Identifiant du parrain (revendeur / commerce / structure). */
   parrain_id: number | null;
   /** Mois gratuits offerts par le parrainage. */
@@ -94,6 +97,8 @@ export interface ClientRegisterData {
   password: string;
   name: string;
   telephone: string;
+  /** Code de parrainage saisi par le nouveau client (facultatif). */
+  code_parrainage?: string;
 }
 
 export interface VendeurRegisterData {
@@ -175,6 +180,7 @@ export function mapZifekUser(row: Record<string, unknown>): ZifekUser {
     lienyoutube: (row.lienyoutube as string) || '',
     reseau_zifek: (row.reseau_zifek as number) || 0,
     code_parrainage: (row.code_parrainage as string) || '',
+    referral_code: (row.referral_code as string) || '',
     parrain_id: row.parrain_id != null ? Number(row.parrain_id) : null,
     parrainage_mois_gratuits: (row.parrainage_mois_gratuits as number) || 0,
   };
@@ -426,25 +432,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           language: 'fr',
         });
 
+        // Parrainage : code personnel du nouveau compte (username + chiffres).
+        const personalCode = await ensurePersonalCode({
+          userId: newUser.id,
+          userName: normalized,
+          displayName: data.nomcommerce || data.name,
+        });
+        if (personalCode) newUser.referral_code = personalCode;
+
         // Parrainage : résolution du code saisi et enregistrement du parrain.
         if (data.code_parrainage && data.code_parrainage.trim()) {
-          const refCode = await findActiveCode(data.code_parrainage);
-          if (refCode) {
-            await supabase
-              .from('users')
-              .update({
-                code_parrainage: refCode.code,
-                parrain_id: refCode.ownerId ?? null,
-                parrainage_mois_gratuits: refCode.moisGratuits,
-              })
-              .eq('id', newUser.id);
-            newUser.code_parrainage = refCode.code;
-            newUser.parrain_id = refCode.ownerId ?? null;
-            newUser.parrainage_mois_gratuits = refCode.moisGratuits;
+          const attached = await attachReferralCode(newUser.id, data.code_parrainage);
+          if (attached) {
+            newUser.code_parrainage = attached.code;
+            newUser.parrain_id = attached.parrainId;
+            newUser.parrainage_mois_gratuits = attached.moisGratuits;
           }
         }
 
-        // Compte revendeur : génération automatique de son code de parrainage.
+        // Compte revendeur : son code de parrainage est déjà prêt.
         void ensureRevendeurCode(newUser.id, data.type, data.nomcommerce);
 
         // Abonnement Zifek par défaut : chaque nouveau client reçoit la formule
@@ -591,6 +597,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       const newUser = newUsers?.[0];
       if (newUser) {
+        // Code de parrainage personnel + éventuel parrain saisi.
+        const personalCode = await ensurePersonalCode({
+          userId: newUser.id,
+          userName: normalized,
+          displayName: data.name,
+        });
+        if (personalCode) newUser.referral_code = personalCode;
+        if (data.code_parrainage && data.code_parrainage.trim()) {
+          const attached = await attachReferralCode(newUser.id, data.code_parrainage);
+          if (attached) {
+            newUser.code_parrainage = attached.code;
+            newUser.parrain_id = attached.parrainId;
+            newUser.parrainage_mois_gratuits = attached.moisGratuits;
+          }
+        }
+
         const zifekUser = mapZifekUser(newUser);
         setUser(zifekUser);
         setStoredUser(zifekUser);
@@ -697,6 +719,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         // Zifek Core — rattache le vendeur à l'organisation de la marketplace.
         await linkUserToOrganization(newUser.id, data.marketplaceId, 'vendor', 'Vendeur');
       }
+
+      const personalCode = await ensurePersonalCode({
+        userId: newUser.id,
+        userName: normalized,
+        displayName: data.nomcommerce || data.name,
+      });
+      if (personalCode) newUser.referral_code = personalCode;
 
       const zifekUser = mapZifekUser(newUser);
       setUser(zifekUser);

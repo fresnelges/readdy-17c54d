@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth, isSuperAdmin, type ClientRegisterData } from '@/hooks/useAuth';
 import { validateUsername } from '@/lib/username';
 import { useUsernameAvailability } from '@/hooks/useUsernameAvailability';
@@ -18,11 +18,16 @@ const BENEFITS = [
 export default function RegisterClientPage() {
   const { user, registerClient, loading } = useAuth();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
 
   const [formData, setFormData] = useState({
     email: '',
     user_name: '',
     password: '',
+    code_parrainage: (searchParams.get('ref') || '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, '')
+      .slice(0, 30),
   });
   const [error, setError] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -72,6 +77,7 @@ export default function RegisterClientPage() {
       user_name: formData.user_name,
       password: formData.password,
       telephone: '',
+      code_parrainage: formData.code_parrainage.trim(),
     };
 
     const result = await registerClient(data);
@@ -251,6 +257,25 @@ export default function RegisterClientPage() {
                       <i className={`text-lg ${showPassword ? 'ri-eye-off-line' : 'ri-eye-line'}`}></i>
                     </button>
                   </div>
+                </div>
+
+                <div>
+                  <label htmlFor="code_parrainage" className="block text-sm font-medium text-foreground-700 mb-1.5">
+                    Code de parrainage <span className="text-foreground-400 font-normal">(facultatif)</span>
+                  </label>
+                  <input
+                    id="code_parrainage"
+                    type="text"
+                    name="code_parrainage"
+                    value={formData.code_parrainage}
+                    onChange={(e) => updateField('code_parrainage', e.target.value.toLowerCase().replace(/[^a-z0-9]/g, ''))}
+                    placeholder="Ex. ahmed7"
+                    className={inputClass}
+                  />
+                  <p className="text-xs text-foreground-400 mt-1.5 flex items-start gap-1.5">
+                    <i className="ri-gift-line mt-0.5 flex-shrink-0"></i>
+                    Un ami vous a parrainé ? Saisissez son code : il gagne une commission et vous profitez de ses avantages.
+                  </p>
                 </div>
 
                 <AntiBotGuard onValidityChange={setHumanOk} />

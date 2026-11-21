@@ -7,6 +7,7 @@ export type ClientSidebarTab =
   | 'overview'
   | 'etudes'
   | 'profile'
+  | 'settings'
   | 'store'
   | 'wallet'
   | 'favorites'
@@ -69,6 +70,7 @@ export default function ClientSidebar({
     { id: 'wallet', icon: 'ri-wallet-3-line', label: 'Mon portefeuille' },
     { id: 'documents', icon: 'ri-file-text-line', label: 'Mes documents' },
     { id: 'profile', icon: 'ri-user-settings-line', label: 'Mon profil' },
+    { id: 'settings', icon: 'ri-settings-3-line', label: 'Paramètres' },
   ];
 
   const accountItems: NavItem[] = [

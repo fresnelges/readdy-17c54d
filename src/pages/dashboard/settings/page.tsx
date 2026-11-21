@@ -17,13 +17,14 @@ import WorldLifeApiHealthCard from '@/components/feature/WorldLifeApiHealthCard'
 import WorldLifeApiStatsCard from '@/components/feature/WorldLifeApiStatsCard';
 import MyIntegrationsCard from '@/components/feature/MyIntegrationsCard';
 import AffiliationPanel from '@/pages/dashboard/affiliation/components/AffiliationPanel';
+import ReferralCodeCard from '@/components/feature/ReferralCodeCard';
 import { convertAccountBalance } from '@/lib/currencySwitch';
 
 // Ancienne UI « Domaine » conservée mais désactivée (remplacée par <DomainSettings />).
 const DOMAIN_LEGACY_DISABLED = false;
 
-type SettingsTab = 'profile' | 'password' | 'domain' | 'site' | 'apparence' | 'notifications' | 'assistant' | 'integrations' | 'reseau' | 'monde3d' | 'affiliation' | 'maintenance' | 'danger';
-const SETTINGS_TABS: SettingsTab[] = ['profile', 'password', 'domain', 'site', 'apparence', 'notifications', 'assistant', 'integrations', 'reseau', 'monde3d', 'affiliation', 'maintenance', 'danger'];
+type SettingsTab = 'profile' | 'password' | 'domain' | 'site' | 'apparence' | 'notifications' | 'assistant' | 'integrations' | 'reseau' | 'monde3d' | 'parrainage' | 'affiliation' | 'maintenance' | 'danger';
+const SETTINGS_TABS: SettingsTab[] = ['profile', 'password', 'domain', 'site', 'apparence', 'notifications', 'assistant', 'integrations', 'reseau', 'monde3d', 'parrainage', 'affiliation', 'maintenance', 'danger'];
 
 function cleanDisplayUrl(url: string): string {
   return url.replace(/^https?:\/\//, '');
@@ -602,6 +603,7 @@ export default function SettingsPage() {
             { id: 'integrations' as const, label: 'Mes intégrations', icon: 'ri-plug-line' },
             { id: 'reseau' as const, label: 'Réseau Zifek', icon: 'ri-share-forward-line' },
             { id: 'monde3d' as const, label: 'World Life 3D', icon: 'ri-earth-line' },
+            { id: 'parrainage' as const, label: 'Parrainage', icon: 'ri-share-circle-line' },
             { id: 'affiliation' as const, label: 'Affiliation', icon: 'ri-links-line' },
             { id: 'maintenance' as const, label: t('settings.tab_maintenance', { defaultValue: 'Réparer' }), icon: 'ri-refresh-line' },
             { id: 'danger' as const, label: t('settings.tab_danger', { defaultValue: 'Zone danger' }), icon: 'ri-error-warning-line' },
@@ -1314,6 +1316,19 @@ export default function SettingsPage() {
                 <i className="ri-information-line mr-1"></i>
                 Le jeu récupère uniquement vos informations publiques et seulement celles autorisées ci-dessus.
                 Vos clients, commandes, factures et données privées ne sont jamais transmis.
+              </p>
+            </div>
+          </div>
+        )}
+
+        {activeTab === 'parrainage' && (
+          <div className="space-y-4">
+            <ReferralCodeCard />
+            <div className="rounded-lg bg-background-100/70 border border-background-200/70 p-4">
+              <p className="text-[11px] text-foreground-600 leading-relaxed">
+                <i className="ri-information-line mr-1"></i>
+                Le nouveau client saisit votre code dans le champ « Code de parrainage » à l’inscription.
+                Votre gain est crédité sur votre portefeuille dès que le SuperAdmin valide son paiement d’abonnement.
               </p>
             </div>
           </div>

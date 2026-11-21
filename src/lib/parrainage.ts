@@ -1,5 +1,7 @@
 import { supabase } from '@/lib/supabase';
 import { creditWallet } from '@/lib/wallet';
+import { fetchGlobalReferralPercent } from '@/lib/referralCode';
+import { pushNotification } from '@/lib/notifications';
 
 // ─────────────────────────────────────────────────────────────
 // ZIFEK — Parrainage & revendeurs.
@@ -310,7 +312,24 @@ export async function recordReferralCommission(params: {
     const codeRow = await findActiveCode(code);
     if (!codeRow) return;
 
-    const pourcentage = codeRow.pourcentage || 0;
+    // Le pourcentage GLOBAL réglé par le SuperAdmin s'applique aux codes
+    // personnels (ceux générés automatiquement = le code du compte parrain).
+    // Les codes créés manuellement (revendeur, structure…) gardent leur propre
+    // pourcentage.
+    let pourcentage = codeRow.pourcentage || 0;
+    try {
+      const { data: parrainRow } = await supabase
+        .from('users')
+        .select('referral_code')
+        .eq('id', parrainId)
+        .maybeSingle();
+      const personalCode = String((parrainRow as { referral_code?: string } | null)?.referral_code || '').toLowerCase();
+      if (personalCode && personalCode === code.toLowerCase()) {
+        pourcentage = await fetchGlobalReferralPercent();
+      }
+    } catch {
+      /* on garde le pourcentage du code */
+    }
     const commission = Math.round(montant * (pourcentage / 100) * 100) / 100;
 
     // Nom du parrain (pour l'historique).
@@ -349,6 +368,14 @@ export async function recordReferralCommission(params: {
         `Commission parrainage — code ${code} (filleul ${params.filleulName || filleulId})`,
         code,
       );
+
+      // 🔔 Notification interne du parrain : il est prévenu immédiatement
+      // du crédit reçu sur son portefeuille (cloche + notification push).
+      void pushNotification({
+        userId: parrainId,
+        type: 'system',
+        message: `Commission de parrainage : +${commission.toLocaleString('fr-FR')} crédité sur votre portefeuille (filleul ${params.filleulName || code}).`,
+      });
     }
   } catch {
     /* best-effort */

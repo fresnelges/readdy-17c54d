@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useAuth } from '@/hooks/useAuth';
 import { fetchDbOverview, type DbTable } from '@/lib/dbAdmin';
 import { EDGE_FUNCTIONS } from '@/lib/edgeFunctions';
+import DocsPanel from './components/DocsPanel';
 import ExportPanel from './components/ExportPanel';
 import FunctionsPanel from './components/FunctionsPanel';
 import TableExplorer from './components/TableExplorer';
@@ -99,6 +100,7 @@ export default function SuperAdminDatabasePage() {
 
           {identity && (
             <div className="space-y-6">
+              <DocsPanel />
               <ExportPanel identity={identity} tables={tables} />
               <FunctionsPanel />
               <TableExplorer identity={identity} tables={tables} />

@@ -37,7 +37,11 @@ function json(body: unknown, status = 200): Response {
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function buildProviders(config: Record<string, any>): Provider[] {
-  const chat = (system: string, messages: ChatMessage[]) => ({
+  // ⚠️ Le champ `model` est OBLIGATOIRE pour xAI / OpenAI / OpenRouter.
+  // Sans lui, le fournisseur répond 400 et la page affichait « service
+  // injoignable » — c'était exactement la cause du bug Study AI.
+  const chat = (system: string, messages: ChatMessage[], model = "grok-4.6") => ({
+    model,
     messages: [{ role: "system", content: system }, ...messages],
     temperature: 0.4,
     max_tokens: 1200,
@@ -53,7 +57,7 @@ function buildProviders(config: Record<string, any>): Provider[] {
         "Content-Type": "application/json",
         Authorization: `Bearer ${String(config.xai_api_key || "").trim()}`,
       }),
-      body: chat,
+      body: (system, messages) => chat(system, messages, "grok-4.6"),
     },
     {
       id: "openai",
@@ -64,7 +68,7 @@ function buildProviders(config: Record<string, any>): Provider[] {
         "Content-Type": "application/json",
         Authorization: `Bearer ${String(config.openai_api_key || "").trim()}`,
       }),
-      body: chat,
+      body: (system, messages) => chat(system, messages, "gpt-4o-mini"),
     },
     {
       id: "openrouter",
@@ -77,7 +81,7 @@ function buildProviders(config: Record<string, any>): Provider[] {
         "HTTP-Referer": "https://zifek.fr",
         "X-Title": "Zifek Study AI",
       }),
-      body: chat,
+      body: (system, messages) => chat(system, messages, "openai/gpt-4o-mini"),
     },
   ];
 
@@ -93,7 +97,7 @@ function buildProviders(config: Record<string, any>): Provider[] {
         Authorization: `Bearer ${cloudKey}`,
       }),
       body: (system, messages) => ({
-        model: String(config.ollama_cloud_model || "gemma4:31b").trim() || "gemma4:31b",
+        model: String(config.ollama_cloud_model || "gpt-oss:20b").trim() || "gpt-oss:20b",
         messages: [{ role: "system", content: system }, ...messages],
         stream: false,
       }),
@@ -189,7 +193,7 @@ Deno.serve(async (req: Request) => {
     for (const provider of ordered) {
       try {
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 24000);
+        const timeoutId = setTimeout(() => controller.abort(), 12000);
         let response: Response;
         try {
           response = await fetch(provider.endpoint, {
