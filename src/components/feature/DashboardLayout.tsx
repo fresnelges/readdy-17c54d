@@ -660,10 +660,15 @@ export default function DashboardLayout() {
     };
   }, [user?.id, fetchNotifications, playOrderChime]);
 
-  // Charge les recherches IA clients quand l'utilisateur est disponible
+  // Charge les recherches IA clients quand l'utilisateur est disponible.
+  // ⏱ Différé : cette lecture (organisation + notifications Core) n'est pas
+  // nécessaire au premier rendu et s'ajoutait à la rafale de requêtes du
+  // démarrage — l'une des causes des réponses « 429 ».
   useEffect(() => {
-    if (user) fetchAiNotifications();
-  }, [user, fetchAiNotifications]);
+    if (!user) return;
+    const timer = window.setTimeout(() => { void fetchAiNotifications(); }, 5000);
+    return () => window.clearTimeout(timer);
+  }, [user?.id, fetchAiNotifications]);
 
   // Compteur « mois gratuits » (offerts par la formule + parrainage), visible
   // directement dans l'en-tête sans ouvrir « Mon abonnement ».
@@ -673,31 +678,38 @@ export default function DashboardLayout() {
       return;
     }
     let active = true;
-    (async () => {
-      let planMonths = 0;
-      try {
-        const { data: subs } = await supabase
-          .from('package_subscriptions')
-          .select('plan, status, created_at')
-          .eq('user_id', user.id)
-          .order('created_at', { ascending: false });
-        const rows = (subs || []) as { plan: string | null; status: string | null }[];
-        const current = rows.find((r) => (r.status || '').toLowerCase() === 'paid') || rows[0];
-        if (current?.plan) {
-          const { data: pkg } = await supabase
-            .from('package')
-            .select('mois_gratuits')
-            .eq('nom', current.plan)
-            .maybeSingle();
-          planMonths = Number((pkg as { mois_gratuits?: number } | null)?.mois_gratuits) || 0;
+    // ⏱ Différé : deux lectures (abonnement + formule) décalées après le
+    // premier rendu pour ne pas s'ajouter à la rafale de démarrage.
+    const bootTimer = window.setTimeout(() => {
+      void (async () => {
+        let planMonths = 0;
+        try {
+          const { data: subs } = await supabase
+            .from('package_subscriptions')
+            .select('plan, status, created_at')
+            .eq('user_id', user.id)
+            .order('created_at', { ascending: false });
+          const rows = (subs || []) as { plan: string | null; status: string | null }[];
+          const current = rows.find((r) => (r.status || '').toLowerCase() === 'paid') || rows[0];
+          if (current?.plan) {
+            const { data: pkg } = await supabase
+              .from('package')
+              .select('mois_gratuits')
+              .eq('nom', current.plan)
+              .maybeSingle();
+            planMonths = Number((pkg as { mois_gratuits?: number } | null)?.mois_gratuits) || 0;
+          }
+        } catch {
+          planMonths = 0;
         }
-      } catch {
-        planMonths = 0;
-      }
-      const referral = Number(user.parrainage_mois_gratuits) || 0;
-      if (active) setFreeMonths(planMonths + referral);
-    })();
-    return () => { active = false; };
+        const referral = Number(user.parrainage_mois_gratuits) || 0;
+        if (active) setFreeMonths(planMonths + referral);
+      })();
+    }, 6000);
+    return () => {
+      active = false;
+      window.clearTimeout(bootTimer);
+    };
   }, [user]);
 
   // Rafraîchit le badge « messages de contact » à l'ouverture / navigation

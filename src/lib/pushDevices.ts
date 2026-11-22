@@ -86,7 +86,7 @@ export interface RegisterDeviceInput {
  *  regroupement, chaque composant envoyait ses propres requêtes, et la
  *  répétition saturait les connexions du navigateur — ce qui faisait ensuite
  *  échouer TOUTES les autres requêtes de la page. */
-const COUNTER_TTL_MS = 15000;
+const COUNTER_TTL_MS = 30000;
 const REGISTER_TTL_MS = 600000;
 
 let badgeCache: { userId: number; at: number; value: number } | null = null;

@@ -1,4 +1,5 @@
 import { supabase } from '@/lib/supabase';
+import { backendIsDegraded } from '@/lib/backendFetch';
 
 type LogLevel = 'debug' | 'info' | 'warn' | 'error';
 
@@ -31,7 +32,7 @@ const REMOTE_ENABLED = String(import.meta.env.VITE_PUBLIC_ENABLE_SYSTEM_LOGS ?? 
   .trim()
   .toLowerCase() !== 'false';
 
-const FLUSH_DELAY_MS = 3000;
+const FLUSH_DELAY_MS = 8000;
 const MAX_BATCH = 40;
 const DEDUPE_WINDOW_MS = 8000;
 
@@ -109,6 +110,13 @@ class Logger {
 
   private async flush(): Promise<void> {
     if (!REMOTE_ENABLED || this.flushing || this.queue.length === 0) return;
+    // Le journal ne doit jamais amplifier une saturation du Backend :
+    // quand le réseau est sous tension (429 en cours ou passerelle instable),
+    // on garde les entrées en mémoire et on réessaie plus tard.
+    if (backendIsDegraded()) {
+      window.setTimeout(() => this.scheduleFlush(), 20000);
+      return;
+    }
     this.flushing = true;
     const batch = this.queue.splice(0, MAX_BATCH);
     try {

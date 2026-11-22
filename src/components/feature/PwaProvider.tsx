@@ -211,7 +211,7 @@ export function PwaProvider({ children }: { children: ReactNode }) {
     let lastTouchAt = 0;
 
     const refreshBadge = async () => {
-      if (Date.now() - lastBadgeAt < 15_000) return;
+      if (Date.now() - lastBadgeAt < 30_000) return;
       lastBadgeAt = Date.now();
       // Badge façon WhatsApp : messages privés + notifications non lues.
       const count = await computeAppBadgeCount(userId);
@@ -248,14 +248,20 @@ export function PwaProvider({ children }: { children: ReactNode }) {
       await refreshBadge();
     };
 
-    // Enregistrement de l'appareil (canal de notification interne).
-    void registerPushDevice({
-      userId,
-      accountType: user?.type,
-      notificationsEnabled: notificationPermission() === 'granted',
-    }).then((device) => { if (active && device) setDeviceRegistered(true); });
+    // ⏱ Démarrage différé : l'enregistrement de l'appareil et la première
+    // lecture des notifications ne servent pas au premier rendu. On les décale
+    // de quelques secondes pour ne pas gonfler la rafale de requêtes initiale
+    // (source des réponses « 429 »).
+    const bootTimer = window.setTimeout(() => {
+      if (!active) return;
+      void registerPushDevice({
+        userId,
+        accountType: user?.type,
+        notificationsEnabled: notificationPermission() === 'granted',
+      }).then((device) => { if (active && device) setDeviceRegistered(true); });
+      void checkNew(false);
+    }, 6000);
 
-    void checkNew(false);
     const interval = window.setInterval(() => {
       // Sondage allégé : inutile d'interroger le serveur quand l'onglet est
       // en arrière-plan (les notifications arrivent par le canal temps réel
@@ -281,6 +287,7 @@ export function PwaProvider({ children }: { children: ReactNode }) {
 
     return () => {
       active = false;
+      window.clearTimeout(bootTimer);
       window.clearInterval(interval);
       document.removeEventListener('visibilitychange', onVisible);
       stopRealtime();
@@ -299,7 +306,7 @@ export function PwaProvider({ children }: { children: ReactNode }) {
     let lastRefreshAt = 0;
 
     const refresh = async () => {
-      if (Date.now() - lastRefreshAt < 15_000) return;
+      if (Date.now() - lastRefreshAt < 30_000) return;
       lastRefreshAt = Date.now();
       const count = await computeAppBadgeCount(userId);
       if (!active) return;

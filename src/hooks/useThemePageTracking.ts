@@ -8,7 +8,7 @@ import { trackThemePageVisit } from '@/lib/themeVisitTracking';
 //   • des « pings » de comportement toutes les 30 s pour les sessions longues.
 // L'IP réelle est ajoutée côté serveur par l'Edge Function.
 
-const PING_INTERVAL_MS = 30_000;
+const PING_INTERVAL_MS = 60_000;
 
 export function useThemePageTracking(
   pageKey: string | null | undefined,
@@ -37,6 +37,10 @@ export function useThemePageTracking(
 
     // 2. Pings périodiques (comportement / sessions longues)
     const pingTimer = window.setInterval(() => {
+      // Aucun ping quand l'onglet est en arrière-plan : la durée réelle est
+      // envoyée de toute façon à la sortie. Cela évite un appel réseau
+      // inutile toutes les minutes pour un visiteur inactif.
+      if (document.visibilityState !== 'visible') return;
       void trackThemePageVisit({
         boutique_id: boutiqueId ?? null,
         page_key: pageKey,

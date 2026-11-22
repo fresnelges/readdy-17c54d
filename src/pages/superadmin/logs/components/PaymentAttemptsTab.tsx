@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { downloadCSV } from '@/lib/csv';
+import useMonitorSwitch from '@/lib/monitorSwitches';
 import type { PaymentAttemptRow } from '@/lib/paymentAttempts';
 
 // ─────────────────────────────────────────────────────────────
@@ -105,6 +106,10 @@ function prettyEndpoint(endpoint: string | null): string {
 
 export default function PaymentAttemptsTab() {
   const [searchParams] = useSearchParams();
+  // Interrupteur de surveillance : tant que la source est suspendue, cet
+  // écran n'émet AUCUNE requête, même s'il est ouvert par un lien direct.
+  const paymentsSwitch = useMonitorSwitch('payment_attempt_logs');
+  const monitorEnabled = paymentsSwitch.enabled;
   // Lien direct depuis la pastille SuperAdmin : ?attempt=<id>
   const targetAttempt = Number(searchParams.get('attempt') || 0) || null;
 
@@ -120,6 +125,12 @@ export default function PaymentAttemptsTab() {
   const targetRef = useRef<HTMLDivElement | null>(null);
 
   const fetchRows = useCallback(async () => {
+    if (!monitorEnabled) {
+      setRows([]);
+      setWeekRows([]);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setLoadError(null);
     try {
@@ -151,16 +162,17 @@ export default function PaymentAttemptsTab() {
     } catch {
       setWeekRows([]);
     }
-  }, [period]);
+  }, [period, monitorEnabled]);
 
   useEffect(() => {
     void fetchRows();
   }, [fetchRows]);
 
   useEffect(() => {
+    if (!monitorEnabled) return;
     const timer = window.setInterval(() => void fetchRows(), 60000);
     return () => window.clearInterval(timer);
-  }, [fetchRows]);
+  }, [fetchRows, monitorEnabled]);
 
   useEffect(() => {
     if (!targetAttempt || rows.length === 0) return;

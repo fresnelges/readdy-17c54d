@@ -24,10 +24,31 @@
 // ─────────────────────────────────────────────────────────────
 
 /** Requêtes simultanées autorisées vers le Backend. */
-const MAX_CONCURRENT = 3;
+const MAX_CONCURRENT = 2;
 
-/** Espacement minimal entre deux départs de requête (ms) ≈ 5,5 req/s. */
-const MIN_GAP_MS = 180;
+/** Espacement minimal entre deux départs de requête (ms) ≈ 4 req/s. */
+const MIN_GAP_MS = 240;
+
+/**
+ * Démarrage progressif : les toutes premières secondes après le chargement
+ * concentrent les demandes de référence (réglages, traductions, langues,
+ * types de compte, badges…). On élargit volontairement l'espacement pendant
+ * cette fenêtre pour éviter la rafale qui déclenche « 429 ».
+ */
+const BOOT_AT = Date.now();
+const BOOT_WINDOW_MS = 14000;
+const BOOT_GAP_MS = 320;
+
+/**
+ * Budget de rafale : quel que soit le nombre de composants qui demandent des
+ * données à l'ouverture, on ne laisse jamais partir plus d'un petit nombre de
+ * requêtes sur une courte fenêtre. Au-delà, les suivantes attendent leur tour.
+ * C'est ce qui transforme une rafale de 25 requêtes instantanées (refusée par
+ * le serveur avec « 429 ») en un flux régulier que le serveur accepte.
+ */
+const BURST_WINDOW_MS = 5000;
+const BURST_MAX = 12;
+const BURST_MAX_BOOT = 9;
 
 /** Espacement maximal après limitation de débit (ms). */
 const MAX_GAP_MS = 900;
@@ -40,6 +61,29 @@ const REQUEST_TIMEOUT_MS = 30000;
 
 /** Durée de vie du cache de lectures identiques (ms). */
 const GET_CACHE_TTL_MS = 4000;
+
+/**
+ * Cache long pour les tables de RÉFÉRENCE : elles changent très rarement
+ * (réglages du site, traductions, langues, types de compte, contenu de la
+ * page d'accueil). Les relire toutes les 4 secondes multipliait les requêtes
+ * sans jamais apporter d'information neuve. Toute écriture vide ce cache.
+ */
+const REFERENCE_CACHE_TTL_MS = 60000;
+const REFERENCE_TABLES = [
+  '/rest/v1/zifek',
+  '/rest/v1/translations',
+  '/rest/v1/languages',
+  '/rest/v1/typecompte',
+  '/rest/v1/homepage_content',
+  '/rest/v1/websitedomain',
+  '/rest/v1/company_profile',
+  '/rest/v1/platform_payment_settings',
+];
+
+/** Durée de mise en cache d'une lecture selon la table visée. */
+function cacheTtlFor(key: string): number {
+  return REFERENCE_TABLES.some((t) => key.includes(t)) ? REFERENCE_CACHE_TTL_MS : GET_CACHE_TTL_MS;
+}
 
 /** Pauses de reprise après une limitation de débit (429). */
 const THROTTLE_DELAYS_MS = [900, 2200];
@@ -62,6 +106,8 @@ const waiters: Array<() => void> = [];
 let gateChain: Promise<void> = Promise.resolve();
 /** Instant à partir duquel une nouvelle requête peut partir. */
 let nextSlotAt = 0;
+/** Départs récents, utilisés pour faire respecter le budget de rafale. */
+const dispatchTimes: number[] = [];
 /** Espacement courant, élargi après une limitation de débit. */
 let currentGapMs = MIN_GAP_MS;
 
@@ -198,7 +244,29 @@ function waitForSlot(): Promise<void> {
     const now = Date.now();
     const wait = Math.max(0, nextSlotAt - now);
     if (wait > 0) await sleep(wait);
-    nextSlotAt = Date.now() + currentGapMs;
+
+    const booting = Date.now() - BOOT_AT < BOOT_WINDOW_MS;
+
+    // Budget de rafale : on oublie les départs sortis de la fenêtre, puis on
+    // patiente si le plafond est déjà atteint sur cette fenêtre.
+    const cap = booting ? BURST_MAX_BOOT : BURST_MAX;
+    while (dispatchTimes.length > 0 && Date.now() - dispatchTimes[0] >= BURST_WINDOW_MS) {
+      dispatchTimes.shift();
+    }
+    if (dispatchTimes.length >= cap) {
+      const waitUntil = dispatchTimes[0] + BURST_WINDOW_MS;
+      const extra = Math.max(0, waitUntil - Date.now());
+      if (extra > 0) await sleep(extra);
+      while (dispatchTimes.length > 0 && Date.now() - dispatchTimes[0] >= BURST_WINDOW_MS) {
+        dispatchTimes.shift();
+      }
+    }
+    dispatchTimes.push(Date.now());
+
+    // Pendant la fenêtre de démarrage, on garde un espacement plus large
+    // même si le trafic s'est déjà apaisé.
+    const gap = booting ? Math.max(currentGapMs, BOOT_GAP_MS) : currentGapMs;
+    nextSlotAt = Date.now() + gap;
   });
   gateChain = next.catch(() => undefined);
   return next;
@@ -420,7 +488,7 @@ export async function scheduledFetch(
 
   if (cacheable) {
     const cached = readCache.get(key);
-    if (cached && Date.now() - cached.at < GET_CACHE_TTL_MS) {
+    if (cached && Date.now() - cached.at < cacheTtlFor(key)) {
       try {
         return cached.response.clone();
       } catch {
