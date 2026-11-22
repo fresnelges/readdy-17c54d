@@ -461,7 +461,7 @@ export default function DashboardLayout() {
       })
       .catch(() => {})
       .finally(() => setNotificationsLoading(false));
-  }, [user]);
+  }, [user?.id]);
 
   // Recherches IA clients (émises par l'assistant dans le Core) pour la cloche d'en-tête.
   const fetchAiNotifications = useCallback(async () => {
@@ -619,7 +619,7 @@ export default function DashboardLayout() {
   // Charge les notifications quand l'utilisateur est disponible
   useEffect(() => {
     if (user) fetchNotifications();
-  }, [user, fetchNotifications]);
+  }, [user?.id, fetchNotifications]);
 
   // Rafraîchit la cloche dès qu'un transfert / une action Zifek est effectué dans l'app.
   useEffect(() => {
@@ -628,7 +628,7 @@ export default function DashboardLayout() {
     };
     window.addEventListener('notifications-changed', handler);
     return () => window.removeEventListener('notifications-changed', handler);
-  }, [user, fetchNotifications]);
+  }, [user?.id, fetchNotifications]);
 
   // Rafraîchissement des notifications entrantes (destinataire / commerçant).
   // Le temps réel passe par le garde-fou `subscribeTables` : si le service
@@ -658,7 +658,7 @@ export default function DashboardLayout() {
       stop();
       window.clearInterval(interval);
     };
-  }, [user, fetchNotifications, playOrderChime]);
+  }, [user?.id, fetchNotifications, playOrderChime]);
 
   // Charge les recherches IA clients quand l'utilisateur est disponible
   useEffect(() => {
@@ -742,7 +742,7 @@ export default function DashboardLayout() {
         },
       },
     ]);
-  }, [user, refreshOrdersBadge, showOrderToast, fetchNotifications]);
+  }, [user?.id, refreshOrdersBadge, showOrderToast, fetchNotifications]);
 
   // Charge / rafraîchit le badge « Ruptures de stock ».
   useEffect(() => {

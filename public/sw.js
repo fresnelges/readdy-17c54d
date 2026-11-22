@@ -15,7 +15,7 @@
  * rejetée qui rendrait le site inaccessible.
  */
 
-const SW_VERSION = 'zifek-pwa-v9';
+const SW_VERSION = 'zifek-pwa-v14';
 const SCOPE = self.registration.scope;
 const BASE = SCOPE.endsWith('/') ? SCOPE : `${SCOPE}/`;
 const START_URL = `${BASE}index.html`;

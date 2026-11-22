@@ -31,9 +31,11 @@ interface Params {
   userId?: number;
   userEmail?: string;
   mode: 'merchant' | 'admin';
+  /** false = surveillance automatique suspendue (aucun minuteur, aucune requête). */
+  auto?: boolean;
 }
 
-export function useDomainMonitor({ userId, userEmail, mode }: Params) {
+export function useDomainMonitor({ userId, userEmail, mode, auto = true }: Params) {
   const [checking, setChecking] = useState(false);
   const [lastRun, setLastRun] = useState<number | null>(null);
   const [alert, setAlert] = useState<DomainAlert | null>(null);
@@ -117,6 +119,9 @@ export function useDomainMonitor({ userId, userEmail, mode }: Params) {
 
   useEffect(() => {
     if (!userId || !userEmail) return;
+    // ⏸ Interrupteur : surveillance automatique suspendue → aucun tick,
+    // aucun appel réseau. `runNow` reste disponible pour une action manuelle.
+    if (!auto) return;
     if (storageKey) {
       try {
         const raw = localStorage.getItem(storageKey);
@@ -133,7 +138,7 @@ export function useDomainMonitor({ userId, userEmail, mode }: Params) {
       clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [userId, userEmail, storageKey, maybeRun]);
+  }, [userId, userEmail, storageKey, maybeRun, auto]);
 
   return { checking, lastRun, alert, expiredCount, runNow };
 }

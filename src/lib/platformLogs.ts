@@ -1,4 +1,6 @@
 import { supabase } from '@/lib/supabase';
+import { backendIsDegraded } from '@/lib/backendFetch';
+import { isMonitorEnabled } from '@/lib/monitorSwitches';
 
 // ─────────────────────────────────────────────────────────────
 // platformLogs — journal central des erreurs de la plateforme Zifek.
@@ -132,10 +134,18 @@ function shouldSend(signature: string): boolean {
 /** Envoie une erreur dans le journal central (jamais bloquant). */
 export async function reportPlatformError(input: ReportInput): Promise<void> {
   try {
+    // ⏸ INTERRUPTEUR — 22/11 : l'écriture dans `platform_error_logs` est
+    // suspendue par défaut. Aucune requête réseau n'est émise tant que la
+    // source n'est pas réactivée depuis /superadmin/logs.
+    if (!isMonitorEnabled('platform_error_logs')) return;
+
     const message = String(input.message || '').trim();
     if (!message) return;
     // 🧹 On ignore le bruit technique : analytics, requêtes annulées, ext…
     if (isNoiseError(message)) return;
+    // ⛔ Réseau déjà sous tension (429 / coupure) : écrire une ligne de journal
+    // de plus ne ferait qu'aggraver la saturation. On s'abstient.
+    if (backendIsDegraded()) return;
 
     const page = currentPath();
     const category = input.category || 'application';
@@ -220,8 +230,6 @@ export const DEFAULT_ALERT_CONFIG: ErrorAlertConfig = { threshold: 5, windowMinu
 
 const ALERT_SETTING_KEY = 'platform_error_alert';
 let cachedConfig: { value: ErrorAlertConfig; at: number } | null = null;
-const spikeCheckedAt = new Map<string, number>();
-const SPIKE_THROTTLE_MS = 60000;
 
 /** Lit le seuil d'alerte configuré par le SuperAdmin. */
 export async function loadErrorAlertConfig(force = false): Promise<ErrorAlertConfig> {
@@ -278,93 +286,27 @@ export async function saveErrorAlertConfig(config: ErrorAlertConfig): Promise<vo
   cachedConfig = { value: await loadErrorAlertConfig(true), at: Date.now() };
 }
 
-/** Liste les alertes (par défaut celles encore ouvertes). */
-export async function fetchErrorAlerts(onlyOpen = true, limit = 20): Promise<PlatformErrorAlert[]> {
-  let query = supabase
-    .from('platform_error_alerts')
-    .select('*')
-    .order('created_at', { ascending: false })
-    .limit(limit);
-  if (onlyOpen) query = query.eq('acknowledged', false);
-  const { data, error } = await query;
-  if (error) throw error;
-  return (data || []) as PlatformErrorAlert[];
+/** ⛔ Liste les alertes (DÉSACTIVÉ — 22/11). Retourne une liste vide sans aucune requête. */
+export async function fetchErrorAlerts(_onlyOpen = true, _limit = 20): Promise<PlatformErrorAlert[]> {
+  return [];
 }
 
-export async function acknowledgeErrorAlert(id: number): Promise<void> {
-  const { error } = await supabase
-    .from('platform_error_alerts')
-    .update({ acknowledged: true, acknowledged_at: new Date().toISOString() })
-    .eq('id', id);
-  if (error) throw error;
+export async function acknowledgeErrorAlert(_id: number): Promise<void> {
+  /* désactivé : aucune écriture sur platform_error_alerts */
 }
 
 export async function acknowledgeAllErrorAlerts(): Promise<void> {
-  const { error } = await supabase
-    .from('platform_error_alerts')
-    .update({ acknowledged: true, acknowledged_at: new Date().toISOString() })
-    .eq('acknowledged', false);
-  if (error) throw error;
+  /* désactivé : aucune écriture sur platform_error_alerts */
 }
 
-/** Crée ou rafraîchit une alerte lorsque le seuil d'erreurs d'une page est dépassé. */
-export async function maybeRaiseSpikeAlert(page: string, category: string, message: string): Promise<void> {
-  try {
-    const lastCheck = spikeCheckedAt.get(page);
-    if (lastCheck && Date.now() - lastCheck < SPIKE_THROTTLE_MS) return;
-    spikeCheckedAt.set(page, Date.now());
-
-    const cfg = await loadErrorAlertConfig();
-    const since = new Date(Date.now() - cfg.windowMinutes * 60000).toISOString();
-    const { count } = await supabase
-      .from('platform_error_logs')
-      .select('id', { count: 'exact' })
-      .eq('page', page)
-      .eq('level', 'error')
-      .gte('created_at', since)
-      .limit(200);
-    if (!count || count < cfg.threshold) return;
-
-    const cooldownSince = new Date(Date.now() - cfg.cooldownMinutes * 60000).toISOString();
-    const { data: openAlert } = await supabase
-      .from('platform_error_alerts')
-      .select('id, occurrences')
-      .eq('page', page)
-      .eq('acknowledged', false)
-      .gte('created_at', cooldownSince)
-      .order('created_at', { ascending: false })
-      .limit(1)
-      .maybeSingle();
-
-    if (openAlert?.id) {
-      await supabase
-        .from('platform_error_alerts')
-        .update({
-          occurrences: count,
-          last_seen_at: new Date().toISOString(),
-          sample_message: message,
-          category,
-        })
-        .eq('id', openAlert.id);
-    } else {
-      await supabase.from('platform_error_alerts').insert({
-        page,
-        sample_message: message,
-        level: 'error',
-        category,
-        occurrences: count,
-        threshold: cfg.threshold,
-        window_minutes: cfg.windowMinutes,
-        last_seen_at: new Date().toISOString(),
-      });
-    }
-
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('zifek:platform-alert'));
-    }
-  } catch {
-    /* la détection ne doit jamais bloquer l'application */
-  }
+/**
+ * ⛔ DÉSACTIVÉ — 22/11.
+ * Cette détection créait ou rafraîchissait une ligne dans `platform_error_alerts`
+ * (jusqu'à 4 requêtes par page et par minute). Elle est neutralisée : aucune
+ * lecture, aucune écriture, aucun événement émis. La table n'est plus touchée.
+ */
+export async function maybeRaiseSpikeAlert(_page: string, _category: string, _message: string): Promise<void> {
+  return;
 }
 
 let installed = false;

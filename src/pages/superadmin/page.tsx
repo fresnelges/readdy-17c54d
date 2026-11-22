@@ -26,17 +26,18 @@ export default function SuperAdminDashboard() {
   });
   const [recentUsers, setRecentUsers] = useState<RecentUser[]>([]);
   const [loading, setLoading] = useState(true);
+  const [partialError, setPartialError] = useState('');
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     const fetchData = async () => {
+      setPartialError('');
       try {
-        // ⚠️ IMPORTANT — Pas de comptage en mode HEAD.
-        // Les compteurs `{ count: 'exact', head: true }` étaient refusés par la
-        // passerelle (503) et retombaient tous sur 0 : le tableau de bord
-        // affichait « 0 utilisateur / 0 produit » alors que la base contient
-        // bien 25 comptes et 9 produits. On lit donc les lignes réellement
-        // (volumes faibles) et on compte localement : résultat garanti.
-        const [usersRes, ordersRes, productsRes, clientTypesRes] = await Promise.all([
+        // ⚠️ IMPORTANT — Pas de comptage en mode HEAD, et PAS de Promise.all :
+        // une seule requête lente suffisait à faire retomber TOUS les
+        // compteurs à zéro (écran « 0 utilisateur / 0 produit »). Chaque
+        // source est donc lue séparément et n'écrase que sa propre valeur.
+        const results = await Promise.allSettled([
           supabase
             .from('users')
             .select('id,name,nomcommerce,typecompte,active,package,datecreation,monaie')
@@ -46,47 +47,59 @@ export default function SuperAdminDashboard() {
           supabase.from('typecompte').select('id').eq('statustypecompte', 1).limit(200),
         ]);
 
-        const clientIds = new Set<number>(
-          ((clientTypesRes.data || []) as { id: number }[]).map((t) => t.id),
-        );
+        const dataAt = <T,>(index: number): T[] | null => {
+          const r = results[index];
+          if (r.status !== 'fulfilled') return null;
+          return ((r.value as { data: T[] | null }).data) || [];
+        };
 
-        const rows = (usersRes.data || []) as (RecentUser & {
-          active: number | null;
-          package: number | null;
-        })[];
+        const userRows = dataAt<RecentUser & { active: number | null; package: number | null }>(0);
+        const orderRows = dataAt<{ subtotal_items: number | null }>(1);
+        const productRows = dataAt<{ id: number }>(2);
+        const clientTypeRows = dataAt<{ id: number }>(3);
 
+        const missing = [userRows, orderRows, productRows, clientTypeRows]
+          .filter((rows) => rows === null).length;
+        if (missing > 0) {
+          setPartialError(
+            missing === 1
+              ? 'Une source de données n’a pas répondu. Les chiffres déjà affichés sont conservés.'
+              : `${missing} sources sur 4 n’ont pas répondu. Les chiffres déjà affichés sont conservés.`,
+          );
+        }
+
+        const clientIds = new Set<number>((clientTypeRows || []).map((t) => t.id));
+        const rows = userRows || [];
         const activeShops = rows.filter(
           (u) => u.active === 1 && (u.typecompte ?? 0) > 1 && !clientIds.has(u.typecompte),
         ).length;
-
         const premiumUsers = rows.filter((u) => (u.package ?? 0) > 0).length;
-
-        const orderRows = (ordersRes.data || []) as { subtotal_items: number | null }[];
-        const totalRevenue = orderRows.reduce(
-          (sum, o) => sum + (o.subtotal_items || 0),
-          0,
+        const totalRevenue = (orderRows || []).reduce(
+          (sum, o) => sum + (o.subtotal_items || 0), 0,
         );
 
-        setStats({
-          totalUsers: rows.length,
-          activeShops,
-          totalOrders: orderRows.length,
-          totalProducts: (productsRes.data || []).length,
-          premiumUsers,
-          totalRevenue,
-        });
+        setStats((prev) => ({
+          totalUsers: userRows ? rows.length : prev.totalUsers,
+          activeShops: userRows ? activeShops : prev.activeShops,
+          totalOrders: orderRows ? (orderRows || []).length : prev.totalOrders,
+          totalProducts: productRows ? (productRows || []).length : prev.totalProducts,
+          premiumUsers: userRows ? premiumUsers : prev.premiumUsers,
+          totalRevenue: orderRows ? totalRevenue : prev.totalRevenue,
+        }));
 
-        const sorted = [...rows].sort((a, b) => {
-          const ta = a.datecreation ? new Date(a.datecreation).getTime() : 0;
-          const tb = b.datecreation ? new Date(b.datecreation).getTime() : 0;
-          return tb - ta;
-        });
-        setRecentUsers(sorted.slice(0, 10));
+        if (userRows) {
+          const sorted = [...rows].sort((a, b) => {
+            const ta = a.datecreation ? new Date(a.datecreation).getTime() : 0;
+            const tb = b.datecreation ? new Date(b.datecreation).getTime() : 0;
+            return tb - ta;
+          });
+          setRecentUsers(sorted.slice(0, 10));
+        }
       } catch { /* on garde les valeurs déjà affichées */ }
       finally { setLoading(false); }
     };
     fetchData();
-  }, []);
+  }, [reloadKey]);
 
   const statCards = [
     { icon: 'ri-user-line', label: 'Utilisateurs', value: stats.totalUsers, sub: `${stats.activeShops} boutiques actives`, color: 'bg-primary-100 text-primary-700' },
@@ -113,6 +126,21 @@ export default function SuperAdminDashboard() {
           Administration centrale de la plateforme Zifek
         </p>
       </div>
+
+      {partialError && (
+        <div className="mb-4 p-3 bg-amber-50 border border-amber-200 rounded-lg text-sm text-amber-800 flex items-center justify-between gap-3">
+          <span className="flex items-center gap-2">
+            <i className="ri-error-warning-line"></i>
+            {partialError}
+          </span>
+          <button
+            onClick={() => setReloadKey((k) => k + 1)}
+            className="text-xs underline cursor-pointer whitespace-nowrap"
+          >
+            Réessayer
+          </button>
+        </div>
+      )}
 
       {/* Stats */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4 mb-6 md:mb-8">

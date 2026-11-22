@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   listAllCoreDepartments,
   listAllCoreEmployees,
@@ -85,48 +85,100 @@ export default function SuperAdminCorePage() {
   const [error, setError] = useState('');
   const [grantOrgId, setGrantOrgId] = useState<number | null>(null);
 
+  const autoRetriedRef = useRef(false);
+
   const load = useCallback(async () => {
     setLoading(true);
     setError('');
-    try {
-      const [t, o, l, m, a, ct, cu, pr, dp, em, rl] = await Promise.all([
-        listCoreTenants(),
-        listCoreOrganizations(),
-        listCoreLocations(),
-        listCoreMemberships(),
-        listCoreAddresses(),
-        listCoreContacts(),
-        listCoreCustomers(),
-        listCoreProfessionals(),
-        listAllCoreDepartments(),
-        listAllCoreEmployees(),
-        listRolesForOrganization(null),
-      ]);
-      setTenants(t);
-      setOrganizations(o);
-      setLocations(l);
-      setMemberships(m);
-      setAddresses(a);
-      setContacts(ct);
-      setCustomers(cu);
-      setProfessionals(pr);
-      setDepartments(dp);
-      setEmployees(em);
-      setRoles(rl);
 
-      const userIds = [
-        ...o.map((x) => x.owner_user_id || 0),
-        ...m.map((x) => x.user_id),
-        ...employees.map((x) => x.user_id || 0),
-        ...employees.map((x) => x.manager_user_id || 0),
-        ...departments.map((x) => x.manager_user_id || 0),
-      ];
-      const labels = await fetchUserLabels(userIds);
-      setUsers(labels);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Impossible de charger Zifek Core.');
-    } finally {
-      setLoading(false);
+    // Les onze listes sont demandées par groupes de trois : le navigateur
+    // n'ouvre jamais onze connexions d'un coup vers le Backend (c'est cette
+    // rafale qui épuisait ses connexions et faisait échouer toutes les
+    // requêtes avec « Failed to fetch »).
+    const jobs: Array<{ label: string; run: () => Promise<unknown> }> = [
+      { label: 'Organisations', run: listCoreOrganizations },
+      { label: 'Tenants', run: listCoreTenants },
+      { label: 'Établissements', run: listCoreLocations },
+      { label: 'Membres', run: listCoreMemberships },
+      { label: 'Adresses', run: listCoreAddresses },
+      { label: 'Contacts', run: listCoreContacts },
+      { label: 'Clients', run: listCoreCustomers },
+      { label: 'Professionnels', run: listCoreProfessionals },
+      { label: 'Départements', run: listAllCoreDepartments },
+      { label: 'Employés', run: listAllCoreEmployees },
+      { label: 'Rôles', run: () => listRolesForOrganization(null) },
+    ];
+
+    const BATCH = 3;
+    const results: PromiseSettledResult<unknown>[] = [];
+    for (let i = 0; i < jobs.length; i += BATCH) {
+      const slice = jobs.slice(i, i + BATCH);
+      // eslint-disable-next-line no-await-in-loop
+      const settled = await Promise.allSettled(slice.map((job) => job.run()));
+      results.push(...settled);
+    }
+
+    const failed: string[] = [];
+    const value = <T,>(index: number): T[] | null => {
+      const r = results[index];
+      if (r && r.status === 'fulfilled') return r.value as T[];
+      failed.push(jobs[index].label);
+      return null;
+    };
+
+    const o = value<CoreOrganization>(0);
+    const t = value<CoreTenant>(1);
+    const l = value<CoreLocation>(2);
+    const m = value<CoreMembership>(3);
+    const a = value<CoreAddress>(4);
+    const ct = value<CoreContact>(5);
+    const cu = value<CoreCustomer>(6);
+    const pr = value<CoreProfessional>(7);
+    const dp = value<CoreDepartment>(8);
+    const em = value<CoreEmployee>(9);
+    const rl = value<CoreRole>(10);
+
+    if (t) setTenants(t);
+    if (o) setOrganizations(o);
+    if (l) setLocations(l);
+    if (m) setMemberships(m);
+    if (a) setAddresses(a);
+    if (ct) setContacts(ct);
+    if (cu) setCustomers(cu);
+    if (pr) setProfessionals(pr);
+    if (dp) setDepartments(dp);
+    if (em) setEmployees(em);
+    if (rl) setRoles(rl);
+
+    const userIds = [
+      ...(o || []).map((x) => x.owner_user_id || 0),
+      ...(m || []).map((x) => x.user_id),
+      ...(em || []).flatMap((x) => [x.user_id || 0, x.manager_user_id || 0]),
+      ...(dp || []).map((x) => x.manager_user_id || 0),
+    ];
+    if (userIds.length > 0) {
+      try {
+        setUsers(await fetchUserLabels(userIds));
+      } catch {
+        /* les libellés sont secondaires : jamais bloquants */
+      }
+    }
+
+    if (failed.length > 0) {
+      setError(
+        failed.length === 1
+          ? `La liste « ${failed[0]} » n'a pas pu être chargée. Les autres sont affichées.`
+          : `${failed.length} listes n'ont pas pu être chargées (${failed.join(', ')}). Les autres sont affichées.`,
+      );
+    }
+
+    setLoading(false);
+
+    // Si absolument rien n'est passé (coupure passagère), on refait un essai
+    // silencieux une seule fois au lieu de laisser l'écran vide.
+    if (failed.length === jobs.length && !autoRetriedRef.current) {
+      autoRetriedRef.current = true;
+      window.setTimeout(() => { void load(); }, 3000);
     }
   }, []);
 

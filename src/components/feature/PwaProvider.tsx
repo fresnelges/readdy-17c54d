@@ -78,6 +78,12 @@ export function PwaProvider({ children }: { children: ReactNode }) {
   const [nsEngine, setNsEngine] = useState(false);
   const lastNotifIdRef = useRef<number | null>(null);
 
+  // ⚠️ On dépend de l'IDENTIFIANT et non de l'objet utilisateur : l'objet est
+  // recréé à chaque mise à jour de profil, ce qui relançait tous les
+  // abonnements et toutes les requêtes de compteurs en rafale (cause des
+  // pages vides sur TOUT le site).
+  const userId = user?.id ?? null;
+
   // ── Enregistrement du service worker + détection d'installation ──
   useEffect(() => {
     registerServiceWorker();
@@ -195,7 +201,7 @@ export function PwaProvider({ children }: { children: ReactNode }) {
   // 3) interroge les nouvelles notifications et les affiche en notification
   //    système (façon WhatsApp) quand l'app n'est pas au premier plan.
   useEffect(() => {
-    if (!user?.id) return;
+    if (!userId) return;
     let active = true;
     // ⚠️ Anti-rafale : le badge était recalculé (2 lectures + 1 écriture) à
     // chaque événement temps réel, ce qui saturait les connexions du
@@ -208,7 +214,7 @@ export function PwaProvider({ children }: { children: ReactNode }) {
       if (Date.now() - lastBadgeAt < 15_000) return;
       lastBadgeAt = Date.now();
       // Badge façon WhatsApp : messages privés + notifications non lues.
-      const count = await computeAppBadgeCount(user.id);
+      const count = await computeAppBadgeCount(userId);
       if (!active) return;
       setBadgeCount(count);
       void setAppBadge(count);
@@ -216,12 +222,12 @@ export function PwaProvider({ children }: { children: ReactNode }) {
       // l'envoyer à chaque rafraîchissement.
       if (Date.now() - lastTouchAt > 600_000) {
         lastTouchAt = Date.now();
-        void touchPushDevice(user.id, { badgeCount: count });
+        void touchPushDevice(userId, { badgeCount: count });
       }
     };
 
     const checkNew = async (showSystem: boolean) => {
-      const rows: NotifRow[] = await fetchLatestNotifications(user.id, 5);
+      const rows: NotifRow[] = await fetchLatestNotifications(userId, 5);
       if (!active) return;
       const newestId = rows.length ? Math.max(...rows.map((r) => r.id)) : null;
       if (showSystem && !nsEngine && lastNotifIdRef.current != null && newestId != null) {
@@ -244,8 +250,8 @@ export function PwaProvider({ children }: { children: ReactNode }) {
 
     // Enregistrement de l'appareil (canal de notification interne).
     void registerPushDevice({
-      userId: user.id,
-      accountType: user.type,
+      userId,
+      accountType: user?.type,
       notificationsEnabled: notificationPermission() === 'granted',
     }).then((device) => { if (active && device) setDeviceRegistered(true); });
 
@@ -268,7 +274,7 @@ export function PwaProvider({ children }: { children: ReactNode }) {
       {
         table: 'notifications',
         event: 'INSERT',
-        filter: `user_id=eq.${user.id}`,
+        filter: `user_id=eq.${userId}`,
         onChange: () => { void checkNew(document.visibilityState !== 'visible'); },
       },
     ]);
@@ -279,7 +285,7 @@ export function PwaProvider({ children }: { children: ReactNode }) {
       document.removeEventListener('visibilitychange', onVisible);
       stopRealtime();
     };
-  }, [user, nsEngine]);
+  }, [userId, nsEngine]);
 
   // ── Badge de l'icône « façon WhatsApp » ──
   // Le numéro affiché sur l'icône de l'application (et dans l'espace de
@@ -288,14 +294,14 @@ export function PwaProvider({ children }: { children: ReactNode }) {
   // conversation. On écoute donc en temps réel les messages privés ET les
   // notifications, plus un rafraîchissement au retour au premier plan.
   useEffect(() => {
-    if (!user?.id) return;
+    if (!userId) return;
     let active = true;
     let lastRefreshAt = 0;
 
     const refresh = async () => {
       if (Date.now() - lastRefreshAt < 15_000) return;
       lastRefreshAt = Date.now();
-      const count = await computeAppBadgeCount(user.id);
+      const count = await computeAppBadgeCount(userId);
       if (!active) return;
       setBadgeCount(count);
       void setAppBadge(count);
@@ -304,12 +310,12 @@ export function PwaProvider({ children }: { children: ReactNode }) {
     const stopRealtime = subscribeTables('pwa-badge', [
       {
         table: 'messages',
-        filter: `receiver_id=eq.${user.id}`,
+        filter: `receiver_id=eq.${userId}`,
         onChange: () => { void refresh(); },
       },
       {
         table: 'notifications',
-        filter: `user_id=eq.${user.id}`,
+        filter: `user_id=eq.${userId}`,
         onChange: () => { void refresh(); },
       },
     ]);
@@ -327,7 +333,7 @@ export function PwaProvider({ children }: { children: ReactNode }) {
       window.removeEventListener('messages-changed', onChanged);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [user]);
+  }, [userId]);
 
   // ── Web Push : abonnement réel aux notifications (reçues même app fermée) ──
   // On maintient TOUJOURS l'abonnement Web Push natif, même quand OneSignal est

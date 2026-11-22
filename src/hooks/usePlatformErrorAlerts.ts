@@ -1,57 +1,34 @@
 import { useCallback, useEffect, useState } from 'react';
-import { fetchErrorAlerts, type PlatformErrorAlert } from '@/lib/platformLogs';
+import type { PlatformErrorAlert } from '@/lib/platformLogs';
 
 // ─────────────────────────────────────────────────────────────
-// Alertes de pic d'erreurs : compteur live pour la navigation
-// SuperAdmin (badge sur « Logs Système ») + liste pour le panneau.
+// ⛔ HOOK DÉSACTIVÉ — 22/11
+//
+// Ce hook interrogeait `platform_error_alerts` en boucle depuis toutes les
+// pages du back-office (rafraîchissement automatique + événements). Ces
+// appels répétés saturaient le backend et provoquaient des réponses 429.
+//
+// Il est désormais INERTE : aucune requête réseau, aucun minuteur, aucun
+// écouteur d'événement. La signature de retour est conservée pour ne rien
+// casser côté composants. Aucune donnée n'a été supprimée en base.
 // ─────────────────────────────────────────────────────────────
 
-export default function usePlatformErrorAlerts(pollMs = 60000, enabled = true) {
-  const [alerts, setAlerts] = useState<PlatformErrorAlert[]>([]);
+const NO_ALERTS: PlatformErrorAlert[] = [];
+
+export default function usePlatformErrorAlerts(_pollMs = 60000, _enabled = true) {
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
-  const refresh = useCallback(async () => {
-    // 🚫 Aucune requête tant que l'utilisateur n'est pas authentifié :
-    // sinon le back-office générait des 401 sur les pages publiques.
-    if (!enabled) {
-      setLoading(false);
-      return;
-    }
-    try {
-      const rows = await fetchErrorAlerts(true, 20);
-      setAlerts(rows);
-      setError(null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Impossible de charger les alertes');
-    } finally {
-      setLoading(false);
-    }
-  }, [enabled]);
 
   useEffect(() => {
-    if (!enabled) {
-      setLoading(false);
-      return;
-    }
-    void refresh();
-    const onAlert = () => void refresh();
-    window.addEventListener('zifek:platform-alert', onAlert);
-    // ⚠️ Aucune requête quand l'onglet est en arrière-plan : on évite
-    // d'entretenir un trafic inutile qui sature la connexion du navigateur.
-    const timer = window.setInterval(() => {
-      if (document.visibilityState !== 'visible') return;
-      void refresh();
-    }, pollMs);
-    return () => {
-      window.removeEventListener('zifek:platform-alert', onAlert);
-      window.clearInterval(timer);
-    };
-  }, [refresh, pollMs]);
-
-  const dismiss = useCallback((id: number) => {
-    setAlerts((prev) => prev.filter((a) => a.id !== id));
+    setLoading(false);
   }, []);
 
-  return { alerts, count: alerts.length, loading, error, refresh, dismiss };
+  const refresh = useCallback(async () => {
+    /* désactivé : aucune requête */
+  }, []);
+
+  const dismiss = useCallback((_id: number) => {
+    /* désactivé */
+  }, []);
+
+  return { alerts: NO_ALERTS, count: 0, loading, error: null, refresh, dismiss };
 }

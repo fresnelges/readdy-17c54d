@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import { errorFingerprint, fetchErrorAlerts, isNoiseError, type PlatformErrorAlert } from '@/lib/platformLogs';
+import BackendDiagnosticsPanel from '@/components/feature/BackendDiagnosticsPanel';
+import { classifyQueryError, describeQueryError, queryStateLabel } from '@/lib/queryError';
+import { useMonitorSwitch } from '@/lib/monitorSwitches';
 import { openErrorPage, prettyPage } from './logUtils';
 
 // ─────────────────────────────────────────────────────────────
@@ -47,9 +50,18 @@ export default function PlatformHealthTab() {
   const [logs, setLogs] = useState<PlatformErrorLog[]>([]);
   const [alerts, setAlerts] = useState<PlatformErrorAlert[]>([]);
   const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<unknown>(null);
+  const errorsSwitch = useMonitorSwitch('platform_error_logs');
 
   const load = useCallback(async () => {
+    // ⏸ Le journal d'erreurs est suspendu : aucune lecture de la table.
+    if (!errorsSwitch.enabled) {
+      setLogs([]);
+      setAlerts([]);
+      setLoadError(null);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setLoadError(null);
     try {
@@ -69,11 +81,11 @@ export default function PlatformHealthTab() {
         setAlerts([]);
       }
     } catch (err) {
-      setLoadError(err instanceof Error ? err.message : 'Impossible de charger la santé de la plateforme');
+      setLoadError(err);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [errorsSwitch.enabled]);
 
   useEffect(() => {
     void load();
@@ -157,28 +169,77 @@ export default function PlatformHealthTab() {
       ? { ring: 'text-secondary-600', bg: 'bg-secondary-100', text: 'text-secondary-800', label: 'À surveiller' }
       : { ring: 'text-red-500', bg: 'bg-red-50', text: 'text-red-600', label: 'Fragile' };
 
+  if (!errorsSwitch.enabled) {
+    return (
+      <div>
+        <BackendDiagnosticsPanel />
+        <div className="rounded-lg border border-background-200/70 bg-background-50 p-6 md:p-8">
+          <div className="flex items-start gap-3">
+            <span className="w-9 h-9 rounded-lg bg-background-100 text-foreground-500 flex items-center justify-center flex-shrink-0">
+              <i className="ri-pause-circle-line text-lg"></i>
+            </span>
+            <div className="min-w-0">
+              <h3 className="text-sm font-semibold text-foreground-950">Santé de la plateforme — lecture en pause</h3>
+              <p className="text-xs text-foreground-600 mt-1 leading-relaxed">
+                Le journal <code className="px-1 py-0.5 rounded bg-background-100 text-[11px] font-mono text-foreground-700">platform_error_logs</code> n’est
+                plus alimenté ni interrogé. Cet indicateur reste donc vide tant que la source est suspendue.
+              </p>
+              <p className="text-xs text-foreground-500 mt-2 leading-relaxed">
+                Le panneau « Connexion au backend » ci-dessus continue de fonctionner : il ne fait que relire l’état du réseau
+                et son test ne part que si vous cliquez sur le bouton.
+              </p>
+              <button
+                onClick={() => errorsSwitch.toggle(true)}
+                className="mt-3 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-primary-500 text-background-50 text-[11px] font-semibold hover:bg-primary-600 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <i className="ri-play-line"></i>
+                Réactiver le journal des erreurs
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   if (loading) {
     return (
-      <div className="flex items-center justify-center py-20">
-        <i className="ri-loader-4-line animate-spin text-2xl text-primary-500"></i>
+      <div>
+        <BackendDiagnosticsPanel />
+        <div className="flex items-center justify-center py-20">
+          <i className="ri-loader-4-line animate-spin text-2xl text-primary-500"></i>
+        </div>
       </div>
     );
   }
 
   if (loadError) {
+    const state = classifyQueryError(loadError);
+    const offline = state === 'offline' || state === 'throttled';
     return (
-      <div className="flex flex-col items-center justify-center py-16 border border-background-200/70 rounded-lg bg-background-50">
-        <i className="ri-error-warning-line text-4xl text-red-400 mb-3"></i>
-        <p className="text-sm text-foreground-600 mb-3">{loadError}</p>
-        <button onClick={() => void load()} className="px-4 py-2 rounded-full bg-primary-500 text-background-50 text-xs font-medium cursor-pointer hover:bg-primary-600 transition-colors">
-          Réessayer
-        </button>
+      <div>
+        <BackendDiagnosticsPanel />
+        <div className="flex flex-col items-center justify-center py-16 border border-background-200/70 rounded-lg bg-background-50 px-4 text-center">
+          <i className={`${offline ? 'ri-cloud-off-line text-secondary-500' : 'ri-error-warning-line text-red-400'} text-4xl mb-3`}></i>
+          <p className="text-sm font-semibold text-foreground-900 mb-1">{queryStateLabel(state)}</p>
+          <p className="text-xs text-foreground-600 mb-3 max-w-lg break-words">
+            {describeQueryError(loadError, 'Impossible de charger la santé de la plateforme')}
+          </p>
+          <p className="text-[11px] text-foreground-400 mb-3 max-w-lg">
+            Cet écran n’affiche pas « aucune donnée » : la requête a échoué, les chiffres ci-dessus ne sont donc pas fiables.
+          </p>
+          <button onClick={() => void load()} className="px-4 py-2 rounded-full bg-primary-500 text-background-50 text-xs font-medium cursor-pointer hover:bg-primary-600 transition-colors">
+            Réessayer
+          </button>
+        </div>
       </div>
     );
   }
 
   return (
     <div>
+      <BackendDiagnosticsPanel />
+
       {/* Bandeau de synthèse */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 md:gap-4 mb-6">
         <div className="bg-background-50 border border-background-200/70 rounded-lg p-5 flex items-center gap-4">

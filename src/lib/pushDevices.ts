@@ -81,6 +81,22 @@ export interface RegisterDeviceInput {
   notificationsEnabled?: boolean;
 }
 
+/** Cache court des compteurs : plusieurs composants interrogent le même
+ *  utilisateur au même moment (cloche, badge PWA, en-tête). Sans ce
+ *  regroupement, chaque composant envoyait ses propres requêtes, et la
+ *  répétition saturait les connexions du navigateur — ce qui faisait ensuite
+ *  échouer TOUTES les autres requêtes de la page. */
+const COUNTER_TTL_MS = 15000;
+const REGISTER_TTL_MS = 600000;
+
+let badgeCache: { userId: number; at: number; value: number } | null = null;
+let badgeInflight: { userId: number; promise: Promise<number> } | null = null;
+
+let latestCache: { userId: number; limit: number; at: number; value: NotifRow[] } | null = null;
+let latestInflight: { key: string; promise: Promise<NotifRow[]> } | null = null;
+
+const registeredDevices = new Map<string, number>();
+
 /**
  * Enregistre (ou met à jour) l'appareil courant pour cet utilisateur.
  * Idempotent : la contrainte d'unicité sur `device_code` évite les doublons.
@@ -91,6 +107,10 @@ export async function registerPushDevice(input: RegisterDeviceInput): Promise<Pu
   const browserId = getBrowserId();
   if (!browserId) return null;
   const deviceCode = buildDeviceCode(userId, browserId);
+
+  // L'appareil n'a pas besoin d'être réenregistré à chaque montage d'écran.
+  const lastRegistered = registeredDevices.get(deviceCode);
+  if (lastRegistered && Date.now() - lastRegistered < REGISTER_TTL_MS) return null;
 
   const payload = {
     user_id: userId,
@@ -110,6 +130,7 @@ export async function registerPushDevice(input: RegisterDeviceInput): Promise<Pu
       .select('*')
       .maybeSingle();
     if (error) throw error;
+    registeredDevices.set(deviceCode, Date.now());
     return (data as PushDevice) || null;
   } catch {
     return null;
@@ -201,20 +222,60 @@ export async function countUnreadMessages(userId: number | string): Promise<numb
  * Nombre total à afficher sur l'icône de l'application (badge façon WhatsApp) :
  * notifications non lues (hors messages pour éviter le double comptage)
  * + messages privés non lus.
+ *
+ * Regroupé : un seul calcul réel par utilisateur toutes les 15 s, partagé par
+ * tous les composants qui l'appellent en même temps.
  */
 export async function computeAppBadgeCount(userId: number | string): Promise<number> {
-  const [notifCount, msgCount] = await Promise.all([
-    countUnreadNotifications(userId, { excludeMessages: true }),
-    countUnreadMessages(userId),
-  ]);
-  return notifCount + msgCount;
+  const id = Number(userId);
+  if (!Number.isFinite(id) || id <= 0) return 0;
+
+  if (badgeCache && badgeCache.userId === id && Date.now() - badgeCache.at < COUNTER_TTL_MS) {
+    return badgeCache.value;
+  }
+  if (badgeInflight && badgeInflight.userId === id) return badgeInflight.promise;
+
+  const promise = (async () => {
+    const value = await (async () => {
+      const [notifCount, msgCount] = await Promise.all([
+        countUnreadNotifications(id, { excludeMessages: true }),
+        countUnreadMessages(id),
+      ]);
+      return notifCount + msgCount;
+    })();
+    badgeCache = { userId: id, at: Date.now(), value };
+    return value;
+  })()
+    .catch(() => 0)
+    .finally(() => {
+      badgeInflight = null;
+    });
+
+  badgeInflight = { userId: id, promise };
+  return promise;
 }
 
-/** Récupère les notifications les plus récentes (pour l'affichage système). */
+/**
+ * Récupère les notifications les plus récentes (pour l'affichage système).
+ * Regroupé de la même façon : une seule requête partagée par cycle.
+ */
 export async function fetchLatestNotifications(userId: number | string, limit = 5): Promise<NotifRow[]> {
   const userIdNum = Number(userId);
   if (!Number.isFinite(userIdNum) || userIdNum <= 0) return [];
-  try {
+
+  if (
+    latestCache
+    && latestCache.userId === userIdNum
+    && latestCache.limit === limit
+    && Date.now() - latestCache.at < COUNTER_TTL_MS
+  ) {
+    return latestCache.value;
+  }
+
+  const key = `${userIdNum}:${limit}`;
+  if (latestInflight && latestInflight.key === key) return latestInflight.promise;
+
+  const promise = (async () => {
     const { data, error } = await supabase
       .from('notifications')
       .select('id, type, message, is_read, created_at')
@@ -223,10 +284,17 @@ export async function fetchLatestNotifications(userId: number | string, limit = 
       .order('id', { ascending: false })
       .limit(limit);
     if (error) throw error;
-    return (data || []) as NotifRow[];
-  } catch {
-    return [];
-  }
+    const rows = (data || []) as NotifRow[];
+    latestCache = { userId: userIdNum, limit, at: Date.now(), value: rows };
+    return rows;
+  })()
+    .catch(() => [] as NotifRow[])
+    .finally(() => {
+      latestInflight = null;
+    });
+
+  latestInflight = { key, promise };
+  return promise;
 }
 
 // ── Badge de l'icône de l'application (Badging API) ──

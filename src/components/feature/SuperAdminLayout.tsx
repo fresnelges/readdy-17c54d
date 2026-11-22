@@ -7,12 +7,11 @@ import LanguageSwitcher from '@/components/feature/LanguageSwitcher';
 import CurrencySwitcher from '@/components/feature/CurrencySwitcher';
 import DomainAlertBanner from '@/components/feature/DomainAlertBanner';
 import useDomainMonitor from '@/hooks/useDomainMonitor';
+import { useMonitorSwitch } from '@/lib/monitorSwitches';
 import PlatformVersionBadge from '@/components/feature/PlatformVersionBadge';
 import MobileBottomNav from '@/components/feature/MobileBottomNav';
 import PlatformPermissionGuard from '@/components/feature/PlatformPermissionGuard';
 import { usePlatformPermissions } from '@/hooks/usePlatformPermissions';
-import usePlatformErrorAlerts from '@/hooks/usePlatformErrorAlerts';
-import useFailedPaymentAlerts from '@/hooks/useFailedPaymentAlerts';
 import { logPlatformActivity } from '@/lib/platformActivity';
 import { avatarOr } from '@/lib/defaultImages';
 
@@ -72,18 +71,26 @@ export default function SuperAdminLayout() {
   const location = useLocation();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const platform = usePlatformPermissions();
-  // 🚨 Alertes de pic d'erreurs : compteur live visible partout dans le back-office.
-  // On n'interroge le journal qu'une fois la session SuperAdmin établie.
-  const alertsEnabled = !!user && isSuperAdmin(user.typecompte);
-  const { count: errorAlertCount } = usePlatformErrorAlerts(60000, alertsEnabled);
-  // 💳 Pastille « paiement échoué » : lien direct vers la ligne du journal.
-  const { count: failedPaymentCount, lastId: lastFailedPaymentId, last: lastFailedPayment } = useFailedPaymentAlerts(60000, alertsEnabled);
-  const failedPaymentLink = `/superadmin/logs?tab=payments${lastFailedPaymentId ? `&attempt=${lastFailedPaymentId}` : ''}`;
+  // ⛔ SURVEILLANCE TEMPORAIREMENT DÉBRANCHÉE (22/11)
+  //   Les pastilles « alertes d'erreurs » et « paiements échoués » interrogeaient
+  //   `platform_error_alerts` et `payment_attempt_logs` en boucle depuis toutes
+  //   les pages du back-office. Ces deux sources généraient des 429 et sont
+  //   donc totalement désactivées : plus aucune requête n'est émise ici.
+  const errorAlertCount = 0;
+  const failedPaymentCount = 0;
 
   const visibleNav = NAV_ITEMS.filter((item) => platform.has(item.permission));
 
   // Vérification périodique automatique de TOUS les domaines personnalisés.
-  const domainMonitor = useDomainMonitor({ userId: user?.id, userEmail: user?.email, mode: 'admin' });
+  // ⏸ Suspendue par défaut : l'interrupteur « Surveillance des domaines »
+  //    (/superadmin/logs) décide si les appels automatiques reprennent.
+  const domainMonitorSwitch = useMonitorSwitch('domain_monitor');
+  const domainMonitor = useDomainMonitor({
+    userId: user?.id,
+    userEmail: user?.email,
+    mode: 'admin',
+    auto: domainMonitorSwitch.enabled,
+  });
 
   useEffect(() => {
     if (!user) {
@@ -192,19 +199,6 @@ export default function SuperAdminLayout() {
                 >
                   <i className={`${item.icon} text-lg w-5 h-5 flex items-center justify-center flex-shrink-0`}></i>
                   <span className="leading-snug flex-1">{t(item.tkey, { defaultValue: item.label })}</span>
-                  {item.path === '/superadmin/logs' && errorAlertCount > 0 && (
-                    <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-red-500 text-background-50 text-[10px] font-bold flex items-center justify-center flex-shrink-0">
-                      {errorAlertCount > 99 ? '99+' : errorAlertCount}
-                    </span>
-                  )}
-                  {item.path === '/superadmin/logs' && failedPaymentCount > 0 && (
-                    <span
-                      className="min-w-[18px] h-[18px] px-1 rounded-full bg-amber-500 text-background-50 text-[10px] font-bold flex items-center justify-center flex-shrink-0"
-                      title={`${failedPaymentCount} paiement(s) échoué(s) sur 24 h`}
-                    >
-                      <i className="ri-secure-payment-line text-[10px]"></i>
-                    </span>
-                  )}
                 </Link>
               ))}
             </div>
@@ -258,26 +252,6 @@ export default function SuperAdminLayout() {
             </div>
 
             <div className="flex items-center gap-3">
-              {failedPaymentCount > 0 && (
-                <Link
-                  to={failedPaymentLink}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-700 hover:bg-amber-100 transition-colors whitespace-nowrap"
-                  title={`${failedPaymentCount} paiement(s) échoué(s) sur 24 h${lastFailedPayment?.provider ? ` — dernier : ${lastFailedPayment.provider}` : ''}. Ouvrir la ligne du journal.`}
-                >
-                  <i className="ri-secure-payment-line"></i>
-                  {failedPaymentCount} paiement{failedPaymentCount > 1 ? 's' : ''} échoué{failedPaymentCount > 1 ? 's' : ''}
-                </Link>
-              )}
-              {errorAlertCount > 0 && (
-                <Link
-                  to="/superadmin/logs"
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-semibold bg-red-50 text-red-600 hover:bg-red-100 transition-colors whitespace-nowrap"
-                  title="Pics d'erreurs détectés"
-                >
-                  <i className="ri-alarm-warning-line"></i>
-                  {errorAlertCount} alerte{errorAlertCount > 1 ? 's' : ''}
-                </Link>
-              )}
               <LanguageSwitcher compact />
               <CurrencySwitcher compact nativeCurrency={user?.monaie || 'MAD'} />
               <Link

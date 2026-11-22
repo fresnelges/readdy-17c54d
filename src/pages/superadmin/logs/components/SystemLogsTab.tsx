@@ -63,7 +63,10 @@ export default function SystemLogsTab() {
   const [category, setCategory] = useState('all');
   const [search, setSearch] = useState('');
   const [expanded, setExpanded] = useState<number | null>(null);
-  const [autoRefresh, setAutoRefresh] = useState(true);
+  // ⏸ Le rafraîchissement automatique est désactivé par défaut : c'était
+  //    l'un des derniers appels périodiques du back-office (toutes les 15 s).
+  //    On garde la possibilité de le rallumer à la demande via la case à cocher.
+  const [autoRefresh, setAutoRefresh] = useState(false);
   const [clearing, setClearing] = useState(false);
   const [notice, setNotice] = useState('');
 
@@ -258,7 +261,7 @@ export default function SystemLogsTab() {
 
         <label className="flex items-center gap-2 text-[11px] text-foreground-600 whitespace-nowrap cursor-pointer">
           <input type="checkbox" checked={autoRefresh} onChange={(e) => setAutoRefresh(e.target.checked)} className="accent-primary-500" />
-          Auto (15 s)
+          Auto (15 s, désactivé)
         </label>
 
         <button

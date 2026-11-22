@@ -90,13 +90,15 @@ export default function ClientNotificationsBell() {
   const [loading, setLoading] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
+  const userId = user?.id ?? null;
+
   const fetchNotifications = useCallback(() => {
-    if (!user?.id) return;
+    if (!userId) return;
     setLoading(true);
     supabase
       .from('notifications')
       .select('id, type, message, is_read, created_at, publication_id')
-      .eq('user_id', user.id)
+      .eq('user_id', userId)
       .order('created_at', { ascending: false })
       .limit(30)
       .then(({ data, error }) => {
@@ -104,7 +106,7 @@ export default function ClientNotificationsBell() {
       })
       .catch(() => {})
       .finally(() => setLoading(false));
-  }, [user]);
+  }, [userId]);
 
   useEffect(() => {
     fetchNotifications();
@@ -114,12 +116,12 @@ export default function ClientNotificationsBell() {
   // rafraîchissement périodique de secours (le canal est fermé s'il ne
   // répond pas, pour ne jamais épuiser les connexions du navigateur).
   useEffect(() => {
-    if (!user?.id) return;
+    if (!userId) return;
     const stop = subscribeTables('client-notifications-bell', [
       {
         table: 'notifications',
         event: 'INSERT',
-        filter: `user_id=eq.${user.id}`,
+        filter: `user_id=eq.${userId}`,
         onChange: () => fetchNotifications(),
       },
     ]);
@@ -130,7 +132,7 @@ export default function ClientNotificationsBell() {
       stop();
       window.clearInterval(interval);
     };
-  }, [user, fetchNotifications]);
+  }, [userId, fetchNotifications]);
 
   // Fermeture au clic extérieur.
   useEffect(() => {
