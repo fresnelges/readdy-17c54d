@@ -161,11 +161,15 @@ export async function countUnreadNotifications(
   const userIdNum = Number(userId);
   if (!Number.isFinite(userIdNum) || userIdNum <= 0) return 0;
   try {
+    // ⚠️ On n'utilise pas `head: true` : la passerelle du Backend ne répond pas
+    // toujours correctement aux requêtes HEAD (échecs réseau en rafale). Une
+    // lecture normale avec comptage donne le même résultat, de façon fiable.
     let query = supabase
       .from('notifications')
-      .select('id', { count: 'exact', head: true })
+      .select('id', { count: 'exact' })
       .eq('user_id', userIdNum)
-      .eq('is_read', 0);
+      .eq('is_read', 0)
+      .limit(200);
     if (options.excludeMessages) query = query.neq('type', 'message');
     const { count, error } = await query;
     if (error) throw error;
@@ -182,9 +186,10 @@ export async function countUnreadMessages(userId: number | string): Promise<numb
   try {
     const { count, error } = await supabase
       .from('messages')
-      .select('id', { count: 'exact', head: true })
+      .select('id', { count: 'exact' })
       .eq('receiver_id', userIdNum)
-      .or('is_read.eq.0,is_read.is.null');
+      .or('is_read.eq.0,is_read.is.null')
+      .limit(200);
     if (error) throw error;
     return count ?? 0;
   } catch {

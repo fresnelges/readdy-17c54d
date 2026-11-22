@@ -1,8 +1,9 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { supabase } from '@/lib/supabase';
 import UserDetailModal from './components/UserDetailModal';
 import DeleteUserModal from './components/DeleteUserModal';
 import { fetchAccountTypeOptions, type AccountTypeOption } from '@/lib/userDetails';
+import { describeQueryError } from '@/lib/queryError';
 
 interface User {
   id: number;
@@ -33,12 +34,14 @@ export default function SuperAdminUsersPage() {
   const [selectedUser, setSelectedUser] = useState<User | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<User | null>(null);
   const [loadError, setLoadError] = useState('');
+  const [showErrorDetail, setShowErrorDetail] = useState(false);
+  const autoRetryRef = useRef(0);
   const perPage = 15;
 
   useEffect(() => { fetchAccountTypeOptions().then(setAccountTypes); }, []);
 
-  const fetchUsers = useCallback(async () => {
-    setLoading(true);
+  const fetchUsers = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     setLoadError('');
     try {
       let query = supabase
@@ -56,17 +59,48 @@ export default function SuperAdminUsersPage() {
       const { data, error } = await query;
       if (error) throw error;
       setUsers((data as User[]) || []);
+      autoRetryRef.current = 0;
     } catch (e) {
-      setUsers([]);
-      setLoadError(
-        e instanceof Error && e.message
-          ? e.message
-          : 'Impossible de charger les utilisateurs.',
-      );
-    } finally { setLoading(false); }
+      // Deuxième chance : lecture minimale. Si une colonne optionnelle a
+      // changé côté base, la liste s'affiche quand même au lieu de rester vide.
+      try {
+        let fallback = supabase.from('users').select('*').order('datecreation', { ascending: false });
+        if (statusFilter === 'active') fallback = fallback.eq('active', 1);
+        if (statusFilter === 'inactive') fallback = fallback.eq('active', 0);
+        const { data, error } = await fallback;
+        if (error) throw error;
+        setUsers((data as User[]) || []);
+        autoRetryRef.current = 0;
+        return;
+      } catch {
+        /* on garde la liste déjà affichée, jamais un écran vide */
+      }
+      setLoadError(describeQueryError(e, 'La liste sera actualisée automatiquement.'));
+    } finally {
+      setLoading(false);
+    }
   }, [search, statusFilter]);
 
   useEffect(() => { fetchUsers(); }, [fetchUsers]);
+
+  // Le serveur revient (retour du réseau) : on recharge la liste.
+  useEffect(() => {
+    const onBack = () => { void fetchUsers(true); };
+    window.addEventListener('zifek:backend-back', onBack);
+    return () => window.removeEventListener('zifek:backend-back', onBack);
+  }, [fetchUsers]);
+
+  // Incident passager : on retente tout seul, discrètement (3 fois max).
+  useEffect(() => {
+    if (!loadError) return;
+    if (autoRetryRef.current >= 3) return;
+    const delay = 3_000 * (autoRetryRef.current + 1);
+    const timer = window.setTimeout(() => {
+      autoRetryRef.current += 1;
+      void fetchUsers(true);
+    }, delay);
+    return () => window.clearTimeout(timer);
+  }, [loadError, fetchUsers]);
 
   const toggleActive = async (userId: number, currentActive: number) => {
     setToggling(userId);
@@ -159,20 +193,35 @@ export default function SuperAdminUsersPage() {
         </div>
       </div>
 
-      {loadError && (
-        <div className="mb-5 flex flex-col sm:flex-row sm:items-center gap-3 p-4 bg-red-50 border border-red-200 rounded-lg">
-          <i className="ri-error-warning-line text-red-500 text-lg"></i>
-          <div className="flex-1 min-w-0">
-            <p className="text-sm font-medium text-red-700">Chargement impossible</p>
-            <p className="text-xs text-red-600 break-words mt-0.5">{loadError}</p>
+      {loadError && users.length === 0 && (
+        <div className="mb-5 flex flex-col sm:flex-row sm:items-center gap-3 p-4 bg-background-100 border border-background-200/70 rounded-lg">
+          <div className="w-8 h-8 rounded-full bg-background-50 text-foreground-600 flex items-center justify-center flex-shrink-0">
+            <i className="ri-loader-4-line animate-spin text-sm"></i>
           </div>
-          <button
-            onClick={fetchUsers}
-            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-full bg-red-600 text-white text-xs font-semibold whitespace-nowrap hover:bg-red-700 transition-colors cursor-pointer"
-          >
-            <i className="ri-refresh-line"></i>
-            Réessayer
-          </button>
+          <div className="flex-1 min-w-0">
+            <p className="text-sm font-medium text-foreground-900">La liste est en cours de reprise</p>
+            <p className="text-xs text-foreground-500 mt-0.5">
+              Nous réessayons automatiquement dans quelques instants.
+            </p>
+            {showErrorDetail && (
+              <p className="text-[11px] text-foreground-400 mt-1.5 break-words">{loadError}</p>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => setShowErrorDetail((v) => !v)}
+              className="h-9 px-3 rounded-full text-xs font-medium text-foreground-500 hover:text-foreground-800 hover:bg-background-200/60 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              Détail
+            </button>
+            <button
+              onClick={() => { autoRetryRef.current = 0; void fetchUsers(); }}
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-full bg-primary-500 text-background-50 text-xs font-semibold whitespace-nowrap hover:bg-primary-600 transition-colors cursor-pointer"
+            >
+              <i className="ri-refresh-line"></i>
+              Réessayer
+            </button>
+          </div>
         </div>
       )}
 

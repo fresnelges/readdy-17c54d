@@ -59,7 +59,10 @@ export default function useFailedPaymentAlerts(pollMs = 60000, enabled = true) {
     void refresh();
     const onFail = () => void refresh();
     window.addEventListener('zifek:payment-failed', onFail);
-    const timer = window.setInterval(() => void refresh(), pollMs);
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      void refresh();
+    }, pollMs);
     return () => {
       window.removeEventListener('zifek:payment-failed', onFail);
       window.clearInterval(timer);

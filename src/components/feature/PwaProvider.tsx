@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { supabase } from '@/lib/supabase';
+import { subscribeTables } from '@/lib/realtime';
 import { useAuth } from '@/hooks/useAuth';
 import { useTenant } from '@/hooks/useTenant';
 import {
@@ -197,14 +197,27 @@ export function PwaProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!user?.id) return;
     let active = true;
+    // ⚠️ Anti-rafale : le badge était recalculé (2 lectures + 1 écriture) à
+    // chaque événement temps réel, ce qui saturait les connexions du
+    // navigateur et faisait échouer les requêtes des pages. On limite donc
+    // la fréquence réelle de ces appels.
+    let lastBadgeAt = 0;
+    let lastTouchAt = 0;
 
     const refreshBadge = async () => {
+      if (Date.now() - lastBadgeAt < 15_000) return;
+      lastBadgeAt = Date.now();
       // Badge façon WhatsApp : messages privés + notifications non lues.
       const count = await computeAppBadgeCount(user.id);
       if (!active) return;
       setBadgeCount(count);
       void setAppBadge(count);
-      void touchPushDevice(user.id, { badgeCount: count });
+      // L'écriture de l'état de l'appareil est espacée (10 min) : inutile de
+      // l'envoyer à chaque rafraîchissement.
+      if (Date.now() - lastTouchAt > 600_000) {
+        lastTouchAt = Date.now();
+        void touchPushDevice(user.id, { badgeCount: count });
+      }
     };
 
     const checkNew = async (showSystem: boolean) => {
@@ -238,28 +251,33 @@ export function PwaProvider({ children }: { children: ReactNode }) {
 
     void checkNew(false);
     const interval = window.setInterval(() => {
-      // Notification système uniquement quand l'utilisateur n'est pas dessus.
-      void checkNew(document.visibilityState !== 'visible');
-    }, 30000);
+      // Sondage allégé : inutile d'interroger le serveur quand l'onglet est
+      // en arrière-plan (les notifications arrivent par le canal temps réel
+      // et le Web Push). Cela évite d'encombrer les connexions.
+      if (document.visibilityState !== 'visible') return;
+      void checkNew(false);
+    }, 180000);
 
     const onVisible = () => { void checkNew(false); };
     document.addEventListener('visibilitychange', onVisible);
 
-    // Réception instantanée tant que l'app est ouverte.
-    const channel = supabase
-      .channel('pwa-notifications')
-      .on(
-        'postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'notifications', filter: `user_id=eq.${user.id}` },
-        () => { void checkNew(document.visibilityState !== 'visible'); },
-      )
-      .subscribe();
+    // Réception instantanée tant que l'app est ouverte (sous garde-fou :
+    // si le temps réel ne répond pas, le canal est fermé et le sondage
+    // périodique ci-dessus prend le relais).
+    const stopRealtime = subscribeTables('pwa-notifications', [
+      {
+        table: 'notifications',
+        event: 'INSERT',
+        filter: `user_id=eq.${user.id}`,
+        onChange: () => { void checkNew(document.visibilityState !== 'visible'); },
+      },
+    ]);
 
     return () => {
       active = false;
       window.clearInterval(interval);
       document.removeEventListener('visibilitychange', onVisible);
-      void supabase.removeChannel(channel);
+      stopRealtime();
     };
   }, [user, nsEngine]);
 
@@ -272,28 +290,29 @@ export function PwaProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!user?.id) return;
     let active = true;
+    let lastRefreshAt = 0;
 
     const refresh = async () => {
+      if (Date.now() - lastRefreshAt < 15_000) return;
+      lastRefreshAt = Date.now();
       const count = await computeAppBadgeCount(user.id);
       if (!active) return;
       setBadgeCount(count);
       void setAppBadge(count);
-      void touchPushDevice(user.id, { badgeCount: count });
     };
 
-    const channel = supabase
-      .channel('pwa-badge')
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'messages', filter: `receiver_id=eq.${user.id}` },
-        () => { void refresh(); },
-      )
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'notifications', filter: `user_id=eq.${user.id}` },
-        () => { void refresh(); },
-      )
-      .subscribe();
+    const stopRealtime = subscribeTables('pwa-badge', [
+      {
+        table: 'messages',
+        filter: `receiver_id=eq.${user.id}`,
+        onChange: () => { void refresh(); },
+      },
+      {
+        table: 'notifications',
+        filter: `user_id=eq.${user.id}`,
+        onChange: () => { void refresh(); },
+      },
+    ]);
 
     const onChanged = () => { void refresh(); };
     window.addEventListener('notifications-changed', onChanged);
@@ -303,7 +322,7 @@ export function PwaProvider({ children }: { children: ReactNode }) {
 
     return () => {
       active = false;
-      void supabase.removeChannel(channel);
+      stopRealtime();
       window.removeEventListener('notifications-changed', onChanged);
       window.removeEventListener('messages-changed', onChanged);
       document.removeEventListener('visibilitychange', onVisible);

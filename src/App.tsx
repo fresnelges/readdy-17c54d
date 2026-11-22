@@ -16,6 +16,9 @@ import PwaEntryRedirect from "./components/feature/PwaEntryRedirect";
 import PwaManifestSync from "./components/feature/PwaManifestSync";
 import ErrorBoundary from "./components/feature/ErrorBoundary";
 import PlatformErrorReporter from "./components/feature/PlatformErrorReporter";
+// Suivi silencieux de la connexion au Backend : recharge les pages quand le
+// serveur revient, sans jamais afficher de message technique à l'écran.
+import "./lib/backendStatus";
 import TenantSeoHead from "./components/feature/TenantSeoHead";
 import GoogleAnalytics, { RouteChangeTracker } from "./components/feature/GoogleAnalytics";
 import TenantStore from "./pages/tenant/TenantStore";

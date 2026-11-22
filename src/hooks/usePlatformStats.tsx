@@ -4,6 +4,7 @@ import {
   useState,
   useEffect,
   useCallback,
+  useRef,
   type ReactNode,
 } from 'react';
 import { supabase } from '@/lib/supabase';
@@ -33,6 +34,8 @@ interface PlatformStatsContextType {
   loading: boolean;
   error: string | null;
   retry: () => void;
+  /** Déclenche le chargement (une seule fois) — appelé par les composants qui en ont besoin. */
+  ensureLoaded: () => void;
 }
 
 const EMPTY_STATS: PlatformStatsData = {
@@ -54,6 +57,27 @@ const VISIT_TABLES = [
 
 const PlatformStatsContext = createContext<PlatformStatsContextType | null>(null);
 
+/**
+ * Exécute des tâches asynchrones en petits paquets.
+ * ⚠️ Le bandeau public (statistiques + marques) lançait plus de dix requêtes
+ * EN MÊME TEMPS à chaque chargement de page. Sur connexion fragile, cette
+ * rafale faisait tomber toutes les connexions du navigateur (« Failed to
+ * fetch ») et vidait les pages. On limite donc la simultanéité.
+ */
+async function mapLimit<T, R>(items: T[], limit: number, task: (item: T) => Promise<R>): Promise<R[]> {
+  const results: R[] = new Array(items.length);
+  let cursor = 0;
+  const workers = Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, async () => {
+    while (cursor < items.length) {
+      const current = cursor;
+      cursor += 1;
+      results[current] = await task(items[current]);
+    }
+  });
+  await Promise.all(workers);
+  return results;
+}
+
 async function countTable(table: string): Promise<number> {
   const { count, error } = await supabase
     .from(table)
@@ -70,10 +94,8 @@ async function countTable(table: string): Promise<number> {
  * trois pour refléter la réalité (évite un « 0 services » trompeur).
  */
 async function countServices(): Promise<number> {
-  const [siteServices, bookingServices] = await Promise.all([
-    countTable('nospartenairesservices'),
-    countTable('booking_services'),
-  ]);
+  const siteServices = await countTable('nospartenairesservices');
+  const bookingServices = await countTable('booking_services');
   let marketplaceServices = 0;
   try {
     const { count } = await supabase
@@ -106,22 +128,31 @@ export function PlatformStatsProvider({ children }: { children: ReactNode }) {
   const [stats, setStats] = useState<PlatformStatsData>(EMPTY_STATS);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // ⚠️ Ces statistiques servent au site public (vitrine). Elles étaient
+  // auparavant chargées sur TOUTES les pages (dashboard, superadmin…), soit
+  // une dizaine de requêtes inutiles à chaque écran — ce qui saturait la
+  // passerelle. Elles ne se chargent donc plus que là où elles sont affichées.
+  const startedRef = useRef(false);
 
   const fetchStats = useCallback(async () => {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
-      const [visitCounts, products, services, sites, brandRows] = await Promise.all([
-        Promise.all(VISIT_TABLES.map(countTable)),
-        countTable('product_items'),
-        countServices(),
-        countProfessionalSites(),
-        supabase
-          .from('userwebsite')
-          .select('user_name, image, iduser, statut')
-          .order('date', { ascending: false })
-          .limit(60),
-      ]);
+      // Chargement progressif (2 requêtes à la fois) pour ne jamais saturer
+      // les connexions du navigateur.
+      const visitCounts = await mapLimit(VISIT_TABLES, 2, countTable);
+      const products = await countTable('product_items');
+      const services = await countServices();
+      const sites = await countProfessionalSites();
+      const brandRows = await supabase
+        .from('userwebsite')
+        .select('user_name, image, iduser, statut')
+        .order('date', { ascending: false })
+        .limit(60);
 
       const visits = visitCounts.reduce((sum, n) => sum + n, 0);
 
@@ -179,11 +210,24 @@ export function PlatformStatsProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    fetchStats();
+    const onBack = () => { if (startedRef.current) void fetchStats(); };
+    window.addEventListener('zifek:backend-back', onBack);
+    return () => window.removeEventListener('zifek:backend-back', onBack);
+  }, [fetchStats]);
+
+  const ensureLoaded = useCallback(() => {
+    if (startedRef.current) return;
+    startedRef.current = true;
+    void fetchStats();
+  }, [fetchStats]);
+
+  const retry = useCallback(() => {
+    startedRef.current = true;
+    void fetchStats();
   }, [fetchStats]);
 
   return (
-    <PlatformStatsContext.Provider value={{ stats, loading, error, retry: fetchStats }}>
+    <PlatformStatsContext.Provider value={{ stats, loading, error, retry, ensureLoaded }}>
       {children}
     </PlatformStatsContext.Provider>
   );
@@ -194,5 +238,9 @@ export function usePlatformStats(): PlatformStatsContextType {
   if (!context) {
     throw new Error('usePlatformStats must be used within a PlatformStatsProvider');
   }
+  const { ensureLoaded } = context;
+  // Le chargement démarre uniquement quand un composant affiche vraiment
+  // ces statistiques (page d'accueil, bandeaux publics).
+  useEffect(() => { ensureLoaded(); }, [ensureLoaded]);
   return context;
 }

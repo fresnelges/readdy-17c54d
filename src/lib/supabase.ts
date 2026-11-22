@@ -1,96 +1,129 @@
 import { createClient } from '@supabase/supabase-js';
 
-const supabaseUrl = import.meta.env.VITE_PUBLIC_SUPABASE_URL as string;
-const supabaseAnonKey = import.meta.env.VITE_PUBLIC_SUPABASE_ANON_KEY as string;
-
 // ─────────────────────────────────────────────────────────────
-// Client Backend (singleton).
+// Client Backend (singleton) — client STANDARD.
 //
-// ⚠️ Historique d'incident : ce client rejouait chaque requête jusqu'à
-// 3 fois avec un délai d'attente de 10 minutes. Comme plusieurs écrans
-// interrogent le back-office en boucle (notifications, messages, alertes),
-// une simple coupure réseau se transformait en rafale de requêtes dont les
-// minuteurs restaient actifs. Le navigateur finissait par épuiser ses
-// connexions HTTP/2 : TOUTES les requêtes échouaient (« Failed to fetch »),
-// d'où les pages vides et « Failed to send a request to the Edge Function ».
+// Règles issues de l'audit du 22/11 :
+//   • aucune surcouche réseau « maison » (délai, limiteur, déduplication,
+//     nouvelles tentatives annulées…) : ces couches successives ont cassé
+//     la connexion au Backend à plusieurs reprises ;
+//   • AUCUNE session Backend n'est stockée. La connexion des utilisateurs
+//     passe par la table `users` applicative. Des jetons périmés restaient
+//     auparavant dans le navigateur et provoquaient des refus « 401 » en
+//     cascade sur des tables pourtant lisibles.
 //
-// Règle désormais appliquée :
-//   • une seule tentative (pas de rejeu),
-//   • délai d'attente court (45 s) pour libérer vite la connexion,
-//   • minuteur toujours nettoyé,
-//   • déduplication des lectures simultanées identiques (GET/HEAD).
+// Seule adaptation conservée, minimale et ciblée : le mode HEAD est refusé
+// par la passerelle du Backend (503 constatés). On le transforme en lecture
+// normale au moment de l'envoi ; le total renvoyé par le serveur est
+// identique (en-tête `Content-Range`).
 // ─────────────────────────────────────────────────────────────
 
-const REQUEST_TIMEOUT_MS = 45 * 1000;
+const rawUrl = (import.meta.env.VITE_PUBLIC_SUPABASE_URL as string) || '';
+const supabaseUrl = rawUrl.replace(/\/+$/, '');
+const supabaseAnonKey = (import.meta.env.VITE_PUBLIC_SUPABASE_ANON_KEY as string) || '';
 
-/** Durée pendant laquelle deux lectures identiques partagent la même requête. */
-const DEDUPE_WINDOW_MS = 1500;
-
-interface InFlightEntry {
-  promise: Promise<Response>;
-  startedAt: number;
+/** Vrai si l'erreur traduit une coupure réseau (et non un refus du serveur). */
+export function isNetworkError(error: unknown): boolean {
+  if (!error) return false;
+  const err = error as { name?: string; message?: string };
+  const text = `${err.name || ''} ${err.message || String(error)}`.toLowerCase();
+  return (
+    text.includes('failed to fetch') ||
+    text.includes('networkerror') ||
+    text.includes('network request failed') ||
+    text.includes('load failed') ||
+    text.includes('fetch failed') ||
+    text.includes('insufficient_resources') ||
+    (err.name === 'TypeError' && text.includes('fetch'))
+  );
 }
 
-const inFlight = new Map<string, InFlightEntry>();
-
-function requestKey(
-  input: Parameters<typeof fetch>[0],
-  init?: Parameters<typeof fetch>[1],
-): string | null {
-  const method = (init?.method || 'GET').toUpperCase();
-  // On ne déduplique que les lectures : jamais les écritures.
-  if (method !== 'GET' && method !== 'HEAD') return null;
-  const url = typeof input === 'string'
-    ? input
-    : String((input as { url?: string }).url || input);
-  return `${method} ${url}`;
+/**
+ * Nettoyage unique : supprime les jetons de session Backend laissés par
+ * d'anciennes versions (source des « 401 » en cascade).
+ */
+function purgeStaleBackendSession(): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    const keys: string[] = [];
+    for (let i = 0; i < window.localStorage.length; i += 1) {
+      const key = window.localStorage.key(i);
+      if (key && key.startsWith('sb-') && key.includes('auth-token')) keys.push(key);
+    }
+    keys.forEach((key) => window.localStorage.removeItem(key));
+  } catch {
+    /* stockage indisponible : sans conséquence */
+  }
 }
 
-const fetchWithTimeout: typeof fetch = async (input, init) => {
-  const key = requestKey(input, init);
+purgeStaleBackendSession();
 
-  if (key) {
-    const existing = inFlight.get(key);
-    if (existing && Date.now() - existing.startedAt < DEDUPE_WINDOW_MS) {
-      return existing.promise;
-    }
+function isHeadRequest(input: unknown, init?: { method?: unknown }): boolean {
+  if (init && typeof init.method === 'string') {
+    return init.method.toUpperCase() === 'HEAD';
   }
-
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-
-  const promise = (async () => {
-    try {
-      return await fetch(input, { ...init, signal: controller.signal });
-    } finally {
-      clearTimeout(timeoutId);
-    }
-  })();
-
-  if (key) {
-    inFlight.set(key, { promise, startedAt: Date.now() });
-    // Nettoyage systématique : aucune entrée ne doit rester en mémoire.
-    void promise
-      .catch(() => undefined)
-      .finally(() => {
-        const current = inFlight.get(key);
-        if (current && current.promise === promise) inFlight.delete(key);
-      });
+  if (input && typeof input === 'object' && 'method' in (input as Record<string, unknown>)) {
+    const value = (input as Record<string, unknown>).method;
+    if (typeof value === 'string') return value.toUpperCase() === 'HEAD';
   }
+  return false;
+}
 
-  return promise;
-};
+/**
+ * Réseau du client Backend : seule adaptation, HEAD → GET.
+ * Toute autre requête passe telle quelle, sans aucune modification.
+ */
+const clientFetch = ((input: unknown, init?: Record<string, unknown>): Promise<unknown> => {
+  // On lit `fetch` au moment de l'appel : si l'environnement le remplace,
+  // on utilise toujours la version courante (jamais une référence figée).
+  const nativeFetch = globalThis.fetch as unknown as (
+    a: unknown,
+    b?: unknown,
+  ) => Promise<unknown>;
+
+  try {
+    if (isHeadRequest(input, init)) {
+      const RequestCtor = (globalThis as unknown as {
+        Request?: new (i: unknown, o: unknown) => unknown;
+      }).Request;
+      if (RequestCtor && input instanceof RequestCtor) {
+        return nativeFetch(new RequestCtor(input, { ...(init || {}), method: 'GET' }));
+      }
+      return nativeFetch(input, { ...(init || {}), method: 'GET' });
+    }
+  } catch {
+    /* si la conversion échoue, on laisse la requête d'origine partir */
+  }
+  return nativeFetch(input, init);
+}) as unknown as typeof globalThis.fetch;
 
 export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
   auth: {
-    autoRefreshToken: true,
-    persistSession: true,
+    // Connexion gérée par l'application (table `users`).
+    // Aucune session Backend n'est stockée ni transmise.
+    autoRefreshToken: false,
+    persistSession: false,
     detectSessionInUrl: false,
   },
+  db: {
+    schema: 'public',
+  },
   global: {
-    headers: {
-      'X-Client-Info': 'zifek-platform',
-    },
-    fetch: fetchWithTimeout,
+    fetch: clientFetch,
+  },
+  realtime: {
+    // Pas de reconnexion agressive : les abonnements de fond passent par
+    // src/lib/realtime.ts, qui ferme le canal s'il ne répond pas.
+    params: { eventsPerSecond: 5 },
   },
 });
+
+/**
+ * Conservé pour compatibilité : ces horodatages ne servaient qu'au diagnostic
+ * d'une ancienne surcouche réseau. Ils ne sont plus mesurés.
+ */
+export function backendNetworkTimestamps(): { lastFailureAt: number; lastSuccessAt: number } {
+  return { lastFailureAt: 0, lastSuccessAt: 0 };
+}
+
+export default supabase;

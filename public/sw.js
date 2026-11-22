@@ -15,7 +15,7 @@
  * rejetée qui rendrait le site inaccessible.
  */
 
-const SW_VERSION = 'zifek-pwa-v3';
+const SW_VERSION = 'zifek-pwa-v9';
 const SCOPE = self.registration.scope;
 const BASE = SCOPE.endsWith('/') ? SCOPE : `${SCOPE}/`;
 const START_URL = `${BASE}index.html`;
@@ -76,9 +76,15 @@ self.addEventListener('install', (event) => {
       } catch (e) {
         /* le précache initial peut échouer : jamais bloquant */
       }
-      // ⚠️ On n'active PAS immédiatement : la nouvelle version reste « en
-      // attente » pour que l'app puisse proposer « Mettre à jour » au client.
-      // L'activation se fait via le message SKIP_WAITING (voir plus bas).
+      // La nouvelle version prend le contrôle dès l'installation : ainsi, la
+      // version corrigée de l'application remplace immédiatement une ancienne
+      // version figée, sans attendre un clic de l'utilisateur. Le rechargement
+      // unique est déclenché côté page (voir pwa.ts).
+      try {
+        await self.skipWaiting();
+      } catch (e) {
+        /* ignore */
+      }
     })(),
   );
 });

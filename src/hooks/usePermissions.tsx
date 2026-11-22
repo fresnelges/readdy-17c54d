@@ -128,12 +128,28 @@ export function usePermissions(): PermissionsApi {
     }
     let cancelled = false;
     setLoading(true);
+    // ⏱️ GARDE-FOU ANTI-BLOCAGE : la résolution des permissions interroge le
+    // Backend. Si la passerelle tarde (ou reste bloquée), le garde d'accès
+    // affichait un simple indicateur et TOUTES les pages du tableau de bord
+    // restaient sur « chargement ». On libère donc l'affichage au bout de 4 s
+    // avec l'accès complet (comportement déjà appliqué en cas d'erreur : on
+    // n'enferme jamais un utilisateur dehors à cause du réseau).
+    const guard = window.setTimeout(() => {
+      if (!cancelled) {
+        setSnapshot((prev) => prev ?? FULL);
+        setLoading(false);
+      }
+    }, 4000);
     loadPermissions(userId, commerceId).then((snap) => {
       if (cancelled) return;
+      window.clearTimeout(guard);
       setSnapshot(snap);
       setLoading(false);
     });
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+      window.clearTimeout(guard);
+    };
   }, [userId, commerceId]);
 
   const permissions = snapshot?.permissions ?? [];

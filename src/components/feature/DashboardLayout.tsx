@@ -5,6 +5,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { isSuperAdmin } from '@/hooks/useAuth';
 import { useBrand } from '@/hooks/useBrand';
 import { supabase } from '@/lib/supabase';
+import { subscribeTables } from '@/lib/realtime';
 import { buildSubdomain } from '@/lib/domain';
 import LanguageSwitcher from '@/components/feature/LanguageSwitcher';
 import CurrencySwitcher from '@/components/feature/CurrencySwitcher';
@@ -629,25 +630,33 @@ export default function DashboardLayout() {
     return () => window.removeEventListener('notifications-changed', handler);
   }, [user, fetchNotifications]);
 
-  // Rafraîchissement temps réel des notifications entrantes (destinataire / commerçant).
+  // Rafraîchissement des notifications entrantes (destinataire / commerçant).
+  // Le temps réel passe par le garde-fou `subscribeTables` : si le service
+  // temps réel du Backend ne répond pas, le canal est fermé au lieu de se
+  // reconnecter sans fin (cause des connexions épuisées et des pages vides).
+  // Un rafraîchissement périodique prend alors le relais.
   useEffect(() => {
     if (!user) return;
-    const channel = supabase
-      .channel('notifications-bell')
-      .on(
-        'postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'notifications', filter: `user_id=eq.${user.id}` },
-        (payload) => {
+    const stop = subscribeTables('notifications-bell', [
+      {
+        table: 'notifications',
+        event: 'INSERT',
+        filter: `user_id=eq.${user.id}`,
+        onChange: (change) => {
           fetchNotifications();
           // 🔔 Son d'alerte pour les messages, réservations, formulaires et
           // alertes de stock (les commandes ont déjà leur propre toast + son).
-          const type = (payload.new as { type?: string } | null)?.type;
+          const type = String(change.new.type || '');
           if (type && type !== 'order' && type !== 'payment') playOrderChime();
-        }
-      )
-      .subscribe();
+        },
+      },
+    ]);
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') fetchNotifications();
+    }, 60000);
     return () => {
-      void supabase.removeChannel(channel);
+      stop();
+      window.clearInterval(interval);
     };
   }, [user, fetchNotifications, playOrderChime]);
 
@@ -719,24 +728,20 @@ export default function DashboardLayout() {
   useEffect(() => {
     const commerceId = getCommerceId(user);
     if (!user || !commerceId) return;
-    const channel = supabase
-      .channel('orders-badge')
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'commande', filter: `idvendeur=eq.${commerceId}` },
-        (payload) => {
+    return subscribeTables('orders-badge', [
+      {
+        table: 'commande',
+        filter: `idvendeur=eq.${commerceId}`,
+        onChange: (change) => {
           refreshOrdersBadge();
           // Nouvelle commande → alerte visuelle (toast) + son.
-          if (payload.eventType === 'INSERT') {
-            showOrderToast(payload.new as Record<string, unknown>);
+          if (change.eventType === 'INSERT') {
+            showOrderToast(change.new);
             fetchNotifications();
           }
-        }
-      )
-      .subscribe();
-    return () => {
-      void supabase.removeChannel(channel);
-    };
+        },
+      },
+    ]);
   }, [user, refreshOrdersBadge, showOrderToast, fetchNotifications]);
 
   // Charge / rafraîchit le badge « Ruptures de stock ».
@@ -755,17 +760,13 @@ export default function DashboardLayout() {
   useEffect(() => {
     const commerceId = getCommerceId(user);
     if (!user || !commerceId) return;
-    const channel = supabase
-      .channel('stock-badge')
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'product_items', filter: `idcommerce=eq.${commerceId}` },
-        () => refreshStockBadge()
-      )
-      .subscribe();
-    return () => {
-      void supabase.removeChannel(channel);
-    };
+    return subscribeTables('stock-badge', [
+      {
+        table: 'product_items',
+        filter: `idcommerce=eq.${commerceId}`,
+        onChange: () => refreshStockBadge(),
+      },
+    ]);
   }, [user, refreshStockBadge]);
 
   // Les comptes « Développeurs » (typecompte 8) n'accèdent qu'à leur espace dédié.

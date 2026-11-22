@@ -3,11 +3,22 @@ import { supabase } from '@/lib/supabase';
 // ─────────────────────────────────────────────────────────────
 // platformLogs — journal central des erreurs de la plateforme Zifek.
 //
-// Tout ce qui casse (erreur JS, promesse rejetée, réponse HTTP en échec,
-// erreur d'une fonction serveur) est remonté dans `platform_error_logs`
-// avec la page concernée, le message réel et un contexte exploitable.
+// Tout ce qui casse (erreur JS, promesse rejetée) est remonté dans
+// `platform_error_logs` avec la page concernée et un contexte exploitable.
 // L'écriture est toujours « best-effort » : elle ne doit jamais casser
 // la page qui signale l'erreur.
+//
+// ⚠️ AUDIT DU 22/11 — CE MODULE NE TOUCHE PLUS AU RÉSEAU.
+//   Une version précédente remplaçait `window.fetch` pour toute
+//   l'application afin de journaliser les réponses HTTP en échec. Deux
+//   conséquences graves ont été constatées :
+//     • sur certains navigateurs cette réécriture elle-même échouait
+//       (« Cannot set property fetch of #<Window> which has only a getter ») ;
+//     • surtout, elle interposait une couche supplémentaire sur CHAQUE
+//       requête — exactement le type de surcouche qui a déjà cassé la
+//       connexion au Backend.
+//   La capture réseau est donc SUPPRIMÉE. Ne restent que les erreurs
+//   JavaScript et les promesses rejetées, qui n'interfèrent avec rien.
 // ─────────────────────────────────────────────────────────────
 
 export type PlatformLogLevel = 'error' | 'warn' | 'info';
@@ -25,11 +36,10 @@ const MAX_MESSAGE = 900;
 const MAX_DETAIL_STRING = 1500;
 
 // ─────────────────────────────────────────────────────────────
-// Bruit technique : balises analytics/publicitaires, balises de mesure
-// (gtag utilise fetch en mode no-cors → réponse opaque, statut 0),
-// requêtes annulées et extensions navigateur. Ces événements ne sont PAS
-// des pannes de la plateforme : ils ne doivent ni remplir le journal, ni
-// faire baisser l'indice de santé, ni déclencher d'alerte.
+// Bruit technique : balises analytics/publicitaires, extensions,
+// requêtes annulées. Ces événements ne sont PAS des pannes de la
+// plateforme : ils ne doivent ni remplir le journal, ni faire baisser
+// l'indice de santé, ni déclencher d'alerte.
 // ─────────────────────────────────────────────────────────────
 const NOISE_PATTERNS: RegExp[] = [
   /google-analytics\.com/i,
@@ -159,12 +169,6 @@ export async function reportPlatformError(input: ReportInput): Promise<void> {
       user_agent: typeof navigator !== 'undefined' ? navigator.userAgent.slice(0, 400) : '',
       url: typeof window !== 'undefined' ? window.location.href.slice(0, 800) : '',
     });
-
-    // 🚨 Détection de pic : si cette page dépasse le seuil d'erreurs sur la
-    // fenêtre configurée, on crée (ou rafraîchit) une alerte SuperAdmin.
-    if ((input.level || 'error') === 'error') {
-      void maybeRaiseSpikeAlert(page, category, message.slice(0, MAX_MESSAGE));
-    }
   } catch {
     /* le journal ne doit jamais faire tomber l'application */
   }
@@ -304,7 +308,7 @@ export async function acknowledgeAllErrorAlerts(): Promise<void> {
 }
 
 /** Crée ou rafraîchit une alerte lorsque le seuil d'erreurs d'une page est dépassé. */
-async function maybeRaiseSpikeAlert(page: string, category: string, message: string): Promise<void> {
+export async function maybeRaiseSpikeAlert(page: string, category: string, message: string): Promise<void> {
   try {
     const lastCheck = spikeCheckedAt.get(page);
     if (lastCheck && Date.now() - lastCheck < SPIKE_THROTTLE_MS) return;
@@ -314,10 +318,11 @@ async function maybeRaiseSpikeAlert(page: string, category: string, message: str
     const since = new Date(Date.now() - cfg.windowMinutes * 60000).toISOString();
     const { count } = await supabase
       .from('platform_error_logs')
-      .select('id', { count: 'exact', head: true })
+      .select('id', { count: 'exact' })
       .eq('page', page)
       .eq('level', 'error')
-      .gte('created_at', since);
+      .gte('created_at', since)
+      .limit(200);
     if (!count || count < cfg.threshold) return;
 
     const cooldownSince = new Date(Date.now() - cfg.cooldownMinutes * 60000).toISOString();
@@ -363,7 +368,6 @@ async function maybeRaiseSpikeAlert(page: string, category: string, message: str
 }
 
 let installed = false;
-let reportingFromFetch = false;
 
 /** Installe la capture globale (une seule fois par session). */
 export function installPlatformErrorCapture(): void {
@@ -410,52 +414,6 @@ export function installPlatformErrorCapture(): void {
     });
   });
 
-  // Réponses HTTP en échec (données, fonctions serveur, fichiers…).
-  type FetchInput = Parameters<typeof window.fetch>[0];
-  type FetchInit = Parameters<typeof window.fetch>[1];
-  const originalFetch = window.fetch.bind(window);
-  window.fetch = async (request: FetchInput, init?: FetchInit) => {
-    const response = await originalFetch(request, init);
-    try {
-      if (!response.ok && !reportingFromFetch) {
-        const url =
-          typeof request === 'string'
-            ? request
-            : request instanceof URL
-              ? request.toString()
-              : (request as Request).url || '';
-        const method = (init?.method || (request as Request)?.method || 'GET').toUpperCase();
-        const shortUrl = url.split('?')[0];
-        const isLogWrite = shortUrl.includes('/platform_error_logs');
-        const isAuthProbe = /\/auth\/v1\/(user|token)/.test(shortUrl) && response.status === 401;
-        // Balises de mesure (GA, pixels, gtag…) : fetch no-cors → réponse
-        // opaque, statut 0 et ok=false. Ce n'est jamais une panne Zifek.
-        const isOpaque = response.status === 0 || response.type === 'opaque';
-        const isNoiseUrl = isNoiseError(shortUrl);
-        // Sondes HEAD non authentifiées (compteurs, pré-vérifications) :
-        // elles échouent normalement avant connexion, ce n'est pas un incident.
-        const isHeadProbe = method === 'HEAD' && (response.status === 401 || response.status === 403);
-        if (!isLogWrite && !isAuthProbe && !isOpaque && !isNoiseUrl && !isHeadProbe) {
-          reportingFromFetch = true;
-          void reportPlatformError({
-            level: response.status >= 500 ? 'error' : 'warn',
-            category: 'network',
-            source: 'http',
-            message: `HTTP ${response.status} — ${method} ${shortUrl || 'requête inconnue'}`,
-            details: {
-              status: response.status,
-              statusText: response.statusText,
-              method,
-              endpoint: shortUrl,
-            },
-          }).finally(() => {
-            reportingFromFetch = false;
-          });
-        }
-      }
-    } catch {
-      /* ignore */
-    }
-    return response;
-  };
+  // ⚠️ Il n'y a PLUS de réécriture de `window.fetch` ici (voir l'en-tête de
+  // ce fichier). Le réseau de l'application reste intact.
 }

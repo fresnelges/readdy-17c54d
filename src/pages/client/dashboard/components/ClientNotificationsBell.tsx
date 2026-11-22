@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { supabase } from '@/lib/supabase';
+import { subscribeTables } from '@/lib/realtime';
 import { useAuth } from '@/hooks/useAuth';
 import { useNavigate } from 'react-router-dom';
 
@@ -109,19 +110,25 @@ export default function ClientNotificationsBell() {
     fetchNotifications();
   }, [fetchNotifications]);
 
-  // Temps réel : nouvelle notification pour cet utilisateur.
+  // Rafraîchissement des notifications : temps réel sous garde-fou, avec un
+  // rafraîchissement périodique de secours (le canal est fermé s'il ne
+  // répond pas, pour ne jamais épuiser les connexions du navigateur).
   useEffect(() => {
     if (!user?.id) return;
-    const channel = supabase
-      .channel('client-notifications-bell')
-      .on(
-        'postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'notifications', filter: `user_id=eq.${user.id}` },
-        () => fetchNotifications(),
-      )
-      .subscribe();
+    const stop = subscribeTables('client-notifications-bell', [
+      {
+        table: 'notifications',
+        event: 'INSERT',
+        filter: `user_id=eq.${user.id}`,
+        onChange: () => fetchNotifications(),
+      },
+    ]);
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') fetchNotifications();
+    }, 60000);
     return () => {
-      void supabase.removeChannel(channel);
+      stop();
+      window.clearInterval(interval);
     };
   }, [user, fetchNotifications]);
 

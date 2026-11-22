@@ -30,52 +30,59 @@ export default function SuperAdminDashboard() {
   useEffect(() => {
     const fetchData = async () => {
       try {
-        // Types de compte « client » = ceux dont statustypecompte = 1.
-        // Les boutiques = comptes actifs qui ne sont ni clients, ni admin (typecompte 0/1).
-        const { data: clientTypes } = await supabase
-          .from('typecompte')
-          .select('id')
-          .eq('statustypecompte', 1);
-        const clientIds = (clientTypes || [])
-          .map((t: { id: number }) => t.id)
-          .filter((n) => typeof n === 'number');
-
-        let shopsQuery = supabase
-          .from('users')
-          .select('id', { count: 'exact', head: true })
-          .eq('active', 1)
-          .gt('typecompte', 1);
-        if (clientIds.length > 0) {
-          shopsQuery = shopsQuery.not('typecompte', 'in', `(${clientIds.join(',')})`);
-        }
-
-        const [
-          usersRes, shopsRes, ordersRes, productsRes,
-          premiumRes, revenueRes, recentRes,
-        ] = await Promise.all([
-          supabase.from('users').select('id', { count: 'exact', head: true }),
-          shopsQuery,
-          supabase.from('order_headers').select('id', { count: 'exact', head: true }),
-          supabase.from('product_items').select('id', { count: 'exact', head: true }),
-          supabase.from('users').select('id', { count: 'exact', head: true }).gt('package', 0),
-          supabase.from('order_headers').select('subtotal_items'),
-          supabase.from('users').select('id,name,nomcommerce,typecompte,datecreation,monaie').order('datecreation', { ascending: false }).limit(10),
+        // ⚠️ IMPORTANT — Pas de comptage en mode HEAD.
+        // Les compteurs `{ count: 'exact', head: true }` étaient refusés par la
+        // passerelle (503) et retombaient tous sur 0 : le tableau de bord
+        // affichait « 0 utilisateur / 0 produit » alors que la base contient
+        // bien 25 comptes et 9 produits. On lit donc les lignes réellement
+        // (volumes faibles) et on compte localement : résultat garanti.
+        const [usersRes, ordersRes, productsRes, clientTypesRes] = await Promise.all([
+          supabase
+            .from('users')
+            .select('id,name,nomcommerce,typecompte,active,package,datecreation,monaie')
+            .limit(5000),
+          supabase.from('order_headers').select('id,subtotal_items').limit(5000),
+          supabase.from('product_items').select('id').limit(5000),
+          supabase.from('typecompte').select('id').eq('statustypecompte', 1).limit(200),
         ]);
 
-        const totalRevenue = (revenueRes.data || []).reduce(
-          (sum: number, o: { subtotal_items: number | null }) => sum + (o.subtotal_items || 0), 0,
+        const clientIds = new Set<number>(
+          ((clientTypesRes.data || []) as { id: number }[]).map((t) => t.id),
+        );
+
+        const rows = (usersRes.data || []) as (RecentUser & {
+          active: number | null;
+          package: number | null;
+        })[];
+
+        const activeShops = rows.filter(
+          (u) => u.active === 1 && (u.typecompte ?? 0) > 1 && !clientIds.has(u.typecompte),
+        ).length;
+
+        const premiumUsers = rows.filter((u) => (u.package ?? 0) > 0).length;
+
+        const orderRows = (ordersRes.data || []) as { subtotal_items: number | null }[];
+        const totalRevenue = orderRows.reduce(
+          (sum, o) => sum + (o.subtotal_items || 0),
+          0,
         );
 
         setStats({
-          totalUsers: usersRes.count || 0,
-          activeShops: shopsRes.count || 0,
-          totalOrders: ordersRes.count || 0,
-          totalProducts: productsRes.count || 0,
-          premiumUsers: premiumRes.count || 0,
+          totalUsers: rows.length,
+          activeShops,
+          totalOrders: orderRows.length,
+          totalProducts: (productsRes.data || []).length,
+          premiumUsers,
           totalRevenue,
         });
-        setRecentUsers(recentRes.data as RecentUser[] || []);
-      } catch { /* keep defaults */ }
+
+        const sorted = [...rows].sort((a, b) => {
+          const ta = a.datecreation ? new Date(a.datecreation).getTime() : 0;
+          const tb = b.datecreation ? new Date(b.datecreation).getTime() : 0;
+          return tb - ta;
+        });
+        setRecentUsers(sorted.slice(0, 10));
+      } catch { /* on garde les valeurs déjà affichées */ }
       finally { setLoading(false); }
     };
     fetchData();
