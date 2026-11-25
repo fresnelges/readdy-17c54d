@@ -1,17 +1,19 @@
-// ============================================================
-// Définition des pages d'un thème Zifek.
-// Sert de repli lorsque le fichier de référence ne fournit pas
-// explicitement sa propre liste de pages.
-// ============================================================
+// ── Définition canonique des pages d'un thème Zifek ──────────────────
+// Source unique de vérité utilisée par :
+//  • le Theme Builder (liste des pages, libellés, icônes) ;
+//  • l'import / export de thème (clés acceptées dans pages/*.html) ;
+//  • le fichier « code tags » téléchargeable (ZIFEK_THEME_CODE_TAGS.md).
 
-export interface ThemePageDef {
+export interface PageDef {
   key: string;
   label: string;
   icon: string;
   description: string;
 }
 
-export const DEFAULT_THEME_PAGES: ThemePageDef[] = [
+export type ThemePageDef = PageDef;
+
+export const PAGE_DEFS: PageDef[] = [
   { key: 'home', label: 'Page Home', icon: 'ri-home-line', description: "Page d'accueil principale avec hero, sections features, CTA" },
   { key: 'head', label: 'Head', icon: 'ri-html5-line', description: 'Balises head HTML : meta, title, SEO, liens CSS/JS' },
   { key: 'header', label: 'Header', icon: 'ri-layout-top-line', description: 'En-tête du site avec logo et navigation principale' },
@@ -37,8 +39,8 @@ export const DEFAULT_THEME_PAGES: ThemePageDef[] = [
   { key: 'politique', label: 'Politique', icon: 'ri-shield-check-line', description: 'Politique de confidentialité et protection des données' },
   { key: 'service', label: 'Page Services', icon: 'ri-briefcase-line', description: 'Liste des services proposés avec descriptions' },
   { key: 'produits', label: 'Boutique / Produits', icon: 'ri-store-line', description: 'Catalogue produits avec grille, filtres et recherche' },
-  { key: 'hebergement', label: 'Page Hébergements', icon: 'ri-hotel-line', description: "Recherche d'hébergements (hôtels, riads, villas…) avec filtres et réservation" },
-  { key: 'evenement', label: 'Page Événements', icon: 'ri-calendar-event-line', description: 'Agenda des événements du commerce avec dates et description' },
+  { key: 'hebergement', label: 'Page Hébergements', icon: 'ri-hotel-line', description: "Recherche d'hébergements (hôtels, riads, villas…) avec filtres par type et réservation" },
+  { key: 'evenement', label: 'Page Événements', icon: 'ri-calendar-event-line', description: 'Agenda des événements du commerce avec dates et descriptions' },
   { key: 'project', label: 'Page Projet', icon: 'ri-folder-line', description: 'Portfolio / projets réalisés avec galerie' },
   { key: 'recuperation', label: 'Récupération', icon: 'ri-key-line', description: 'Page de récupération de mot de passe / compte' },
   { key: 'resetpassword', label: 'Reset Password', icon: 'ri-lock-password-line', description: 'Formulaire de réinitialisation du mot de passe' },
@@ -48,23 +50,38 @@ export const DEFAULT_THEME_PAGES: ThemePageDef[] = [
   { key: 'marketplace-seller', label: 'Page Vendeur', icon: 'ri-user-star-line', description: 'Vitrine vendeur : ses produits, son profil, ses stats' },
   { key: 'marketplace-customer', label: 'Page Client', icon: 'ri-user-heart-line', description: 'Tableau de bord client : commandes, favoris, messages' },
   { key: 'faq', label: 'Page FAQ', icon: 'ri-question-answer-line', description: 'Foire Aux Questions avec accordéon dépliable' },
-  { key: 'gallery', label: 'Page Galerie', icon: 'ri-gallery-line', description: "Galerie d'images avec lightbox et filtres" },
+  { key: 'gallery', label: 'Page Galerie', icon: 'ri-gallery-line', description: 'Galerie d\'images avec lightbox et filtres' },
 ];
 
-/** Icône de repli quand une clé de page n'est pas connue. */
-export const FALLBACK_PAGE_ICON = 'ri-file-line';
+/** Liste complète par défaut (utilisée quand un fichier de référence n'en définit aucune). */
+export const DEFAULT_THEME_PAGES: ThemePageDef[] = PAGE_DEFS;
 
 /**
- * Construit une définition de page complète (icône + description) à partir
- * d'une clé et d'un libellé, en réutilisant les métadonnées connues.
+ * Construit une définition de page à partir d'une clé et d'un libellé.
+ * L'icône et la description sont reprises du catalogue officiel ; si la clé
+ * est inconnue (clé personnalisée d'un fichier de référence), on retombe sur
+ * des valeurs neutres pour ne jamais casser l'éditeur.
  */
-export function buildPageDef(key: string, label: string): ThemePageDef {
-  const known = DEFAULT_THEME_PAGES.find((p) => p.key === key);
-  if (known) return { ...known, label: label || known.label };
+export function buildPageDef(key: string, label?: string): ThemePageDef {
+  const found = PAGE_DEFS.find((p) => p.key === key);
   return {
     key,
-    label: label || key,
-    icon: FALLBACK_PAGE_ICON,
-    description: `Page « ${label || key} » définie par le fichier de référence.`,
+    label: (label && label.trim()) || found?.label || key,
+    icon: found?.icon || 'ri-file-line',
+    description: found?.description || '',
   };
+}
+
+/** Clés de pages acceptées dans un ZIP de thème (pages/<cle>.html). */
+export const THEME_PAGE_KEYS: string[] = PAGE_DEFS.map((p) => p.key);
+
+/** Libellés par clé de page (utilisé à l'import d'un thème). */
+export const THEME_PAGE_LABELS: Record<string, string> = PAGE_DEFS.reduce<Record<string, string>>((acc, p) => {
+  acc[p.key] = p.label;
+  return acc;
+}, {});
+
+/** Retrouve la définition d'une page, ou undefined. */
+export function findPageDef(key: string): PageDef | undefined {
+  return PAGE_DEFS.find((p) => p.key === key);
 }

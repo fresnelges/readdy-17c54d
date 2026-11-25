@@ -11,6 +11,7 @@ import {
   MANDATORY_PAGES,
   downloadZifekTagsDoc,
 } from '@/lib/themeTagsDoc';
+import { CODE_TAGS_FILE_NAME, downloadThemeCodeTagsFile } from '@/lib/themeCodeTagsFile';
 
 interface ThemeTagsDocModalProps {
   onClose: () => void;
@@ -52,11 +53,19 @@ export default function ThemeTagsDocModal({ onClose }: ThemeTagsDocModalProps) {
             <div className="flex items-center gap-2 flex-shrink-0">
               <button
                 onClick={downloadZifekTagsDoc}
-                className="flex items-center gap-1.5 px-3 h-8 rounded-full bg-foreground-950 text-background-50 text-[11px] font-medium whitespace-nowrap hover:bg-foreground-800 transition-colors cursor-pointer"
-                title="Télécharger le fichier .md"
+                className="hidden sm:flex items-center gap-1.5 px-3 h-8 rounded-full bg-background-100 border border-background-200/70 text-foreground-700 text-[11px] font-medium whitespace-nowrap hover:bg-background-200/70 transition-colors cursor-pointer"
+                title="Télécharger la documentation des balises (.md)"
               >
                 <i className="ri-download-2-line"></i>
-                Télécharger .md
+                Documentation .md
+              </button>
+              <button
+                onClick={downloadThemeCodeTagsFile}
+                className="flex items-center gap-1.5 px-3 h-8 rounded-full bg-foreground-950 text-background-50 text-[11px] font-medium whitespace-nowrap hover:bg-foreground-800 transition-colors cursor-pointer"
+                title={`Télécharger ${CODE_TAGS_FILE_NAME} : spécification complète à confier à un agent`}
+              >
+                <i className="ri-file-code-line"></i>
+                Fichier code tags
               </button>
               <button
                 onClick={onClose}

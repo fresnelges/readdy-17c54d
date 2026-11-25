@@ -4,6 +4,7 @@ import { supabase } from '@/lib/supabase';
 import { uploadMediaFile } from '@/hooks/useUpload';
 import { validateThemeManifest, type ManifestValidationIssue } from '@/lib/themeManifestValidator';
 import { extractDemoBundle, type ThemeDemoBundle } from '@/lib/themeDemo';
+import { THEME_PAGE_KEYS, THEME_PAGE_LABELS } from '@/lib/themePageDefs';
 
 interface ThemeCategory {
   id: number;
@@ -25,34 +26,10 @@ interface ZipThemeData {
   } | null;
 }
 
-const PAGE_DEF_KEYS = [
-  'home', 'head', 'header', 'navmenu', 'apropos', 'blog',
-  'detailsblog', 'booking', 'bookingsuccess', 'conditionsdutilisation',
-  'connexion', 'login', 'creationcompte', 'contact', 'detailsform',
-  'detailsproduit', 'detailsproduits', 'detailsservice', 'equipe',
-  'fichierai', 'panier', 'politique', 'service', 'produits',
-  'project', 'recuperation', 'resetpassword', 'retours', 'workspacepublic',
-  'marketplace', 'marketplace-seller', 'marketplace-customer',
-];
-
-const PAGE_LABELS: Record<string, string> = {
-  home: 'Page Home', head: 'Head', header: 'Header', navmenu: 'Nav Menu',
-  apropos: 'Page À propos', blog: 'Page Blog', detailsblog: 'Détail Blog',
-  booking: 'Page Booking', bookingsuccess: 'Booking Success',
-  conditionsdutilisation: 'Conditions', connexion: 'Page Connexion',
-  login: 'Page Login', creationcompte: 'Création Compte',
-  contact: 'Page Contact', detailsform: 'Détail Formulaire',
-  detailsproduit: 'Détail Produit', detailsproduits: 'Détail Produits',
-  detailsservice: 'Détail Service', equipe: "Page Équipe",
-  fichierai: 'Fichier AI', panier: 'Page Panier', politique: 'Politique',
-  service: 'Page Services', produits: 'Boutique / Produits',
-  project: 'Page Projet', recuperation: 'Récupération',
-  resetpassword: 'Reset Password', retours: 'Page Retours',
-  workspacepublic: 'Workspace Public',
-  marketplace: 'Marketplace',
-  'marketplace-seller': 'Page Vendeur',
-  'marketplace-customer': 'Page Client',
-};
+// Liste canonique des pages acceptées à l'import : partagée avec le Theme Builder
+// et le fichier « code tags » (src/lib/themePageDefs.ts).
+const PAGE_DEF_KEYS = THEME_PAGE_KEYS;
+const PAGE_LABELS = THEME_PAGE_LABELS;
 
 const DEFAULT_STYLESHEET = `/* === RESET === */
 *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }

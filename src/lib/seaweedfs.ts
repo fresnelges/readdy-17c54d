@@ -77,14 +77,105 @@ async function signRequest(
   return `AWS4-HMAC-SHA256 Credential=${ACCESS_KEY}/${credentialScope}, SignedHeaders=${signedHeaders}, Signature=${signature}`;
 }
 
-async function signedFetch(
+// ─────────────────────────────────────────────────────────────
+// Synchronisation d'horloge (indispensable)
+//
+// La signature SigV4 embarque la date de la requête. SeaweedFS refuse toute
+// requête dont l'heure diffère de plus de 15 minutes de la sienne
+// (« RequestTimeTooSkewed »). Une montre d'appareil mal réglée bloquait donc
+// TOUS les envois de fichiers — y compris le simple logo d'une boutique.
+// On mesure l'écart avec une horloge serveur de confiance, puis on signe avec
+// l'heure corrigée : le réglage de l'appareil du visiteur devient indifférent.
+// ─────────────────────────────────────────────────────────────
+
+const CLOCK_TTL_MS = 30 * 60 * 1000; // re-mesure toutes les 30 minutes
+const MAX_TRUSTED_SKEW_MS = 24 * 60 * 60 * 1000; // au-delà, mesure jugée aberrante
+
+let clockOffsetMs = 0;
+let clockMeasuredAt = 0;
+let clockProbe: Promise<void> | null = null;
+
+/** Heure corrigée : heure de l'appareil + écart mesuré avec le serveur. */
+function signedNow(): Date {
+  return new Date(Date.now() + clockOffsetMs);
+}
+
+function parseServerTime(raw: string | null): number | null {
+  if (!raw) return null;
+  const ms = Date.parse(raw);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+/** Mesure l'écart avec l'horloge de SeaweedFS (en-tête Date de toute réponse). */
+async function probeSeaweedClock(): Promise<number | null> {
+  const url = `${SEAWEEDFS_ENDPOINT.replace(/\/$/, '')}/${SEAWEEDFS_BUCKET}?max-keys=0`;
+  const before = Date.now();
+  try {
+    const resp = await fetch(url, { method: 'GET' });
+    const headerTime = parseServerTime(resp.headers.get('date'));
+    if (headerTime !== null) return headerTime - before;
+    // Certaines installations renvoient l'heure dans le corps de l'erreur.
+    const body = await resp.text().catch(() => '');
+    const match = body.match(/<ServerTime>([^<]+)<\/ServerTime>/i);
+    if (match) {
+      const bodyTime = parseServerTime(match[1]);
+      if (bodyTime !== null) return bodyTime - before;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/** Repli fiable : horloge du backend du site (serveurs à l'heure via NTP). */
+async function probeBackendClock(): Promise<number | null> {
+  const base = ((import.meta.env.VITE_PUBLIC_SUPABASE_URL as string) || '').replace(/\/+$/, '');
+  if (!base) return null;
+  const before = Date.now();
+  try {
+    const resp = await fetch(`${base}/auth/v1/health`, {
+      headers: { apikey: (import.meta.env.VITE_PUBLIC_SUPABASE_ANON_KEY as string) || '' },
+    });
+    const headerTime = parseServerTime(resp.headers.get('date'));
+    const payload = (await resp.json().catch(() => null)) as { date?: string } | null;
+    const bodyTime = parseServerTime(payload?.date ?? null);
+    const serverTime = bodyTime ?? headerTime;
+    return serverTime === null ? null : serverTime - before;
+  } catch {
+    return null;
+  }
+}
+
+async function measureClockOffset(force: boolean): Promise<void> {
+  if (!force && clockMeasuredAt && Date.now() - clockMeasuredAt < CLOCK_TTL_MS) return;
+  if (clockProbe) await clockProbe.catch(() => undefined);
+  if (!force && clockMeasuredAt && Date.now() - clockMeasuredAt < CLOCK_TTL_MS) return;
+
+  const run = (async () => {
+    const offset = (await probeSeaweedClock()) ?? (await probeBackendClock());
+    // Une mesure aberrante (plus d'un jour) trahit une réponse inattendue :
+    // on préfère l'ignorer plutôt que de signer avec une heure fausse.
+    clockOffsetMs = offset !== null && Math.abs(offset) < MAX_TRUSTED_SKEW_MS ? offset : 0;
+    clockMeasuredAt = Date.now();
+  })();
+
+  clockProbe = run;
+  try {
+    await run;
+  } finally {
+    if (clockProbe === run) clockProbe = null;
+  }
+}
+
+/** Envoie une requête signée avec l'heure corrigée (sans réessai). */
+async function performSignedRequest(
   method: string,
   s3Path: string,
   queryString: string,
-  extraHeaders: Record<string, string> = {},
-  body: Uint8Array = new Uint8Array(0),
+  extraHeaders: Record<string, string>,
+  body: Uint8Array,
 ): Promise<Response> {
-  const now = new Date();
+  const now = signedNow();
   const dateAmz = now.toISOString().replace(/[:-]|\.\d{3}/g, "");
   const dateStamp = dateAmz.slice(0, 8);
   const host = new URL(SEAWEEDFS_ENDPOINT).host;
@@ -113,6 +204,36 @@ async function signedFetch(
     headers,
     body: method === "GET" || method === "HEAD" || method === "DELETE" ? undefined : body,
   });
+}
+
+async function signedFetch(
+  method: string,
+  s3Path: string,
+  queryString: string,
+  extraHeaders: Record<string, string> = {},
+  body: Uint8Array = new Uint8Array(0),
+): Promise<Response> {
+  await measureClockOffset(false);
+  const response = await performSignedRequest(method, s3Path, queryString, extraHeaders, body);
+
+  if (response.status !== 403 && response.status !== 400) return response;
+
+  // Signature refusée à cause de l'horloge : on re-mesure et on réessaie une fois.
+  const detail = await response.clone().text().catch(() => "");
+  if (!/RequestTimeTooSkewed/i.test(detail)) return response;
+
+  await measureClockOffset(true);
+  return await performSignedRequest(method, s3Path, queryString, extraHeaders, body);
+}
+
+/** Message d'erreur lisible, avec une piste concrète quand l'horloge est en cause. */
+function describeStorageError(status: number, errorBody: string): Error {
+  if (/RequestTimeTooSkewed/i.test(errorBody)) {
+    return new Error(
+      "Envoi impossible : la date de votre appareil ne correspond pas à celle du serveur de stockage. Activez la date et l'heure automatiques sur votre appareil, puis réessayez.",
+    );
+  }
+  return new Error(`Le stockage a retourné ${status}: ${errorBody.slice(0, 200)}`);
 }
 
 export interface SeaweedFile {
@@ -194,7 +315,7 @@ export async function uploadToSeaweedFS(
 
   if (!resp.ok) {
     const errorBody = await resp.text().catch(() => "");
-    throw new Error(`SeaweedFS a retourne ${resp.status}: ${errorBody.slice(0, 200)}`);
+    throw describeStorageError(resp.status, errorBody);
   }
 
   return `${SEAWEEDFS_ENDPOINT.replace(/\/$/, "")}/${SEAWEEDFS_BUCKET}/${objectPath}`;
