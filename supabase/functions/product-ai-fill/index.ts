@@ -6,19 +6,35 @@ const corsHeaders = {
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 };
 
-interface Provider { id: string; name: string; apiKey: string; endpoint: string; model: string; }
+interface Provider {
+  id: string;
+  name: string;
+  apiKey: string;
+  endpoint: string;
+  models: string[];
+  supportsVision: boolean;
+}
 
-// Budget serré pour rester SOUS la limite de la passerelle : on préfère
-// renvoyer un message clair plutôt que laisser la requête expirer (l'erreur
-// opaque « Edge Function returned a non-2xx status code »).
-const PER_CALL_TIMEOUT_MS = 24000;
-const TOTAL_DEADLINE_MS = 44000;
+// Budget aligné sur la latence réelle des modèles de raisonnement (30 à 45 s).
+// Un délai trop court renvoyait « icône IA en erreur » alors que la clé était bonne.
+const PER_CALL_TIMEOUT_MS = 46000;
+const TOTAL_DEADLINE_MS = 52000;
 const MAX_IMAGES = 2;
+const MAX_OUTPUT_TOKENS = 900;
+
+const LABELS: Record<string, string> = {
+  xai: 'xAI (Grok)',
+  openai: 'OpenAI',
+  openrouter: 'OpenRouter',
+  ollama_cloud: 'Ollama Cloud',
+  ollama_local: 'Ollama (Local)',
+};
 
 async function logAiUsage(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   supabase: any,
   provider: Provider,
+  model: string,
   usage: { prompt_tokens?: number; completion_tokens?: number } | undefined,
   durationMs: number,
   userId: number | null,
@@ -27,7 +43,7 @@ async function logAiUsage(
   try {
     await supabase.from('zifek_api_logs').insert({
       provider: provider.id,
-      model: provider.model,
+      model,
       endpoint: provider.endpoint,
       request_tokens: usage?.prompt_tokens || 0,
       response_tokens: usage?.completion_tokens || 0,
@@ -78,6 +94,11 @@ async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs: numbe
   }
 }
 
+function isUnknownModel(status: number, raw: string): boolean {
+  if (status === 404) return true;
+  return /model/i.test(raw) && /(not found|does not exist|unknown|invalid)/i.test(raw);
+}
+
 const SYSTEM_PROMPT =
   "Tu es un expert e-commerce et SEO spécialisé dans la rédaction de fiches produits. " +
   "Analyse la ou les images fournies (et le nom/catégorie indicatifs s'ils sont donnés) et rédige en FRANÇAIS une fiche produit complète, optimisée pour la conversion et le référencement Google. " +
@@ -110,8 +131,6 @@ interface ParsedResult {
   seo_keywords?: string;
 }
 
-// Une réponse n'est VALIDE que si elle contient du vrai contenu produit.
-// On refuse ainsi les refus/verbiage du modèle (ex. « aucune image transmise »).
 function isUsableResult(r: ParsedResult | null): boolean {
   if (!r || typeof r !== 'object') return false;
   const name = typeof r.name === 'string' ? r.name.trim() : '';
@@ -122,6 +141,83 @@ function isUsableResult(r: ParsedResult | null): boolean {
   return !/(aucune image|pas d'image|impossible de rédiger|missing image|no image)/i.test(blob);
 }
 
+/**
+ * Un SEUL fournisseur : celui activé dans SuperAdmin → Paramètres.
+ * Aucune clé d'un autre fournisseur n'est utilisée, même en secours.
+ */
+function buildActiveProvider(// eslint-disable-next-line @typescript-eslint/no-explicit-any
+  config: Record<string, any>,
+): { provider: Provider | null; error: string | null } {
+  const activeId = String(config.active_ai_provider || 'xai').trim() || 'xai';
+  const label = LABELS[activeId] || activeId;
+
+  if (activeId === 'ollama_local') {
+    return {
+      provider: null,
+      error:
+        "Le fournisseur actif est Ollama (Local) sur http://localhost:11434 : un serveur local n'est pas joignable depuis la plateforme. " +
+        'Choisissez xAI, OpenAI, OpenRouter ou Ollama Cloud dans SuperAdmin → Paramètres.',
+    };
+  }
+
+  if (activeId === 'ollama_cloud') {
+    const key = String(config.ollama_cloud_api_key || '').trim();
+    if (!key) {
+      return { provider: null, error: "Ollama Cloud est actif mais aucune clé n'est enregistrée dans SuperAdmin → Paramètres." };
+    }
+    return {
+      error: null,
+      provider: {
+        id: 'ollama_cloud',
+        name: 'Ollama Cloud',
+        apiKey: key,
+        endpoint: 'https://ollama.com/api/chat',
+        models: [String(config.ollama_cloud_model || 'gpt-oss:20b').trim() || 'gpt-oss:20b'],
+        supportsVision: false,
+      },
+    };
+  }
+
+  const map: Record<string, { key: string; endpoint: string; models: string[]; vision: boolean }> = {
+    xai: {
+      key: String(config.xai_api_key || '').trim(),
+      endpoint: 'https://api.x.ai/v1/chat/completions',
+      models: ['grok-4.6-fast', 'grok-4.1-fast', 'grok-4.6'],
+      vision: true,
+    },
+    openai: {
+      key: String(config.openai_api_key || '').trim(),
+      endpoint: 'https://api.openai.com/v1/chat/completions',
+      models: ['gpt-4o-mini'],
+      vision: true,
+    },
+    openrouter: {
+      key: String(config.openrouter_api_key || '').trim(),
+      endpoint: 'https://openrouter.ai/api/v1/chat/completions',
+      models: ['openai/gpt-4o-mini'],
+      vision: true,
+    },
+  };
+
+  const entry = map[activeId];
+  if (!entry) return { provider: null, error: `Fournisseur IA « ${label} » inconnu.` };
+  if (!entry.key) {
+    return { provider: null, error: `${label} est le fournisseur actif mais aucune clé API n'est enregistrée dans SuperAdmin → Paramètres.` };
+  }
+
+  return {
+    error: null,
+    provider: {
+      id: activeId,
+      name: label,
+      apiKey: entry.key,
+      endpoint: entry.endpoint,
+      models: entry.models,
+      supportsVision: entry.vision,
+    },
+  };
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
 
@@ -130,8 +226,6 @@ Deno.serve(async (req: Request) => {
     const rawImages: string[] = Array.isArray(payload?.images)
       ? payload.images.filter((u: unknown) => typeof u === 'string' && u)
       : [];
-    // Images transmises en base64 (data URL) : fiables car les octets voyagent
-    // directement, sans dépendre de l'accessibilité publique d'un hébergement.
     const rawInline: string[] = Array.isArray(payload?.inlineImages)
       ? payload.inlineImages.filter((u: unknown) => typeof u === 'string' && u)
       : [];
@@ -153,33 +247,19 @@ Deno.serve(async (req: Request) => {
 
     const { data: configRows, error: configError } = await supabase
       .from('zifek')
-      .select('xai_api_key, openrouter_api_key, openai_api_key, active_ai_provider')
+      .select('xai_api_key, openrouter_api_key, openai_api_key, ollama_cloud_api_key, ollama_cloud_model, active_ai_provider')
       .order('id', { ascending: true })
       .limit(1);
     if (configError) console.error('[product-ai-fill] config error', configError.message);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const config: any = Array.isArray(configRows) ? configRows[0] ?? null : null;
 
-    const providers: Provider[] = [];
-    if (config?.xai_api_key) {
-      providers.push({ id: 'xai', name: 'xAI', apiKey: config.xai_api_key, endpoint: 'https://api.x.ai/v1/chat/completions', model: 'grok-4.6' });
-    }
-    if (config?.openrouter_api_key) {
-      providers.push({ id: 'openrouter', name: 'OpenRouter', apiKey: config.openrouter_api_key, endpoint: 'https://openrouter.ai/api/v1/chat/completions', model: 'openai/gpt-4o-mini' });
-    }
-    if (config?.openai_api_key) {
-      providers.push({ id: 'openai', name: 'OpenAI', apiKey: config.openai_api_key, endpoint: 'https://api.openai.com/v1/chat/completions', model: 'gpt-4o-mini' });
-    }
-
-    if (providers.length === 0) {
-      return new Response(JSON.stringify({ error: "Aucune clé IA configurée. Ajoutez une clé xAI (Grok) dans les paramètres." }), {
+    const { provider, error: providerError } = buildActiveProvider(config || {});
+    if (!provider) {
+      return new Response(JSON.stringify({ error: providerError || 'Aucune API IA utilisable.' }), {
         status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
     }
-
-    // 🔑 Le fournisseur ACTIVÉ par le SuperAdmin passe en premier.
-    const activeAiId = String(config?.active_ai_provider || 'xai').trim() || 'xai';
-    providers.sort((a, b) => (a.id === activeAiId ? -1 : b.id === activeAiId ? 1 : 0));
 
     const contextParts: string[] = [];
     if (name.trim()) contextParts.push(`Nom indicatif : ${name.trim()}`);
@@ -200,45 +280,60 @@ Deno.serve(async (req: Request) => {
     }
 
     async function callProvider(
-      provider: Provider,
+      model: string,
       content: unknown,
     ): Promise<{ text: string; usage?: { prompt_tokens?: number; completion_tokens?: number } }> {
       const remaining = deadline - Date.now();
-      if (remaining <= 2000) throw new Error('__DEADLINE__');
+      if (remaining <= 3000) throw new Error('__DEADLINE__');
       const timeoutMs = Math.min(PER_CALL_TIMEOUT_MS, remaining);
       const startedAt = Date.now();
-      const res = await fetchWithTimeout(provider.endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${provider.apiKey}` },
-        body: JSON.stringify({
-          model: provider.model,
+
+      const body = provider!.id === 'ollama_cloud'
+        ? {
+          model,
+          messages: [
+            { role: 'system', content: SYSTEM_PROMPT },
+            { role: 'user', content: typeof content === 'string' ? content : `Rédige la fiche produit.${contextText}` },
+          ],
+          stream: false,
+        }
+        : {
+          model,
           messages: [
             { role: 'system', content: SYSTEM_PROMPT },
             { role: 'user', content },
           ],
-          temperature: 0.6,
-          max_tokens: 1000,
-        }),
+          temperature: 0.5,
+          max_tokens: MAX_OUTPUT_TOKENS,
+        };
+
+      const res = await fetchWithTimeout(provider!.endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${provider!.apiKey}`,
+          ...(provider!.id === 'openrouter'
+            ? { 'HTTP-Referer': 'https://zifek.fr', 'X-Title': 'Zifek Product AI' }
+            : {}),
+        },
+        body: JSON.stringify(body),
       }, timeoutMs);
+
       if (!res.ok) {
         const t = await res.text();
-        throw new Error(`${provider.name} ${res.status}: ${t.slice(0, 200)}`);
+        throw new Error(`${provider!.name} ${res.status}: ${t.slice(0, 300)}`);
       }
       const data = await res.json();
-      const text = data?.choices?.[0]?.message?.content;
+      const text = data?.choices?.[0]?.message?.content || data?.message?.content;
       if (!text) throw new Error('Réponse IA vide');
-      await logAiUsage(supabase, provider, data?.usage, Date.now() - startedAt, callerUserId, 'success');
+      await logAiUsage(supabase, provider!, model, data?.usage, Date.now() - startedAt, callerUserId, 'success');
       return { text: text as string, usage: data?.usage };
     }
 
-    // Stratégies d'envoi, de la plus fiable à la plus légère :
-    // 1) base64 inline (octets garantis, le plus rapide), sinon lien hébergé,
-    // 2) repli texte (uniquement si un nom/catégorie est fourni).
-    // On évite d'enchaîner inline PUIS lien : sinon un premier appel lent
-    // consomme tout le budget et empêche le repli d'aboutir.
+    // Stratégies : image inline (octets garantis) puis lien hébergé, puis texte.
     const strategies: { label: string; content: unknown }[] = [];
     const visionImages = inlineImages.length > 0 ? inlineImages : images;
-    if (visionImages.length > 0) {
+    if (visionImages.length > 0 && provider.supportsVision) {
       strategies.push({
         label: inlineImages.length > 0 ? 'inline' : 'url',
         content: buildVisionContent(visionImages),
@@ -249,36 +344,54 @@ Deno.serve(async (req: Request) => {
     }
 
     let parsed: ParsedResult | null = null;
-    let usedProvider: Provider | null = null;
+    let usedModel = '';
     let lastError = '';
 
-    for (const provider of providers) {
-      for (const strategy of strategies) {
-        if (Date.now() >= deadline - 2000) { lastError = 'timeout'; break; }
+    for (const strategy of strategies) {
+      if (parsed) break;
+      for (const model of provider.models) {
+        if (Date.now() >= deadline - 3000) { lastError = 'timeout'; break; }
         try {
-          const r = await callProvider(provider, strategy.content);
+          const r = await callProvider(model, strategy.content);
           const candidate = extractJson(r.text) as ParsedResult | null;
           if (isUsableResult(candidate)) {
             parsed = candidate;
-            usedProvider = provider;
+            usedModel = model;
             break;
           }
           lastError = 'réponse IA inexploitable';
-          console.error('[product-ai-fill] unusable result', provider.id, strategy.label, r.text.slice(0, 120));
+          console.error('[product-ai-fill] unusable result', model, strategy.label, r.text.slice(0, 120));
+          break;
         } catch (e) {
-          if (e instanceof Error && e.message === '__DEADLINE__') { lastError = 'timeout'; break; }
-          lastError = e instanceof Error ? e.message : 'erreur fournisseur';
-          console.error('[product-ai-fill] call failed', provider.id, strategy.label, lastError);
+          const msg = e instanceof Error ? e.message : 'erreur fournisseur';
+          if (msg === '__DEADLINE__') { lastError = 'timeout'; break; }
+          // Modèle inconnu : on essaie le suivant du MÊME fournisseur.
+          const statusMatch = msg.match(/\s(\d{3}):/);
+          const status = statusMatch ? Number(statusMatch[1]) : 0;
+          if (status && isUnknownModel(status, msg)) {
+            console.error('[product-ai-fill] unknown model', model);
+            lastError = msg;
+            continue;
+          }
+          lastError = msg;
+          console.error('[product-ai-fill] call failed', model, strategy.label, msg);
+          break;
         }
       }
-      if (parsed) break;
       if (lastError === 'timeout') break;
     }
 
-    if (!parsed || !usedProvider) {
-      const friendly = /abort|timeout|deadline|timed out/i.test(lastError)
-        ? "Le service IA met trop de temps à répondre. Réessayez dans un instant."
-        : "L'IA n'a pas réussi à analyser l'image. Vérifiez que la clé IA est configurée, puis réessayez.";
+    if (!parsed) {
+      let friendly: string;
+      if (/timeout|abort|deadline|timed out|__DEADLINE__/i.test(lastError)) {
+        friendly = `${provider.name} met trop de temps à répondre. Réessayez dans un instant, ou activez un autre fournisseur dans SuperAdmin → Paramètres.`;
+      } else if (/401|403/.test(lastError)) {
+        friendly = `${provider.name} refuse la clé API. Vérifiez-la dans SuperAdmin → Paramètres.`;
+      } else if (/429/.test(lastError)) {
+        friendly = `${provider.name} limite temporairement les requêtes. Réessayez dans quelques instants.`;
+      } else {
+        friendly = `L'IA (${provider.name}) n'a pas réussi à analyser l'image. ${lastError.slice(0, 160)}`;
+      }
       return new Response(JSON.stringify({ error: friendly }), {
         status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
@@ -299,7 +412,7 @@ Deno.serve(async (req: Request) => {
       seo_keywords: (r.seo_keywords as string) || '',
     };
 
-    return new Response(JSON.stringify({ result, provider: usedProvider.name }), {
+    return new Response(JSON.stringify({ result, provider: provider.name, model: usedModel }), {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
   } catch (err) {

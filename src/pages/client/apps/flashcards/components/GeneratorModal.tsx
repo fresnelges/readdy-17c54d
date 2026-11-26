@@ -210,9 +210,16 @@ ${sourceText}
         setDrafts(localDraft(sourceText, labelValue));
         setUsedFallback(true);
       }
-    } catch {
+    } catch (err: unknown) {
+      // On prépare malgré tout des questions locales, mais on explique pourquoi
+      // l'IA n'a pas répondu (fournisseur activé, clé, délai…) au lieu de le taire.
       setDrafts(localDraft(sourceText, labelValue));
       setUsedFallback(true);
+      setError(
+        err instanceof Error && err.message
+          ? `${err.message} Des questions ont été préparées à partir de votre texte.`
+          : 'L’IA n’a pas répondu. Des questions ont été préparées à partir de votre texte.',
+      );
     } finally {
       setGenerating(false);
     }

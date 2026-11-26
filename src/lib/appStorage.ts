@@ -113,28 +113,42 @@ export async function remoteSet(
   userId?: number,
 ): Promise<boolean> {
   if (!navigator.onLine) return false;
-  try {
-    const { data, error } = await buildQuery(scope, scopeRef, key, userId);
-    if (error) return false;
-    const row = (data as RemoteRow[] | null)?.[0];
-    if (row) {
-      const { error: updError } = await supabase
-        .from('core_settings')
-        .update({ value, updated_at: new Date().toISOString() })
-        .eq('id', row.id);
-      return !updError;
+
+  // Deux tentatives : un 429 / 5xx passager ne doit pas laisser la donnée
+  // définitivement « en attente ».
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const { data, error } = await buildQuery(scope, scopeRef, key, userId);
+      if (error) {
+        if (attempt === 0) {
+          await new Promise((resolve) => setTimeout(resolve, 500));
+          continue;
+        }
+        return false;
+      }
+      const row = (data as RemoteRow[] | null)?.[0];
+      if (row) {
+        const { error: updError } = await supabase
+          .from('core_settings')
+          .update({ value, updated_at: new Date().toISOString() })
+          .eq('id', row.id);
+        if (!updError) return true;
+      } else {
+        const { error: insError } = await supabase.from('core_settings').insert({
+          level: scope,
+          scope_ref: scopeRef || null,
+          user_id: userId ?? null,
+          setting_key: key,
+          value,
+        });
+        if (!insError) return true;
+      }
+    } catch {
+      /* nouvelle tentative ci-dessous */
     }
-    const { error: insError } = await supabase.from('core_settings').insert({
-      level: scope,
-      scope_ref: scopeRef || null,
-      user_id: userId ?? null,
-      setting_key: key,
-      value,
-    });
-    return !insError;
-  } catch {
-    return false;
+    if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 500));
   }
+  return false;
 }
 
 // ── File d'attente hors-ligne ──────────────────────────────────────────
@@ -162,7 +176,31 @@ async function enqueue(entry: PendingEntry): Promise<void> {
   );
   next.push(entry);
   await writeQueue(next);
+  scheduleFlush();
 }
+
+/** Vidage différé : la file se vide seule, sans attendre un clic. */
+let flushTimer: number | null = null;
+
+function scheduleFlush(): void {
+  if (typeof window === 'undefined') return;
+  if (flushTimer !== null) window.clearTimeout(flushTimer);
+  flushTimer = window.setTimeout(() => {
+    flushTimer = null;
+    void flushPendingSync();
+  }, 3000);
+}
+
+/** Deux valeurs portent-elles la même information ? */
+function sameValue(a: unknown, b: unknown): boolean {
+  try {
+    return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+  } catch {
+    return false;
+  }
+}
+
+const sameEntryOwner = (entry: PendingEntry, userId?: number) => (entry.userId ?? null) === (userId ?? null);
 
 let flushing = false;
 
@@ -219,8 +257,10 @@ export function useAppData<T>(
 
   const refreshPending = useCallback(async () => {
     const queue = await readQueue();
-    setPending(queue.length);
-  }, []);
+    // On ne compte que les écritures de CET utilisateur : une entrée laissée
+    // par une session précédente ne doit pas afficher « X en attente » à vie.
+    setPending(queue.filter((entry) => sameEntryOwner(entry, userId)).length);
+  }, [userId]);
 
   useEffect(() => {
     let cancelled = false;
@@ -231,8 +271,8 @@ export function useAppData<T>(
       if (!cancelled && remote != null) {
         const localHasData = local != null;
         if (!localHasData) setDataState(remote);
-        else {
-          // la version locale est la plus fraîche (édits hors ligne)
+        else if (!sameValue(local, remote)) {
+          // Le local diffère réellement : on programme la remontée.
           await enqueue({ scope, scopeRef, key, userId, value: local });
         }
       }
@@ -300,8 +340,18 @@ export function useAppData<T>(
     setSyncing(true);
     setSyncError(null);
     await localSet(storageKey, data);
-    const ok = await remoteSet(scope, scopeRef, key, data, userId);
-    if (!ok) setSyncError('Impossible de synchroniser pour le moment.');
+    // Une écriture directe, puis un second essai via la file d'attente : la
+    // donnée locale ne doit jamais rester bloquée « en attente ».
+    let ok = await remoteSet(scope, scopeRef, key, data, userId);
+    if (!ok) {
+      await enqueue({ scope, scopeRef, key, userId, value: data });
+      ok = (await flushPendingSync()) > 0;
+    }
+    if (!ok) {
+      setSyncError('Synchronisation impossible pour le moment : vos données restent enregistrées sur cet appareil et seront envoyées dès que la connexion le permettra.');
+    } else {
+      setSyncError(null);
+    }
     await flushPendingSync();
     await refreshPending();
     setSyncing(false);

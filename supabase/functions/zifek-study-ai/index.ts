@@ -2,9 +2,15 @@ import "jsr:@supabase/supabase-js@2";
 
 // ─────────────────────────────────────────────────────────────
 // ZIFEK — SERVICE IA D'ÉTUDE
-// Alimente Zifek Study AI et le générateur de quiz des flashcards à partir
-// du fournisseur IA ACTIVÉ dans SuperAdmin → Paramètres (zifek.active_ai_provider).
-// Renvoie toujours du JSON : { reply, provider } ou { reply: null, error }.
+// Alimente Zifek Study AI et le générateur de quiz des flashcards.
+//
+// RÈGLE : on utilise UNIQUEMENT le fournisseur activé par le SuperAdmin
+// (zifek.active_ai_provider). Aucune chaîne de repli vers un autre
+// fournisseur : le comportement est donc totalement prévisible.
+//
+// Note : Ollama « Local » (http://localhost:11434) n'est PAS joignable depuis
+// les serveurs de la plateforme. C'était la cause du message
+// « tcp connect error / Connection refused ». Il n'est donc jamais appelé ici.
 // ─────────────────────────────────────────────────────────────
 
 const CORS = {
@@ -20,13 +26,26 @@ interface Provider {
   name: string;
   endpoint: string;
   apiKey: string;
+  models: string[];
   headers: () => Record<string, string>;
-  body: (system: string, messages: ChatMessage[]) => Record<string, unknown>;
+  body: (system: string, messages: ChatMessage[], model: string) => Record<string, unknown>;
 }
+
+const PROVIDER_LABELS: Record<string, string> = {
+  xai: "xAI (Grok)",
+  openai: "OpenAI",
+  openrouter: "OpenRouter",
+  ollama_cloud: "Ollama Cloud",
+  ollama_local: "Ollama (Local)",
+};
 
 const DEFAULT_SYSTEM =
   "Tu es un professeur particulier pédagogue. Tu réponds en français, de façon claire, structurée et concise. " +
   "Tu t'appuies sur les documents fournis par l'élève quand il y en a, et tu ne les inventes jamais.";
+
+const PER_CALL_TIMEOUT_MS = 48000;
+const TOTAL_DEADLINE_MS = 54000;
+const MAX_OUTPUT_TOKENS = 900;
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -36,91 +55,101 @@ function json(body: unknown, status = 200): Response {
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-function buildProviders(config: Record<string, any>): Provider[] {
-  // ⚠️ Le champ `model` est OBLIGATOIRE pour xAI / OpenAI / OpenRouter.
-  // Sans lui, le fournisseur répond 400 et la page affichait « service
-  // injoignable » — c'était exactement la cause du bug Study AI.
-  const chat = (system: string, messages: ChatMessage[], model = "grok-4.6") => ({
-    model,
-    messages: [{ role: "system", content: system }, ...messages],
-    temperature: 0.4,
-    max_tokens: 1200,
-  });
+function buildActiveProvider(config: Record<string, any>): { provider: Provider | null; error: string | null } {
+  const activeId = String(config.active_ai_provider || "xai").trim() || "xai";
+  const label = PROVIDER_LABELS[activeId] || activeId;
 
-  const list: Provider[] = [
-    {
-      id: "xai",
-      name: "xAI",
+  if (activeId === "ollama_local") {
+    return {
+      provider: null,
+      error:
+        "Le fournisseur actif est Ollama (Local) sur http://localhost:11434. Un serveur local n'est pas joignable depuis la plateforme : " +
+        "choisissez xAI, OpenAI, OpenRouter ou Ollama Cloud dans SuperAdmin → Paramètres.",
+    };
+  }
+
+  if (activeId === "ollama_cloud") {
+    const key = String(config.ollama_cloud_api_key || "").trim();
+    if (!key) {
+      return {
+        provider: null,
+        error: "Ollama Cloud est le fournisseur actif mais aucune clé n'est enregistrée. Ajoutez-la dans SuperAdmin → Paramètres.",
+      };
+    }
+    const model = String(config.ollama_cloud_model || "gpt-oss:20b").trim() || "gpt-oss:20b";
+    return {
+      error: null,
+      provider: {
+        id: "ollama_cloud",
+        name: "Ollama Cloud",
+        endpoint: "https://ollama.com/api/chat",
+        apiKey: key,
+        models: [model],
+        headers: () => ({ "Content-Type": "application/json", Authorization: `Bearer ${key}` }),
+        body: (system, messages, chosen) => ({
+          model: chosen,
+          messages: [{ role: "system", content: system }, ...messages],
+          stream: false,
+        }),
+      },
+    };
+  }
+
+  const keyMap: Record<string, { key: string; endpoint: string; models: string[] }> = {
+    xai: {
+      key: String(config.xai_api_key || "").trim(),
       endpoint: "https://api.x.ai/v1/chat/completions",
-      apiKey: String(config.xai_api_key || "").trim(),
-      headers: () => ({
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${String(config.xai_api_key || "").trim()}`,
-      }),
-      body: (system, messages) => chat(system, messages, "grok-4.6"),
+      models: ["grok-4.6-fast", "grok-4.1-fast", "grok-4.6"],
     },
-    {
-      id: "openai",
-      name: "OpenAI",
+    openai: {
+      key: String(config.openai_api_key || "").trim(),
       endpoint: "https://api.openai.com/v1/chat/completions",
-      apiKey: String(config.openai_api_key || "").trim(),
-      headers: () => ({
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${String(config.openai_api_key || "").trim()}`,
-      }),
-      body: (system, messages) => chat(system, messages, "gpt-4o-mini"),
+      models: ["gpt-4o-mini"],
     },
-    {
-      id: "openrouter",
-      name: "OpenRouter",
+    openrouter: {
+      key: String(config.openrouter_api_key || "").trim(),
       endpoint: "https://openrouter.ai/api/v1/chat/completions",
-      apiKey: String(config.openrouter_api_key || "").trim(),
-      headers: () => ({
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${String(config.openrouter_api_key || "").trim()}`,
-        "HTTP-Referer": "https://zifek.fr",
-        "X-Title": "Zifek Study AI",
-      }),
-      body: (system, messages) => chat(system, messages, "openai/gpt-4o-mini"),
+      models: ["openai/gpt-4o-mini"],
     },
-  ];
+  };
 
-  const cloudKey = String(config.ollama_cloud_api_key || "").trim();
-  if (cloudKey) {
-    list.push({
-      id: "ollama_cloud",
-      name: "Ollama Cloud",
-      endpoint: "https://ollama.com/api/chat",
-      apiKey: cloudKey,
+  const chosen = keyMap[activeId];
+  if (!chosen) {
+    return {
+      provider: null,
+      error: `Fournisseur IA « ${label} » inconnu. Vérifiez SuperAdmin → Paramètres.`,
+    };
+  }
+  if (!chosen.key) {
+    return {
+      provider: null,
+      error: `${label} est le fournisseur actif mais aucune clé API n'est enregistrée. Ajoutez-la dans SuperAdmin → Paramètres.`,
+    };
+  }
+
+  return {
+    error: null,
+    provider: {
+      id: activeId,
+      name: label,
+      endpoint: chosen.endpoint,
+      apiKey: chosen.key,
+      models: chosen.models,
       headers: () => ({
         "Content-Type": "application/json",
-        Authorization: `Bearer ${cloudKey}`,
+        Authorization: `Bearer ${chosen.key}`,
+        ...(activeId === "openrouter"
+          ? { "HTTP-Referer": "https://zifek.fr", "X-Title": "Zifek Study AI" }
+          : {}),
       }),
-      body: (system, messages) => ({
-        model: String(config.ollama_cloud_model || "gpt-oss:20b").trim() || "gpt-oss:20b",
+      body: (system, messages, model) => ({
+        model,
         messages: [{ role: "system", content: system }, ...messages],
-        stream: false,
+        temperature: 0.4,
+        max_tokens: MAX_OUTPUT_TOKENS,
       }),
-    });
-  }
-
-  const localEndpoint = String(config.ollama_endpoint || "").trim();
-  if (localEndpoint) {
-    list.push({
-      id: "ollama_local",
-      name: "Ollama",
-      endpoint: `${localEndpoint.replace(/\/+$/, "")}/api/chat`,
-      apiKey: "local",
-      headers: () => ({ "Content-Type": "application/json" }),
-      body: (system, messages) => ({
-        model: "llama3.2",
-        messages: [{ role: "system", content: system }, ...messages],
-        stream: false,
-      }),
-    });
-  }
-
-  return list.filter((p) => p.apiKey.length > 0);
+    },
+  };
 }
 
 function extractText(data: Record<string, unknown>): string | null {
@@ -130,6 +159,11 @@ function extractText(data: Record<string, unknown>): string | null {
   const message = data.message as { content?: string } | undefined;
   if (typeof message?.content === "string" && message.content.trim()) return message.content.trim();
   return null;
+}
+
+function isUnknownModel(status: number, raw: string): boolean {
+  if (status === 404) return true;
+  return /model/i.test(raw) && /(not found|does not exist|unknown|invalid)/i.test(raw);
 }
 
 Deno.serve(async (req: Request) => {
@@ -170,51 +204,62 @@ Deno.serve(async (req: Request) => {
 
     const { data: config } = await admin
       .from("zifek")
-      .select("xai_api_key, openai_api_key, openrouter_api_key, ollama_cloud_api_key, ollama_cloud_model, ollama_endpoint, active_ai_provider")
+      .select("xai_api_key, openai_api_key, openrouter_api_key, ollama_cloud_api_key, ollama_cloud_model, active_ai_provider")
       .order("id", { ascending: true })
       .limit(1)
       .maybeSingle();
 
-    const providers = buildProviders((config || {}) as Record<string, unknown>);
-    if (providers.length === 0) {
-      return json({
-        reply: null,
-        error: "Aucune clé API IA n'est enregistrée. Renseignez-en une dans SuperAdmin → Paramètres.",
-      });
-    }
+    const { provider, error: configError } = buildActiveProvider((config || {}) as Record<string, unknown>);
+    if (!provider) return json({ reply: null, error: configError || "Aucun fournisseur IA utilisable." });
 
-    const preferred = String(config?.active_ai_provider || "xai").trim() || "xai";
-    const ordered = [
-      ...providers.filter((p) => p.id === preferred),
-      ...providers.filter((p) => p.id !== preferred),
-    ];
+    const deadline = Date.now() + TOTAL_DEADLINE_MS;
+    let lastError = `${provider.name} n'a pas répondu. Réessayez dans un instant.`;
 
-    let lastError = "Le service IA est injoignable pour le moment.";
-    for (const provider of ordered) {
+    for (const model of provider.models) {
+      if (Date.now() >= deadline - 2000) break;
+
+      const controller = new AbortController();
+      const timeoutId = setTimeout(
+        () => controller.abort(),
+        Math.min(PER_CALL_TIMEOUT_MS, Math.max(3000, deadline - Date.now())),
+      );
       try {
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 12000);
-        let response: Response;
-        try {
-          response = await fetch(provider.endpoint, {
-            method: "POST",
-            headers: provider.headers(),
-            body: JSON.stringify(provider.body(system, [{ role: "user", content: userContent }])),
-            signal: controller.signal,
-          });
-        } finally {
-          clearTimeout(timeoutId);
-        }
+        const response = await fetch(provider.endpoint, {
+          method: "POST",
+          headers: provider.headers(),
+          body: JSON.stringify(provider.body(system, [{ role: "user", content: userContent }], model)),
+          signal: controller.signal,
+        });
+
         if (!response.ok) {
-          lastError = `Le fournisseur IA ${provider.name} a répondu ${response.status}.`;
-          continue;
+          const raw = await response.text();
+          if (isUnknownModel(response.status, raw)) {
+            lastError = `${provider.name} : le modèle « ${model} » n'est pas disponible.`;
+            continue;
+          }
+          if (response.status === 401 || response.status === 403) {
+            lastError = `${provider.name} refuse la clé API (${response.status}). Vérifiez la clé dans SuperAdmin → Paramètres.`;
+          } else if (response.status === 429) {
+            lastError = `${provider.name} limite temporairement les requêtes. Réessayez dans quelques instants.`;
+          } else {
+            lastError = `${provider.name} a répondu ${response.status}. ${raw.slice(0, 160)}`;
+          }
+          break;
         }
+
         const data = await response.json() as Record<string, unknown>;
         const text = extractText(data);
-        if (text) return json({ reply: text, provider: provider.name });
-        lastError = `Le fournisseur IA ${provider.name} n'a renvoyé aucun texte.`;
+        if (text) return json({ reply: text, provider: provider.name, model });
+        lastError = `${provider.name} n'a renvoyé aucun texte.`;
+        break;
       } catch (err) {
-        lastError = err instanceof Error ? `Service IA injoignable : ${err.message}` : lastError;
+        const aborted = err instanceof Error && (err.name === "AbortError" || /abort/i.test(err.message));
+        lastError = aborted
+          ? `${provider.name} met trop de temps à répondre (plus de ${Math.round(PER_CALL_TIMEOUT_MS / 1000)} s). Réessayez.`
+          : `Impossible de joindre ${provider.name} : ${err instanceof Error ? err.message : "erreur réseau"}.`;
+        break;
+      } finally {
+        clearTimeout(timeoutId);
       }
     }
 

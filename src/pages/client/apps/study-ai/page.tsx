@@ -271,9 +271,12 @@ export default function ZifekStudyAiPage() {
           return { reply: null, error: payload?.error || 'Le service IA n’a renvoyé aucune réponse.' };
         })
         .catch(() => ({ reply: null, error: 'Le service IA est momentanément injoignable.' }));
+      // Les modèles de raisonnement du fournisseur activé peuvent demander
+      // jusqu'à ~45 s : on laisse un délai suffisant pour éviter un faux
+      // message « injoignable ».
       const timeout = new Promise<{ reply: null; error: string }>((resolve) => window.setTimeout(
-        () => resolve({ reply: null, error: 'Le service IA met trop de temps à répondre.' }),
-        30000,
+        () => resolve({ reply: null, error: 'Le service IA met trop de temps à répondre. Réessayez.' }),
+        90000,
       ));
       return await Promise.race([call, timeout]);
     } catch {
