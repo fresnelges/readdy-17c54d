@@ -28,7 +28,7 @@ interface Provider {
   apiKey: string;
   models: string[];
   headers: () => Record<string, string>;
-  body: (system: string, messages: ChatMessage[], model: string) => Record<string, unknown>;
+  body: (system: string, messages: ChatMessage[], model: string, maxTokens: number) => Record<string, unknown>;
 }
 
 const PROVIDER_LABELS: Record<string, string> = {
@@ -41,11 +41,36 @@ const PROVIDER_LABELS: Record<string, string> = {
 
 const DEFAULT_SYSTEM =
   "Tu es un professeur particulier pédagogue. Tu réponds en français, de façon claire, structurée et concise. " +
-  "Tu t'appuies sur les documents fournis par l'élève quand il y en a, et tu ne les inventes jamais.";
+  "Tu t'appuies sur les documents fournis par l'élève quand il y en a, et tu ne les inventes jamais. " +
+  "Écris toutes les mathématiques en LaTeX : $...$ en ligne, $$...$$ pour un calcul isolé ou une formule mise en avant. " +
+  "Utilise **gras** pour les notions clés et des listes avec '-' pour structurer. " +
+  "Si un schéma aide vraiment (courbe, droite graduée, triangle, histogramme), ajoute ce bloc après ton explication :\n" +
+  "```figure\n{\"kind\":\"graph\",\"a\":1,\"b\":0,\"c\":0,\"xMin\":-5,\"xMax\":5,\"caption\":\"...\"}\n```\n" +
+  "Formats acceptés : graph (y = a·x² + b·x + c), numberline (points), bars (values + labels), triangle (a + b), circle (radius).";
+
+const QUIZ_SYSTEM =
+  "Tu es un concepteur pédagogique. À partir du contenu fourni, tu construis un quiz d'entraînement solide et progressif, en français. " +
+  "Réponds UNIQUEMENT par un objet JSON valide, sans texte autour, sans balise Markdown.\n" +
+  "Format attendu :\n" +
+  "{\"title\":\"...\",\"subject\":\"...\",\"difficulty\":\"facile|moyen|difficile\",\"durationSeconds\":300," +
+  "\"layout\":{\"optionColumns\":1,\"style\":\"focus|panel|playful\",\"accent\":\"primary|accent|secondary\"}," +
+  "\"questions\":[{\"type\":\"mcq\",\"prompt\":\"...\",\"options\":[\"...\",\"...\",\"...\",\"...\"]," +
+  "\"correctIndex\":0,\"explanation\":\"...\",\"figure\":null}]}\n" +
+  "Règles :\n" +
+  "- 6 à 10 questions, mélange de définitions, de compréhension et d'application ; jamais deux questions identiques.\n" +
+  "- 4 options par question, une seule correcte, distracteurs plausibles et de longueur comparable.\n" +
+  "- Toutes les mathématiques en LaTeX : $f(x)=x^2$ en ligne, $$...$$ pour un calcul isolé. Jamais d'image pour une formule.\n" +
+  "- durationSeconds : temps réaliste (35 s par question facile, 50 s moyen, 75 s difficile) + 30 s de lecture, borné entre 60 et 1800.\n" +
+  "- Si un schéma aide vraiment, renseigne \"figure\" : {\"kind\":\"graph\",\"a\":1,\"b\":0,\"c\":0,\"xMin\":-5,\"xMax\":5,\"caption\":\"...\"} " +
+  "ou {\"kind\":\"numberline\",\"points\":[-2,0,3],\"caption\":\"...\"} ou {\"kind\":\"bars\",\"values\":[3,5,2],\"labels\":[\"A\",\"B\",\"C\"]} " +
+  "ou {\"kind\":\"triangle\",\"a\":3,\"b\":4} ou {\"kind\":\"circle\",\"radius\":3}. Sinon \"figure\": null.\n" +
+  "- layout.style dépend de la matière : focus pour les mathématiques, panel pour les sciences et l'histoire, playful pour les langues.\n" +
+  "- layout.optionColumns : 2 si les réponses sont courtes, 1 sinon.";
 
 const PER_CALL_TIMEOUT_MS = 48000;
 const TOTAL_DEADLINE_MS = 54000;
 const MAX_OUTPUT_TOKENS = 900;
+const QUIZ_OUTPUT_TOKENS = 3200;
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -86,10 +111,11 @@ function buildActiveProvider(config: Record<string, any>): { provider: Provider 
         apiKey: key,
         models: [model],
         headers: () => ({ "Content-Type": "application/json", Authorization: `Bearer ${key}` }),
-        body: (system, messages, chosen) => ({
+        body: (system, messages, chosen, maxTokens) => ({
           model: chosen,
           messages: [{ role: "system", content: system }, ...messages],
           stream: false,
+          options: { num_predict: maxTokens },
         }),
       },
     };
@@ -142,11 +168,11 @@ function buildActiveProvider(config: Record<string, any>): { provider: Provider 
           ? { "HTTP-Referer": "https://zifek.fr", "X-Title": "Zifek Study AI" }
           : {}),
       }),
-      body: (system, messages, model) => ({
+      body: (system, messages, model, maxTokens) => ({
         model,
         messages: [{ role: "system", content: system }, ...messages],
         temperature: 0.4,
-        max_tokens: MAX_OUTPUT_TOKENS,
+        max_tokens: maxTokens,
       }),
     },
   };
@@ -188,9 +214,15 @@ Deno.serve(async (req: Request) => {
       .join("\n\n")
     : "";
 
+  // Mode « quiz » : l'IA renvoie la structure d'affichage, le chrono et les
+  // questions dans un seul objet JSON. On lui laisse plus de temps et de place.
+  const mode = String(body.mode || "study").toLowerCase();
+  const isQuiz = mode === "quiz";
   const system = typeof body.system === "string" && body.system.trim()
     ? String(body.system)
-    : DEFAULT_SYSTEM;
+    : (isQuiz ? QUIZ_SYSTEM : DEFAULT_SYSTEM);
+  const maxOutput = isQuiz ? QUIZ_OUTPUT_TOKENS : MAX_OUTPUT_TOKENS;
+  const perCallTimeout = isQuiz ? 80000 : PER_CALL_TIMEOUT_MS;
 
   const userContent = context
     ? `DOCUMENTS DE L'ÉLÈVE :\n${context}\n\nQUESTION :\n${message}`
@@ -212,7 +244,7 @@ Deno.serve(async (req: Request) => {
     const { provider, error: configError } = buildActiveProvider((config || {}) as Record<string, unknown>);
     if (!provider) return json({ reply: null, error: configError || "Aucun fournisseur IA utilisable." });
 
-    const deadline = Date.now() + TOTAL_DEADLINE_MS;
+    const deadline = Date.now() + (isQuiz ? 86000 : TOTAL_DEADLINE_MS);
     let lastError = `${provider.name} n'a pas répondu. Réessayez dans un instant.`;
 
     for (const model of provider.models) {
@@ -221,13 +253,13 @@ Deno.serve(async (req: Request) => {
       const controller = new AbortController();
       const timeoutId = setTimeout(
         () => controller.abort(),
-        Math.min(PER_CALL_TIMEOUT_MS, Math.max(3000, deadline - Date.now())),
+        Math.min(perCallTimeout, Math.max(3000, deadline - Date.now())),
       );
       try {
         const response = await fetch(provider.endpoint, {
           method: "POST",
           headers: provider.headers(),
-          body: JSON.stringify(provider.body(system, [{ role: "user", content: userContent }], model)),
+          body: JSON.stringify(provider.body(system, [{ role: "user", content: userContent }], model, maxOutput)),
           signal: controller.signal,
         });
 
@@ -255,7 +287,7 @@ Deno.serve(async (req: Request) => {
       } catch (err) {
         const aborted = err instanceof Error && (err.name === "AbortError" || /abort/i.test(err.message));
         lastError = aborted
-          ? `${provider.name} met trop de temps à répondre (plus de ${Math.round(PER_CALL_TIMEOUT_MS / 1000)} s). Réessayez.`
+          ? `${provider.name} met trop de temps à répondre (plus de ${Math.round(perCallTimeout / 1000)} s). Réessayez.`
           : `Impossible de joindre ${provider.name} : ${err instanceof Error ? err.message : "erreur réseau"}.`;
         break;
       } finally {

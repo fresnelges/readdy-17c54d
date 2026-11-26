@@ -1,4 +1,5 @@
 import { localId } from '@/lib/appStorage';
+import type { Quiz } from '@/lib/quizModel';
 
 export interface Card {
   id: string;
@@ -34,6 +35,8 @@ export interface QuizResult {
 export interface FlashcardsState {
   decks: Deck[];
   results: QuizResult[];
+  /** Quiz complets générés par l'IA (durée, structure, questions). */
+  quizzes?: Quiz[];
   xp: number;
   streak: number;
   lastPlayed: string;
@@ -55,6 +58,7 @@ export const todayIso = () => new Date().toISOString().slice(0, 10);
 export const EMPTY_CARDS_STATE: FlashcardsState = {
   decks: [],
   results: [],
+  quizzes: [],
   xp: 0,
   streak: 0,
   lastPlayed: '',

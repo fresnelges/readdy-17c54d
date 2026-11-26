@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '@/hooks/useAuth';
 import { useAppsT } from '@/lib/appsI18n';
 import AppShell from '@/pages/client/apps/components/AppShell';
+import MathText from '@/components/feature/MathText';
 import { localGet, localId, useAppData, formatDateTime } from '@/lib/appStorage';
 import { fetchDocuments } from '@/lib/documents';
 import { docHasText, extractDocText } from '@/lib/docText';
@@ -90,53 +91,9 @@ function buildLocalAnswer(sources: Source[], question: string): { content: strin
   };
 }
 
-const IMAGE_LINE = /(\/\/[^\s)]+\.(?:png|jpe?g|webp|gif|svg)(?:\?[^\s)]*)?)|(https?:\/\/[^\s)]+\.(?:png|jpe?g|webp|gif|svg)(?:\?[^\s)]*)?)/i;
-
-/** Rendu d'un message : paragraphes, puces, images markdown ou URL d'image. */
+/** Rendu d'un message : formules LaTeX, titres, listes, schémas et images. */
 function MessageBody({ content }: { content: string }) {
-  const lines = content.split('\n');
-  return (
-    <div className="space-y-1.5">
-      {lines.map((line, index) => {
-        const trimmed = line.trim();
-        if (!trimmed) return <div key={index} className="h-1" />;
-        const mdImage = trimmed.match(/^!\[(.*?)\]\((https?:\/\/[^\s)]+)\)$/);
-        if (mdImage) {
-          return (
-            <img
-              key={index}
-              src={mdImage[2]}
-              alt={mdImage[1] || 'Illustration'}
-              className="max-h-64 w-auto rounded-lg border border-background-200/60"
-            />
-          );
-        }
-        if (IMAGE_LINE.test(trimmed) && trimmed.split(/\s+/).length <= 2) {
-          return (
-            <img
-              key={index}
-              src={trimmed}
-              alt="Illustration"
-              className="max-h-64 w-auto rounded-lg border border-background-200/60"
-            />
-          );
-        }
-        if (/^[•\-*]\s+/.test(trimmed)) {
-          return (
-            <p key={index} className="flex gap-2 text-sm leading-relaxed">
-              <span className="text-accent-600">•</span>
-              <span>{trimmed.replace(/^[•\-*]\s+/, '')}</span>
-            </p>
-          );
-        }
-        return (
-          <p key={index} className="text-sm leading-relaxed whitespace-pre-wrap break-words">
-            {trimmed}
-          </p>
-        );
-      })}
-    </div>
-  );
+  return <MathText content={content} />;
 }
 
 export default function ZifekStudyAiPage() {
@@ -504,7 +461,7 @@ export default function ZifekStudyAiPage() {
                         className={`rounded-2xl px-3.5 py-2.5 ${
                           message.role === 'user'
                             ? 'bg-foreground-950 text-background-50 rounded-br-md'
-                            : 'bg-background-100/70 text-foreground-800 rounded-bl-md'
+                            : 'bg-background-100/60 border border-background-200/50 text-foreground-800 rounded-bl-md'
                         }`}
                       >
                         {message.role === 'user' ? (

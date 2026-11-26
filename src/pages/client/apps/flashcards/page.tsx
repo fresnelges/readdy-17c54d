@@ -18,6 +18,8 @@ import {
   type Deck,
   type FlashcardsState,
 } from './types';
+import { formatClock, quizFromDeck, subjectIcon, type Quiz, type QuizAttemptResult } from '@/lib/quizModel';
+import { loadQuizzesRemote, saveAttemptRemote, saveQuizRemote } from '@/lib/quizStore';
 
 const STORAGE_KEY = 'client_flashcards_v2';
 
@@ -28,6 +30,7 @@ export default function ZifekFlashcardsPage() {
   const { data, setData, ready } = storage;
 
   const [activeDeckId, setActiveDeckId] = useState<string | null>(null);
+  const [activeQuiz, setActiveQuiz] = useState<Quiz | null>(null);
   const [mode, setMode] = useState<'home' | 'deck' | 'quiz'>('home');
   const [flipped, setFlipped] = useState<Record<string, boolean>>({});
   const [creatingDeck, setCreatingDeck] = useState(false);
@@ -42,6 +45,7 @@ export default function ZifekFlashcardsPage() {
   const [selectedNotebookId, setSelectedNotebookId] = useState('');
 
   const activeDeck = data.decks.find((deck) => deck.id === activeDeckId) || null;
+  const quizzes = data.quizzes || [];
   const level = levelFromXp(data.xp);
   const totalCards = data.decks.reduce((sum, deck) => sum + deck.cards.length, 0);
   const dueTotal = data.decks.reduce(
@@ -83,6 +87,30 @@ export default function ZifekFlashcardsPage() {
     () => notebooks.find((nb) => nb.id === selectedNotebookId) || null,
     [notebooks, selectedNotebookId],
   );
+
+  // Récupération des quiz enregistrés dans le Backend (autre appareil,
+  // autre navigateur). On complète la liste locale sans rien écraser.
+  useEffect(() => {
+    if (!ready || !user) return undefined;
+    let cancelled = false;
+    loadQuizzesRemote(user.id)
+      .then((remote) => {
+        if (cancelled || remote.length === 0) return;
+        setData((prev) => {
+          const existing = prev.quizzes || [];
+          const known = new Set(existing.map((item) => item.id));
+          const merged = [...existing, ...remote.filter((item) => !known.has(item.id))];
+          merged.sort((left, right) => right.createdAt.localeCompare(left.createdAt));
+          return { ...prev, quizzes: merged.slice(0, 60) };
+        });
+      })
+      .catch(() => {
+        /* hors ligne : la liste locale suffit */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [ready, user, setData]);
 
   // À l'ouverture du formulaire, on charge les carnets de Zifek Notes
   // (appareil d'abord, puis Backend si besoin).
@@ -167,14 +195,52 @@ export default function ZifekFlashcardsPage() {
   const startQuiz = (deck: Deck) => {
     if (deck.cards.length < 2) return;
     setActiveDeckId(deck.id);
+    setActiveQuiz(quizFromDeck(deck));
     setMode('quiz');
   };
 
-  const completeQuiz = (
-    deck: Deck,
-    payload: { score: number; total: number; xp: number; correctIds: string[]; wrongIds: string[] },
-  ) => {
+  const persistQuiz = (quiz: Quiz) => {
+    setData((prev) => {
+      const list = prev.quizzes || [];
+      const next = list.some((item) => item.id === quiz.id)
+        ? list.map((item) => (item.id === quiz.id ? quiz : item))
+        : [quiz, ...list];
+      return { ...prev, quizzes: next.slice(0, 60) };
+    });
+    if (user) void saveQuizRemote(quiz, user.id);
+  };
+
+  const launchQuiz = (quiz: Quiz) => {
+    persistQuiz(quiz);
+    setActiveDeckId(null);
+    setActiveQuiz(quiz);
+    setGeneratorOpen(false);
+    setMode('quiz');
+    setNotice(
+      `${quiz.questions.length} questions · chrono de ${formatClock(quiz.durationSeconds)}. Bonne chance !`,
+    );
+  };
+
+  const saveQuizOnly = (quiz: Quiz) => {
+    persistQuiz(quiz);
+    setGeneratorOpen(false);
+    setNotice('Quiz enregistré. Ouvrez-le quand vous êtes prêt à le lancer.');
+  };
+
+  const deleteQuiz = (quiz: Quiz) => {
+    if (!window.confirm(t('cards.deleteDeck') + ' ?')) return;
+    setData((prev) => ({ ...prev, quizzes: (prev.quizzes || []).filter((item) => item.id !== quiz.id) }));
+    if (activeQuiz?.id === quiz.id) {
+      setActiveQuiz(null);
+      setMode('home');
+    }
+  };
+
+  const completeQuiz = (payload: QuizAttemptResult) => {
     const today = todayIso();
+    const deck = activeDeck;
+    const quiz = activeQuiz;
+
     setData((prev) => ({
       ...prev,
       xp: prev.xp + payload.xp,
@@ -183,8 +249,8 @@ export default function ZifekFlashcardsPage() {
       results: [
         {
           id: localId('res'),
-          deckId: deck.id,
-          deckName: deck.name,
+          deckId: quiz?.id || '',
+          deckName: quiz?.title || 'Quiz',
           mode: 'quiz',
           score: payload.score,
           total: payload.total,
@@ -192,30 +258,46 @@ export default function ZifekFlashcardsPage() {
         },
         ...prev.results,
       ].slice(0, 40),
-      decks: prev.decks.map((item) => {
-        if (item.id !== deck.id) return item;
-        return {
-          ...item,
-          cards: item.cards.map((card) => {
-            if (payload.correctIds.includes(card.id)) {
-              const nextLevel = Math.min(card.level + 1, INTERVALS.length);
-              const date = new Date();
-              date.setDate(date.getDate() + INTERVALS[Math.max(0, nextLevel - 1)]);
-              return {
-                ...card,
-                level: nextLevel,
-                nextReview: date.toISOString().slice(0, 10),
-                right: card.right + 1,
-              };
-            }
-            if (payload.wrongIds.includes(card.id)) {
-              return { ...card, level: 0, nextReview: today, wrong: card.wrong + 1 };
-            }
-            return card;
-          }),
-        };
-      }),
+      decks: deck
+        ? prev.decks.map((item) => {
+            if (item.id !== deck.id) return item;
+            return {
+              ...item,
+              cards: item.cards.map((card) => {
+                if (payload.correctIds.includes(card.id)) {
+                  const nextLevel = Math.min(card.level + 1, INTERVALS.length);
+                  const date = new Date();
+                  date.setDate(date.getDate() + INTERVALS[Math.max(0, nextLevel - 1)]);
+                  return {
+                    ...card,
+                    level: nextLevel,
+                    nextReview: date.toISOString().slice(0, 10),
+                    right: card.right + 1,
+                  };
+                }
+                if (payload.wrongIds.includes(card.id)) {
+                  return { ...card, level: 0, nextReview: today, wrong: card.wrong + 1 };
+                }
+                return card;
+              }),
+            };
+          })
+        : prev.decks,
     }));
+
+    if (user && quiz) {
+      void saveAttemptRemote({
+        id: localId('att'),
+        quizId: quiz.id,
+        userId: user.id,
+        score: payload.score,
+        total: payload.total,
+        durationSeconds: quiz.durationSeconds,
+        elapsedSeconds: payload.elapsedSeconds,
+        finishedReason: payload.finishedReason,
+        answers: payload.answers,
+      });
+    }
   };
 
   const dueDecks = useMemo(
@@ -303,13 +385,14 @@ export default function ZifekFlashcardsPage() {
             </div>
           </div>
 
-          {mode === 'quiz' && activeDeck ? (
+          {mode === 'quiz' && activeQuiz ? (
             <QuizRunner
-              deck={activeDeck}
+              quiz={activeQuiz}
               t={t}
-              onComplete={(payload) => completeQuiz(activeDeck, payload)}
+              onComplete={completeQuiz}
               onExit={() => {
-                setMode('deck');
+                setMode(activeDeck ? 'deck' : 'home');
+                if (!activeDeck) setActiveQuiz(null);
               }}
             />
           ) : mode === 'deck' && activeDeck ? (
@@ -622,6 +705,84 @@ export default function ZifekFlashcardsPage() {
                 </div>
               )}
 
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-sm font-bold font-heading text-foreground-950">{t('quiz.section')}</h2>
+                  <span className="text-[11px] text-foreground-400">{quizzes.length}</span>
+                  <button
+                    onClick={() => setGeneratorOpen(true)}
+                    className="ms-auto flex items-center gap-1.5 rounded-full bg-background-100 px-3 py-1.5 text-[11px] font-semibold text-foreground-700 whitespace-nowrap cursor-pointer hover:bg-background-200/70"
+                  >
+                    <i className="ri-add-line"></i>
+                    {t('quiz.newQuiz')}
+                  </button>
+                </div>
+
+                {quizzes.length === 0 ? (
+                  <div className="flex flex-col items-start gap-2 rounded-xl border border-dashed border-background-300/70 px-4 py-4 sm:flex-row sm:items-center">
+                    <p className="flex-1 text-[11px] leading-relaxed text-foreground-500">
+                      L’IA construit les questions à partir de vos notes, choisit le temps du chrono et la mise en page
+                      adaptée à la matière (mathématiques, sciences, langues…).
+                    </p>
+                    <button
+                      onClick={() => setGeneratorOpen(true)}
+                      className="flex items-center gap-1.5 rounded-full bg-accent-500 px-3.5 py-2 text-[11px] font-semibold text-background-50 whitespace-nowrap cursor-pointer hover:bg-accent-600"
+                    >
+                      <i className="ri-sparkling-line"></i>
+                      {t('quiz.newQuiz')}
+                    </button>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                    {quizzes.map((quiz) => (
+                      <div
+                        key={quiz.id}
+                        className="flex flex-col rounded-xl border border-background-200/60 bg-background-50 p-3"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <span className="flex max-w-[70%] items-center gap-1 truncate rounded-full bg-accent-100 px-2 py-0.5 text-[9px] font-bold text-accent-800">
+                            <i className={`${subjectIcon(quiz.subject)} text-[10px]`}></i>
+                            <span className="truncate">{quiz.subject}</span>
+                          </span>
+                          <button
+                            onClick={() => deleteQuiz(quiz)}
+                            className="flex h-5 w-5 flex-shrink-0 items-center justify-center rounded text-foreground-300 cursor-pointer hover:text-red-600"
+                            title={t('app.delete')}
+                          >
+                            <i className="ri-close-line text-xs"></i>
+                          </button>
+                        </div>
+                        <p className="mt-1.5 line-clamp-2 text-xs font-bold text-foreground-900">{quiz.title}</p>
+                        <div className="mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[10px] text-foreground-500">
+                          <span>
+                            <i className="ri-question-line mr-0.5"></i>
+                            {quiz.questions.length}
+                          </span>
+                          <span className="text-foreground-300">/</span>
+                          <span>
+                            <i className="ri-timer-line mr-0.5"></i>
+                            {formatClock(quiz.durationSeconds)}
+                          </span>
+                          <span className="text-foreground-300">/</span>
+                          <span className="capitalize">{quiz.difficulty}</span>
+                        </div>
+                        <button
+                          onClick={() => {
+                            setActiveDeckId(null);
+                            setActiveQuiz(quiz);
+                            setMode('quiz');
+                          }}
+                          className="mt-2.5 flex items-center justify-center gap-1.5 rounded-full bg-foreground-950 px-3 py-2 text-[11px] font-semibold text-background-50 whitespace-nowrap cursor-pointer hover:bg-foreground-800"
+                        >
+                          <i className="ri-play-fill"></i>
+                          {t('quiz.launch')}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
               {data.results.length > 0 && (
                 <div className="bg-background-50 border border-background-200/50 rounded-xl overflow-hidden">
                   <div className="px-4 py-3 border-b border-background-200/50">
@@ -657,13 +818,8 @@ export default function ZifekFlashcardsPage() {
           userId={user.id}
           t={t}
           onClose={() => setGeneratorOpen(false)}
-          onCreate={(deck) => {
-            setData((prev) => ({ ...prev, decks: [deck, ...prev.decks] }));
-            setGeneratorOpen(false);
-            setActiveDeckId(deck.id);
-            setMode('deck');
-            setNotice(`${deck.cards.length} question(s) générée(s). Relisez-les et corrigez-les avant de réviser.`);
-          }}
+          onLaunch={launchQuiz}
+          onSave={saveQuizOnly}
         />
       )}
     </AppShell>

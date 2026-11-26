@@ -2,16 +2,19 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import { fetchDocuments, type DocDocument } from '@/lib/documents';
 import { docHasText, extractDocText } from '@/lib/docText';
-import { localId } from '@/lib/appStorage';
 import { loadNotesState } from '@/lib/studySources';
-import { splitSentences } from '@/pages/client/apps/notes/notesUtils';
-import { makeCard, type Card, type Deck } from '../types';
+import MathText, { inlineHtml } from '@/components/feature/MathText';
+import FigureCanvas from '@/components/feature/FigureCanvas';
+import { formatClock, parseAiQuiz, buildLocalQuiz, type Quiz } from '@/lib/quizModel';
 
 interface Props {
   userId: number;
   t: (key: string) => string;
   onClose: () => void;
-  onCreate: (deck: Deck) => void;
+  /** Le quiz est enregistré puis lancé immédiatement. */
+  onLaunch: (quiz: Quiz) => void;
+  /** Le quiz est enregistré sans être lancé. */
+  onSave: (quiz: Quiz) => void;
 }
 
 interface SourceNote {
@@ -29,62 +32,13 @@ interface NotebookOption {
   subject: string;
 }
 
-interface DraftCard {
-  id: string;
-  question: string;
-  answer: string;
-  explanation: string;
-}
-
-function parseCards(raw: string): DraftCard[] {
-  const cleaned = raw
-    .replace(/```json/gi, '')
-    .replace(/```/g, '')
-    .trim();
-  const start = cleaned.indexOf('[');
-  const end = cleaned.lastIndexOf(']');
-  if (start === -1 || end === -1 || end <= start) return [];
-  try {
-    const parsed = JSON.parse(cleaned.slice(start, end + 1)) as unknown;
-    if (!Array.isArray(parsed)) return [];
-    return parsed
-      .map((item) => {
-        const row = item as { question?: string; answer?: string; explanation?: string };
-        const question = String(row?.question || '').trim();
-        const answer = String(row?.answer || '').trim();
-        if (!question || !answer) return null;
-        return {
-          id: localId('draft'),
-          question,
-          answer,
-          explanation: String(row?.explanation || '').trim(),
-        };
-      })
-      .filter((row): row is DraftCard => row !== null)
-      .slice(0, 15);
-  } catch {
-    return [];
-  }
-}
-
-function localDraft(text: string, title: string): DraftCard[] {
-  return splitSentences(text)
-    .slice(0, 8)
-    .map((sentence) => ({
-      id: localId('draft'),
-      question: `Que retenir de « ${title} » ?`,
-      answer: sentence,
-      explanation: '',
-    }));
-}
-
 /**
  * Création d'un quiz par IA à partir :
  *  • des notes de l'utilisateur (Zifek Notes), ou
  *  • d'un document personnel (Word, Excel, PowerPoint, PDF texte).
- * Les questions générées sont TOUJOURS relues avant d'être utilisées.
+ * L'IA renvoie la durée du chrono, la structure d'affichage et les questions.
  */
-export default function GeneratorModal({ userId, t, onClose, onCreate }: Props) {
+export default function GeneratorModal({ userId, t, onClose, onLaunch, onSave }: Props) {
   const [tab, setTab] = useState<'notes' | 'doc'>('notes');
   const [notes, setNotes] = useState<SourceNote[]>([]);
   const [notebooks, setNotebooks] = useState<NotebookOption[]>([]);
@@ -94,8 +48,7 @@ export default function GeneratorModal({ userId, t, onClose, onCreate }: Props) 
   const [selectedNotes, setSelectedNotes] = useState<string[]>([]);
   const [selectedDoc, setSelectedDoc] = useState<number | null>(null);
   const [generating, setGenerating] = useState(false);
-  const [drafts, setDrafts] = useState<DraftCard[]>([]);
-  const [sourceLabel, setSourceLabel] = useState('');
+  const [quiz, setQuiz] = useState<Quiz | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [usedFallback, setUsedFallback] = useState(false);
 
@@ -106,9 +59,7 @@ export default function GeneratorModal({ userId, t, onClose, onCreate }: Props) 
       if (state) {
         const notebookName = (id: string) => state.notebooks.find((nb) => nb.id === id)?.name || '';
         const notebookSubject = (id: string) => state.notebooks.find((nb) => nb.id === id)?.subject || '';
-        setNotebooks(
-          state.notebooks.map((nb) => ({ id: nb.id, name: nb.name, subject: nb.subject || '' })),
-        );
+        setNotebooks(state.notebooks.map((nb) => ({ id: nb.id, name: nb.name, subject: nb.subject || '' })));
         setNotes(
           state.notes
             .filter((note) => note.content.trim().length > 30)
@@ -135,7 +86,6 @@ export default function GeneratorModal({ userId, t, onClose, onCreate }: Props) 
     void load();
   }, [load]);
 
-  // Notes du carnet sélectionné (ou toutes si aucun carnet n'est choisi).
   const visibleNotes = useMemo(
     () => (selectedNotebook ? notes.filter((note) => note.notebookId === selectedNotebook) : notes),
     [notes, selectedNotebook],
@@ -143,34 +93,38 @@ export default function GeneratorModal({ userId, t, onClose, onCreate }: Props) 
 
   const pickNotebook = (notebookId: string) => {
     setSelectedNotebook(notebookId);
-    setDrafts([]);
+    setQuiz(null);
     setError(null);
+    setUsedFallback(false);
     if (!notebookId) return;
-    // Sélectionner un carnet sélectionne automatiquement toutes ses notes.
-    const ids = notes.filter((note) => note.notebookId === notebookId).map((note) => note.id);
-    setSelectedNotes(ids);
+    setSelectedNotes(notes.filter((note) => note.notebookId === notebookId).map((note) => note.id));
   };
 
-  const { sourceText, currentLabel } = useMemo(() => {
+  const selectedNotebookOption = notebooks.find((nb) => nb.id === selectedNotebook) || null;
+
+  const { sourceText, currentLabel, currentSubject } = useMemo(() => {
     if (tab === 'notes') {
       const picked = notes.filter((note) => selectedNotes.includes(note.id));
       const notebookName = picked.length > 0 ? picked[0].notebook : '';
+      const subject = picked.length > 0 && picked[0].subject ? picked[0].subject : (selectedNotebookOption?.subject || '');
       const label = picked.length === 1
         ? picked[0].title
         : picked.length > 1
           ? (notebookName || `${picked.length} notes`)
           : '';
       return {
-        sourceText: picked.map((note) => note.text).join('\n\n').slice(0, 8000),
+        sourceText: picked.map((note) => note.text).join('\n\n').slice(0, 9000),
         currentLabel: label,
+        currentSubject: subject || notebookName || 'Mes notes',
       };
     }
     const doc = docs.find((item) => item.id === selectedDoc);
     return {
-      sourceText: doc ? extractDocText(doc) : '',
+      sourceText: doc ? extractDocText(doc).slice(0, 9000) : '',
       currentLabel: doc ? doc.name : '',
+      currentSubject: 'Document',
     };
-  }, [tab, notes, docs, selectedNotes, selectedDoc]);
+  }, [tab, notes, docs, selectedNotes, selectedDoc, selectedNotebookOption]);
 
   const generate = async () => {
     if (!sourceText.trim()) {
@@ -180,82 +134,84 @@ export default function GeneratorModal({ userId, t, onClose, onCreate }: Props) 
     setGenerating(true);
     setError(null);
     setUsedFallback(false);
-    setDrafts([]);
-    const labelValue = currentLabel || 'Mes cours';
-    setSourceLabel(labelValue);
-    try {
-      const prompt = `À partir du contenu de cours ci-dessous, crée 8 questions de révision courtes et variées (définitions, compréhension, application).
-Chaque question doit avoir une réponse brève (1 à 2 phrases) et une explication facultative.
-Réponds UNIQUEMENT par un tableau JSON valide, sans aucun texte autour, au format :
-[{"question":"...","answer":"...","explanation":"..."}]
+    setQuiz(null);
 
-CONTENU :
+    const labelValue = currentLabel || 'Mes cours';
+    const subjectValue = currentSubject || selectedNotebookOption?.name || 'Mes notes';
+
+    const prompt = `SUJET DU QUIZ : ${subjectValue}
+TYPE DE SOURCE : ${tab === 'doc' ? 'document personnel' : 'notes de cours de l’élève'}
+TITRE DE LA SOURCE : ${labelValue}
+
+CONTENU DU COURS :
 ---
 ${sourceText}
----`;
+---
+
+Construis un quiz d'entraînement sur ce contenu précis. Les questions doivent porter sur les notions réellement présentes (définitions, formules, propriétés, application). Écris toutes les mathématiques en LaTeX. Renseigne durationSeconds selon la difficulté réelle du quiz et, si un schéma aide à comprendre, décris la figure dans le champ "figure". Réponds uniquement par l'objet JSON demandé.`;
+
+    try {
       const { data, error: fnError } = await supabase.functions.invoke('zifek-study-ai', {
-        body: {
-          system:
-            "Tu es un professeur qui prépare des quiz de révision. Tu réponds toujours en français, uniquement avec un tableau JSON valide, sans texte autour.",
-          message: prompt,
-        },
+        body: { mode: 'quiz', message: prompt, subject: subjectValue },
       });
       if (fnError) throw new Error(fnError.message || 'IA indisponible');
       const payload = (data as { reply?: string | null; error?: string } | null) || null;
       if (!payload?.reply) throw new Error(payload?.error || 'IA indisponible');
-      const parsed = parseCards(payload.reply);
-      if (parsed.length >= 3) {
-        setDrafts(parsed);
+
+      const parsed = parseAiQuiz(payload.reply, {
+        title: labelValue,
+        subject: subjectValue,
+        sourceLabel: labelValue,
+      });
+      if (parsed) {
+        setQuiz(parsed);
       } else {
-        setDrafts(localDraft(sourceText, labelValue));
+        const fallback = buildLocalQuiz(sourceText, labelValue, subjectValue);
+        if (fallback.questions.length === 0) throw new Error('Le contenu est trop court pour créer un quiz.');
+        setQuiz(fallback);
         setUsedFallback(true);
       }
     } catch (err: unknown) {
-      // On prépare malgré tout des questions locales, mais on explique pourquoi
-      // l'IA n'a pas répondu (fournisseur activé, clé, délai…) au lieu de le taire.
-      setDrafts(localDraft(sourceText, labelValue));
-      setUsedFallback(true);
-      setError(
-        err instanceof Error && err.message
-          ? `${err.message} Des questions ont été préparées à partir de votre texte.`
-          : 'L’IA n’a pas répondu. Des questions ont été préparées à partir de votre texte.',
-      );
+      const fallback = buildLocalQuiz(sourceText, labelValue, subjectValue);
+      if (fallback.questions.length > 0) {
+        setQuiz(fallback);
+        setUsedFallback(true);
+        setError(
+          err instanceof Error && err.message
+            ? `${err.message} Un quiz a été préparé à partir de votre texte : relisez-le avant de le lancer.`
+            : 'L’IA n’a pas répondu. Un quiz a été préparé à partir de votre texte.',
+        );
+      } else {
+        setError(
+          err instanceof Error && err.message
+            ? err.message
+            : 'Impossible de générer un quiz pour le moment. Réessayez dans un instant.',
+        );
+      }
     } finally {
       setGenerating(false);
     }
   };
 
-  const removeDraft = (id: string) => setDrafts((prev) => prev.filter((item) => item.id !== id));
-
-  const createDeck = () => {
-    if (drafts.length === 0) return;
-    const cards: Card[] = drafts.map((draft) => makeCard(draft.question, draft.answer, draft.explanation));
-    const pickedNotebook = notebooks.find((nb) => nb.id === selectedNotebook) || null;
-    onCreate({
-      id: localId('deck'),
-      name: sourceLabel || pickedNotebook?.name || 'Nouveau jeu',
-      subject: tab === 'doc'
-        ? 'Document'
-        : (pickedNotebook?.subject || 'Mes notes'),
-      chapter: tab === 'doc'
-        ? 'Généré depuis un document'
-        : (pickedNotebook?.name ? `Carnet : ${pickedNotebook.name}` : 'Généré depuis mes notes'),
-      cards,
-      origin: tab === 'doc' ? 'document' : 'notes',
-    });
+  const removeQuestion = (questionId: string) => {
+    setQuiz((prev) => (prev ? { ...prev, questions: prev.questions.filter((item) => item.id !== questionId) } : prev));
   };
 
-  const toggleNote = (id: string) => {
-    setSelectedNotes((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  const canLaunch = Boolean(quiz && quiz.questions.length >= 2);
+
+  // Fermer l'aperçu conserve le quiz sur la page (section « Mes quiz »).
+  const handleClose = () => {
+    if (quiz && quiz.questions.length >= 2) onSave(quiz);
+    else onClose();
   };
 
   return (
-    <div className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4">
-      <div className="absolute inset-0 bg-foreground-950/50" onClick={onClose} aria-hidden="true" />
-      <div className="relative w-full sm:max-w-2xl max-h-[92vh] overflow-y-auto bg-background-50 rounded-t-2xl sm:rounded-xl p-4 sm:p-5">
-        <div className="flex items-start justify-between gap-3 mb-3">
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="w-9 h-9 rounded-lg bg-accent-100 text-accent-800 flex items-center justify-center flex-shrink-0">
+    <div className="fixed inset-0 z-[80] flex items-end justify-center p-0 sm:items-center sm:p-4">
+      <div className="absolute inset-0 bg-foreground-950/50" onClick={handleClose} aria-hidden="true" />
+      <div className="relative max-h-[92vh] w-full overflow-y-auto rounded-t-2xl bg-background-50 p-4 sm:max-w-2xl sm:rounded-2xl sm:p-5">
+        <div className="mb-3 flex items-start justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg bg-accent-100 text-accent-800">
               <i className="ri-sparkling-line"></i>
             </span>
             <div className="min-w-0">
@@ -264,76 +220,76 @@ ${sourceText}
             </div>
           </div>
           <button
-            onClick={onClose}
-            className="w-8 h-8 rounded-full flex items-center justify-center text-foreground-500 hover:bg-background-100 cursor-pointer flex-shrink-0"
+            onClick={handleClose}
+            className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full text-foreground-500 hover:bg-background-100 cursor-pointer"
             title={t('app.close')}
           >
             <i className="ri-close-line"></i>
           </button>
         </div>
 
-        <div className="flex items-center gap-0.5 bg-background-100 rounded-full p-1 w-fit mb-3">
-          <button
-            onClick={() => {
-              setTab('notes');
-              setDrafts([]);
-            }}
-            className={`px-3 py-1.5 rounded-full text-[11px] font-medium whitespace-nowrap cursor-pointer ${
-              tab === 'notes' ? 'bg-background-50 text-foreground-900' : 'text-foreground-500'
-            }`}
-          >
-            <i className="ri-sticky-note-line mr-1"></i>
-            {t('cards.sourceNotes')}
-          </button>
-          <button
-            onClick={() => {
-              setTab('doc');
-              setDrafts([]);
-            }}
-            className={`px-3 py-1.5 rounded-full text-[11px] font-medium whitespace-nowrap cursor-pointer ${
-              tab === 'doc' ? 'bg-background-50 text-foreground-900' : 'text-foreground-500'
-            }`}
-          >
-            <i className="ri-file-text-line mr-1"></i>
-            {t('cards.sourceDocs')}
-          </button>
-        </div>
-
-        {loading ? (
-          <div className="flex items-center justify-center py-10">
-            <i className="ri-loader-4-line animate-spin text-xl text-foreground-400"></i>
-          </div>
-        ) : (
+        {!quiz ? (
           <>
-            {tab === 'notes' ? (
+            <div className="mb-3 flex w-fit items-center gap-0.5 rounded-full bg-background-100 p-1">
+              <button
+                onClick={() => {
+                  setTab('notes');
+                  setQuiz(null);
+                }}
+                className={`rounded-full px-3 py-1.5 text-[11px] font-medium whitespace-nowrap cursor-pointer ${
+                  tab === 'notes' ? 'bg-background-50 text-foreground-900' : 'text-foreground-500'
+                }`}
+              >
+                <i className="ri-sticky-note-line mr-1"></i>
+                {t('cards.sourceNotes')}
+              </button>
+              <button
+                onClick={() => {
+                  setTab('doc');
+                  setQuiz(null);
+                }}
+                className={`rounded-full px-3 py-1.5 text-[11px] font-medium whitespace-nowrap cursor-pointer ${
+                  tab === 'doc' ? 'bg-background-50 text-foreground-900' : 'text-foreground-500'
+                }`}
+              >
+                <i className="ri-file-text-line mr-1"></i>
+                {t('cards.sourceDocs')}
+              </button>
+            </div>
+
+            {loading ? (
+              <div className="flex items-center justify-center py-10">
+                <i className="ri-loader-4-line animate-spin text-xl text-foreground-400"></i>
+              </div>
+            ) : tab === 'notes' ? (
               <div className="space-y-2">
                 <div>
-                  <label className="block text-[10px] font-semibold uppercase tracking-wider text-foreground-400 mb-1">
+                  <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-foreground-400">
                     {t('notes.carnet') || 'Carnet'} — matière du quiz
                   </label>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-48 overflow-y-auto pr-1">
+                  <div className="grid max-h-44 grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2">
                     <button
                       type="button"
                       onClick={() => pickNotebook('')}
-                      className={`text-left p-2.5 rounded-lg border transition-colors cursor-pointer ${
+                      className={`rounded-lg border p-2.5 text-left transition-colors cursor-pointer ${
                         !selectedNotebook
                           ? 'border-accent-400 bg-accent-50/70'
                           : 'border-background-200/60 bg-background-50 hover:bg-background-100/60'
                       }`}
                     >
                       <div className="flex items-center gap-2">
-                        <span className="w-8 h-8 rounded-md bg-background-200/70 text-foreground-700 flex items-center justify-center flex-shrink-0">
+                        <span className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-md bg-background-200/70 text-foreground-700">
                           <i className="ri-stack-line text-sm"></i>
                         </span>
                         <span className="min-w-0 flex-1">
-                          <span className="block text-[11px] font-semibold text-foreground-900 truncate">
+                          <span className="block truncate text-[11px] font-semibold text-foreground-900">
                             Tous mes carnets
                           </span>
                           <span className="block text-[10px] text-foreground-500">
                             {notes.length} note(s) exploitable(s)
                           </span>
                         </span>
-                        {!selectedNotebook && <i className="ri-checkbox-circle-fill text-accent-600 text-sm"></i>}
+                        {!selectedNotebook && <i className="ri-checkbox-circle-fill text-sm text-accent-600"></i>}
                       </div>
                     </button>
 
@@ -345,73 +301,78 @@ ${sourceText}
                           key={notebook.id}
                           type="button"
                           onClick={() => pickNotebook(notebook.id)}
-                          className={`text-left p-2.5 rounded-lg border transition-colors cursor-pointer ${
+                          className={`rounded-lg border p-2.5 text-left transition-colors cursor-pointer ${
                             active
                               ? 'border-accent-400 bg-accent-50/70'
                               : 'border-background-200/60 bg-background-50 hover:bg-background-100/60'
                           }`}
                         >
                           <div className="flex items-center gap-2">
-                            <span className="w-8 h-8 rounded-md bg-secondary-100 text-secondary-900 flex items-center justify-center flex-shrink-0">
+                            <span className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-md bg-secondary-100 text-secondary-900">
                               <i className="ri-book-2-line text-sm"></i>
                             </span>
                             <span className="min-w-0 flex-1">
-                              <span className="block text-[11px] font-semibold text-foreground-900 truncate">
+                              <span className="block truncate text-[11px] font-semibold text-foreground-900">
                                 {notebook.name}
                               </span>
-                              <span className="block text-[10px] text-foreground-500 truncate">
+                              <span className="block truncate text-[10px] text-foreground-500">
                                 {notebook.subject || 'Sans matière'} · {count} note(s)
                               </span>
                             </span>
-                            {active && <i className="ri-checkbox-circle-fill text-accent-600 text-sm"></i>}
+                            {active && <i className="ri-checkbox-circle-fill text-sm text-accent-600"></i>}
                           </div>
                         </button>
                       );
                     })}
                   </div>
-                  <p className="text-[10px] text-foreground-400 mt-1">
-                    Choisissez un carnet : toutes ses notes seront utilisées pour créer le quiz. Vous pouvez ensuite
+                  <p className="mt-1 text-[10px] text-foreground-400">
+                    Choisissez un carnet : toutes ses notes serviront à construire le quiz. Vous pouvez ensuite
                     décocher certaines notes.
                   </p>
                 </div>
-                <div className="max-h-56 overflow-y-auto rounded-lg border border-background-200/60 divide-y divide-background-200/40">
+
+                <div className="max-h-44 divide-y divide-background-200/40 overflow-y-auto rounded-lg border border-background-200/60">
                   {visibleNotes.length === 0 && (
-                    <p className="text-[11px] text-foreground-400 px-3 py-4">
+                    <p className="px-3 py-4 text-[11px] text-foreground-400">
                       Aucune note exploitable dans ce carnet. Créez des notes dans Zifek Notes.
                     </p>
                   )}
                   {visibleNotes.map((note) => (
                     <label
                       key={note.id}
-                      className={`flex items-start gap-2 px-3 py-2.5 cursor-pointer ${
+                      className={`flex cursor-pointer items-start gap-2 px-3 py-2.5 ${
                         selectedNotes.includes(note.id) ? 'bg-accent-50/70' : 'hover:bg-background-100/60'
                       }`}
                     >
                       <input
                         type="checkbox"
                         checked={selectedNotes.includes(note.id)}
-                        onChange={() => toggleNote(note.id)}
-                        className="mt-0.5 w-3.5 h-3.5 accent-accent-600 cursor-pointer"
+                        onChange={() =>
+                          setSelectedNotes((prev) =>
+                            prev.includes(note.id) ? prev.filter((value) => value !== note.id) : [...prev, note.id],
+                          )
+                        }
+                        className="mt-0.5 h-3.5 w-3.5 cursor-pointer accent-accent-600"
                       />
-                      <span className="min-w-0">
-                        <span className="block text-[11px] font-medium text-foreground-800 truncate">{note.title}</span>
-                        <span className="block text-[10px] text-foreground-400 truncate">{note.notebook}</span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[11px] font-medium text-foreground-800">{note.title}</span>
+                        <span className="block truncate text-[10px] text-foreground-400">{note.notebook}</span>
                       </span>
                     </label>
                   ))}
                 </div>
               </div>
             ) : (
-              <div className="max-h-56 overflow-y-auto rounded-lg border border-background-200/60 divide-y divide-background-200/40">
+              <div className="max-h-56 divide-y divide-background-200/40 overflow-y-auto rounded-lg border border-background-200/60">
                 {docs.length === 0 && (
-                  <p className="text-[11px] text-foreground-400 px-3 py-4">
+                  <p className="px-3 py-4 text-[11px] text-foreground-400">
                     Aucun document avec du texte. Importez un fichier Word, Excel ou PowerPoint dans Zifek Documents.
                   </p>
                 )}
                 {docs.map((doc) => (
                   <label
                     key={doc.id}
-                    className={`flex items-center gap-2 px-3 py-2.5 cursor-pointer ${
+                    className={`flex cursor-pointer items-center gap-2 px-3 py-2.5 ${
                       selectedDoc === doc.id ? 'bg-accent-50/70' : 'hover:bg-background-100/60'
                     }`}
                   >
@@ -420,87 +381,176 @@ ${sourceText}
                       name="doc-source"
                       checked={selectedDoc === doc.id}
                       onChange={() => setSelectedDoc(doc.id)}
-                      className="w-3.5 h-3.5 accent-accent-600 cursor-pointer"
+                      className="h-3.5 w-3.5 cursor-pointer accent-accent-600"
                     />
                     <span className="min-w-0 flex-1">
-                      <span className="block text-[11px] font-medium text-foreground-800 truncate">{doc.name}</span>
-                      <span className="block text-[10px] text-foreground-400 uppercase">{doc.doc_type}</span>
+                      <span className="block truncate text-[11px] font-medium text-foreground-800">{doc.name}</span>
+                      <span className="block text-[10px] uppercase text-foreground-400">{doc.doc_type}</span>
                     </span>
-                    <i className="ri-file-text-line text-foreground-400 text-sm"></i>
+                    <i className="ri-file-text-line text-sm text-foreground-400"></i>
                   </label>
                 ))}
               </div>
             )}
 
             {error && (
-              <p className="text-[11px] text-red-600 bg-red-50 border border-red-200 rounded-md px-3 py-2 mt-3">{error}</p>
-            )}
-
-            {usedFallback && drafts.length > 0 && (
-              <p className="text-[11px] text-accent-900 bg-accent-100/70 rounded-md px-3 py-2 mt-3">
-                L’IA n’a pas répondu à temps : des questions ont été préparées à partir de votre texte. Corrigez-les si besoin.
+              <p className="mt-3 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-[11px] text-red-700">
+                {error}
               </p>
             )}
 
-            {/* Aperçu des questions générées */}
-            {drafts.length > 0 && (
-              <div className="mt-3">
-                <p className="text-[11px] text-foreground-500 mb-2">
-                  {drafts.length} {t('cards.generated')}
-                </p>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-56 overflow-y-auto pr-1">
-                  {drafts.map((draft, index) => (
-                    <div key={draft.id} className="relative rounded-lg border border-background-200/60 bg-background-50 p-2.5">
-                      <p className="text-[10px] font-semibold text-foreground-400 mb-1">
-                        {t('cards.question')} {index + 1}
-                      </p>
-                      <p className="text-[11px] font-medium text-foreground-900 line-clamp-2">{draft.question}</p>
-                      <p className="text-[10px] text-foreground-600 mt-1 line-clamp-2">
-                        <i className="ri-check-line text-accent-600 mr-0.5"></i>
-                        {draft.answer}
-                      </p>
-                      <button
-                        onClick={() => removeDraft(draft.id)}
-                        className="absolute top-1.5 right-1.5 w-5 h-5 rounded flex items-center justify-center text-foreground-300 hover:text-red-600 cursor-pointer"
-                        title={t('app.delete')}
-                      >
-                        <i className="ri-close-line text-[10px]"></i>
-                      </button>
-                    </div>
-                  ))}
+            <div className="mt-4 flex items-center gap-2">
+              <button
+                onClick={onClose}
+                className="rounded-full px-4 py-2.5 text-xs font-medium text-foreground-600 whitespace-nowrap cursor-pointer hover:bg-background-100"
+              >
+                {t('app.cancel')}
+              </button>
+              <div className="flex-1"></div>
+              <button
+                onClick={generate}
+                disabled={generating || !sourceText.trim()}
+                className="flex items-center gap-2 rounded-full bg-foreground-950 px-4 py-2.5 text-xs font-semibold text-background-50 whitespace-nowrap cursor-pointer hover:bg-foreground-800 disabled:opacity-50"
+              >
+                {generating ? <i className="ri-loader-4-line animate-spin"></i> : <i className="ri-sparkling-line"></i>}
+                {generating ? t('quiz.generating') : t('cards.generate')}
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            {/* Aperçu du quiz construit par l'IA */}
+            <div className="rounded-xl border border-background-200/60 bg-background-50 p-3.5">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-accent-700">
+                    {quiz.subject}
+                  </p>
+                  <h4 className="truncate text-base font-bold font-heading text-foreground-950">{quiz.title}</h4>
+                  <p className="mt-0.5 text-[11px] text-foreground-500">
+                    {quiz.questions.length} {t('quiz.questions')} · {quiz.difficulty}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="flex items-center gap-1 rounded-full bg-secondary-100 px-2.5 py-1 text-[11px] font-bold text-secondary-900">
+                    <i className="ri-timer-line"></i>
+                    {formatClock(quiz.durationSeconds)}
+                  </span>
+                  <span className="flex items-center gap-1 rounded-full bg-background-100 px-2.5 py-1 text-[11px] font-medium text-foreground-600">
+                    <i className="ri-layout-masonry-line"></i>
+                    {quiz.layout.style === 'focus'
+                      ? 'Focus maths'
+                      : quiz.layout.style === 'panel'
+                        ? 'Panneau latéral'
+                        : 'Cartes ludiques'}
+                  </span>
                 </div>
               </div>
+
+              <div className="mt-2.5 divide-y divide-background-200/40 rounded-lg border border-background-200/50">
+                {quiz.questions.map((item, position) => (
+                  <div key={item.id} className="relative px-3 py-2.5">
+                    <div className="flex items-start gap-2">
+                      <span className="mt-0.5 flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-full bg-background-100 text-[10px] font-bold text-foreground-600">
+                        {position + 1}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <MathText content={item.prompt} className="[&_p]:text-[12px] [&_p]:font-medium" />
+                        {item.figure ? <FigureCanvas figure={item.figure} className="my-2" /> : null}
+                        <div className="mt-1.5 space-y-1">
+                          {item.type === 'numeric' ? (
+                            <p className="text-[11px] text-accent-800">
+                              <i className="ri-check-line"></i> {item.correctValue}
+                            </p>
+                          ) : (
+                            item.options.map((option, optionIndex) => (
+                              <div
+                                key={optionIndex}
+                                className={`text-[11px] ${
+                                  optionIndex === item.correctIndex
+                                    ? 'font-semibold text-accent-800'
+                                    : 'text-foreground-500'
+                                }`}
+                              >
+                                <span className="mr-1 font-bold">{String.fromCharCode(65 + optionIndex)}.</span>
+                                <span dangerouslySetInnerHTML={{ __html: inlineHtml(option) }} />
+                              </div>
+                            ))
+                          )}
+                        </div>
+                        {item.explanation ? (
+                          <p className="mt-1 text-[10px] text-foreground-400">{item.explanation}</p>
+                        ) : null}
+                      </div>
+                      <button
+                        onClick={() => removeQuestion(item.id)}
+                        className="flex h-5 w-5 flex-shrink-0 items-center justify-center rounded text-foreground-300 cursor-pointer hover:text-red-600"
+                        title={t('app.delete')}
+                      >
+                        <i className="ri-close-line text-[11px]"></i>
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {usedFallback && (
+              <p className="mt-2 rounded-md bg-accent-100/70 px-3 py-2 text-[11px] text-accent-900">
+                Quiz préparé localement à partir de votre texte (l’IA n’a pas répondu). Relisez les questions avant de
+                le lancer.
+              </p>
+            )}
+            {error && (
+              <p className="mt-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-[11px] text-red-700">
+                {error}
+              </p>
+            )}
+
+            <div className="mt-4 flex flex-wrap items-center gap-2">
+              <button
+                onClick={() => {
+                  setQuiz(null);
+                  setError(null);
+                  setUsedFallback(false);
+                }}
+                className="rounded-full px-3 py-2 text-xs font-medium text-foreground-600 whitespace-nowrap cursor-pointer hover:bg-background-100"
+              >
+                <i className="ri-arrow-left-line mr-1"></i>
+                Changer de source
+              </button>
+              <button
+                onClick={generate}
+                disabled={generating}
+                className="rounded-full bg-background-100 px-3.5 py-2 text-xs font-semibold text-foreground-700 whitespace-nowrap cursor-pointer hover:bg-background-200/70 disabled:opacity-50"
+              >
+                <i className="ri-refresh-line mr-1"></i>
+                Régénérer
+              </button>
+              <div className="flex-1"></div>
+              <button
+                onClick={() => quiz && onSave(quiz)}
+                disabled={!canLaunch}
+                className="rounded-full border border-background-300/70 px-3.5 py-2 text-xs font-semibold text-foreground-700 whitespace-nowrap cursor-pointer hover:bg-background-100 disabled:opacity-40"
+              >
+                {t('quiz.save')}
+              </button>
+              <button
+                onClick={() => quiz && onLaunch(quiz)}
+                disabled={!canLaunch}
+                className="flex items-center gap-1.5 rounded-full bg-accent-500 px-4 py-2.5 text-xs font-semibold text-background-50 whitespace-nowrap cursor-pointer hover:bg-accent-600 disabled:opacity-40"
+              >
+                <i className="ri-play-fill"></i>
+                {t('quiz.launch')}
+              </button>
+            </div>
+            {quiz.questions.length < 2 && (
+              <p className="mt-2 text-[11px] text-red-600">
+                Il faut au moins 2 questions pour lancer le quiz. Régénérez à partir d’une source plus riche.
+              </p>
             )}
           </>
         )}
-
-        <div className="flex items-center gap-2 mt-4">
-          <button
-            onClick={onClose}
-            className="px-4 py-2.5 rounded-full text-xs font-medium text-foreground-600 hover:bg-background-100 cursor-pointer whitespace-nowrap"
-          >
-            {t('app.cancel')}
-          </button>
-          <div className="flex-1"></div>
-          {drafts.length === 0 ? (
-            <button
-              onClick={generate}
-              disabled={generating || !sourceText.trim()}
-              className="px-4 py-2.5 rounded-full bg-foreground-950 text-background-50 text-xs font-semibold whitespace-nowrap cursor-pointer hover:bg-foreground-800 disabled:opacity-50 flex items-center gap-2"
-            >
-              {generating ? <i className="ri-loader-4-line animate-spin"></i> : <i className="ri-sparkling-line"></i>}
-              {generating ? t('cards.generating') : t('cards.generate')}
-            </button>
-          ) : (
-            <button
-              onClick={createDeck}
-              className="px-4 py-2.5 rounded-full bg-accent-500 text-background-50 text-xs font-semibold whitespace-nowrap cursor-pointer hover:bg-accent-600 flex items-center gap-2"
-            >
-              <i className="ri-add-line"></i>
-              {t('cards.newDeck')}
-            </button>
-          )}
-        </div>
       </div>
     </div>
   );
