@@ -12,6 +12,7 @@ import {
   type ReferralFilleul,
   type ReferralStat,
 } from '@/lib/referralCode';
+import AssociationAffiliationCard from '@/pages/client/dashboard/components/AssociationAffiliationCard';
 
 // ─────────────────────────────────────────────────────────────
 // Paramètres du compte (espace /mon-compte).
@@ -557,6 +558,9 @@ export default function AccountSettingsTab() {
           </div>
         </div>
       )}
+
+      {/* Affiliation à une association */}
+      <AssociationAffiliationCard />
 
       {/* Informations personnelles */}
       <section className="rounded-xl border border-background-200/60 bg-background-50 overflow-hidden">

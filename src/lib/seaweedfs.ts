@@ -298,6 +298,98 @@ function sanitizeFileName(fileName: string): string {
   return `${clean}-${crypto.randomUUID().slice(0, 6)}.${ext}`;
 }
 
+function objectUrl(objectPath: string): string {
+  return `${SEAWEEDFS_ENDPOINT.replace(/\/$/, "")}/${SEAWEEDFS_BUCKET}/${objectPath}`;
+}
+
+// ─────────────────────────────────────────────────────────────
+// Envoi en plusieurs parties (multipart)
+//
+// Un envoi en UN SEUL bloc d'une vidéo de plusieurs dizaines de Mo est
+// régulièrement coupé par le réseau ou par le serveur intermédiaire : le
+// navigateur affiche alors « Failed to fetch » et rien n'est envoyé.
+// Au-delà de 12 Mo, on découpe donc le fichier en parties de 5 Mo, envoyées
+// l'une après l'autre, puis on demande au stockage d'assembler le tout.
+// Si le stockage ne prend pas en charge ce mode, on revient à l'envoi simple.
+// ─────────────────────────────────────────────────────────────
+const MULTIPART_THRESHOLD_BYTES = 12 * 1024 * 1024;
+const MULTIPART_PART_BYTES = 5 * 1024 * 1024;
+
+function buildQuery(pairs: Array<[string, string]>): string {
+  return [...pairs]
+    .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+    .map(([key, value]) => `${encodeURIComponent(key)}=${encodeURIComponent(value)}`)
+    .join("&");
+}
+
+function extractTag(xml: string, tag: string): string | null {
+  const match = xml.match(new RegExp(`<${tag}>([^<]+)</${tag}>`, "i"));
+  return match ? match[1].trim() : null;
+}
+
+async function uploadMultipartObject(
+  s3Path: string,
+  fileData: Uint8Array,
+  contentType: string,
+): Promise<boolean> {
+  // 1. Ouverture de l'envoi en plusieurs parties
+  const startResp = await signedFetch(
+    "POST",
+    s3Path,
+    "uploads=",
+    { "Content-Type": contentType, "x-amz-acl": "public-read" },
+    new Uint8Array(0),
+  );
+  if (!startResp.ok) return false;
+  const startBody = await startResp.text().catch(() => "");
+  const uploadId = extractTag(startBody, "UploadId");
+  if (!uploadId) return false;
+
+  const parts: { number: number; etag: string }[] = [];
+  try {
+    for (let offset = 0, index = 1; offset < fileData.length; offset += MULTIPART_PART_BYTES, index += 1) {
+      const slice = fileData.subarray(offset, Math.min(offset + MULTIPART_PART_BYTES, fileData.length));
+      const partResp = await signedFetch(
+        "PUT",
+        s3Path,
+        buildQuery([
+          ["partNumber", String(index)],
+          ["uploadId", uploadId],
+        ]),
+        { "Content-Type": contentType },
+        slice,
+      );
+      if (!partResp.ok) return false;
+      // Sans l'ETag renvoyé par le stockage, l'assemblage est impossible :
+      // on abandonne proprement et on repasse par l'envoi simple.
+      const etag = partResp.headers.get("etag");
+      if (!etag) return false;
+      parts.push({ number: index, etag });
+    }
+
+    if (parts.length === 0) return false;
+
+    // 2. Assemblage final
+    const completeXml =
+      `<?xml version="1.0" encoding="UTF-8"?><CompleteMultipartUpload>` +
+      parts
+        .map((part) => `<Part><PartNumber>${part.number}</PartNumber><ETag>${part.etag}</ETag></Part>`)
+        .join("") +
+      `</CompleteMultipartUpload>`;
+
+    const completeResp = await signedFetch(
+      "POST",
+      s3Path,
+      buildQuery([["uploadId", uploadId]]),
+      { "Content-Type": "application/xml" },
+      new TextEncoder().encode(completeXml),
+    );
+    return completeResp.ok;
+  } catch {
+    return false;
+  }
+}
+
 export async function uploadToSeaweedFS(
   fileData: Uint8Array,
   fileName: string,
@@ -307,18 +399,41 @@ export async function uploadToSeaweedFS(
   const safeName = sanitizeFileName(fileName);
   const objectPath = `${folder}/${safeName}`;
   const s3Path = `/${SEAWEEDFS_BUCKET}/${objectPath}`;
-
-  const resp = await signedFetch("PUT", s3Path, "", {
+  const extraHeaders = {
     "Content-Type": contentType,
     "x-amz-acl": "public-read",
-  }, fileData);
+  };
+
+  // Fichiers volumineux : découpage en parties pour éviter les coupures.
+  if (fileData.length > MULTIPART_THRESHOLD_BYTES) {
+    const assembled = await uploadMultipartObject(s3Path, fileData, contentType).catch(() => false);
+    if (assembled) return objectUrl(objectPath);
+  }
+
+  let resp: Response | null = null;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      resp = await signedFetch("PUT", s3Path, "", extraHeaders, fileData);
+      break;
+    } catch {
+      // Coupure réseau : on re-mesure l'horloge et on retente une fois.
+      resp = null;
+      await measureClockOffset(true).catch(() => undefined);
+    }
+  }
+
+  if (!resp) {
+    throw new Error(
+      "La connexion avec le stockage a été interrompue pendant l'envoi. Vérifiez votre connexion et réessayez : la vidéo est envoyée par morceaux, une vidéo plus courte passe plus vite.",
+    );
+  }
 
   if (!resp.ok) {
     const errorBody = await resp.text().catch(() => "");
     throw describeStorageError(resp.status, errorBody);
   }
 
-  return `${SEAWEEDFS_ENDPOINT.replace(/\/$/, "")}/${SEAWEEDFS_BUCKET}/${objectPath}`;
+  return objectUrl(objectPath);
 }
 
 // Récupère le contenu brut d'un objet (pour conversion / déplacement)

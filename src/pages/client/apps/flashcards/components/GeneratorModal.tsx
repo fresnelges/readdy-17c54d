@@ -113,14 +113,14 @@ export default function GeneratorModal({ userId, t, onClose, onLaunch, onSave }:
           ? (notebookName || `${picked.length} notes`)
           : '';
       return {
-        sourceText: picked.map((note) => note.text).join('\n\n').slice(0, 9000),
+        sourceText: picked.map((note) => note.text).join('\n\n').slice(0, 6000),
         currentLabel: label,
         currentSubject: subject || notebookName || 'Mes notes',
       };
     }
     const doc = docs.find((item) => item.id === selectedDoc);
     return {
-      sourceText: doc ? extractDocText(doc).slice(0, 9000) : '',
+      sourceText: doc ? extractDocText(doc).slice(0, 6000) : '',
       currentLabel: doc ? doc.name : '',
       currentSubject: 'Document',
     };
@@ -150,13 +150,25 @@ ${sourceText}
 
 Construis un quiz d'entraînement sur ce contenu précis. Les questions doivent porter sur les notions réellement présentes (définitions, formules, propriétés, application). Écris toutes les mathématiques en LaTeX. Renseigne durationSeconds selon la difficulté réelle du quiz et, si un schéma aide à comprendre, décris la figure dans le champ "figure". Réponds uniquement par l'objet JSON demandé.`;
 
+    // La passerelle peut couper une requête trop longue : on retente une fois.
+    const callQuizAi = async (): Promise<{ reply?: string | null; error?: string } | null> => {
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        try {
+          const { data, error: fnError } = await supabase.functions.invoke('zifek-study-ai', {
+            body: { mode: 'quiz', message: prompt, subject: subjectValue },
+          });
+          if (!fnError) return (data as { reply?: string | null; error?: string } | null) || null;
+        } catch {
+          /* on retente une fois */
+        }
+        if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 900));
+      }
+      return null;
+    };
+
     try {
-      const { data, error: fnError } = await supabase.functions.invoke('zifek-study-ai', {
-        body: { mode: 'quiz', message: prompt, subject: subjectValue },
-      });
-      if (fnError) throw new Error(fnError.message || 'IA indisponible');
-      const payload = (data as { reply?: string | null; error?: string } | null) || null;
-      if (!payload?.reply) throw new Error(payload?.error || 'IA indisponible');
+      const payload = await callQuizAi();
+      if (!payload?.reply) throw new Error(payload?.error || 'Le service IA n’a pas répondu à temps.');
 
       const parsed = parseAiQuiz(payload.reply, {
         title: labelValue,

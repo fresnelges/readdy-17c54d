@@ -1,5 +1,6 @@
 import { uploadToSeaweedFS, formatFileSize } from '@/lib/seaweedfs';
 import { compressImageFile } from '@/lib/imageCompress';
+import { compressVideoFile } from '@/lib/videoCompress';
 
 const MAX_IMAGE_BYTES = 6 * 1024 * 1024;
 const MAX_VIDEO_BYTES = 15 * 1024 * 1024;
@@ -146,4 +147,97 @@ export async function uploadLibraryFile(file: File, folder: string): Promise<str
   const arrayBuffer = await ready.arrayBuffer();
   const uint8 = new Uint8Array(arrayBuffer);
   return uploadToSeaweedFS(uint8, ready.name, ready.type || 'application/octet-stream', scopedFolder(folder));
+}
+
+// ─────────────────────────────────────────────────────────────
+// Vidéos des tutoriels ZIFEK PARTENAIRE
+// • Limite portée à 120 Mo par fichier.
+// • Compression automatique dans le navigateur AVANT l'envoi : une vidéo de
+//   114 Mo descend souvent sous 20 Mo sans perte visible pour un tutoriel.
+// ─────────────────────────────────────────────────────────────
+export const PARTNER_VIDEO_MAX_BYTES = 120 * 1024 * 1024;
+export const PARTNER_VIDEO_LIMIT_LABEL = '120 Mo';
+
+export interface PartnerVideoProgress {
+  phase: 'compress' | 'upload';
+  /** Progression de 0 à 1 (uniquement pendant la compression). */
+  ratio: number;
+  message: string;
+}
+
+/**
+ * Envoie la vidéo d'un tutoriel partenaire vers `partenaire/videos`.
+ * La vidéo est compressée quand c'est possible ; si la compression échoue ou
+ * n'apporte rien, le fichier d'origine est envoyé tel quel.
+ */
+export async function uploadPartnerVideo(
+  file: File,
+  onProgress?: (info: PartnerVideoProgress) => void,
+): Promise<string> {
+  const isVideo = file.type.startsWith('video/') || /\.(mp4|webm|mov|m4v|ogv|mkv|avi)$/i.test(file.name);
+  if (!isVideo) {
+    throw new Error(`Le fichier « ${file.name} » n’est pas une vidéo.`);
+  }
+  if (file.size > PARTNER_VIDEO_MAX_BYTES) {
+    throw new Error(
+      `Le fichier « ${file.name} » dépasse la limite de ${PARTNER_VIDEO_LIMIT_LABEL} (${formatFileSize(file.size)}).`,
+    );
+  }
+
+  let ready = file;
+
+  // On ne compresse que les fichiers un peu lourds : inutile de faire attendre
+  // l'utilisateur pour une vidéo déjà légère.
+  if (file.size > 4 * 1024 * 1024) {
+    onProgress?.({ phase: 'compress', ratio: 0, message: 'Préparation de la vidéo…' });
+    try {
+      // Profil « tutoriel » : 480p, 24 images/seconde et débit modéré. Un cours
+      // filmé reste parfaitement lisible et le fichier devient assez léger
+      // pour être envoyé sans coupure.
+      const result = await compressVideoFile(file, {
+        maxDimension: 854,
+        fps: 24,
+        videoBitsPerSecond: 520_000,
+        audioBitsPerSecond: 64_000,
+        maxDurationSeconds: 600,
+        onProgress: (ratio) => {
+          onProgress?.({
+            phase: 'compress',
+            ratio,
+            message: `Compression de la vidéo… ${Math.round(ratio * 100)} %`,
+          });
+        },
+      });
+      if (result.compressed) {
+        ready = result.file;
+        onProgress?.({
+          phase: 'upload',
+          ratio: 1,
+          message: `Vidéo allégée : ${formatFileSize(result.originalSize)} → ${formatFileSize(result.newSize)}. Envoi en cours…`,
+        });
+      } else {
+        onProgress?.({
+          phase: 'upload',
+          ratio: 1,
+          message: `Envoi de la vidéo (${formatFileSize(ready.size)}) par morceaux…`,
+        });
+      }
+    } catch {
+      ready = file;
+      onProgress?.({ phase: 'upload', ratio: 1, message: 'Envoi de la vidéo par morceaux…' });
+    }
+  } else {
+    onProgress?.({ phase: 'upload', ratio: 1, message: 'Envoi de la vidéo vers le stockage…' });
+  }
+
+  const arrayBuffer = await ready.arrayBuffer();
+  const uint8 = new Uint8Array(arrayBuffer);
+  const url = await uploadToSeaweedFS(
+    uint8,
+    ready.name,
+    ready.type || 'video/mp4',
+    scopedFolder('partenaire/videos'),
+  );
+  onProgress?.({ phase: 'upload', ratio: 1, message: 'Vidéo envoyée.' });
+  return url;
 }

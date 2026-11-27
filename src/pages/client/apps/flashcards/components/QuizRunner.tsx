@@ -9,6 +9,10 @@ interface Props {
   /** Appelé une seule fois, à la fin de la partie. */
   onComplete: (payload: QuizAttemptResult) => void;
   onExit: () => void;
+  /** Relance immédiatement les seules questions ratées. */
+  onTargetedRetry?: (wrongIds: string[]) => void;
+  /** Exporte le quiz en PDF (feuille imprimable). */
+  onExportPdf?: () => void;
 }
 
 const ACCENTS = {
@@ -39,7 +43,7 @@ function normalizeNumber(value: string): string {
   return value.toLowerCase().replace(/\s+/g, '').replace(',', '.').replace(/^\+/, '');
 }
 
-export default function QuizRunner({ quiz, t, onComplete, onExit }: Props) {
+export default function QuizRunner({ quiz, t, onComplete, onExit, onTargetedRetry, onExportPdf }: Props) {
   const questions = quiz.questions;
   const total = questions.length;
   const accent = ACCENTS[quiz.layout.accent] || ACCENTS.accent;
@@ -190,6 +194,7 @@ export default function QuizRunner({ quiz, t, onComplete, onExit }: Props) {
 
   if (finished) {
     const percent = total > 0 ? Math.round((scoreCount / total) * 100) : 0;
+    const wrongIds = questions.filter((item) => !isAnswerCorrect(item.id)).map((item) => item.id);
     const success = percent >= 60;
     const xp = scoreCount * 10 + (finished === 'completed' && scoreCount === total ? 15 : 0);
     return (
@@ -318,6 +323,15 @@ export default function QuizRunner({ quiz, t, onComplete, onExit }: Props) {
         </div>
 
         <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+          {onTargetedRetry && wrongIds.length > 0 ? (
+            <button
+              onClick={() => onTargetedRetry(wrongIds)}
+              className="flex items-center gap-1.5 rounded-full bg-accent-500 px-5 py-2.5 text-sm font-semibold text-background-50 whitespace-nowrap cursor-pointer hover:bg-accent-600"
+            >
+              <i className="ri-focus-3-line"></i>
+              Révision ciblée ({wrongIds.length})
+            </button>
+          ) : null}
           <button
             onClick={restart}
             className="flex items-center gap-1.5 rounded-full bg-foreground-950 px-5 py-2.5 text-sm font-semibold text-background-50 whitespace-nowrap cursor-pointer hover:bg-foreground-800"
@@ -325,6 +339,15 @@ export default function QuizRunner({ quiz, t, onComplete, onExit }: Props) {
             <i className="ri-restart-line"></i>
             {t('cards.restart')}
           </button>
+          {onExportPdf ? (
+            <button
+              onClick={onExportPdf}
+              className="flex items-center gap-1.5 rounded-full border border-background-300/70 px-5 py-2.5 text-sm font-semibold text-foreground-700 whitespace-nowrap cursor-pointer hover:bg-background-100"
+            >
+              <i className="ri-file-pdf-2-line"></i>
+              Exporter en PDF
+            </button>
+          ) : null}
           <button
             onClick={onExit}
             className="rounded-full bg-background-100 px-5 py-2.5 text-sm font-medium text-foreground-700 whitespace-nowrap cursor-pointer hover:bg-background-200/70"

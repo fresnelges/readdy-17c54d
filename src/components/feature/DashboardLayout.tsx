@@ -82,6 +82,7 @@ const BASE_NAV_ITEMS: BaseNavItem[] = [
   { icon: 'ri-megaphone-line', label: 'Missions', path: '/dashboard/missions' },
   { icon: 'ri-wallet-3-line', label: 'Portefeuille', tkey: 'dash.wallet', path: '/dashboard/wallet' },
   { icon: 'ri-share-circle-line', label: 'Revendeur', path: '/dashboard/revendeur' },
+  { icon: 'ri-hand-heart-line', label: 'ZIFEK PARTENAIRE', path: '/dashboard/partenaire' },
   { icon: 'ri-vip-crown-line', label: 'Abonnement', path: '/dashboard/abonnement' },
   { icon: 'ri-global-line', label: 'Mon siteweb', tkey: 'dash.my_website', path: '/dashboard/mon-siteweb' },
   { icon: 'ri-article-line', label: 'Blog', path: '/dashboard/blog' },

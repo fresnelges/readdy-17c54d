@@ -24,6 +24,7 @@ import PaymentsTab from './components/PaymentsTab';
 import BesoinsPanel from '@/components/feature/BesoinsPanel';
 import MissionsPanel from '@/components/feature/MissionsPanel';
 import CreatorEarningsTab from './components/CreatorEarningsTab';
+import ZifekPartnerSpace from '@/pages/partenaire/ZifekPartnerSpace';
 import PacksTab from './components/PacksTab';
 import ClientAppStoreTab from './components/ClientAppStoreTab';
 import MobileBottomNav from '@/components/feature/MobileBottomNav';
@@ -61,7 +62,7 @@ export default function ClientDashboardPage() {
   const { tab: routeTab } = useParams<{ tab?: string }>();
   const [searchParams] = useSearchParams();
   const requestedTab = (routeTab || searchParams.get('tab') || '').trim();
-  const allowedTabs = ['overview', 'etudes', 'files', 'downloads', 'closet', 'outfits', 'planning', 'chat', 'messages', 'profile', 'settings', 'orders', 'payments', 'store', 'wallet', 'favorites', 'besoins', 'missions', 'revenues', 'courses', 'packs', 'appstore', 'mes-applis'] as const;
+  const allowedTabs = ['overview', 'etudes', 'files', 'downloads', 'closet', 'outfits', 'planning', 'chat', 'messages', 'profile', 'settings', 'orders', 'payments', 'store', 'wallet', 'favorites', 'besoins', 'missions', 'revenues', 'partenaire', 'courses', 'packs', 'appstore', 'mes-applis'] as const;
   type ClientTab = (typeof allowedTabs)[number];
   const initialTab: ClientTab = (allowedTabs as readonly string[]).includes(requestedTab)
     ? (requestedTab as ClientTab)
@@ -239,6 +240,8 @@ export default function ClientDashboardPage() {
             {activeTab === 'mes-applis' && <ClientAppStoreTab user={user} mode="installed" />}
 
             {activeTab === 'revenues' && <CreatorEarningsTab />}
+
+            {activeTab === 'partenaire' && <ZifekPartnerSpace embedded />}
 
             {['files', 'closet', 'outfits'].includes(activeTab) && (
               <LookDuJour outfit={todayOutfit} loading={todayLoading} />

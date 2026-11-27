@@ -30,6 +30,10 @@ export interface QuizResult {
   score: number;
   total: number;
   at: string;
+  /** Matière du quiz d'origine (pour la progression par matière). */
+  subject?: string;
+  /** Temps réellement passé sur le quiz, en secondes. */
+  elapsedSeconds?: number;
 }
 
 export interface FlashcardsState {

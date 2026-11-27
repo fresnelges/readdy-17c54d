@@ -178,6 +178,8 @@ import SuperAdminDatabase from "../pages/superadmin/database/page";
 import SuperAdminAccountTypes from "../pages/superadmin/account-types/page";
 import SuperAdminReseaux from "../pages/superadmin/reseaux/page";
 import SuperAdminParrainage from "../pages/superadmin/parrainage/page";
+import SuperAdminPartner from "../pages/superadmin/partenaire/page";
+import DashboardPartnerPage from "../pages/dashboard/partenaire/page";
 import SuperAdminSubscriptions from "../pages/superadmin/subscriptions/page";
 import SuperAdminPayments from "../pages/superadmin/payments/page";
 import SuperAdminWithdrawals from "../pages/superadmin/withdrawals/page";
@@ -617,6 +619,7 @@ const routes: RouteObject[] = [
       { path: "services/portfolio/new", element: <NewPortfolioPage /> },
       { path: "services/portfolio/:id", element: <PortfolioDetailDashboardPage /> },
       { path: "affiliation", element: <AffiliationPage /> },
+      { path: "partenaire", element: <DashboardPartnerPage /> },
       { path: "organigramme", element: <DashboardOrganigramPage /> },
       { path: "services/partenaires", element: <PartenairesPage /> },
       { path: "services/equipe", element: <EquipePage /> },
@@ -773,6 +776,7 @@ const routes: RouteObject[] = [
       { path: "account-types", element: <SuperAdminAccountTypes /> },
       { path: "reseaux", element: <SuperAdminReseaux /> },
       { path: "parrainage", element: <SuperAdminParrainage /> },
+      { path: "partenaire", element: <SuperAdminPartner /> },
       { path: "plans", element: <SuperAdminPlans /> },
       { path: "subscriptions", element: <SuperAdminSubscriptions /> },
       { path: "payments", element: <SuperAdminPayments /> },

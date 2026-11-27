@@ -19,6 +19,7 @@ export type ClientSidebarTab =
   | 'besoins'
   | 'missions'
   | 'revenues'
+  | 'partenaire'
   | 'packs'
   | 'appstore'
   | 'mes-applis'
@@ -85,6 +86,7 @@ export default function ClientSidebar({
     { id: 'missions', icon: 'ri-megaphone-line', label: 'Missions' },
     { id: 'packs', icon: 'ri-luggage-cart-line', label: 'Mes packs' },
     { id: 'revenues', icon: 'ri-money-dollar-circle-line', label: 'Gains créateur' },
+    { id: 'partenaire', icon: 'ri-hand-heart-line', label: 'ZIFEK PARTENAIRE' },
   ];
 
   const spaceItems: NavItem[] = [

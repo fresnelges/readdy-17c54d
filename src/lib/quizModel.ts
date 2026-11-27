@@ -288,6 +288,27 @@ export function parseAiQuiz(raw: string, fallback: QuizFallbackInfo): Quiz | nul
   };
 }
 
+/**
+ * Révision ciblée : on repart d'un quiz existant en ne gardant que les
+ * questions ratées. Le chrono est recalculé au prorata (même rythme).
+ */
+export function buildTargetedQuiz(quiz: Quiz, wrongIds: string[]): Quiz {
+  const wrong = new Set(wrongIds);
+  const questions = quiz.questions.filter((question) => wrong.has(question.id));
+  const ratio = quiz.questions.length > 0 ? questions.length / quiz.questions.length : 1;
+  return {
+    id: localId('quiz'),
+    title: `${quiz.title} — révision ciblée`,
+    subject: quiz.subject,
+    difficulty: quiz.difficulty,
+    durationSeconds: Math.max(60, Math.round(quiz.durationSeconds * ratio)),
+    sourceLabel: quiz.sourceLabel,
+    layout: quiz.layout,
+    questions,
+    createdAt: new Date().toISOString(),
+  };
+}
+
 /** Quiz fabriqué à partir d'un jeu de cartes existant. */
 export function quizFromDeck(deck: {
   id: string;

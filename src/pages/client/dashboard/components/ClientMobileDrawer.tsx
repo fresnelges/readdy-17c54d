@@ -38,6 +38,7 @@ const ACCOUNT_ITEMS: Item[] = [
   { id: 'missions', icon: 'ri-megaphone-line', label: 'Missions' },
   { id: 'packs', icon: 'ri-luggage-cart-line', label: 'Mes packs' },
   { id: 'revenues', icon: 'ri-money-dollar-circle-line', label: 'Mes gains créateur' },
+  { id: 'partenaire', icon: 'ri-hand-heart-line', label: 'ZIFEK PARTENAIRE' },
 ];
 
 const SPACE_ITEMS: Item[] = [

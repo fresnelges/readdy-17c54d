@@ -49,28 +49,41 @@ const DEFAULT_SYSTEM =
   "Formats acceptés : graph (y = a·x² + b·x + c), numberline (points), bars (values + labels), triangle (a + b), circle (radius).";
 
 const QUIZ_SYSTEM =
-  "Tu es un concepteur pédagogique. À partir du contenu fourni, tu construis un quiz d'entraînement solide et progressif, en français. " +
+  "Tu es un professeur expérimenté qui rédige un contrôle d'entraînement pour ses élèves. À partir du contenu fourni, " +
+  "tu construis un quiz exigeant, progressif et fidèle au cours, en français.\n" +
   "Réponds UNIQUEMENT par un objet JSON valide, sans texte autour, sans balise Markdown.\n" +
   "Format attendu :\n" +
   "{\"title\":\"...\",\"subject\":\"...\",\"difficulty\":\"facile|moyen|difficile\",\"durationSeconds\":300," +
   "\"layout\":{\"optionColumns\":1,\"style\":\"focus|panel|playful\",\"accent\":\"primary|accent|secondary\"}," +
   "\"questions\":[{\"type\":\"mcq\",\"prompt\":\"...\",\"options\":[\"...\",\"...\",\"...\",\"...\"]," +
   "\"correctIndex\":0,\"explanation\":\"...\",\"figure\":null}]}\n" +
-  "Règles :\n" +
-  "- 6 à 10 questions, mélange de définitions, de compréhension et d'application ; jamais deux questions identiques.\n" +
-  "- 4 options par question, une seule correcte, distracteurs plausibles et de longueur comparable.\n" +
+  "Méthode du professeur :\n" +
+  "- 8 questions environ, réparties en trois niveaux : rappel de cours (définition, propriété), compréhension (pourquoi, quel cas), " +
+  "et application (calcul, exercice court). Les questions doivent se suivre dans un ordre logique de difficulté croissante.\n" +
+  "- INTERDIT : les phrases à trous, les questions « complétez la citation », les questions qui recopient une phrase du cours. " +
+  "Chaque énoncé est une vraie question rédigée par un professeur, autonome et compréhensible sans le texte source.\n" +
+  "- Les distracteurs doivent correspondre à de vraies erreurs d'élève (confusion de signe, formule voisine, unité oubliée), " +
+  "jamais des mots au hasard ni des propositions absurdes.\n" +
+  "- Ajoute au moins une question de type \"numeric\" (réponse chiffrée, champ correctValue) quand le cours s'y prête.\n" +
+  "- 4 options par question pour les QCM, une seule correcte, longueur comparable.\n" +
   "- Toutes les mathématiques en LaTeX : $f(x)=x^2$ en ligne, $$...$$ pour un calcul isolé. Jamais d'image pour une formule.\n" +
   "- durationSeconds : temps réaliste (35 s par question facile, 50 s moyen, 75 s difficile) + 30 s de lecture, borné entre 60 et 1800.\n" +
   "- Si un schéma aide vraiment, renseigne \"figure\" : {\"kind\":\"graph\",\"a\":1,\"b\":0,\"c\":0,\"xMin\":-5,\"xMax\":5,\"caption\":\"...\"} " +
   "ou {\"kind\":\"numberline\",\"points\":[-2,0,3],\"caption\":\"...\"} ou {\"kind\":\"bars\",\"values\":[3,5,2],\"labels\":[\"A\",\"B\",\"C\"]} " +
   "ou {\"kind\":\"triangle\",\"a\":3,\"b\":4} ou {\"kind\":\"circle\",\"radius\":3}. Sinon \"figure\": null.\n" +
   "- layout.style dépend de la matière : focus pour les mathématiques, panel pour les sciences et l'histoire, playful pour les langues.\n" +
-  "- layout.optionColumns : 2 si les réponses sont courtes, 1 sinon.";
+  "- layout.optionColumns : 2 si les réponses sont courtes, 1 sinon.\n" +
+  "- explanation : une phrase qui rappelle la règle du cours, comme un professeur qui corrige au tableau.";
 
-const PER_CALL_TIMEOUT_MS = 48000;
-const TOTAL_DEADLINE_MS = 54000;
+// La passerelle coupe les requêtes trop longues : on reste donc sous ~45 s
+// au total, sinon le navigateur reçoit « Failed to send a request to the
+// Edge Function » et bascule sur un quiz de secours de mauvaise qualité.
+const PER_CALL_TIMEOUT_MS = 30000;
+const TOTAL_DEADLINE_MS = 38000;
 const MAX_OUTPUT_TOKENS = 900;
-const QUIZ_OUTPUT_TOKENS = 3200;
+const QUIZ_OUTPUT_TOKENS = 2400;
+const QUIZ_PER_CALL_TIMEOUT_MS = 22000;
+const QUIZ_TOTAL_DEADLINE_MS = 40000;
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -173,6 +186,10 @@ function buildActiveProvider(config: Record<string, any>): { provider: Provider 
         messages: [{ role: "system", content: system }, ...messages],
         temperature: 0.4,
         max_tokens: maxTokens,
+        // Les modèles Grok sont des modèles de raisonnement : sans cet
+        // réglage, une simple question dure 30 à 60 s. « low » suffit ici
+        // pour un quiz ou une explication, et tient dans le délai.
+        ...(activeId === "xai" ? { reasoning_effort: "low" } : {}),
       }),
     },
   };
@@ -222,7 +239,7 @@ Deno.serve(async (req: Request) => {
     ? String(body.system)
     : (isQuiz ? QUIZ_SYSTEM : DEFAULT_SYSTEM);
   const maxOutput = isQuiz ? QUIZ_OUTPUT_TOKENS : MAX_OUTPUT_TOKENS;
-  const perCallTimeout = isQuiz ? 80000 : PER_CALL_TIMEOUT_MS;
+  const perCallTimeout = isQuiz ? QUIZ_PER_CALL_TIMEOUT_MS : PER_CALL_TIMEOUT_MS;
 
   const userContent = context
     ? `DOCUMENTS DE L'ÉLÈVE :\n${context}\n\nQUESTION :\n${message}`
@@ -244,7 +261,7 @@ Deno.serve(async (req: Request) => {
     const { provider, error: configError } = buildActiveProvider((config || {}) as Record<string, unknown>);
     if (!provider) return json({ reply: null, error: configError || "Aucun fournisseur IA utilisable." });
 
-    const deadline = Date.now() + (isQuiz ? 86000 : TOTAL_DEADLINE_MS);
+    const deadline = Date.now() + (isQuiz ? QUIZ_TOTAL_DEADLINE_MS : TOTAL_DEADLINE_MS);
     let lastError = `${provider.name} n'a pas répondu. Réessayez dans un instant.`;
 
     for (const model of provider.models) {
@@ -256,12 +273,29 @@ Deno.serve(async (req: Request) => {
         Math.min(perCallTimeout, Math.max(3000, deadline - Date.now())),
       );
       try {
-        const response = await fetch(provider.endpoint, {
+        const payload = provider.body(system, [{ role: "user", content: userContent }], model, maxOutput);
+        let response = await fetch(provider.endpoint, {
           method: "POST",
           headers: provider.headers(),
-          body: JSON.stringify(provider.body(system, [{ role: "user", content: userContent }], model, maxOutput)),
+          body: JSON.stringify(payload),
           signal: controller.signal,
         });
+
+        // Certains comptes refusent le paramètre « reasoning_effort » : on
+        // réessaie immédiatement sans lui plutôt que d'échouer.
+        if (response.status === 400 && "reasoning_effort" in payload) {
+          const preview = await response.clone().text();
+          if (/reasoning_effort|unrecognized|unknown (field|parameter)/i.test(preview)) {
+            const retryPayload: Record<string, unknown> = { ...payload };
+            delete retryPayload.reasoning_effort;
+            response = await fetch(provider.endpoint, {
+              method: "POST",
+              headers: provider.headers(),
+              body: JSON.stringify(retryPayload),
+              signal: controller.signal,
+            });
+          }
+        }
 
         if (!response.ok) {
           const raw = await response.text();

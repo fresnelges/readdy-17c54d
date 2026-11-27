@@ -8,6 +8,7 @@ import type { Notebook } from '@/pages/client/apps/notes/notesUtils';
 import DeckCard from './components/DeckCard';
 import GeneratorModal from './components/GeneratorModal';
 import QuizRunner from './components/QuizRunner';
+import SubjectProgress from './components/SubjectProgress';
 import {
   EMPTY_CARDS_STATE,
   INTERVALS,
@@ -18,8 +19,9 @@ import {
   type Deck,
   type FlashcardsState,
 } from './types';
-import { formatClock, quizFromDeck, subjectIcon, type Quiz, type QuizAttemptResult } from '@/lib/quizModel';
+import { buildTargetedQuiz, formatClock, quizFromDeck, subjectIcon, type Quiz, type QuizAttemptResult } from '@/lib/quizModel';
 import { loadQuizzesRemote, saveAttemptRemote, saveQuizRemote } from '@/lib/quizStore';
+import { exportQuizToPdf } from '@/lib/quizPdf';
 
 const STORAGE_KEY = 'client_flashcards_v2';
 
@@ -255,6 +257,8 @@ export default function ZifekFlashcardsPage() {
           score: payload.score,
           total: payload.total,
           at: new Date().toISOString(),
+          subject: quiz?.subject,
+          elapsedSeconds: payload.elapsedSeconds,
         },
         ...prev.results,
       ].slice(0, 40),
@@ -298,6 +302,21 @@ export default function ZifekFlashcardsPage() {
         answers: payload.answers,
       });
     }
+  };
+
+  // Révision ciblée : on relance uniquement les questions ratées.
+  const startTargetedRevision = (wrongIds: string[]) => {
+    if (!activeQuiz || wrongIds.length === 0) return;
+    const targeted = buildTargetedQuiz(activeQuiz, wrongIds);
+    if (targeted.questions.length === 0) return;
+    persistQuiz(targeted);
+    setActiveQuiz(targeted);
+    setMode('quiz');
+    setNotice(
+      `Révision ciblée : ${targeted.questions.length} question(s) ratée(s), chrono de ${formatClock(
+        targeted.durationSeconds,
+      )}.`,
+    );
   };
 
   const dueDecks = useMemo(
@@ -390,6 +409,8 @@ export default function ZifekFlashcardsPage() {
               quiz={activeQuiz}
               t={t}
               onComplete={completeQuiz}
+              onTargetedRetry={(wrongIds) => startTargetedRevision(wrongIds)}
+              onExportPdf={() => exportQuizToPdf(activeQuiz)}
               onExit={() => {
                 setMode(activeDeck ? 'deck' : 'home');
                 if (!activeDeck) setActiveQuiz(null);
@@ -535,6 +556,8 @@ export default function ZifekFlashcardsPage() {
                   </div>
                 </div>
               )}
+
+              <SubjectProgress results={data.results} quizzes={quizzes} />
 
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-sm font-bold font-heading text-foreground-950">{t('cards.decks')}</h2>
@@ -766,17 +789,26 @@ export default function ZifekFlashcardsPage() {
                           <span className="text-foreground-300">/</span>
                           <span className="capitalize">{quiz.difficulty}</span>
                         </div>
-                        <button
-                          onClick={() => {
-                            setActiveDeckId(null);
-                            setActiveQuiz(quiz);
-                            setMode('quiz');
-                          }}
-                          className="mt-2.5 flex items-center justify-center gap-1.5 rounded-full bg-foreground-950 px-3 py-2 text-[11px] font-semibold text-background-50 whitespace-nowrap cursor-pointer hover:bg-foreground-800"
-                        >
-                          <i className="ri-play-fill"></i>
-                          {t('quiz.launch')}
-                        </button>
+                        <div className="mt-2.5 flex items-center gap-1.5">
+                          <button
+                            onClick={() => {
+                              setActiveDeckId(null);
+                              setActiveQuiz(quiz);
+                              setMode('quiz');
+                            }}
+                            className="flex flex-1 items-center justify-center gap-1.5 rounded-full bg-foreground-950 px-3 py-2 text-[11px] font-semibold text-background-50 whitespace-nowrap cursor-pointer hover:bg-foreground-800"
+                          >
+                            <i className="ri-play-fill"></i>
+                            {t('quiz.launch')}
+                          </button>
+                          <button
+                            onClick={() => exportQuizToPdf(quiz)}
+                            title="Exporter en PDF"
+                            className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full border border-background-300/70 text-foreground-600 cursor-pointer hover:bg-background-100"
+                          >
+                            <i className="ri-file-pdf-2-line text-[13px]"></i>
+                          </button>
+                        </div>
                       </div>
                     ))}
                   </div>
