@@ -13,6 +13,7 @@ import {
   tagList,
   type BlogArticle,
 } from '@/lib/blog';
+import { blogCategoryPath, listVisibleBlogCategories } from '@/lib/blogCategories';
 
 const FALLBACK_COVER =
   'https://readdy.ai/api/search-image?query=Soft%20editorial%20still%20life%20of%20a%20desk%20with%20paper%20documents%20and%20warm%20beige%20tones%2C%20minimal%20modern%20photography%2C%20subtle%20shadows&width=1200&height=600&seq=blog-article-hero-2026&orientation=landscape';
@@ -22,6 +23,7 @@ export default function BlogArticlePage() {
   const [article, setArticle] = useState<BlogArticle | null>(null);
   const [related, setRelated] = useState<BlogArticle[]>([]);
   const [views, setViews] = useState(0);
+  const [categoryLink, setCategoryLink] = useState<{ name: string; to: string } | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -30,6 +32,7 @@ export default function BlogArticlePage() {
     (async () => {
       if (!slug) return;
       setLoading(true);
+      setCategoryLink(null);
       try {
         const found = await getArticleBySlug(slug);
         if (!alive) return;
@@ -47,6 +50,11 @@ export default function BlogArticlePage() {
           }
           const counts = await getVisitCounts();
           if (alive) setViews(counts.byArticle[found.id] || 0);
+          if (found.category_id != null) {
+            const categories = await listVisibleBlogCategories().catch(() => []);
+            const cat = categories.find((item) => Number(item.id) === Number(found.category_id));
+            if (alive && cat) setCategoryLink({ name: cat.nom, to: blogCategoryPath(cat) });
+          }
           const all = await listPublishedArticles(8);
           if (alive) setRelated(all.filter((a) => a.id !== found.id).slice(0, 3));
         }
@@ -121,6 +129,15 @@ export default function BlogArticlePage() {
                 )}
 
                 <div className="mt-5 pb-5 border-b border-background-200/70 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-foreground-500">
+                  {categoryLink && (
+                    <Link
+                      to={categoryLink.to}
+                      className="flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-accent-100 text-accent-900 font-semibold no-underline hover:bg-accent-200/70 transition-colors"
+                    >
+                      <i className="ri-price-tag-3-line"></i>
+                      {categoryLink.name}
+                    </Link>
+                  )}
                   <span className="flex items-center gap-1">
                     <i className="ri-calendar-line"></i>
                     {formatArticleDate(article.published_at || article.created_at)}

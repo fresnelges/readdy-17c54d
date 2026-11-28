@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
 import { useAppsT } from '@/lib/appsI18n';
 import AppShell from '@/pages/client/apps/components/AppShell';
@@ -8,6 +9,8 @@ import type { Notebook } from '@/pages/client/apps/notes/notesUtils';
 import DeckCard from './components/DeckCard';
 import GeneratorModal from './components/GeneratorModal';
 import QuizRunner from './components/QuizRunner';
+import QuizShareModal from './components/QuizShareModal';
+import QuizResultsPanel from './components/QuizResultsPanel';
 import SubjectProgress from './components/SubjectProgress';
 import {
   EMPTY_CARDS_STATE,
@@ -20,8 +23,9 @@ import {
   type FlashcardsState,
 } from './types';
 import { buildTargetedQuiz, formatClock, quizFromDeck, subjectIcon, type Quiz, type QuizAttemptResult } from '@/lib/quizModel';
-import { loadQuizzesRemote, saveAttemptRemote, saveQuizRemote } from '@/lib/quizStore';
+import { loadQuizParticipantCounts, loadQuizzesRemote, saveAttemptRemote, saveQuizRemote } from '@/lib/quizStore';
 import { exportQuizToPdf } from '@/lib/quizPdf';
+import { findQuizById } from '@/lib/publicQuiz';
 
 const STORAGE_KEY = 'client_flashcards_v2';
 
@@ -45,6 +49,12 @@ export default function ZifekFlashcardsPage() {
   const [notebooks, setNotebooks] = useState<Notebook[]>([]);
   const [notebooksLoading, setNotebooksLoading] = useState(false);
   const [selectedNotebookId, setSelectedNotebookId] = useState('');
+  // Quiz ouvert depuis un lien partagé (/quiz/<utilisateur>/<id>).
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [shareQuiz, setShareQuiz] = useState<Quiz | null>(null);
+  const [resultsQuiz, setResultsQuiz] = useState<Quiz | null>(null);
+  const [sharedLoading, setSharedLoading] = useState(false);
+  const [participantCounts, setParticipantCounts] = useState<Record<string, { attempts: number; participants: number }>>({});
 
   const activeDeck = data.decks.find((deck) => deck.id === activeDeckId) || null;
   const quizzes = data.quizzes || [];
@@ -61,6 +71,23 @@ export default function ZifekFlashcardsPage() {
     );
     return totals.total > 0 ? Math.round((totals.score / totals.total) * 100) : 0;
   }, [data.results]);
+
+  // Nombre de personnes ayant répondu à chaque quiz (calcul backend).
+  const quizIdsKey = useMemo(() => quizzes.map((quiz) => quiz.id).sort().join('|'), [quizzes]);
+  useEffect(() => {
+    if (!ready || !user || !quizIdsKey) return undefined;
+    let cancelled = false;
+    loadQuizParticipantCounts(user.id)
+      .then((counts) => {
+        if (!cancelled) setParticipantCounts(counts);
+      })
+      .catch(() => {
+        /* compteurs non bloquants */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [ready, user, quizIdsKey]);
 
   // Brouillon de quiz préparé depuis Zifek Notes (ou Study AI).
   useEffect(() => {
@@ -89,6 +116,40 @@ export default function ZifekFlashcardsPage() {
     () => notebooks.find((nb) => nb.id === selectedNotebookId) || null,
     [notebooks, selectedNotebookId],
   );
+
+  // ── Quiz reçu par lien (membre connecté) ─────────────────────
+  // Le lien public redirige ici quand la session Zifek est ouverte :
+  // le quiz s'ouvre directement, sans repasser par la page publique.
+  useEffect(() => {
+    if (!ready || !user) return;
+    const sharedId = (searchParams.get('quiz') || '').trim();
+    if (!sharedId) return;
+    let cancelled = false;
+    setSharedLoading(true);
+    findQuizById(sharedId)
+      .then((found) => {
+        if (cancelled) return;
+        if (found) {
+          setActiveDeckId(null);
+          setActiveQuiz(found);
+          setMode('quiz');
+          setNotice(`Quiz partagé « ${found.title} » · ${found.questions.length} questions.`);
+        } else {
+          setNotice('Ce quiz partagé est introuvable ou a été supprimé.');
+        }
+        const next = new URLSearchParams(searchParams);
+        next.delete('quiz');
+        next.delete('u');
+        next.delete('start');
+        setSearchParams(next, { replace: true });
+      })
+      .finally(() => {
+        if (!cancelled) setSharedLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [ready, user, searchParams, setSearchParams]);
 
   // Récupération des quiz enregistrés dans le Backend (autre appareil,
   // autre navigateur). On complète la liste locale sans rien écraser.
@@ -300,7 +361,11 @@ export default function ZifekFlashcardsPage() {
         elapsedSeconds: payload.elapsedSeconds,
         finishedReason: payload.finishedReason,
         answers: payload.answers,
-      });
+      }).then(() => loadQuizParticipantCounts(user.id))
+        .then((counts) => setParticipantCounts(counts))
+        .catch(() => {
+          /* les compteurs se rafraîchiront au prochain chargement */
+        });
     }
   };
 
@@ -789,6 +854,24 @@ export default function ZifekFlashcardsPage() {
                           <span className="text-foreground-300">/</span>
                           <span className="capitalize">{quiz.difficulty}</span>
                         </div>
+                        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${(participantCounts[quiz.id]?.participants || 0) > 0 ? 'bg-accent-100 text-accent-900' : 'bg-background-100 text-foreground-500'}`}
+                            title="Nombre de personnes ayant répondu à ce quiz"
+                          >
+                            <i className="ri-group-line text-[11px]"></i>
+                            {participantCounts[quiz.id]?.participants || 0}
+                            <span className="font-medium">
+                              {(participantCounts[quiz.id]?.participants || 0) > 1 ? 'participants' : 'participant'}
+                            </span>
+                          </span>
+                          {(participantCounts[quiz.id]?.attempts || 0) > (participantCounts[quiz.id]?.participants || 0) && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-background-100 px-2 py-0.5 text-[10px] text-foreground-500">
+                              <i className="ri-refresh-line text-[10px]"></i>
+                              {participantCounts[quiz.id]?.attempts} réponses
+                            </span>
+                          )}
+                        </div>
                         <div className="mt-2.5 flex items-center gap-1.5">
                           <button
                             onClick={() => {
@@ -800,6 +883,20 @@ export default function ZifekFlashcardsPage() {
                           >
                             <i className="ri-play-fill"></i>
                             {t('quiz.launch')}
+                          </button>
+                          <button
+                            onClick={() => setShareQuiz(quiz)}
+                            title="Partager le quiz"
+                            className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full border border-accent-300/70 bg-accent-50 text-accent-800 cursor-pointer hover:bg-accent-100"
+                          >
+                            <i className="ri-share-line text-[13px]"></i>
+                          </button>
+                          <button
+                            onClick={() => setResultsQuiz(quiz)}
+                            title="Réponses reçues"
+                            className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full border border-secondary-300/70 bg-secondary-50 text-secondary-800 cursor-pointer hover:bg-secondary-100"
+                          >
+                            <i className="ri-bar-chart-box-line text-[13px]"></i>
                           </button>
                           <button
                             onClick={() => exportQuizToPdf(quiz)}
@@ -843,6 +940,30 @@ export default function ZifekFlashcardsPage() {
             </div>
           )}
         </div>
+      )}
+
+      {sharedLoading && (
+        <div className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[65] flex items-center gap-2 px-4 py-2.5 rounded-full bg-foreground-950 text-background-50 text-[11px] font-medium">
+          <i className="ri-loader-4-line animate-spin"></i>
+          Ouverture du quiz partagé…
+        </div>
+      )}
+
+      {shareQuiz && user && (
+        <QuizShareModal
+          quiz={shareQuiz}
+          username={user.user_name || ''}
+          creatorName={user.name || ''}
+          onClose={() => setShareQuiz(null)}
+        />
+      )}
+
+      {resultsQuiz && user && (
+        <QuizResultsPanel
+          quiz={resultsQuiz}
+          ownerId={user.id}
+          onClose={() => setResultsQuiz(null)}
+        />
       )}
 
       {generatorOpen && user && (

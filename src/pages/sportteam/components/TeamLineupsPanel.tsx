@@ -5,6 +5,7 @@ import {
   type LineupSlot,
   type TeamPlayer,
 } from '@/lib/sportTeam';
+import LineupPitch from '@/pages/sportteam/components/LineupPitch';
 
 interface TeamLineupsPanelProps {
   lineups: Lineup[];
@@ -50,9 +51,6 @@ export default function TeamLineupsPanel({
     if (!formOpen) return;
     setSlots((prev) => buildSlots(formation).map((slot, index) => ({ ...slot, playerId: prev[index]?.playerId ?? null })));
   }, [formation, formOpen]);
-
-  const playerName = (id: number | null) =>
-    players.find((p) => p.id === Number(id))?.full_name || 'Poste libre';
 
   const openCreate = () => {
     setEditingId(null);
@@ -168,23 +166,8 @@ export default function TeamLineupsPanel({
                   </button>
                 </div>
               </div>
-              <div className="p-3 bg-secondary-50/60 space-y-1.5">
-                {lineup.slots.map((slot, index) => (
-                  <div key={`${lineup.id}-${index}`} className="flex items-center gap-2">
-                    <span className="w-24 text-[10px] font-semibold text-foreground-500 uppercase tracking-wide truncate">
-                      {slot.position}
-                    </span>
-                    <span
-                      className={`flex-1 min-w-0 px-2 py-1 rounded-md text-[11px] truncate ${
-                        slot.playerId
-                          ? 'bg-background-50 text-foreground-900 font-medium'
-                          : 'bg-background-100/70 text-foreground-400 italic'
-                      }`}
-                    >
-                      {playerName(slot.playerId)}
-                    </span>
-                  </div>
-                ))}
+              <div className="p-2.5">
+                <LineupPitch formation={lineup.formation || '4-4-2'} slots={lineup.slots} players={players} />
               </div>
             </div>
           ))}

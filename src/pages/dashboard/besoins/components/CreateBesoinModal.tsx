@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { supabase } from '@/lib/supabase';
 import { parseMoneyInput } from '@/lib/subscriptionPlans';
 import type { BesoinCategorie, BesoinInput } from '@/lib/besoins';
 
@@ -11,16 +12,88 @@ interface Props {
 
 const CURRENCIES = ['MAD', 'EUR', 'USD', 'XOF', 'XAF'];
 
-/** Création d'un besoin : titre, description courte, catégorie, zone, budget. */
+interface PaysRow {
+  id: number;
+  nom: string;
+}
+
+interface VilleRow {
+  id: number;
+  nom: string;
+}
+
+const selectClass =
+  'w-full px-3 py-2.5 bg-background-100 border border-background-200/70 rounded-lg text-sm text-foreground-900 focus:outline-none focus:border-primary-300 cursor-pointer disabled:opacity-60';
+
+/** Création d'un besoin : titre, description, catégorie, pays/ville, budget. */
 export default function CreateBesoinModal({ categories, monaie, onClose, onSubmit }: Props) {
   const [titre, setTitre] = useState('');
   const [description, setDescription] = useState('');
   const [categorieId, setCategorieId] = useState<string>(categories[0] ? String(categories[0].id) : '');
-  const [ville, setVille] = useState('');
+  const [paysId, setPaysId] = useState('');
+  const [villeId, setVilleId] = useState('');
+  const [paysList, setPaysList] = useState<PaysRow[]>([]);
+  const [villes, setVilles] = useState<VilleRow[]>([]);
+  const [loadingGeo, setLoadingGeo] = useState(true);
   const [budgetText, setBudgetText] = useState('');
   const [devise, setDevise] = useState(CURRENCIES.includes(monaie) ? monaie : 'MAD');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+
+  // Pays depuis la base de données.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const { data } = await supabase
+          .from('pays')
+          .select('id, nom_pays')
+          .order('nom_pays', { ascending: true });
+        if (cancelled) return;
+        const rows = ((data as { id: number; nom_pays: string | null }[] | null) || [])
+          .map((row) => ({ id: Number(row.id), nom: String(row.nom_pays || '') }))
+          .filter((row) => row.nom);
+        setPaysList(rows);
+      } catch {
+        if (!cancelled) setPaysList([]);
+      } finally {
+        if (!cancelled) setLoadingGeo(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Villes du pays sélectionné.
+  useEffect(() => {
+    if (!paysId) {
+      setVilles([]);
+      setVilleId('');
+      return undefined;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const { data } = await supabase
+          .from('ville')
+          .select('id, nom_ville')
+          .eq('id_pays', Number(paysId))
+          .order('nom_ville', { ascending: true });
+        if (cancelled) return;
+        const rows = ((data as { id: number; nom_ville: string | null }[] | null) || [])
+          .map((row) => ({ id: Number(row.id), nom: String(row.nom_ville || '') }))
+          .filter((row) => row.nom);
+        setVilles(rows);
+        setVilleId('');
+      } catch {
+        if (!cancelled) setVilles([]);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [paysId]);
 
   const submit = async () => {
     if (!titre.trim()) {
@@ -31,12 +104,15 @@ export default function CreateBesoinModal({ categories, monaie, onClose, onSubmi
     setError('');
     try {
       const matched = categories.find((c) => String(c.id) === categorieId);
+      const paysNom = paysList.find((p) => String(p.id) === paysId)?.nom || '';
+      const villeNom = villes.find((v) => String(v.id) === villeId)?.nom || '';
+      const zone = [villeNom, paysNom].filter(Boolean).join(', ');
       await onSubmit({
         titre: titre.trim(),
         description: description.trim(),
         categorie: matched?.nom || '',
         categorieId: matched ? matched.id : null,
-        ville: ville.trim(),
+        ville: zone,
         budget: budgetText.trim() ? parseMoneyInput(budgetText) : null,
         monaie: devise,
       });
@@ -93,7 +169,7 @@ export default function CreateBesoinModal({ categories, monaie, onClose, onSubmi
               <select
                 value={categorieId}
                 onChange={(e) => setCategorieId(e.target.value)}
-                className="w-full px-3 py-2.5 bg-background-100 border border-background-200/70 rounded-lg text-sm text-foreground-900 focus:outline-none focus:border-primary-300 cursor-pointer"
+                className={selectClass}
               >
                 <option value="">Tous les professionnels</option>
                 {categories.map((c) => (
@@ -102,15 +178,36 @@ export default function CreateBesoinModal({ categories, monaie, onClose, onSubmi
               </select>
             </div>
             <div>
-              <label className="block text-xs font-medium text-foreground-600 mb-1.5">Ville / zone</label>
-              <input
-                type="text"
-                value={ville}
-                onChange={(e) => setVille(e.target.value)}
-                placeholder="ex. Brazzaville"
-                className="w-full px-3 py-2.5 bg-background-100 border border-background-200/70 rounded-lg text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300"
-              />
+              <label className="block text-xs font-medium text-foreground-600 mb-1.5">Pays</label>
+              <select
+                value={paysId}
+                onChange={(e) => setPaysId(e.target.value)}
+                className={selectClass}
+                disabled={loadingGeo}
+              >
+                <option value="">{loadingGeo ? 'Chargement…' : 'Tous les pays'}</option>
+                {paysList.map((p) => (
+                  <option key={p.id} value={p.id}>{p.nom}</option>
+                ))}
+              </select>
             </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-foreground-600 mb-1.5">Ville / zone</label>
+            <select
+              value={villeId}
+              onChange={(e) => setVilleId(e.target.value)}
+              className={selectClass}
+              disabled={!paysId || villes.length === 0}
+            >
+              <option value="">
+                {!paysId ? 'Choisissez d’abord un pays' : villes.length === 0 ? 'Aucune ville enregistrée' : 'Toutes les villes'}
+              </option>
+              {villes.map((v) => (
+                <option key={v.id} value={v.id}>{v.nom}</option>
+              ))}
+            </select>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -130,7 +227,7 @@ export default function CreateBesoinModal({ categories, monaie, onClose, onSubmi
               <select
                 value={devise}
                 onChange={(e) => setDevise(e.target.value)}
-                className="w-full px-3 py-2.5 bg-background-100 border border-background-200/70 rounded-lg text-sm text-foreground-900 focus:outline-none focus:border-primary-300 cursor-pointer"
+                className={selectClass}
               >
                 {CURRENCIES.map((c) => (
                   <option key={c} value={c}>{c}</option>

@@ -86,6 +86,32 @@ export async function saveAttemptRemote(params: {
   }
 }
 
+export interface QuizParticipantStats {
+  attempts: number;
+  participants: number;
+}
+
+/**
+ * Nombre de personnes ayant répondu à chaque quiz du créateur.
+ * Le calcul est fait côté backend (les visiteurs non inscrits n'ont pas
+ * accès en lecture à la table des tentatives).
+ */
+export async function loadQuizParticipantCounts(
+  userId?: number,
+): Promise<Record<string, QuizParticipantStats>> {
+  if (!userId) return {};
+  try {
+    const { data, error } = await supabase.functions.invoke('zifek-public-quiz', {
+      body: { action: 'counts', callerId: userId },
+    });
+    if (error) return {};
+    const payload = (data || {}) as { counts?: Record<string, QuizParticipantStats> };
+    return payload.counts || {};
+  } catch {
+    return {};
+  }
+}
+
 export async function loadQuizzesRemote(userId?: number): Promise<Quiz[]> {
   if (!userId) return [];
   try {

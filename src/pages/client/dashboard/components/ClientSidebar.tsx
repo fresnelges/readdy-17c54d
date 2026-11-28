@@ -11,6 +11,7 @@ export type ClientSidebarTab =
   | 'store'
   | 'wallet'
   | 'favorites'
+  | 'community'
   | 'chat'
   | 'messages'
   | 'orders'
@@ -68,6 +69,7 @@ export default function ClientSidebar({
     { id: 'orders', icon: 'ri-shopping-bag-3-line', label: 'Mes commandes' },
     { id: 'messages', icon: 'ri-chat-smile-3-line', label: 'Messages' },
     { id: 'favorites', icon: 'ri-heart-3-line', label: 'Mes favoris' },
+    { id: 'community', icon: 'ri-group-line', label: 'Communautés' },
     { id: 'wallet', icon: 'ri-wallet-3-line', label: 'Mon portefeuille' },
     { id: 'documents', icon: 'ri-file-text-line', label: 'Mes documents' },
     { id: 'profile', icon: 'ri-user-settings-line', label: 'Mon profil' },

@@ -12,6 +12,7 @@ import {
   type BlogArticle,
   type VisitCounts,
 } from '@/lib/blog';
+import { blogCategoryPath, listVisibleBlogCategories, type BlogCategory } from '@/lib/blogCategories';
 
 const FALLBACK_COVER =
   'https://readdy.ai/api/search-image?query=Minimal%20editorial%20workspace%20flatlay%20with%20notebook%20and%20warm%20neutral%20tones%2C%20soft%20daylight%2C%20clean%20modern%20composition%2C%20high%20detail&width=800&height=500&seq=blog-fallback-cover-2026&orientation=landscape';
@@ -23,15 +24,21 @@ export default function BlogPage() {
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [tag, setTag] = useState<string>('all');
+  const [categories, setCategories] = useState<BlogCategory[]>([]);
 
   useEffect(() => {
     let alive = true;
     (async () => {
       try {
-        const [list, visits] = await Promise.all([listPublishedArticles(), getVisitCounts()]);
+        const [list, visits, cats] = await Promise.all([
+          listPublishedArticles(),
+          getVisitCounts(),
+          listVisibleBlogCategories().catch(() => [] as BlogCategory[]),
+        ]);
         if (!alive) return;
         setArticles(list);
         setCounts(visits);
+        setCategories(cats);
       } catch (err) {
         if (alive) setError(err instanceof Error ? err.message : 'Impossible de charger le blog.');
       } finally {
@@ -58,6 +65,11 @@ export default function BlogPage() {
       return `${a.title} ${a.excerpt || ''} ${a.tags || ''}`.toLowerCase().includes(q);
     });
   }, [articles, search, tag]);
+
+  const categoryName = (id: number | null): string => {
+    if (id == null) return '';
+    return categories.find((category) => category.id === Number(id))?.nom || '';
+  };
 
   const featured = filtered[0];
   const rest = filtered.slice(1);
@@ -105,12 +117,33 @@ export default function BlogPage() {
               onChange={(e) => setTag(e.target.value)}
               className="px-3 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-700 cursor-pointer focus:outline-none"
             >
-              <option value="all">Toutes les catégories</option>
+              <option value="all">Tous les mots-clés</option>
               {tags.map((t) => (
                 <option key={t} value={t}>{t}</option>
               ))}
             </select>
           </div>
+
+          {categories.length > 0 && (
+            <div className="mt-4 flex flex-wrap items-center gap-1.5">
+              <Link
+                to="/blog"
+                className="px-3 py-1.5 rounded-full text-[11px] font-semibold whitespace-nowrap no-underline bg-primary-500 text-background-50"
+              >
+                Tous les articles
+              </Link>
+              {categories.map((category) => (
+                <Link
+                  key={category.id}
+                  to={blogCategoryPath(category)}
+                  className="px-3 py-1.5 rounded-full text-[11px] font-semibold whitespace-nowrap no-underline bg-background-50 text-foreground-700 border border-background-200/70 hover:bg-background-200/40 transition-colors"
+                  title={`Tous les articles de la catégorie ${category.nom}`}
+                >
+                  {category.nom}
+                </Link>
+              ))}
+            </div>
+          )}
         </div>
       </header>
 
@@ -156,6 +189,12 @@ export default function BlogPage() {
                       <p className="mt-3 text-sm text-foreground-600 leading-relaxed line-clamp-3">{featured.excerpt}</p>
                     )}
                     <div className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-foreground-500">
+                      {categoryName(featured.category_id) && (
+                        <span className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-accent-100 text-accent-900 font-semibold">
+                          <i className="ri-price-tag-3-line"></i>
+                          {categoryName(featured.category_id)}
+                        </span>
+                      )}
                       <span className="flex items-center gap-1">
                         <i className="ri-calendar-line"></i>
                         {formatArticleDate(featured.published_at || featured.created_at)}
@@ -190,6 +229,11 @@ export default function BlogPage() {
                     </div>
                     <div className="p-4 md:p-5 flex-1 flex flex-col">
                       <div className="flex flex-wrap gap-1.5 mb-2">
+                        {categoryName(a.category_id) && (
+                          <span className="px-2 py-0.5 rounded-full bg-accent-100 text-accent-900 text-[10px] font-semibold">
+                            {categoryName(a.category_id)}
+                          </span>
+                        )}
                         {tagList(a.tags).slice(0, 2).map((t) => (
                           <span key={t} className="px-2 py-0.5 rounded-full bg-secondary-100 text-secondary-900 text-[10px] font-semibold">
                             {t}

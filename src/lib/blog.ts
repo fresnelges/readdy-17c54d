@@ -45,6 +45,19 @@ export async function listPublishedArticles(limit = 60): Promise<BlogArticle[]> 
   return (data || []) as BlogArticle[];
 }
 
+/** Articles publiés d'une catégorie (page publique /blog/categorie/...). */
+export async function listPublishedArticlesByCategory(categoryId: number, limit = 60): Promise<BlogArticle[]> {
+  const { data, error } = await supabase
+    .from('blog_articles')
+    .select('id, title, slug, excerpt, content, cover_image, tags, status, published_at, created_at, updated_at, category_id, idcommerce, author_id')
+    .eq('status', 'published')
+    .eq('category_id', categoryId)
+    .order('published_at', { ascending: false })
+    .limit(limit);
+  if (error) throw error;
+  return (data || []) as BlogArticle[];
+}
+
 /** Articles publiés d'un commerce (blog de sa boutique). */
 export async function listPublishedArticlesForCommerce(commerceId: number, limit = 60): Promise<BlogArticle[]> {
   const { data, error } = await supabase

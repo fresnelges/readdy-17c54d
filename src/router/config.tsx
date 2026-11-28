@@ -236,6 +236,7 @@ import FinanceParametresPage from "../pages/dashboard/finance/parametres/page";
 import PaymentReturnPage from "../pages/paiement/retour/page";
 import BlogPage from "../pages/public/BlogPage";
 import BlogArticlePage from "../pages/public/BlogArticlePage";
+import BlogCategoryPage from "../pages/public/BlogCategoryPage";
 import DocumentationPage from "../pages/public/DocumentationPage";
 import ApiPage from "../pages/public/ApiPage";
 import CommunityPage from "../pages/public/CommunityPage";
@@ -248,6 +249,9 @@ import CommunityDirectoryPage from "../pages/public/CommunityDirectoryPage";
 import CommunityDetailPage from "../pages/public/CommunityDetailPage";
 import WorldLife3DPage from "../pages/dashboard/world-life-3d/page";
 import WorldLifeDemoPage from "../pages/public/WorldLifeDemoPage";
+import PublicQuizPage from "../pages/public/PublicQuizPage";
+import BlogEditorPage from "../pages/dashboard/blog/edit/page";
+import BlogCategoriesPage from "../pages/dashboard/blog/categories/page";
 
 const routes: RouteObject[] = [
   {
@@ -270,9 +274,19 @@ const routes: RouteObject[] = [
     path: "/blog",
     element: <BlogPage />,
   },
+  // ── Catégorie d'articles (URL dédiée pour le référencement) ──
+  {
+    path: "/blog/categorie/:slug",
+    element: <BlogCategoryPage />,
+  },
   {
     path: "/blog/:slug",
     element: <BlogArticlePage />,
+  },
+  // ── Quiz partagé (accessible sans compte) ──────────────────
+  {
+    path: "/quiz/:username/:quizId",
+    element: <PublicQuizPage />,
   },
   {
     path: "/documentation",
@@ -661,6 +675,9 @@ const routes: RouteObject[] = [
       { path: "missions", element: <DashboardMissionsPage /> },
       { path: "missions/:id", element: <MissionDetailPage /> },
       { path: "blog", element: <MerchantBlogPage /> },
+      { path: "blog/new", element: <BlogEditorPage /> },
+      { path: "blog/categories", element: <BlogCategoriesPage /> },
+      { path: "blog/:id/edit", element: <BlogEditorPage /> },
       { path: "temoignages", element: <MerchantTestimonialsPage /> },
       { path: "community", element: <CommunityManagePage /> },
       { path: "events", element: <DashboardEventsPage /> },

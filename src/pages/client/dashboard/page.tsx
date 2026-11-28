@@ -30,6 +30,7 @@ import ClientAppStoreTab from './components/ClientAppStoreTab';
 import MobileBottomNav from '@/components/feature/MobileBottomNav';
 import ClientAssistantDock from '@/components/feature/ClientAssistantDock';
 import FavoritesTab from './components/FavoritesTab';
+import CommunitySearchTab from './components/CommunitySearchTab';
 import ProfileLocationCard from './components/ProfileLocationCard';
 import AccountSettingsTab from './components/AccountSettingsTab';
 import CreditRemindersBanner from '@/components/feature/CreditRemindersBanner';
@@ -62,7 +63,7 @@ export default function ClientDashboardPage() {
   const { tab: routeTab } = useParams<{ tab?: string }>();
   const [searchParams] = useSearchParams();
   const requestedTab = (routeTab || searchParams.get('tab') || '').trim();
-  const allowedTabs = ['overview', 'etudes', 'files', 'downloads', 'closet', 'outfits', 'planning', 'chat', 'messages', 'profile', 'settings', 'orders', 'payments', 'store', 'wallet', 'favorites', 'besoins', 'missions', 'revenues', 'partenaire', 'courses', 'packs', 'appstore', 'mes-applis'] as const;
+  const allowedTabs = ['overview', 'etudes', 'files', 'downloads', 'closet', 'outfits', 'planning', 'chat', 'messages', 'profile', 'settings', 'orders', 'payments', 'store', 'wallet', 'favorites', 'besoins', 'missions', 'revenues', 'partenaire', 'courses', 'packs', 'appstore', 'mes-applis', 'community'] as const;
   type ClientTab = (typeof allowedTabs)[number];
   const initialTab: ClientTab = (allowedTabs as readonly string[]).includes(requestedTab)
     ? (requestedTab as ClientTab)
@@ -356,6 +357,8 @@ export default function ClientDashboardPage() {
             {activeTab === 'wallet' && <ClientWalletTab onOpenChat={() => setActiveTab('chat')} />}
 
             {activeTab === 'favorites' && <FavoritesTab />}
+
+            {activeTab === 'community' && <CommunitySearchTab user={user} />}
 
             {activeTab === 'closet' && <ClosetTab />}
 

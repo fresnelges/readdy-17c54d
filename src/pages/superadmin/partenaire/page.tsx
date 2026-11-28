@@ -64,12 +64,16 @@ export default function SuperAdminPartnerPage() {
 
   const load = useCallback(async () => {
     setLoading(true);
-    try {
-      const [settingsValue, requestsValue, tutorialsValue] = await Promise.all([
-        fetchPartnerSettings(),
-        listPartnerRequests(),
-        listTutorials(),
-      ]);
+    // Chaque requête est isolée : un échec sur les réglages ou les tutoriels
+    // ne doit JAMAIS empêcher l'affichage des demandes reçues.
+    const [settingsResult, requestsResult, tutorialsResult] = await Promise.allSettled([
+      fetchPartnerSettings(),
+      listPartnerRequests(),
+      listTutorials(),
+    ]);
+
+    if (settingsResult.status === 'fulfilled') {
+      const settingsValue = settingsResult.value;
       setSettings(settingsValue);
       setSettingsDraft({
         title: settingsValue.title,
@@ -78,11 +82,19 @@ export default function SuperAdminPartnerPage() {
         isOpen: settingsValue.isOpen,
         levels: settingsValue.levels,
       });
-      setRequests(requestsValue);
-      setTutorials(tutorialsValue);
+    }
 
-      const ids = Array.from(new Set(requestsValue.map((row) => row.userId).filter((id) => id > 0)));
-      if (ids.length > 0) {
+    const requestsValue = requestsResult.status === 'fulfilled' ? requestsResult.value : [];
+    setRequests(requestsValue);
+    setTutorials(tutorialsResult.status === 'fulfilled' ? tutorialsResult.value : []);
+
+    if (requestsResult.status === 'rejected') {
+      setNotice('Les demandes n’ont pas pu être chargées. Réessayez.');
+    }
+
+    const ids = Array.from(new Set(requestsValue.map((row) => row.userId).filter((id) => id > 0)));
+    if (ids.length > 0) {
+      try {
         const { data } = await supabase
           .from('users')
           .select('id, name, nomcommerce, email, user_name')
@@ -92,12 +104,12 @@ export default function SuperAdminPartnerPage() {
           map[Number(row.id)] = row;
         });
         setUsers(map);
+      } catch {
+        /* le nom du compte reste affiché sous la forme « Compte #id » */
       }
-    } catch {
-      setNotice('Impossible de charger les données du programme.');
-    } finally {
-      setLoading(false);
     }
+
+    setLoading(false);
   }, []);
 
   useEffect(() => {
@@ -334,6 +346,11 @@ export default function SuperAdminPartnerPage() {
                     <p><span className="text-foreground-400">Audience :</span> <span className="text-foreground-800">{row.audience || 0}</span></p>
                     <p><span className="text-foreground-400">Téléphone :</span> <span className="text-foreground-800">{row.phone || '—'}</span></p>
                   </div>
+                  <p className="mt-1.5 text-[10px] text-foreground-400">
+                    <i className="ri-calendar-line mr-1"></i>
+                    Demande reçue le{' '}
+                    {row.createdAt ? new Date(row.createdAt).toLocaleDateString('fr-FR') : '—'}
+                  </p>
                   {row.motivation && (
                     <p className="mt-2 rounded-lg bg-background-100/70 px-3 py-2 text-[11px] leading-relaxed text-foreground-700">
                       {row.motivation}

@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
-import { ensurePersonalCode, fetchReferralStat, type ReferralStat } from '@/lib/referralCode';
+import {
+  ensurePersonalCode,
+  fetchReferralFilleuls,
+  fetchReferralStat,
+  type ReferralFilleul,
+  type ReferralStat,
+} from '@/lib/referralCode';
 import {
   fetchMyPartnerRequest,
   fetchPartnerSettings,
@@ -30,6 +36,7 @@ export default function ZifekPartnerSpace({ embedded = false }: Props) {
   const [tutorials, setTutorials] = useState<PartnerTutorial[]>([]);
   const [stat, setStat] = useState<ReferralStat | null>(null);
   const [code, setCode] = useState('');
+  const [filleuls, setFilleuls] = useState<ReferralFilleul[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -51,8 +58,12 @@ export default function ZifekPartnerSpace({ embedded = false }: Props) {
       setSettings(settingsValue);
       setTutorials(tutorialsValue);
       if (userId) {
-        const [myRequest] = await Promise.all([fetchMyPartnerRequest(userId)]);
+        const [myRequest, filleulList] = await Promise.all([
+          fetchMyPartnerRequest(userId),
+          fetchReferralFilleuls(userId),
+        ]);
         setRequest(myRequest);
+        setFilleuls(filleulList);
         const personalCode = await ensurePersonalCode({
           userId,
           userName: user?.user_name,
@@ -106,6 +117,22 @@ export default function ZifekPartnerSpace({ embedded = false }: Props) {
       setCopied(false);
     }
   };
+
+  const shareUrl = useMemo(() => {
+    if (!code || typeof window === 'undefined') return '';
+    return `${window.location.origin}/register-client?ref=${encodeURIComponent(code)}`;
+  }, [code]);
+
+  const shareMessage = useMemo(
+    () =>
+      `Rejoins Zifek avec mon code ${code || ''} et développe ton activité en ligne : ${shareUrl}`,
+    [code, shareUrl],
+  );
+
+  const whatsappHref = `https://wa.me/?text=${encodeURIComponent(shareMessage)}`;
+  const emailHref = `mailto:?subject=${encodeURIComponent('Rejoins Zifek avec mon code')}&body=${encodeURIComponent(
+    shareMessage,
+  )}`;
 
   const submit = async () => {
     if (!userId) return;
@@ -274,6 +301,29 @@ export default function ZifekPartnerSpace({ embedded = false }: Props) {
               </button>
             </div>
 
+            {/* Partage du code par WhatsApp et e-mail */}
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-foreground-400">
+                Partager
+              </span>
+              <a
+                href={whatsappHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-full bg-accent-500 px-3 py-1.5 text-[11px] font-semibold text-background-50 no-underline whitespace-nowrap hover:bg-accent-600"
+              >
+                <i className="ri-whatsapp-line"></i>
+                WhatsApp
+              </a>
+              <a
+                href={emailHref}
+                className="inline-flex items-center gap-1.5 rounded-full bg-secondary-100 px-3 py-1.5 text-[11px] font-semibold text-secondary-900 no-underline whitespace-nowrap hover:bg-secondary-200/70"
+              >
+                <i className="ri-mail-send-line"></i>
+                E-mail
+              </a>
+            </div>
+
             {/* Nombre de personnes arrivées grâce au code de parrainage */}
             <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
               <div className="flex items-center gap-3 rounded-xl bg-accent-100/70 px-4 py-3">
@@ -305,6 +355,76 @@ export default function ZifekPartnerSpace({ embedded = false }: Props) {
                 </span>
               </div>
             </div>
+
+            {/* Historique détaillé des filleuls */}
+            {filleuls.length > 0 && (
+              <div className="mt-3 overflow-hidden rounded-xl border border-background-200/60">
+                <div className="flex items-center justify-between gap-2 border-b border-background-200/50 bg-background-100/50 px-4 py-2.5">
+                  <h3 className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-foreground-600">
+                    <i className="ri-group-line text-accent-600"></i>
+                    Historique de mes filleuls ({filleuls.length})
+                  </h3>
+                  <span className="text-[10px] text-foreground-400">Inscription · Abonnement</span>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[520px] text-left">
+                    <thead>
+                      <tr className="text-[10px] uppercase tracking-wider text-foreground-400">
+                        <th className="px-4 py-2 font-semibold">Filleul</th>
+                        <th className="px-3 py-2 font-semibold">Inscription</th>
+                        <th className="px-3 py-2 font-semibold">Abonnement</th>
+                        <th className="px-4 py-2 text-right font-semibold">Montant</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-background-200/40">
+                      {filleuls.map((filleul) => (
+                        <tr key={filleul.id} className="hover:bg-background-100/40">
+                          <td className="px-4 py-2.5">
+                            <div className="flex items-center gap-2">
+                              <span className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-full bg-secondary-100 text-[10px] font-bold text-secondary-900">
+                                {filleul.name.charAt(0).toUpperCase()}
+                              </span>
+                              <div className="min-w-0">
+                                <p className="truncate text-xs font-semibold text-foreground-900">{filleul.name}</p>
+                                {filleul.email && (
+                                  <p className="truncate text-[10px] text-foreground-400">{filleul.email}</p>
+                                )}
+                              </div>
+                            </div>
+                          </td>
+                          <td className="px-3 py-2.5 text-[11px] text-foreground-600 whitespace-nowrap">
+                            {filleul.inscription
+                              ? new Date(filleul.inscription).toLocaleDateString('fr-FR')
+                              : '—'}
+                          </td>
+                          <td className="px-3 py-2.5">
+                            <span
+                              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold whitespace-nowrap ${
+                                filleul.subscriptionState === 'active'
+                                  ? 'bg-accent-100 text-accent-900'
+                                  : filleul.subscriptionState === 'pending'
+                                    ? 'bg-secondary-100 text-secondary-900'
+                                    : 'bg-background-200/70 text-foreground-600'
+                              }`}
+                            >
+                              {filleul.subscriptionLabel}
+                            </span>
+                            {filleul.plan && (
+                              <span className="ml-1 text-[10px] text-foreground-400">{filleul.plan}</span>
+                            )}
+                          </td>
+                          <td className="px-4 py-2.5 text-right text-[11px] font-semibold text-foreground-800 whitespace-nowrap">
+                            {filleul.montant > 0
+                              ? `${filleul.montant.toLocaleString('fr-FR')} ${user?.monaie || 'MAD'}`
+                              : '—'}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
           </section>
 
           {/* Espace partenaire (accès complet une fois accepté) */}
@@ -496,7 +616,7 @@ export default function ZifekPartnerSpace({ embedded = false }: Props) {
                 </p>
               </div>
             ) : (
-              <div className="grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1fr)_320px]">
+              <div className="grid grid-cols-1 gap-3">
                 {/* Lecteur vidéo intégré : la vidéo se regarde sur place */}
                 {activeTutorial && (
                   <div className="overflow-hidden rounded-2xl border border-background-200/60 bg-background-50">
@@ -555,21 +675,21 @@ export default function ZifekPartnerSpace({ embedded = false }: Props) {
                   </div>
                 )}
 
-                {/* Liste des tutoriels : cliquer change la vidéo du lecteur */}
-                <div className="max-h-[460px] space-y-2 overflow-y-auto pr-1">
+                {/* Liste des tutoriels : petits cards alignés 3 par 3 */}
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-3">
                   {tutorials.map((tutorial, index) => {
                     const isActive = activeTutorial?.id === tutorial.id;
                     return (
                       <button
                         key={tutorial.id}
                         onClick={() => setActiveTutorialId(tutorial.id)}
-                        className={`flex w-full items-center gap-3 rounded-xl border p-2 text-left cursor-pointer ${
+                        className={`flex w-full flex-col gap-1.5 rounded-lg border p-1.5 text-left cursor-pointer transition-colors ${
                           isActive
                             ? 'border-accent-300 bg-accent-100/60'
                             : 'border-background-200/60 bg-background-50 hover:border-foreground-300'
                         }`}
                       >
-                        <span className="h-14 w-20 flex-shrink-0 overflow-hidden rounded-lg bg-background-100">
+                        <span className="relative h-16 w-full flex-shrink-0 overflow-hidden rounded-md bg-background-100">
                           {tutorial.coverUrl ? (
                             <img src={tutorial.coverUrl} alt={tutorial.title} className="h-full w-full object-cover" />
                           ) : (
@@ -578,13 +698,13 @@ export default function ZifekPartnerSpace({ embedded = false }: Props) {
                             </span>
                           )}
                         </span>
-                        <span className="min-w-0 flex-1">
-                          <span className="line-clamp-2 block text-[11px] font-bold text-foreground-900">{tutorial.title}</span>
-                          <span className="mt-0.5 block text-[10px] text-foreground-400">Tutoriel {index + 1}</span>
+                        <span className="min-w-0 w-full px-0.5">
+                          <span className="line-clamp-2 block text-[10px] font-bold leading-snug text-foreground-900">{tutorial.title}</span>
+                          <span className="mt-0.5 block text-[9px] text-foreground-400">Tutoriel {index + 1}</span>
                         </span>
                         <i
-                          className={`text-lg ${
-                            isActive ? 'ri-play-circle-fill text-accent-600' : 'ri-play-circle-line text-foreground-300'
+                          className={`absolute right-1.5 top-1.5 text-base ${
+                            isActive ? 'ri-play-circle-fill text-accent-600' : 'ri-play-circle-line text-background-50 drop-shadow'
                           }`}
                         ></i>
                       </button>

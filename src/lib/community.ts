@@ -157,6 +157,43 @@ export async function listPublicDirectory(limit = 60): Promise<CommunityDirector
   }));
 }
 
+/**
+ * Recherche depuis l'espace personnel : toutes les communautés actives,
+ * publiques comme privées (une demande d'adhésion est alors nécessaire).
+ */
+export async function listSearchableCommunities(limit = 60): Promise<CommunityDirectoryItem[]> {
+  const { data, error } = await supabase
+    .from(SERVERS)
+    .select('*')
+    .eq('status', 'active')
+    .order('created_at', { ascending: false })
+    .limit(limit);
+  if (error) throw error;
+  const communities = (data || []) as Community[];
+  if (communities.length === 0) return [];
+
+  const ids = communities.map((community) => community.id);
+  const [memberRows, channelRows] = await Promise.all([
+    supabase.from(MEMBERS).select('community_id').in('community_id', ids).eq('status', 'approved'),
+    supabase.from(CHANNELS).select('community_id').in('community_id', ids),
+  ]);
+
+  const members: Record<number, number> = {};
+  ((memberRows.data || []) as { community_id: number }[]).forEach((row) => {
+    members[row.community_id] = (members[row.community_id] || 0) + 1;
+  });
+  const channelCounts: Record<number, number> = {};
+  ((channelRows.data || []) as { community_id: number }[]).forEach((row) => {
+    channelCounts[row.community_id] = (channelCounts[row.community_id] || 0) + 1;
+  });
+
+  return communities.map((community) => ({
+    community,
+    memberCount: members[community.id] || 0,
+    channelCount: channelCounts[community.id] || 0,
+  }));
+}
+
 export interface CommunityInput {
   name: string;
   description: string;

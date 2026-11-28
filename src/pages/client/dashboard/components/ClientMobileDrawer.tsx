@@ -30,6 +30,7 @@ const ACCOUNT_ITEMS: Item[] = [
   { id: 'store', icon: 'ri-store-2-line', label: 'Mes soldes magasin' },
   { id: 'wallet', icon: 'ri-wallet-3-line', label: 'Mon portefeuille' },
   { id: 'favorites', icon: 'ri-heart-3-line', label: 'Mes favoris' },
+  { id: 'community', icon: 'ri-group-line', label: 'Communautés' },
   { id: 'chat', icon: 'ri-robot-2-line', label: 'Chat IA' },
   { id: 'messages', icon: 'ri-chat-smile-3-line', label: 'Messages' },
   { id: 'orders', icon: 'ri-shopping-bag-3-line', label: 'Mes commandes' },
