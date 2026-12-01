@@ -6,8 +6,11 @@ import {
   articleAuthorName,
   articleCityLabel,
   formatArticleDate,
+  formatReadDuration,
+  getCommerceBlogStats,
   listArticlesForCommerce,
   type BlogArticle,
+  type CommerceBlogStats,
 } from '@/lib/blog';
 import { listBlogCategories, type BlogCategory } from '@/lib/blogCategories';
 
@@ -25,6 +28,7 @@ export default function MerchantBlogPage() {
 
   const [articles, setArticles] = useState<BlogArticle[]>([]);
   const [categories, setCategories] = useState<BlogCategory[]>([]);
+  const [stats, setStats] = useState<CommerceBlogStats>({ articles: 0, views: 0, avgSeconds: 0, byArticle: {} });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
@@ -45,12 +49,14 @@ export default function MerchantBlogPage() {
     setLoading(true);
     setError('');
     try {
-      const [list, cats] = await Promise.all([
+      const [list, cats, blogStats] = await Promise.all([
         listArticlesForCommerce(commerceId),
         listBlogCategories(commerceId).catch(() => [] as BlogCategory[]),
+        getCommerceBlogStats(commerceId).catch(() => ({ articles: 0, views: 0, avgSeconds: 0, byArticle: {} })),
       ]);
       setArticles(list);
       setCategories(cats);
+      setStats(blogStats);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Impossible de charger les articles.');
     } finally {
@@ -207,6 +213,36 @@ export default function MerchantBlogPage() {
           >
             <i className="ri-add-line"></i>Nouvel article
           </Link>
+        </div>
+      </div>
+
+      {/* Vues et temps de lecture du blog du site */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 md:gap-3 mb-5" data-blog-stats>
+        <div className="rounded-lg border border-background-200/70 bg-background-50 p-3">
+          <span className="text-[10px] font-semibold uppercase tracking-wider text-foreground-500 flex items-center gap-1">
+            <i className="ri-article-line"></i>Articles
+          </span>
+          <p className="mt-1 text-lg font-bold font-heading text-foreground-950">{stats.articles}</p>
+        </div>
+        <div className="rounded-lg border border-background-200/70 bg-background-50 p-3">
+          <span className="text-[10px] font-semibold uppercase tracking-wider text-foreground-500 flex items-center gap-1">
+            <i className="ri-eye-line"></i>Vues totales
+          </span>
+          <p className="mt-1 text-lg font-bold font-heading text-foreground-950">{stats.views.toLocaleString('fr-FR')}</p>
+        </div>
+        <div className="rounded-lg border border-background-200/70 bg-background-50 p-3">
+          <span className="text-[10px] font-semibold uppercase tracking-wider text-foreground-500 flex items-center gap-1">
+            <i className="ri-timer-line"></i>Temps moyen
+          </span>
+          <p className="mt-1 text-lg font-bold font-heading text-foreground-950">{formatReadDuration(stats.avgSeconds)}</p>
+        </div>
+        <div className="rounded-lg border border-background-200/70 bg-background-50 p-3">
+          <span className="text-[10px] font-semibold uppercase tracking-wider text-foreground-500 flex items-center gap-1">
+            <i className="ri-bar-chart-line"></i>Vues / article
+          </span>
+          <p className="mt-1 text-lg font-bold font-heading text-foreground-950">
+            {stats.articles > 0 ? Math.round(stats.views / stats.articles).toLocaleString('fr-FR') : 0}
+          </p>
         </div>
       </div>
 
@@ -378,6 +414,16 @@ export default function MerchantBlogPage() {
                     {articleCityLabel(article)}
                   </span>
                   <span>{formatArticleDate(article.published_at || article.created_at)}</span>
+                </div>
+                <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[10px] font-medium text-foreground-600">
+                  <span className="flex items-center gap-1">
+                    <i className="ri-eye-line text-accent-600"></i>
+                    {(stats.byArticle[article.id]?.views || 0).toLocaleString('fr-FR')} vues
+                  </span>
+                  <span className="flex items-center gap-1">
+                    <i className="ri-timer-line text-accent-600"></i>
+                    {formatReadDuration(stats.byArticle[article.id]?.avgSeconds || 0)} de lecture
+                  </span>
                 </div>
                 <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
                   <button

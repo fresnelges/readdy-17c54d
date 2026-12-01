@@ -230,6 +230,79 @@ Deno.serve(async (req) => {
       return json({ ok: true, sent, total: list.length, oneSignalSent });
     }
 
+    // ── Message de diffusion d'un commerce à SES abonnés ──
+    // Les visiteurs qui ont installé l'application du site reçoivent la
+    // notification avec le logo et le nom du commerce (branding du site).
+    if (action === 'tenant-broadcast') {
+      const merchantId = Number(payload.merchantId);
+      if (!Number.isFinite(merchantId) || merchantId <= 0) {
+        return json({ error: 'merchant_required' }, 400);
+      }
+      const title = String(payload.title || '').trim();
+      const bodyMsg = String(payload.body || '').trim();
+      if (!title || !bodyMsg) return json({ error: 'empty' }, 400);
+
+      webpush.setVapidDetails('mailto:noreply@zifek.fr', publicKey, privateKey);
+
+      let icon: string | undefined;
+      try {
+        const { data: settingsRow } = await admin
+          .from('merchant_pwa_settings')
+          .select('logo_url')
+          .eq('user_id', merchantId)
+          .maybeSingle();
+        icon = settingsRow?.logo_url || undefined;
+      } catch { /* logo optionnel */ }
+
+      const rawUrl = payload.url ? String(payload.url) : '/';
+      const base = resolveBaseUrl(payload, req);
+      const url = rawUrl.startsWith('http')
+        ? rawUrl
+        : `${base}${rawUrl.startsWith('/') ? '' : '/'}${rawUrl}`;
+
+      const { data: tenantSubs } = await admin
+        .from('merchant_pwa_subscribers')
+        .select('id, endpoint, p256dh, auth')
+        .eq('merchant_id', merchantId);
+
+      const list = tenantSubs || [];
+      let sent = 0;
+      const deadIds: number[] = [];
+
+      for (const s of list) {
+        try {
+          const subscription = {
+            endpoint: String(s.endpoint),
+            keys: { p256dh: String(s.p256dh), auth: String(s.auth) },
+          };
+          await webpush.sendNotification(
+            subscription as unknown as Parameters<typeof webpush.sendNotification>[0],
+            JSON.stringify({ title, body: bodyMsg, url, icon }),
+          );
+          sent += 1;
+        } catch (err) {
+          const code = (err as { statusCode?: number }).statusCode;
+          if (code === 404 || code === 410) deadIds.push(Number(s.id));
+        }
+      }
+
+      if (deadIds.length > 0) {
+        await admin.from('merchant_pwa_subscribers').delete().in('id', deadIds);
+      }
+
+      try {
+        await admin.from('merchant_pwa_broadcasts').insert({
+          merchant_id: merchantId,
+          title,
+          body: bodyMsg,
+          url,
+          recipients: sent,
+        });
+      } catch { /* historique best-effort */ }
+
+      return json({ ok: true, sent, total: list.length });
+    }
+
     const userId = Number(payload.userId);
     if (!Number.isFinite(userId) || userId <= 0) {
       return json({ sent: 0, reason: 'no_user' });

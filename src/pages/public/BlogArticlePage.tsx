@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import Navbar from '@/pages/home/components/Navbar';
 import Footer from '@/pages/home/components/Footer';
@@ -11,8 +11,8 @@ import {
   getVisitCounts,
   listPublishedArticles,
   readingMinutes,
-  recordBlogVisit,
   tagList,
+  trackArticleReading,
   type BlogArticle,
 } from '@/lib/blog';
 import { blogCategoryPath, listVisibleBlogCategories } from '@/lib/blogCategories';
@@ -28,6 +28,13 @@ export default function BlogArticlePage() {
   const [categoryLink, setCategoryLink] = useState<{ name: string; to: string } | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const stopReadingRef = useRef<(() => void) | null>(null);
+
+  // Enregistre le temps de lecture au moment de quitter la page.
+  useEffect(() => () => {
+    stopReadingRef.current?.();
+    stopReadingRef.current = null;
+  }, []);
 
   useEffect(() => {
     let alive = true;
@@ -48,10 +55,12 @@ export default function BlogArticlePage() {
             const alreadySeen = sessionStorage.getItem(dedupeKey);
             if (!alreadySeen) {
               sessionStorage.setItem(dedupeKey, '1');
-              await recordBlogVisit(visible.id, `/blog/${slug}`);
+              stopReadingRef.current?.();
+              stopReadingRef.current = trackArticleReading(visible.id, `/blog/${slug}`);
             }
           } catch {
-            await recordBlogVisit(visible.id, `/blog/${slug}`);
+            stopReadingRef.current?.();
+            stopReadingRef.current = trackArticleReading(visible.id, `/blog/${slug}`);
           }
           const counts = await getVisitCounts();
           if (alive) setViews(counts.byArticle[visible.id] || 0);

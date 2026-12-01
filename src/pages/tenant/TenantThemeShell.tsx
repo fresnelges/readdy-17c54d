@@ -9,6 +9,7 @@ import TenantNavbar from './TenantNavbar';
 import TenantFooter from './TenantFooter';
 import TenantSidebar from './TenantSidebar';
 import ChatLiveWidget from '@/components/feature/ChatLiveWidget';
+import TenantPwaBridge from '@/components/feature/TenantPwaBridge';
 import { isStyledTheme } from '@/lib/themeUsability';
 
 // ── Correspondance chemins du thème → routes de l'application ────────
@@ -180,6 +181,9 @@ export default function TenantThemeShell({ children }: TenantThemeShellProps) {
 
       {/* Chat live du marchand (affiché seulement s'il l'a activé) */}
       <ChatLiveWidget />
+
+      {/* Application installable du commerce : branding + notifications */}
+      <TenantPwaBridge />
     </div>
   );
 }

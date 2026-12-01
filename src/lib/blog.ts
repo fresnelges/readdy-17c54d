@@ -125,13 +125,172 @@ export async function getArticleBySlug(slug: string): Promise<BlogArticle | null
   return null;
 }
 
-/** Enregistre une consultation (article précis ou page liste). */
-export async function recordBlogVisit(articleId: number | null, path: string): Promise<void> {
+/**
+ * Enregistre une consultation (article précis ou page liste).
+ * Renvoie l'identifiant de la ligne créée afin de pouvoir y ajouter ensuite
+ * le temps de lecture réel.
+ */
+export async function recordBlogVisit(articleId: number | null, path: string): Promise<number | null> {
   try {
-    await supabase.from('blog_visits').insert({ article_id: articleId, path });
+    const { data, error } = await supabase
+      .from('blog_visits')
+      .insert({ article_id: articleId, path })
+      .select('id')
+      .maybeSingle();
+    if (error) return null;
+    const row = data as { id?: number } | null;
+    const id = Number(row?.id || 0);
+    return Number.isFinite(id) && id > 0 ? id : null;
   } catch {
     /* les compteurs ne doivent jamais bloquer la lecture */
+    return null;
   }
+}
+
+/** Met à jour le temps de lecture (en secondes) d'une consultation. */
+export async function updateBlogVisitDuration(visitId: number, seconds: number): Promise<void> {
+  if (!visitId || seconds <= 0) return;
+  try {
+    await supabase
+      .from('blog_visits')
+      .update({ duration_seconds: Math.min(seconds, 3 * 60 * 60) })
+      .eq('id', visitId);
+  } catch {
+    /* best-effort */
+  }
+}
+
+/**
+ * Suit une lecture d'article : enregistre la vue puis le temps passé sur la
+ * page lorsque le visiteur la quitte (ou passe l'onglet en arrière-plan).
+ * Renvoie une fonction de nettoyage à appeler au démontage.
+ */
+export function trackArticleReading(articleId: number, path: string): () => void {
+  const startedAt = Date.now();
+  let visitId: number | null = null;
+  let flushed = false;
+
+  void recordBlogVisit(articleId, path).then((id) => { visitId = id; });
+
+  const flush = () => {
+    if (flushed) return;
+    flushed = true;
+    const seconds = Math.round((Date.now() - startedAt) / 1000);
+    if (visitId && seconds >= 3) void updateBlogVisitDuration(visitId, seconds);
+  };
+
+  const onVisibility = () => {
+    if (document.visibilityState === 'hidden') flush();
+  };
+
+  document.addEventListener('visibilitychange', onVisibility);
+  window.addEventListener('pagehide', flush);
+
+  return () => {
+    flush();
+    document.removeEventListener('visibilitychange', onVisibility);
+    window.removeEventListener('pagehide', flush);
+  };
+}
+
+export interface ArticleStat {
+  views: number;
+  avgSeconds: number;
+}
+
+export interface CommerceBlogStats {
+  articles: number;
+  views: number;
+  avgSeconds: number;
+  byArticle: Record<number, ArticleStat>;
+}
+
+/**
+ * Statistiques du blog d'un commerce : nombre de vues et temps moyen de
+ * lecture par article (à partir de `blog_visits`).
+ */
+export async function getCommerceBlogStats(commerceId: number): Promise<CommerceBlogStats> {
+  const empty: CommerceBlogStats = { articles: 0, views: 0, avgSeconds: 0, byArticle: {} };
+  if (!commerceId) return empty;
+  try {
+    const { data: mine } = await supabase
+      .from('blog_articles')
+      .select('id')
+      .eq('idcommerce', commerceId);
+    const ids = ((mine || []) as { id: number }[]).map((row) => Number(row.id)).filter((id) => id > 0);
+    if (ids.length === 0) return empty;
+
+    const byArticle: Record<number, ArticleStat> = {};
+    ids.forEach((id) => { byArticle[id] = { views: 0, avgSeconds: 0 }; });
+    const durationSum: Record<number, number> = {};
+    const durationCount: Record<number, number> = {};
+    let totalDuration = 0;
+    let totalWithDuration = 0;
+
+    const chunkSize = 150;
+    for (let i = 0; i < ids.length; i += chunkSize) {
+      const slice = ids.slice(i, i + chunkSize);
+      const { data, error } = await supabase
+        .from('blog_visits')
+        .select('article_id, duration_seconds')
+        .in('article_id', slice)
+        .limit(5000);
+
+      if (error) {
+        // Repli si la colonne de durée n'existe pas encore.
+        const { data: fallback } = await supabase
+          .from('blog_visits')
+          .select('article_id')
+          .in('article_id', slice)
+          .limit(5000);
+        ((fallback || []) as { article_id: number | null }[]).forEach((row) => {
+          if (row.article_id == null) return;
+          const key = Number(row.article_id);
+          if (byArticle[key]) byArticle[key].views += 1;
+        });
+        continue;
+      }
+
+      ((data || []) as { article_id: number | null; duration_seconds: number | null }[]).forEach((row) => {
+        if (row.article_id == null) return;
+        const key = Number(row.article_id);
+        if (!byArticle[key]) return;
+        byArticle[key].views += 1;
+        const seconds = Number(row.duration_seconds || 0);
+        if (seconds > 0) {
+          durationSum[key] = (durationSum[key] || 0) + seconds;
+          durationCount[key] = (durationCount[key] || 0) + 1;
+          totalDuration += seconds;
+          totalWithDuration += 1;
+        }
+      });
+    }
+
+    Object.keys(byArticle).forEach((rawKey) => {
+      const key = Number(rawKey);
+      const count = durationCount[key] || 0;
+      byArticle[key].avgSeconds = count > 0 ? Math.round((durationSum[key] || 0) / count) : 0;
+    });
+
+    const views = Object.values(byArticle).reduce((sum, item) => sum + item.views, 0);
+    return {
+      articles: ids.length,
+      views,
+      avgSeconds: totalWithDuration > 0 ? Math.round(totalDuration / totalWithDuration) : 0,
+      byArticle,
+    };
+  } catch {
+    return empty;
+  }
+}
+
+/** Formate une durée en secondes (« 2 min 15 s »). */
+export function formatReadDuration(seconds: number): string {
+  const value = Math.max(0, Math.round(seconds));
+  if (value < 60) return `${value} s`;
+  const min = Math.floor(value / 60);
+  const sec = value % 60;
+  return sec > 0 ? `${min} min ${sec} s` : `${min} min`;
 }
 
 export interface VisitCounts {

@@ -154,7 +154,7 @@ export async function compressVideoFile(
       audioBitsPerSecond: options.audioBitsPerSecond ?? 96000,
     });
 
-    const chunks: BlobPart[] = [];
+    const chunks: Blob[] = [];
     recorder.ondataavailable = (event) => {
       if (event.data && event.data.size > 0) chunks.push(event.data);
     };

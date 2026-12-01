@@ -69,9 +69,14 @@ export default function MarketplaceBlogSection() {
       <div className="w-full max-w-7xl mx-auto px-4 md:px-6">
         <div className="flex flex-wrap items-end justify-between gap-3 mb-3">
           <div>
-            <h2 className="text-lg md:text-xl font-bold font-heading text-foreground-950 flex items-center">
-              <i className="ri-article-line mr-2 text-primary-500"></i>
-              Le blog
+            <h2 className="text-lg md:text-xl font-bold font-heading text-foreground-950 flex flex-wrap items-center gap-2">
+              <span className="flex items-center">
+                <i className="ri-article-line mr-2 text-primary-500"></i>
+                Le blog
+              </span>
+              <span className="text-[11px] md:text-xs font-bold uppercase tracking-wider text-red-600 whitespace-nowrap">
+                Alerte info
+              </span>
             </h2>
             <p className="text-xs text-foreground-500 mt-1">
               Conseils, guides et actualités de la maison.

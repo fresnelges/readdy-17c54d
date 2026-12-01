@@ -99,36 +99,64 @@ export default function PublierAnnoncePage() {
 
     setSubmitting(true);
     try {
+      // ⚠️ La table `annonce` possède plusieurs colonnes obligatoires sans
+      // valeur par défaut (date_debut, date_fin, ip). Sans elles, l'insertion
+      // était refusée par la base et la publication échouait.
+      const now = new Date();
+      const end = new Date(now.getTime() + 60 * 24 * 60 * 60 * 1000);
+      const toDate = (d: Date) => d.toISOString().slice(0, 10);
+
+      const payload = {
+        titre: form.titre.trim(),
+        type: '',
+        description: form.description.trim(),
+        prix: form.prix.trim(),
+        date_debut: toDate(now),
+        date_fin: toDate(end),
+        ville: form.ville.trim(),
+        pays: tenant?.Pays || '',
+        telephone: form.telephone.trim(),
+        image,
+        video: '',
+        ip: '',
+        idcategorie: form.idcategorie ? Number(form.idcategorie) : null,
+        idvendeur: marketplaceId,
+        owner: form.owner.trim() || 'Visiteur',
+        sp: 'public',
+        publique: 1,
+        disponible: true,
+        is_boost: false,
+        is_vendor_featured: false,
+        visibilite: 'public',
+        pourcentage: '',
+        click: '0',
+        created: now.toISOString(),
+      };
+
+      let newId = 0;
       const { data, error: insertError } = await supabase
         .from('annonce')
-        .insert({
-          titre: form.titre.trim(),
-          type: '',
-          description: form.description.trim(),
-          prix: form.prix.trim(),
-          ville: form.ville.trim(),
-          pays: tenant?.Pays || '',
-          telephone: form.telephone.trim(),
-          image,
-          video: '',
-          idcategorie: form.idcategorie ? Number(form.idcategorie) : null,
-          idvendeur: marketplaceId,
-          owner: form.owner.trim() || 'Visiteur',
-          sp: 'public',
-          publique: 1,
-          disponible: true,
-          is_boost: false,
-          is_vendor_featured: false,
-          visibilite: 'public',
-          pourcentage: '',
-          click: '0',
-          created: new Date().toISOString(),
-        })
+        .insert(payload)
         .select('id')
-        .single();
+        .maybeSingle();
 
-      if (insertError) throw insertError;
-      const newId = Number((data as { id?: number } | null)?.id || 0);
+      if (insertError) {
+        // Certaines règles de sécurité empêchent de relire la ligne créée :
+        // on réessaie alors sans demander son identifiant en retour.
+        const { error: retryError } = await supabase.from('annonce').insert(payload);
+        if (retryError) throw retryError;
+        const { data: found } = await supabase
+          .from('annonce')
+          .select('id')
+          .eq('titre', payload.titre)
+          .eq('telephone', payload.telephone)
+          .order('id', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        newId = Number((found as { id?: number } | null)?.id || 0);
+      } else {
+        newId = Number((data as { id?: number } | null)?.id || 0);
+      }
 
       // La même image sert de photo additionnelle (règle 1 photo sans compte).
       if (newId && image) {

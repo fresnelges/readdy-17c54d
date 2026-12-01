@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useTenant } from '@/hooks/useTenant';
 import ArticleContent from '@/components/feature/ArticleContent';
@@ -12,6 +12,7 @@ import {
   matchesCity,
   readingMinutes,
   tagList,
+  trackArticleReading,
   type BlogArticle,
 } from '@/lib/blog';
 
@@ -215,6 +216,13 @@ export function TenantBlogArticlePage() {
   const [related, setRelated] = useState<BlogArticle[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const stopReadingRef = useRef<(() => void) | null>(null);
+
+  // Le temps de lecture est enregistré lorsque le visiteur quitte la page.
+  useEffect(() => () => {
+    stopReadingRef.current?.();
+    stopReadingRef.current = null;
+  }, []);
 
   useEffect(() => {
     let alive = true;
@@ -228,6 +236,21 @@ export function TenantBlogArticlePage() {
         const visible =
           found && (!isTenant || Number(found.idcommerce) === Number(tenant?.id || 0)) ? found : null;
         setArticle(visible);
+        if (visible) {
+          // Une vue par article et par session ; le temps passé est ensuite
+          // ajouté à cette même consultation.
+          try {
+            const dedupeKey = `zifek-tenant-blog-view-${visible.id}`;
+            if (!sessionStorage.getItem(dedupeKey)) {
+              sessionStorage.setItem(dedupeKey, '1');
+              stopReadingRef.current?.();
+              stopReadingRef.current = trackArticleReading(visible.id, `/blog/${slug}`);
+            }
+          } catch {
+            stopReadingRef.current?.();
+            stopReadingRef.current = trackArticleReading(visible.id, `/blog/${slug}`);
+          }
+        }
         if (visible && tenant?.id) {
           const all = await listPublishedArticlesForCommerce(Number(tenant.id), 8);
           if (alive) setRelated(all.filter((a) => a.id !== visible.id).slice(0, 3));
