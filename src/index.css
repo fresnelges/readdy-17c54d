@@ -568,6 +568,31 @@ h1, h2, h3, h4, h5, h6 {
   margin-top: 0.5em;
 }
 
+/* Images et vidéos présentes dans un article (y compris anciens contenus) */
+.blog-content img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 12px;
+}
+.blog-content iframe,
+.blog-content video {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  border: 0;
+  border-radius: 12px;
+}
+.blog-content iframe {
+  aspect-ratio: 16 / 9;
+  height: auto;
+}
+.blog-content video {
+  height: auto;
+}
+.blog-content figure {
+  max-width: 100%;
+}
+
 /* ── Gamification des quiz (Zifek Flashcards) ── */
 @keyframes zfPop {
   0% { transform: scale(0.92); opacity: 0; }

@@ -872,6 +872,35 @@ export default function ZifekFlashcardsPage() {
                             </span>
                           )}
                         </div>
+                        {(participantCounts[quiz.id]?.top?.length || 0) > 0 && (
+                          <div className="mt-2 rounded-lg border border-background-200/50 bg-background-100/40 px-2 py-1.5">
+                            <p className="mb-1 flex items-center gap-1 text-[9px] font-bold uppercase tracking-wider text-foreground-400">
+                              <i className="ri-trophy-line text-[10px] text-accent-600"></i>
+                              Top 3 des participants
+                            </p>
+                            <ul className="space-y-0.5">
+                              {(participantCounts[quiz.id]?.top || []).slice(0, 3).map((entry, index) => {
+                                const medal = ['text-accent-600', 'text-foreground-500', 'text-secondary-700'][index] || 'text-foreground-400';
+                                const rowTone = [
+                                  'bg-accent-100/70',
+                                  'bg-background-200/40',
+                                  'bg-secondary-100/50',
+                                ][index] || 'bg-background-100';
+                                return (
+                                  <li key={`${entry.name}-${index}`} className={`flex items-center gap-1.5 rounded px-1.5 py-0.5 ${rowTone}`}>
+                                    <i className={`${index === 0 ? 'ri-medal-fill' : 'ri-medal-line'} text-[10px] ${medal}`}></i>
+                                    <span className="min-w-0 flex-1 truncate text-[10px] font-semibold text-foreground-800">
+                                      {index + 1}. {entry.name}
+                                    </span>
+                                    <span className="whitespace-nowrap text-[10px] font-bold text-foreground-950">
+                                      {entry.score}/{entry.total}
+                                    </span>
+                                  </li>
+                                );
+                              })}
+                            </ul>
+                          </div>
+                        )}
                         <div className="mt-2.5 flex items-center gap-1.5">
                           <button
                             onClick={() => {

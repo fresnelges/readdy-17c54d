@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { Link, useNavigate, useLocation, Outlet } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useAuth, isSuperAdmin } from '@/hooks/useAuth';
+import { TYPE_COMPTE_CLIENT, TYPE_COMPTE_CREATEUR, TYPE_COMPTE_ASSOCIATION } from '@/lib/accountType';
 import { useBrand } from '@/hooks/useBrand';
 import LanguageSwitcher from '@/components/feature/LanguageSwitcher';
 import CurrencySwitcher from '@/components/feature/CurrencySwitcher';
@@ -93,14 +94,29 @@ export default function SuperAdminLayout() {
     auto: domainMonitorSwitch.enabled,
   });
 
+  // ⛔ Zone réservée à la plateforme. Tout autre compte est renvoyé vers
+  // SON espace : un marchand vers son dashboard, un client vers /mon-compte,
+  // un créateur / une association vers leur espace dédié.
   useEffect(() => {
     if (!user) {
       navigate('/login', { replace: true });
       return;
     }
-    if (!isSuperAdmin(user.typecompte)) {
-      navigate('/dashboard', { replace: true });
+    if (isSuperAdmin(user.typecompte)) return;
+    const id = Number(user.typecompte);
+    if (id === TYPE_COMPTE_CLIENT) {
+      navigate('/mon-compte', { replace: true });
+      return;
     }
+    if (id === TYPE_COMPTE_CREATEUR) {
+      navigate('/createur', { replace: true });
+      return;
+    }
+    if (id === TYPE_COMPTE_ASSOCIATION) {
+      navigate('/association', { replace: true });
+      return;
+    }
+    navigate('/dashboard', { replace: true });
   }, [user, navigate]);
 
   // Journal d'activité : on trace la connexion des travailleurs plateforme
@@ -128,7 +144,10 @@ export default function SuperAdminLayout() {
     navigate('/login');
   };
 
-  if (!user) {
+  // Aucun affichage de l'interface plateforme pendant une redirection :
+  // un compte marchand/client ne doit jamais voir le back-office, même
+  // une fraction de seconde.
+  if (!user || !isSuperAdmin(user.typecompte)) {
     return null;
   }
 

@@ -3,10 +3,13 @@ import { Link, useParams } from 'react-router-dom';
 import { useTenant } from '@/hooks/useTenant';
 import ArticleContent from '@/components/feature/ArticleContent';
 import {
+  articleAuthorName,
+  articleCityLabel,
   formatArticleDate,
   getArticleBySlug,
-  listPublishedArticles,
+  listBlogCities,
   listPublishedArticlesForCommerce,
+  matchesCity,
   readingMinutes,
   tagList,
   type BlogArticle,
@@ -31,11 +34,12 @@ function useTenantArticles(limit = 60) {
     let alive = true;
     (async () => {
       try {
+        // Blog de la boutique uniquement : les articles publiés par le
+        // superadmin (blog Zifek) ne s'affichent JAMAIS sur le site d'un commerce.
         let rows: BlogArticle[] = [];
         if (isTenant && tenant?.id) {
           rows = await listPublishedArticlesForCommerce(tenant.id, limit);
         }
-        if (rows.length === 0) rows = await listPublishedArticles(limit);
         if (alive) setArticles(rows);
       } catch (err) {
         if (alive) setError(err instanceof Error ? err.message : 'Impossible de charger le blog.');
@@ -53,6 +57,16 @@ export function TenantBlogPage() {
   const { articles, loading, error } = useTenantArticles();
   const [search, setSearch] = useState('');
   const [tag, setTag] = useState('all');
+  const [city, setCity] = useState('');
+  const [cities, setCities] = useState<string[]>([]);
+
+  useEffect(() => {
+    let alive = true;
+    listBlogCities()
+      .then((list) => { if (alive) setCities(list); })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, []);
 
   const tags = useMemo(() => {
     const set = new Set<string>();
@@ -60,14 +74,24 @@ export function TenantBlogPage() {
     return Array.from(set).slice(0, 10);
   }, [articles]);
 
+  const cityOptions = useMemo(() => {
+    const set = new Set(cities);
+    articles.forEach((a) => {
+      const value = String(a.ville || '').trim();
+      if (value) set.add(value);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'fr'));
+  }, [cities, articles]);
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return articles.filter((a) => {
       if (tag !== 'all' && !tagList(a.tags).includes(tag)) return false;
+      if (!matchesCity(a, city)) return false;
       if (!q) return true;
       return `${a.title} ${a.excerpt || ''} ${a.tags || ''}`.toLowerCase().includes(q);
     });
-  }, [articles, search, tag]);
+  }, [articles, search, tag, city]);
 
   return (
     <div className="min-h-[60vh] bg-background-50">
@@ -103,6 +127,15 @@ export function TenantBlogPage() {
                 {tags.map((t) => <option key={t} value={t}>{t}</option>)}
               </select>
             )}
+            <select
+              value={city}
+              onChange={(e) => setCity(e.target.value)}
+              className="px-3 py-2.5 rounded-lg border border-background-200/70 bg-background-50 text-sm text-foreground-700 cursor-pointer focus:outline-none"
+              title="Filtrer les articles par ville"
+            >
+              <option value="">Toutes les villes</option>
+              {cityOptions.map((value) => <option key={value} value={value}>{value}</option>)}
+            </select>
           </div>
         </div>
       </header>
@@ -155,7 +188,12 @@ export function TenantBlogPage() {
                     {a.excerpt && (
                       <p className="mt-1.5 text-[11px] text-foreground-500 line-clamp-2 flex-1">{a.excerpt}</p>
                     )}
-                    <div className="mt-3 pt-2.5 border-t border-background-200/60 flex items-center justify-between text-[10px] text-foreground-500">
+                    <p className="mt-2 text-[10px] font-medium text-foreground-700 flex items-center gap-1 truncate">
+                      <i className="ri-user-3-line"></i>
+                      Rédigé par {articleAuthorName(a)}
+                    </p>
+                    <div className="mt-2 pt-2.5 border-t border-background-200/60 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[10px] text-foreground-500">
+                      <span className="flex items-center gap-1"><i className="ri-map-pin-line"></i>{articleCityLabel(a)}</span>
                       <span>{formatArticleDate(a.published_at || a.created_at)}</span>
                       <span className="flex items-center gap-1"><i className="ri-time-line"></i>{readingMinutes(a.content)} min</span>
                     </div>
@@ -172,6 +210,7 @@ export function TenantBlogPage() {
 
 export function TenantBlogArticlePage() {
   const { slug } = useParams<{ slug: string }>();
+  const { tenant, isTenant } = useTenant();
   const [article, setArticle] = useState<BlogArticle | null>(null);
   const [related, setRelated] = useState<BlogArticle[]>([]);
   const [loading, setLoading] = useState(true);
@@ -185,10 +224,13 @@ export function TenantBlogArticlePage() {
       try {
         const found = await getArticleBySlug(slug);
         if (!alive) return;
-        setArticle(found);
-        if (found) {
-          const all = await listPublishedArticles(8);
-          if (alive) setRelated(all.filter((a) => a.id !== found.id).slice(0, 3));
+        // Un article n'est lisible sur la boutique que s'il lui appartient.
+        const visible =
+          found && (!isTenant || Number(found.idcommerce) === Number(tenant?.id || 0)) ? found : null;
+        setArticle(visible);
+        if (visible && tenant?.id) {
+          const all = await listPublishedArticlesForCommerce(Number(tenant.id), 8);
+          if (alive) setRelated(all.filter((a) => a.id !== visible.id).slice(0, 3));
         }
       } catch (err) {
         if (alive) setError(err instanceof Error ? err.message : 'Impossible de charger cet article.');
@@ -197,7 +239,7 @@ export function TenantBlogArticlePage() {
       }
     })();
     return () => { alive = false; };
-  }, [slug]);
+  }, [slug, isTenant, tenant?.id]);
 
   if (loading) {
     return (
@@ -260,6 +302,8 @@ export function TenantBlogArticlePage() {
           )}
 
           <div className="mt-5 pb-5 border-b border-background-200/70 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-foreground-500">
+            <span className="flex items-center gap-1 font-medium text-foreground-700"><i className="ri-user-3-line"></i>Rédigé par {articleAuthorName(article)}</span>
+            <span className="flex items-center gap-1"><i className="ri-map-pin-line"></i>{articleCityLabel(article)}</span>
             <span className="flex items-center gap-1"><i className="ri-calendar-line"></i>{formatArticleDate(article.published_at || article.created_at)}</span>
             <span className="flex items-center gap-1"><i className="ri-time-line"></i>{readingMinutes(article.content)} min de lecture</span>
           </div>

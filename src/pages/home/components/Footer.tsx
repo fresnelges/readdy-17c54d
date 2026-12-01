@@ -266,6 +266,9 @@ export default function Footer() {
           <Link to="/status" className="text-xs text-background-50/40 hover:text-background-50 transition-colors no-underline">
             Statut des services
           </Link>
+          <Link to="/plan-du-site" className="text-xs text-background-50/40 hover:text-background-50 transition-colors no-underline">
+            Plan du site
+          </Link>
         </nav>
       </div>
     </footer>

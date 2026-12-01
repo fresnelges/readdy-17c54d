@@ -783,9 +783,17 @@ export default function DashboardLayout() {
   }, [user, refreshStockBadge]);
 
   // Les comptes « Développeurs » (typecompte 8) n'accèdent qu'à leur espace dédié.
+  // Les comptes utilisateurs normaux (Clients) n'ont rien à faire dans la zone
+  // marchand : même s'ils arrivent par erreur sur /dashboard, on les renvoie
+  // immédiatement vers leur espace personnel /mon-compte.
   useEffect(() => {
-    if (user && user.typecompte === 8) {
+    if (!user) return;
+    if (user.typecompte === 8) {
       navigate('/developpeur', { replace: true });
+      return;
+    }
+    if (Number(user.typecompte) === TYPE_COMPTE_CLIENT) {
+      navigate('/mon-compte', { replace: true });
     }
   }, [user, navigate]);
 
@@ -911,6 +919,12 @@ export default function DashboardLayout() {
   };
 
   if (!user) {
+    return null;
+  }
+
+  // Sécurité d'affichage : un compte client ne voit jamais l'interface marchand
+  // pendant le temps de la redirection (aucun flash du menu dashboard).
+  if (Number(user.typecompte) === TYPE_COMPTE_CLIENT) {
     return null;
   }
 

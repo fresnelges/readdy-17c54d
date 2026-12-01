@@ -87,9 +87,6 @@ export default function VendeurEspacePage() {
   const { tenant } = useTenant();
 
   const [tab, setTab] = useState<Tab>('overview');
-  // Menu latéral : repliable sur ordinateur, tiroir sur mobile.
-  const [navCollapsed, setNavCollapsed] = useState(false);
-  const [navOpenMobile, setNavOpenMobile] = useState(false);
   const [relation, setRelation] = useState<VendorRelation | null>(null);
   const [relationLoading, setRelationLoading] = useState(true);
   const [produits, setProduits] = useState<AnnonceItem[]>([]);
@@ -475,6 +472,38 @@ export default function VendeurEspacePage() {
         </div>
       </section>
 
+      {/* Barre de navigation du tableau de bord vendeur */}
+      <nav aria-label="Navigation de l'espace vendeur" className="border-b border-background-200/70 bg-background-50">
+        <div className="w-full px-4 md:px-6 max-w-7xl mx-auto">
+          <div className="flex items-center gap-1 overflow-x-auto no-scrollbar py-2">
+            {NAV.map((item) => (
+              <button
+                key={item.key}
+                onClick={() => setTab(item.key)}
+                aria-current={tab === item.key ? 'page' : undefined}
+                className={`flex items-center gap-1.5 px-3 py-2 rounded-full text-xs md:text-sm font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                  tab === item.key
+                    ? 'bg-primary-500 text-background-50'
+                    : 'text-foreground-600 hover:bg-background-100'
+                }`}
+              >
+                <i className={`${item.icon} text-base`}></i>
+                {item.label}
+                {item.key === 'reservations' && reservationCount > 0 && (
+                  <span
+                    className={`min-w-[18px] h-4 px-1 rounded-full text-[10px] font-bold flex items-center justify-center ${
+                      tab === item.key ? 'bg-background-50 text-primary-600' : 'bg-primary-500 text-background-50'
+                    }`}
+                  >
+                    {reservationCount > 99 ? '99+' : reservationCount}
+                  </span>
+                )}
+              </button>
+            ))}
+          </div>
+        </div>
+      </nav>
+
       <div className="w-full px-4 md:px-6 max-w-7xl mx-auto py-6 md:py-8">
         {relation && relation.validation !== 'approuve' && (
           <div className={`mb-5 px-4 py-3 rounded-lg border text-xs flex items-start gap-2 ${relation.validation === 'refuse' ? 'bg-red-50 border-red-100 text-red-700' : 'bg-accent-100/70 border-accent-200 text-accent-900'}`}>
@@ -494,68 +523,7 @@ export default function VendeurEspacePage() {
           </div>
         )}
 
-        <div className="flex flex-col lg:flex-row gap-4 lg:gap-6">
-          {/* Barre latérale : repliable sur ordinateur, tiroir sur mobile */}
-          <aside className={`flex-shrink-0 w-full ${navCollapsed ? 'lg:w-[68px]' : 'lg:w-60'}`}>
-            <div className="lg:sticky lg:top-4 rounded-xl border border-background-200/70 bg-background-50 p-2">
-              <div className="flex items-center justify-between gap-2 px-1.5 pb-2 mb-1.5 border-b border-background-200/70">
-                <span className={`text-[10px] font-semibold uppercase tracking-wider text-foreground-400 ${navCollapsed ? 'lg:hidden' : ''}`}>
-                  Navigation
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setNavCollapsed((v) => !v)}
-                  className="hidden lg:flex w-8 h-8 rounded-lg items-center justify-center text-foreground-600 hover:bg-background-100 transition-colors cursor-pointer"
-                  title={navCollapsed ? 'Déplier le menu' : 'Plier le menu'}
-                >
-                  <i className={navCollapsed ? 'ri-menu-unfold-line' : 'ri-menu-fold-line'}></i>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setNavOpenMobile((v) => !v)}
-                  className="lg:hidden flex items-center gap-1.5 h-9 px-3 rounded-lg bg-background-100 text-foreground-700 text-xs font-semibold cursor-pointer whitespace-nowrap"
-                  title="Afficher le menu"
-                >
-                  <i className={navOpenMobile ? 'ri-close-line' : 'ri-menu-line'}></i>
-                  {NAV.find((n) => n.key === tab)?.label || 'Menu'}
-                </button>
-              </div>
-              <nav className={`flex-col gap-1 ${navOpenMobile ? 'flex' : 'hidden'} lg:flex`}>
-                {NAV.map((item) => (
-                  <button
-                    key={item.key}
-                    onClick={() => {
-                      setTab(item.key);
-                      setNavOpenMobile(false);
-                    }}
-                    title={item.label}
-                    className={`flex items-center gap-2.5 rounded-lg text-sm font-medium whitespace-nowrap transition-colors cursor-pointer py-2.5 ${
-                      navCollapsed ? 'lg:justify-center lg:px-0 lg:h-10' : 'px-3.5'
-                    } ${
-                      tab === item.key
-                        ? 'bg-primary-500 text-background-50'
-                        : 'text-foreground-600 hover:bg-background-100'
-                    }`}
-                  >
-                    <i className={`${item.icon} text-base`}></i>
-                    <span className={navCollapsed ? 'lg:hidden' : ''}>{item.label}</span>
-                    {item.key === 'reservations' && reservationCount > 0 && (
-                      <span
-                        className={`ml-auto min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-bold flex items-center justify-center ${
-                          tab === item.key ? 'bg-background-50 text-primary-600' : 'bg-primary-500 text-background-50'
-                        } ${navCollapsed ? 'lg:hidden' : ''}`}
-                      >
-                        {reservationCount > 99 ? '99+' : reservationCount}
-                      </span>
-                    )}
-                  </button>
-                ))}
-              </nav>
-            </div>
-          </aside>
-
-          {/* Contenu */}
-          <div className="flex-1 min-w-0">
+        <div className="min-w-0">
             {loading ? (
               <div className="flex items-center justify-center py-20">
                 <i className="ri-loader-4-line animate-spin text-2xl text-primary-500"></i>
@@ -582,7 +550,6 @@ export default function VendeurEspacePage() {
               />
             )}
           </div>
-        </div>
       </div>
 
       {showForm && user && (

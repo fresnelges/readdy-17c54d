@@ -3,6 +3,8 @@ import { Link, useParams } from 'react-router-dom';
 import Navbar from '@/pages/home/components/Navbar';
 import Footer from '@/pages/home/components/Footer';
 import {
+  articleAuthorName,
+  articleCityLabel,
   formatArticleDate,
   getVisitCounts,
   listPublishedArticlesByCategory,
@@ -253,6 +255,14 @@ export default function BlogCategoryPage() {
                       <p className="mt-3 text-sm text-foreground-600 leading-relaxed line-clamp-3">{featured.excerpt}</p>
                     )}
                     <div className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-foreground-500">
+                      <span className="flex items-center gap-1 font-medium text-foreground-700">
+                        <i className="ri-user-3-line"></i>
+                        Rédigé par {articleAuthorName(featured)}
+                      </span>
+                      <span className="flex items-center gap-1">
+                        <i className="ri-map-pin-line"></i>
+                        {articleCityLabel(featured)}
+                      </span>
                       <span className="flex items-center gap-1">
                         <i className="ri-calendar-line"></i>
                         {formatArticleDate(featured.published_at || featured.created_at)}
@@ -302,7 +312,15 @@ export default function BlogCategoryPage() {
                       {article.excerpt && (
                         <p className="mt-2 text-xs text-foreground-600 line-clamp-3 flex-1">{article.excerpt}</p>
                       )}
-                      <div className="mt-4 pt-3 border-t border-background-200/70 flex items-center justify-between text-[11px] text-foreground-500">
+                      <p className="mt-2 text-[11px] font-medium text-foreground-700 flex items-center gap-1 truncate">
+                        <i className="ri-user-3-line"></i>
+                        Rédigé par {articleAuthorName(article)}
+                      </p>
+                      <div className="mt-2 pt-3 border-t border-background-200/70 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px] text-foreground-500">
+                        <span className="flex items-center gap-1">
+                          <i className="ri-map-pin-line"></i>
+                          {articleCityLabel(article)}
+                        </span>
                         <span>{formatArticleDate(article.published_at || article.created_at)}</span>
                         <span className="flex items-center gap-1">
                           <i className="ri-eye-line"></i>

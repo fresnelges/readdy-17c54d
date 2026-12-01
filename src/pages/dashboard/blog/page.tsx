@@ -2,7 +2,13 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
-import { formatArticleDate, listArticlesForCommerce, type BlogArticle } from '@/lib/blog';
+import {
+  articleAuthorName,
+  articleCityLabel,
+  formatArticleDate,
+  listArticlesForCommerce,
+  type BlogArticle,
+} from '@/lib/blog';
 import { listBlogCategories, type BlogCategory } from '@/lib/blogCategories';
 
 // ─────────────────────────────────────────────────────────────
@@ -363,9 +369,16 @@ export default function MerchantBlogPage() {
                 )}
                 <h2 className="text-sm font-semibold text-foreground-900 line-clamp-2">{article.title}</h2>
                 <p className="text-[11px] text-foreground-500 mt-1 line-clamp-2 flex-1">{article.excerpt || 'Sans résumé'}</p>
-                <p className="text-[10px] text-foreground-400 mt-2">
-                  {formatArticleDate(article.published_at || article.created_at)}
+                <p className="text-[10px] font-medium text-foreground-600 mt-1.5 truncate">
+                  Rédigé par {articleAuthorName(article)}
                 </p>
+                <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-foreground-400">
+                  <span className="flex items-center gap-1">
+                    <i className="ri-map-pin-line"></i>
+                    {articleCityLabel(article)}
+                  </span>
+                  <span>{formatArticleDate(article.published_at || article.created_at)}</span>
+                </div>
                 <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
                   <button
                     onClick={() => navigate(`/dashboard/blog/${article.id}/edit`)}

@@ -86,15 +86,24 @@ export async function saveAttemptRemote(params: {
   }
 }
 
+export interface QuizTopParticipant {
+  name: string;
+  score: number;
+  total: number;
+  elapsedSeconds: number;
+}
+
 export interface QuizParticipantStats {
   attempts: number;
   participants: number;
+  /** Les 3 meilleurs scores enregistrés sur ce quiz. */
+  top?: QuizTopParticipant[];
 }
 
 /**
- * Nombre de personnes ayant répondu à chaque quiz du créateur.
- * Le calcul est fait côté backend (les visiteurs non inscrits n'ont pas
- * accès en lecture à la table des tentatives).
+ * Nombre de personnes ayant répondu à chaque quiz du créateur, ainsi que
+ * le classement des 3 meilleurs participants. Le calcul est fait côté backend
+ * (les visiteurs non inscrits n'ont pas accès en lecture à la table des tentatives).
  */
 export async function loadQuizParticipantCounts(
   userId?: number,

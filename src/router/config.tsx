@@ -252,6 +252,7 @@ import WorldLifeDemoPage from "../pages/public/WorldLifeDemoPage";
 import PublicQuizPage from "../pages/public/PublicQuizPage";
 import BlogEditorPage from "../pages/dashboard/blog/edit/page";
 import BlogCategoriesPage from "../pages/dashboard/blog/categories/page";
+import SiteMapPage from "../pages/public/SiteMapPage";
 
 const routes: RouteObject[] = [
   {
@@ -282,6 +283,11 @@ const routes: RouteObject[] = [
   {
     path: "/blog/:slug",
     element: <BlogArticlePage />,
+  },
+  // ── Plan du site (maillage interne + export sitemap.xml) ─────
+  {
+    path: "/plan-du-site",
+    element: <SiteMapPage />,
   },
   // ── Quiz partagé (accessible sans compte) ──────────────────
   {

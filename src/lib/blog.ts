@@ -22,7 +22,15 @@ export interface BlogArticle {
   /** Commerce propriétaire de l'article (blog du marchand). */
   idcommerce?: number | null;
   author_id?: number | null;
+  /** Ville concernée par l'article (null = article global, toutes villes). */
+  ville?: string | null;
+  /** Nom de la personne / du site qui a rédigé l'article. */
+  author_name?: string | null;
 }
+
+/** Colonnes utilisées partout pour lire un article. */
+export const ARTICLE_COLUMNS =
+  'id, title, slug, excerpt, content, cover_image, tags, status, published_at, created_at, updated_at, category_id, idcommerce, author_id, ville, author_name';
 
 export function slugify(value: string): string {
   return value
@@ -37,8 +45,11 @@ export function slugify(value: string): string {
 export async function listPublishedArticles(limit = 60): Promise<BlogArticle[]> {
   const { data, error } = await supabase
     .from('blog_articles')
-    .select('id, title, slug, excerpt, content, cover_image, tags, status, published_at, created_at, updated_at, category_id, idcommerce, author_id')
+    .select(ARTICLE_COLUMNS)
     .eq('status', 'published')
+    // Blog public Zifek : uniquement les articles de la plateforme.
+    // Les articles des commerces restent sur le site de leur boutique.
+    .is('idcommerce', null)
     .order('published_at', { ascending: false })
     .limit(limit);
   if (error) throw error;
@@ -49,8 +60,9 @@ export async function listPublishedArticles(limit = 60): Promise<BlogArticle[]> 
 export async function listPublishedArticlesByCategory(categoryId: number, limit = 60): Promise<BlogArticle[]> {
   const { data, error } = await supabase
     .from('blog_articles')
-    .select('id, title, slug, excerpt, content, cover_image, tags, status, published_at, created_at, updated_at, category_id, idcommerce, author_id')
+    .select(ARTICLE_COLUMNS)
     .eq('status', 'published')
+    .is('idcommerce', null)
     .eq('category_id', categoryId)
     .order('published_at', { ascending: false })
     .limit(limit);
@@ -62,7 +74,7 @@ export async function listPublishedArticlesByCategory(categoryId: number, limit 
 export async function listPublishedArticlesForCommerce(commerceId: number, limit = 60): Promise<BlogArticle[]> {
   const { data, error } = await supabase
     .from('blog_articles')
-    .select('id, title, slug, excerpt, content, cover_image, tags, status, published_at, created_at, updated_at, category_id, idcommerce, author_id')
+    .select(ARTICLE_COLUMNS)
     .eq('status', 'published')
     .eq('idcommerce', commerceId)
     .order('published_at', { ascending: false })
@@ -142,6 +154,57 @@ export async function getVisitCounts(): Promise<VisitCounts> {
     return { total: 0, byArticle };
   }
   return { total, byArticle };
+}
+
+/** Villes proposées à la rédaction (table `ville`). */
+export async function listBlogCities(): Promise<string[]> {
+  try {
+    const { data, error } = await supabase
+      .from('ville')
+      .select('nom_ville')
+      .order('nom_ville', { ascending: true })
+      .limit(300);
+    if (error) throw error;
+    const seen = new Set<string>();
+    const out: string[] = [];
+    (data || []).forEach((row: { nom_ville: string | null }) => {
+      const name = String(row.nom_ville || '').trim();
+      if (!name) return;
+      const key = name.toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      out.push(name);
+    });
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+/** Nom affiché de l'auteur : « Rédigé par … ». */
+export function articleAuthorName(
+  article: Pick<BlogArticle, 'author_name' | 'idcommerce' | 'author_id'>,
+): string {
+  const stored = String(article.author_name || '').trim();
+  if (stored) return stored;
+  return article.idcommerce ? 'La boutique' : 'Équipe Zifek';
+}
+
+/** Ville affichée d'un article (null = article global). */
+export function articleCityLabel(article: Pick<BlogArticle, 'ville'>): string {
+  const city = String(article.ville || '').trim();
+  return city || 'Toutes les villes';
+}
+
+/**
+ * Filtre par ville : un article « global » (sans ville) concerne toutes les
+ * villes, il reste donc visible quel que soit le filtre choisi.
+ */
+export function matchesCity(article: Pick<BlogArticle, 'ville'>, city: string): boolean {
+  const wanted = String(city || '').trim().toLowerCase();
+  if (!wanted) return true;
+  const value = String(article.ville || '').trim().toLowerCase();
+  return !value || value === wanted;
 }
 
 export function tagList(tags: string | null): string[] {

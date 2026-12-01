@@ -188,9 +188,9 @@ export default function UserDetailModal({ userId, onClose, onAccountTypeSaved, o
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
       <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={onClose} />
-      <div className="relative w-full sm:max-w-4xl bg-background-50 border border-background-200/70 rounded-t-2xl sm:rounded-2xl max-h-[96dvh] sm:max-h-[92vh] flex flex-col overflow-hidden">
+      <div className="relative w-full sm:max-w-4xl bg-background-50 border border-background-200/70 rounded-t-2xl sm:rounded-2xl h-[95dvh] sm:h-auto sm:max-h-[90vh] flex flex-col overflow-hidden">
         {/* En-tête — toujours visible, repliable sur mobile */}
-        <div className="flex flex-wrap items-start gap-3 px-4 sm:px-5 py-3.5 border-b border-background-200/70 flex-shrink-0">
+        <div className="flex items-start gap-2 sm:gap-3 px-3 sm:px-5 py-3 border-b border-background-200/70 flex-shrink-0">
           <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-foreground-100 overflow-hidden flex items-center justify-center flex-shrink-0">
             {avatar ? (
               <img src={avatar} alt={profile?.name || ''} className="w-full h-full object-cover" />
@@ -211,25 +211,25 @@ export default function UserDetailModal({ userId, onClose, onAccountTypeSaved, o
               </span>
             </div>
           </div>
-          <div className="hidden sm:flex items-center gap-2 flex-wrap">
+          <div className="flex items-center gap-1.5 flex-wrap">
             {isMerchant && (
               <button
                 onClick={openStats}
-                className="flex items-center gap-1.5 px-3 py-2 rounded-full bg-primary-100 text-primary-900 text-xs font-semibold hover:bg-primary-200/70 transition-colors cursor-pointer whitespace-nowrap"
+                className="flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-full bg-primary-100 text-primary-900 text-xs font-semibold hover:bg-primary-200/70 transition-colors cursor-pointer whitespace-nowrap"
                 title="Ouvrir les statistiques de ce site"
               >
                 <i className="ri-bar-chart-box-line"></i>
-                Statistiques
+                <span className="hidden sm:inline">Statistiques</span>
               </button>
             )}
             {isMerchant && (
               <button
                 onClick={openShop}
-                className="flex items-center gap-1.5 px-3 py-2 rounded-full bg-secondary-100 text-secondary-900 text-xs font-semibold hover:bg-secondary-200/70 transition-colors cursor-pointer whitespace-nowrap"
+                className="flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-full bg-secondary-100 text-secondary-900 text-xs font-semibold hover:bg-secondary-200/70 transition-colors cursor-pointer whitespace-nowrap"
                 title="Ouvrir la boutique publique de ce commerçant"
               >
                 <i className="ri-store-2-line"></i>
-                Boutique
+                <span className="hidden sm:inline">Boutique</span>
               </button>
             )}
           </div>
@@ -242,21 +242,21 @@ export default function UserDetailModal({ userId, onClose, onAccountTypeSaved, o
           </button>
         </div>
 
-        {/* Onglets */}
-        <div className="px-5 pt-3 border-b border-background-200/70 overflow-x-auto">
-          <div className="flex items-center gap-1 bg-background-100 rounded-full p-1 w-fit mb-3">
+        {/* Onglets — barre toujours visible et défilable horizontalement */}
+        <div className="flex-shrink-0 border-b border-background-200/70 bg-background-50">
+          <div className="flex items-center gap-1 overflow-x-auto px-3 sm:px-5 py-2.5 overscroll-x-contain">
             {tabs.map((t) => (
               <button
                 key={t.key}
                 onClick={() => setTab(t.key)}
-                className={`flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
-                  tab === t.key ? 'bg-background-50 text-foreground-950 shadow-sm' : 'text-foreground-500 hover:text-foreground-800'
+                className={`flex flex-shrink-0 items-center gap-1.5 px-3 sm:px-3.5 py-1.5 sm:py-2 rounded-full text-[11px] sm:text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+                  tab === t.key ? 'bg-foreground-950 text-background-50' : 'bg-background-100 text-foreground-500 hover:text-foreground-800'
                 }`}
               >
                 <i className={t.icon}></i>
                 {t.label}
                 {typeof t.count === 'number' && t.count > 0 && (
-                  <span className={`ml-0.5 px-1.5 rounded-full text-[10px] ${tab === t.key ? 'bg-foreground-100 text-foreground-700' : 'bg-background-200/70 text-foreground-600'}`}>
+                  <span className={`ml-0.5 px-1.5 rounded-full text-[10px] ${tab === t.key ? 'bg-background-50/20 text-background-50' : 'bg-background-200/70 text-foreground-600'}`}>
                     {t.count}
                   </span>
                 )}
@@ -266,7 +266,7 @@ export default function UserDetailModal({ userId, onClose, onAccountTypeSaved, o
         </div>
 
         {/* Contenu */}
-        <div className="flex-1 overflow-y-auto p-5">
+        <div className="flex-1 min-h-0 overflow-y-auto px-3 py-4 sm:px-5 sm:py-5">
           {loading ? (
             <div className="flex items-center justify-center py-20">
               <i className="ri-loader-4-line animate-spin text-2xl text-primary-500"></i>

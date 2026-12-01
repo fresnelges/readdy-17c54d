@@ -1,13 +1,18 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import Navbar from '@/pages/home/components/Navbar';
 import Footer from '@/pages/home/components/Footer';
 import {
+  articleAuthorName,
+  articleCityLabel,
   formatArticleDate,
   getVisitCounts,
+  listBlogCities,
   listPublishedArticles,
+  matchesCity,
   readingMinutes,
   recordBlogVisit,
+  slugify,
   tagList,
   type BlogArticle,
   type VisitCounts,
@@ -25,20 +30,28 @@ export default function BlogPage() {
   const [search, setSearch] = useState('');
   const [tag, setTag] = useState<string>('all');
   const [categories, setCategories] = useState<BlogCategory[]>([]);
+  const [cities, setCities] = useState<string[]>([]);
+  // Les filtres vivent dans l'adresse : /blog?categorie=<slug>&ville=<ville>,
+  // ce qui permet de partager un lien déjà filtré.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const activeCategorySlug = (searchParams.get('categorie') || '').trim().toLowerCase();
+  const activeCity = (searchParams.get('ville') || '').trim();
 
   useEffect(() => {
     let alive = true;
     (async () => {
       try {
-        const [list, visits, cats] = await Promise.all([
+        const [list, visits, cats, cityList] = await Promise.all([
           listPublishedArticles(),
           getVisitCounts(),
           listVisibleBlogCategories().catch(() => [] as BlogCategory[]),
+          listBlogCities().catch(() => [] as string[]),
         ]);
         if (!alive) return;
         setArticles(list);
         setCounts(visits);
         setCategories(cats);
+        setCities(cityList);
       } catch (err) {
         if (alive) setError(err instanceof Error ? err.message : 'Impossible de charger le blog.');
       } finally {
@@ -57,14 +70,47 @@ export default function BlogPage() {
     return Array.from(set).slice(0, 10);
   }, [articles]);
 
+  const activeCategory = useMemo(() => {
+    if (!activeCategorySlug) return null;
+    return categories.find((category) => slugify(category.nom || '') === activeCategorySlug || String(category.id) === activeCategorySlug) || null;
+  }, [categories, activeCategorySlug]);
+
+  // Villes proposées : celles de la base + celles réellement utilisées.
+  const cityOptions = useMemo(() => {
+    const set = new Set(cities);
+    articles.forEach((a) => {
+      const value = String(a.ville || '').trim();
+      if (value) set.add(value);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'fr'));
+  }, [cities, articles]);
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return articles.filter((a) => {
+      if (activeCategory && Number(a.category_id) !== Number(activeCategory.id)) return false;
       if (tag !== 'all' && !tagList(a.tags).includes(tag)) return false;
+      if (!matchesCity(a, activeCity)) return false;
       if (!q) return true;
       return `${a.title} ${a.excerpt || ''} ${a.tags || ''}`.toLowerCase().includes(q);
     });
-  }, [articles, search, tag]);
+  }, [articles, search, tag, activeCategory, activeCity]);
+
+  /** Met à jour le filtre de ville dans l'adresse (lien partageable). */
+  const selectCity = (city: string) => {
+    const next = new URLSearchParams(searchParams);
+    if (city) next.set('ville', city);
+    else next.delete('ville');
+    setSearchParams(next, { replace: true });
+  };
+
+  /** Met à jour le filtre de catégorie dans l'adresse (lien partageable). */
+  const selectCategory = (slug: string) => {
+    const next = new URLSearchParams(searchParams);
+    if (slug) next.set('categorie', slug);
+    else next.delete('categorie');
+    setSearchParams(next, { replace: true });
+  };
 
   const categoryName = (id: number | null): string => {
     if (id == null) return '';
@@ -122,26 +168,87 @@ export default function BlogPage() {
                 <option key={t} value={t}>{t}</option>
               ))}
             </select>
+            <select
+              value={activeCity}
+              onChange={(e) => selectCity(e.target.value)}
+              className="px-3 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-700 cursor-pointer focus:outline-none"
+              title="Filtrer les articles par ville"
+            >
+              <option value="">Toutes les villes</option>
+              {cityOptions.map((city) => (
+                <option key={city} value={city}>{city}</option>
+              ))}
+            </select>
           </div>
 
           {categories.length > 0 && (
             <div className="mt-4 flex flex-wrap items-center gap-1.5">
-              <Link
-                to="/blog"
-                className="px-3 py-1.5 rounded-full text-[11px] font-semibold whitespace-nowrap no-underline bg-primary-500 text-background-50"
+              <button
+                type="button"
+                onClick={() => selectCategory('')}
+                className={`px-3 py-1.5 rounded-full text-[11px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${activeCategory ? 'bg-background-50 text-foreground-700 border border-background-200/70 hover:bg-background-200/40' : 'bg-primary-500 text-background-50'}`}
               >
                 Tous les articles
+              </button>
+              {categories.map((category) => {
+                const slug = slugify(category.nom || '') || String(category.id);
+                const isActive = !!activeCategory && activeCategory.id === category.id;
+                return (
+                  <button
+                    key={category.id}
+                    type="button"
+                    onClick={() => selectCategory(slug)}
+                    className={`px-3 py-1.5 rounded-full text-[11px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${isActive ? 'bg-primary-500 text-background-50' : 'bg-background-50 text-foreground-700 border border-background-200/70 hover:bg-background-200/40'}`}
+                    title={`Afficher uniquement les articles de la catégorie ${category.nom}`}
+                  >
+                    {category.nom}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {activeCity && (
+            <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-secondary-200/70 bg-secondary-50 px-3 py-2 text-[11px] text-foreground-700">
+              <i className="ri-map-pin-line text-secondary-700"></i>
+              <span>
+                Ville : <strong className="text-foreground-950">{activeCity}</strong> · les articles globaux (toutes
+                les villes) sont aussi affichés
+                <code className="ml-1 rounded bg-background-50 px-1.5 py-0.5 text-[10px] text-foreground-600">/blog?ville={activeCity}</code>
+              </span>
+              <button
+                type="button"
+                onClick={() => selectCity('')}
+                className="ml-auto inline-flex items-center gap-1 rounded-full bg-background-50 px-2.5 py-1 text-[10px] font-semibold text-foreground-600 border border-background-200/70 cursor-pointer hover:bg-background-100 whitespace-nowrap"
+              >
+                <i className="ri-close-line"></i>
+                Retirer
+              </button>
+            </div>
+          )}
+
+          {activeCategory && (
+            <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-accent-200/70 bg-accent-50/70 px-3 py-2 text-[11px] text-foreground-700">
+              <i className="ri-filter-3-line text-accent-700"></i>
+              <span>
+                Filtre actif : <strong className="text-foreground-950">{activeCategory.nom}</strong> · lien partageable
+                <code className="ml-1 rounded bg-background-50 px-1.5 py-0.5 text-[10px] text-foreground-600">/blog?categorie={activeCategorySlug}</code>
+              </span>
+              <Link
+                to={blogCategoryPath(activeCategory)}
+                className="ml-auto inline-flex items-center gap-1 font-semibold text-primary-700 no-underline whitespace-nowrap hover:text-primary-800"
+              >
+                Page de la catégorie
+                <i className="ri-arrow-right-up-line"></i>
               </Link>
-              {categories.map((category) => (
-                <Link
-                  key={category.id}
-                  to={blogCategoryPath(category)}
-                  className="px-3 py-1.5 rounded-full text-[11px] font-semibold whitespace-nowrap no-underline bg-background-50 text-foreground-700 border border-background-200/70 hover:bg-background-200/40 transition-colors"
-                  title={`Tous les articles de la catégorie ${category.nom}`}
-                >
-                  {category.nom}
-                </Link>
-              ))}
+              <button
+                type="button"
+                onClick={() => selectCategory('')}
+                className="inline-flex items-center gap-1 rounded-full bg-background-50 px-2.5 py-1 text-[10px] font-semibold text-foreground-600 border border-background-200/70 cursor-pointer hover:bg-background-100 whitespace-nowrap"
+              >
+                <i className="ri-close-line"></i>
+                Retirer
+              </button>
             </div>
           )}
         </div>
@@ -195,6 +302,14 @@ export default function BlogPage() {
                           {categoryName(featured.category_id)}
                         </span>
                       )}
+                      <span className="flex items-center gap-1 font-medium text-foreground-700">
+                        <i className="ri-user-3-line"></i>
+                        Rédigé par {articleAuthorName(featured)}
+                      </span>
+                      <span className="flex items-center gap-1">
+                        <i className="ri-map-pin-line"></i>
+                        {articleCityLabel(featured)}
+                      </span>
                       <span className="flex items-center gap-1">
                         <i className="ri-calendar-line"></i>
                         {formatArticleDate(featured.published_at || featured.created_at)}
@@ -244,7 +359,15 @@ export default function BlogPage() {
                         {a.title}
                       </h3>
                       {a.excerpt && <p className="mt-2 text-xs text-foreground-600 line-clamp-3 flex-1">{a.excerpt}</p>}
-                      <div className="mt-4 pt-3 border-t border-background-200/70 flex items-center justify-between text-[11px] text-foreground-500">
+                      <p className="mt-2 text-[11px] font-medium text-foreground-700 flex items-center gap-1 truncate">
+                        <i className="ri-user-3-line"></i>
+                        Rédigé par {articleAuthorName(a)}
+                      </p>
+                      <div className="mt-2 pt-3 border-t border-background-200/70 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px] text-foreground-500">
+                        <span className="flex items-center gap-1">
+                          <i className="ri-map-pin-line"></i>
+                          {articleCityLabel(a)}
+                        </span>
                         <span>{formatArticleDate(a.published_at || a.created_at)}</span>
                         <span className="flex items-center gap-1">
                           <i className="ri-eye-line"></i>

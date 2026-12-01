@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useTenant } from '@/hooks/useTenant';
 import {
+  articleAuthorName,
   formatArticleDate,
   getVisitCounts,
   listPublishedArticles,
@@ -28,13 +29,13 @@ export default function ZifekBlogSection({ limit = 3 }: { limit?: number }) {
     let alive = true;
     (async () => {
       try {
-        // Sur la boutique d'un marchand, on affiche SES articles ;
-        // s'il n'en a pas encore, on retombe sur les conseils Zifek.
+        // Sur le site d'un marchand, on affiche UNIQUEMENT ses articles.
+        // Les articles publiés par le superadmin (blog Zifek) restent sur
+        // zifek.fr et ne doivent jamais apparaître sur un sous-domaine.
         let rows: BlogArticle[] = [];
         if (isTenant && tenant?.id) {
           rows = await listPublishedArticlesForCommerce(tenant.id, limit);
-        }
-        if (rows.length === 0) {
+        } else {
           rows = await listPublishedArticles(limit);
         }
         if (!alive) return;
@@ -102,6 +103,9 @@ export default function ZifekBlogSection({ limit = 3 }: { limit?: number }) {
                 {a.excerpt && (
                   <p className="mt-1 text-[11px] text-foreground-500 leading-relaxed line-clamp-2">{a.excerpt}</p>
                 )}
+                <p className="mt-1.5 text-[10px] font-medium text-foreground-600 truncate">
+                  Rédigé par {articleAuthorName(a)}
+                </p>
                 <div className="mt-auto pt-2.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[10px] text-foreground-400">
                   <span className="flex items-center gap-1">
                     <i className="ri-calendar-line"></i>

@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { supabase } from '@/lib/supabase';
+import { useAuth } from '@/hooks/useAuth';
 import ImagePicker from '@/components/feature/ImagePicker';
 import BlogRichEditor from '@/components/feature/BlogRichEditor';
 import {
+  articleAuthorName,
+  articleCityLabel,
   formatArticleDate,
   getVisitCounts,
   listAllArticles,
+  listBlogCities,
   slugify,
   tagList,
   type BlogArticle,
@@ -21,6 +25,8 @@ interface Draft {
   cover_image: string;
   tags: string;
   status: 'draft' | 'published';
+  /** Ville concernée ; vide = article global (toutes les villes). */
+  ville: string;
 }
 
 const EMPTY: Draft = {
@@ -32,6 +38,7 @@ const EMPTY: Draft = {
   cover_image: '',
   tags: '',
   status: 'draft',
+  ville: '',
 };
 
 const STATUS_META: Record<string, { label: string; className: string }> = {
@@ -40,6 +47,8 @@ const STATUS_META: Record<string, { label: string; className: string }> = {
 };
 
 export default function SuperAdminBlogPage() {
+  const { user } = useAuth();
+  const [cities, setCities] = useState<string[]>([]);
   const [articles, setArticles] = useState<BlogArticle[]>([]);
   const [counts, setCounts] = useState<VisitCounts>({ total: 0, byArticle: {} });
   const [loading, setLoading] = useState(true);
@@ -69,14 +78,25 @@ export default function SuperAdminBlogPage() {
     load();
   }, [load]);
 
+  useEffect(() => {
+    let alive = true;
+    listBlogCities()
+      .then((list) => { if (alive) setCities(list); })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, []);
+
+  // Le blog superadmin ne gère QUE les articles du site Zifek.
+  const zifekArticles = useMemo(() => articles.filter((a) => a.idcommerce == null), [articles]);
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return articles.filter((a) => {
+    return zifekArticles.filter((a) => {
       if (filter !== 'all' && (a.status || 'draft') !== filter) return false;
       if (!q) return true;
       return `${a.title} ${a.slug || ''} ${a.tags || ''}`.toLowerCase().includes(q);
     });
-  }, [articles, search, filter]);
+  }, [zifekArticles, search, filter]);
 
   const openNew = () => setDraft({ ...EMPTY });
 
@@ -90,6 +110,7 @@ export default function SuperAdminBlogPage() {
       cover_image: a.cover_image || '',
       tags: a.tags || '',
       status: (a.status as 'draft' | 'published') || 'draft',
+      ville: a.ville || '',
     });
   };
 
@@ -111,6 +132,8 @@ export default function SuperAdminBlogPage() {
         content: draft.content,
         cover_image: draft.cover_image.trim() || null,
         tags: draft.tags.trim() || null,
+        // Ville choisie ; vide = article global (toutes les villes).
+        ville: draft.ville.trim() || null,
         status,
         updated_at: new Date().toISOString(),
       };
@@ -122,7 +145,13 @@ export default function SuperAdminBlogPage() {
         const { error: upErr } = await supabase.from('blog_articles').update(payload).eq('id', draft.id);
         if (upErr) throw upErr;
       } else {
-        const { error: insErr } = await supabase.from('blog_articles').insert(payload);
+        const { error: insErr } = await supabase.from('blog_articles').insert({
+          ...payload,
+          // Les articles du superadmin appartiennent au blog Zifek (aucun commerce).
+          idcommerce: null,
+          author_id: user?.id ?? null,
+          author_name: user?.name || 'Équipe Zifek',
+        });
         if (insErr) throw insErr;
       }
       setDraft(null);
@@ -181,18 +210,18 @@ export default function SuperAdminBlogPage() {
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-5">
         <div className="bg-background-50 border border-background-200/70 rounded-lg p-4">
           <p className="text-[11px] uppercase tracking-wider text-foreground-400 font-semibold">Articles</p>
-          <p className="text-xl font-bold font-heading text-foreground-950 mt-1">{articles.length}</p>
+          <p className="text-xl font-bold font-heading text-foreground-950 mt-1">{zifekArticles.length}</p>
         </div>
         <div className="bg-background-50 border border-background-200/70 rounded-lg p-4">
           <p className="text-[11px] uppercase tracking-wider text-foreground-400 font-semibold">Publiés</p>
           <p className="text-xl font-bold font-heading text-primary-700 mt-1">
-            {articles.filter((a) => a.status === 'published').length}
+            {zifekArticles.filter((a) => a.status === 'published').length}
           </p>
         </div>
         <div className="bg-background-50 border border-background-200/70 rounded-lg p-4">
           <p className="text-[11px] uppercase tracking-wider text-foreground-400 font-semibold">Brouillons</p>
           <p className="text-xl font-bold font-heading text-foreground-700 mt-1">
-            {articles.filter((a) => (a.status || 'draft') !== 'published').length}
+            {zifekArticles.filter((a) => (a.status || 'draft') !== 'published').length}
           </p>
         </div>
         <div className="bg-background-50 border border-background-200/70 rounded-lg p-4">
@@ -268,6 +297,10 @@ export default function SuperAdminBlogPage() {
                   </div>
                   <p className="text-[11px] text-foreground-400 truncate mt-0.5">
                     /blog/{a.slug || a.id} · {formatArticleDate(a.published_at || a.created_at) || 'non daté'}
+                  </p>
+                  <p className="text-[10px] text-foreground-500 truncate mt-0.5 flex items-center gap-2">
+                    <span className="flex items-center gap-1"><i className="ri-map-pin-line"></i>{articleCityLabel(a)}</span>
+                    <span className="flex items-center gap-1 truncate"><i className="ri-user-3-line"></i>{articleAuthorName(a)}</span>
                   </p>
                   <div className="flex flex-wrap gap-1 mt-1">
                     {tagList(a.tags).map((t) => (
@@ -351,6 +384,23 @@ export default function SuperAdminBlogPage() {
                     placeholder="Facturation, Conformité"
                   />
                 </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-foreground-500 mb-1">Ville concernée</label>
+                <select
+                  value={draft.ville}
+                  onChange={(e) => setDraft({ ...draft, ville: e.target.value })}
+                  className="w-full px-3 py-2 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 focus:outline-none focus:border-primary-300 cursor-pointer"
+                >
+                  <option value="">Globale — toutes les villes</option>
+                  {cities.map((city) => (
+                    <option key={city} value={city}>{city}</option>
+                  ))}
+                </select>
+                <p className="mt-1 text-[10px] text-foreground-400">
+                  « Globale » : l’article concerne n’importe quelle ville et reste visible partout.
+                </p>
               </div>
 
               <div>

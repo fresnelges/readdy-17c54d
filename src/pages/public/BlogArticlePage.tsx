@@ -4,6 +4,8 @@ import Navbar from '@/pages/home/components/Navbar';
 import Footer from '@/pages/home/components/Footer';
 import ArticleContent from '@/components/feature/ArticleContent';
 import {
+  articleAuthorName,
+  articleCityLabel,
   formatArticleDate,
   getArticleBySlug,
   getVisitCounts,
@@ -36,27 +38,30 @@ export default function BlogArticlePage() {
       try {
         const found = await getArticleBySlug(slug);
         if (!alive) return;
-        setArticle(found);
-        if (found) {
+        // Le blog public Zifek n'expose QUE les articles de la plateforme.
+        // Un article de commerce reste sur le site de sa boutique.
+        const visible = found && found.idcommerce == null ? found : null;
+        setArticle(visible);
+        if (visible) {
           try {
-            const dedupeKey = `zifek-blog-view-${found.id}`;
+            const dedupeKey = `zifek-blog-view-${visible.id}`;
             const alreadySeen = sessionStorage.getItem(dedupeKey);
             if (!alreadySeen) {
               sessionStorage.setItem(dedupeKey, '1');
-              await recordBlogVisit(found.id, `/blog/${slug}`);
+              await recordBlogVisit(visible.id, `/blog/${slug}`);
             }
           } catch {
-            await recordBlogVisit(found.id, `/blog/${slug}`);
+            await recordBlogVisit(visible.id, `/blog/${slug}`);
           }
           const counts = await getVisitCounts();
-          if (alive) setViews(counts.byArticle[found.id] || 0);
-          if (found.category_id != null) {
+          if (alive) setViews(counts.byArticle[visible.id] || 0);
+          if (visible.category_id != null) {
             const categories = await listVisibleBlogCategories().catch(() => []);
-            const cat = categories.find((item) => Number(item.id) === Number(found.category_id));
+            const cat = categories.find((item) => Number(item.id) === Number(visible.category_id));
             if (alive && cat) setCategoryLink({ name: cat.nom, to: blogCategoryPath(cat) });
           }
           const all = await listPublishedArticles(8);
-          if (alive) setRelated(all.filter((a) => a.id !== found.id).slice(0, 3));
+          if (alive) setRelated(all.filter((a) => a.id !== visible.id).slice(0, 3));
         }
       } catch (err) {
         if (alive) setError(err instanceof Error ? err.message : 'Impossible de charger cet article.');
@@ -138,6 +143,14 @@ export default function BlogArticlePage() {
                       {categoryLink.name}
                     </Link>
                   )}
+                  <span className="flex items-center gap-1 font-medium text-foreground-700">
+                    <i className="ri-user-3-line"></i>
+                    Rédigé par {articleAuthorName(article)}
+                  </span>
+                  <span className="flex items-center gap-1">
+                    <i className="ri-map-pin-line"></i>
+                    {articleCityLabel(article)}
+                  </span>
                   <span className="flex items-center gap-1">
                     <i className="ri-calendar-line"></i>
                     {formatArticleDate(article.published_at || article.created_at)}
@@ -180,7 +193,10 @@ export default function BlogArticlePage() {
                         <h3 className="text-sm font-semibold text-foreground-950 leading-snug group-hover:text-primary-700 transition-colors">
                           {a.title}
                         </h3>
-                        <p className="mt-1 text-[11px] text-foreground-500">{formatArticleDate(a.published_at || a.created_at)}</p>
+                        <p className="mt-1 text-[11px] text-foreground-500 truncate">
+                          Rédigé par {articleAuthorName(a)}
+                        </p>
+                        <p className="mt-0.5 text-[11px] text-foreground-400">{formatArticleDate(a.published_at || a.created_at)}</p>
                       </div>
                     </Link>
                   ))}

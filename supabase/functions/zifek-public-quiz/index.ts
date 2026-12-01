@@ -190,30 +190,59 @@ Deno.serve(async (req: Request) => {
 
       const { data: rows, error: rowsError } = await admin
         .from("zifek_quiz_attempts")
-        .select("id, quiz_id, user_id, participant_name")
+        .select("id, quiz_id, user_id, participant_name, score, total, elapsed_seconds")
         .in("quiz_id", ids)
+        .order("score", { ascending: false })
+        .order("elapsed_seconds", { ascending: true })
         .limit(5000);
       if (rowsError) return json({ error: rowsError.message }, 500);
 
       const buckets: Record<string, { attempts: number; participants: Set<string> }> = {};
+      const tops: Record<string, { name: string; score: number; total: number; elapsedSeconds: number }[]> = {};
       for (const row of (rows || []) as Row[]) {
         const quizKey = String(row.quiz_id || "");
         if (!quizKey) continue;
         if (!buckets[quizKey]) buckets[quizKey] = { attempts: 0, participants: new Set<string>() };
         const bucket = buckets[quizKey];
         bucket.attempts += 1;
-        const name = String(row.participant_name || "").trim().toLowerCase();
-        const key = name && name !== "visiteur" && name !== "membre zifek"
-          ? `n:${name}`
+        const rawName = String(row.participant_name || "").trim();
+        const name = rawName || "Visiteur";
+        const normalized = rawName.toLowerCase();
+        const key = normalized && normalized !== "visiteur" && normalized !== "membre zifek"
+          ? `n:${normalized}`
           : row.user_id
             ? `u:${row.user_id}`
             : `a:${row.id}`;
         bucket.participants.add(key);
+
+        // Classement : un meilleur score par participant, 3 premiers.
+        if (!tops[quizKey]) tops[quizKey] = [];
+        const list = tops[quizKey];
+        const existing = list.findIndex((item) => item.name.toLowerCase() === name.toLowerCase());
+        const entry = {
+          name,
+          score: Number(row.score || 0),
+          total: Number(row.total || 0),
+          elapsedSeconds: Number(row.elapsed_seconds || 0),
+        };
+        if (existing === -1) {
+          if (list.length < 3) list.push(entry);
+        } else {
+          const current = list[existing];
+          const better = entry.score > current.score
+            || (entry.score === current.score && entry.elapsedSeconds < current.elapsedSeconds);
+          if (better) list[existing] = entry;
+        }
+        list.sort((a, b) => b.score - a.score || a.elapsedSeconds - b.elapsedSeconds);
       }
 
-      const counts: Record<string, { attempts: number; participants: number }> = {};
+      const counts: Record<string, { attempts: number; participants: number; top: unknown[] }> = {};
       Object.keys(buckets).forEach((key) => {
-        counts[key] = { attempts: buckets[key].attempts, participants: buckets[key].participants.size };
+        counts[key] = {
+          attempts: buckets[key].attempts,
+          participants: buckets[key].participants.size,
+          top: (tops[key] || []).slice(0, 3),
+        };
       });
 
       return json({ ok: true, counts });

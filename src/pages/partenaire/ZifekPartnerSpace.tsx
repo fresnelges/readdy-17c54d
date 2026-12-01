@@ -252,20 +252,20 @@ export default function ZifekPartnerSpace({ embedded = false }: Props) {
           {/* Paliers de commission */}
           <section>
             <h2 className="mb-2 text-sm font-bold font-heading text-foreground-950">Vos pourcentages</h2>
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
               {levels.map((level) => (
                 <div
                   key={`${level.label}-${level.percent}`}
-                  className="rounded-xl border border-background-200/60 bg-background-50 p-4"
+                  className="rounded-xl border border-background-200/60 bg-background-50 p-3"
                 >
-                  <div className="flex items-center justify-between">
-                    <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-accent-100 text-accent-800">
-                      <i className="ri-percent-line"></i>
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-lg bg-accent-100 text-accent-800">
+                      <i className="ri-percent-line text-sm"></i>
                     </span>
-                    <span className="text-2xl font-bold font-heading text-foreground-950">{level.percent}%</span>
+                    <span className="text-lg font-bold font-heading text-foreground-950 sm:text-xl">{level.percent}%</span>
                   </div>
-                  <p className="mt-2 text-xs font-semibold text-foreground-900">{level.label}</p>
-                  <p className="text-[11px] text-foreground-500">À partir de {level.min || '0 filleul'}</p>
+                  <p className="mt-1.5 truncate text-[11px] font-semibold text-foreground-900">{level.label}</p>
+                  <p className="truncate text-[10px] text-foreground-500">Dès {level.min || '0 filleul'}</p>
                 </div>
               ))}
             </div>
@@ -675,35 +675,35 @@ export default function ZifekPartnerSpace({ embedded = false }: Props) {
                   </div>
                 )}
 
-                {/* Liste des tutoriels : petits cards alignés 3 par 3 */}
-                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-3">
+                {/* Liste des tutoriels : petites vignettes compactes, 3 par 3 en mobile */}
+                <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
                   {tutorials.map((tutorial, index) => {
                     const isActive = activeTutorial?.id === tutorial.id;
                     return (
                       <button
                         key={tutorial.id}
                         onClick={() => setActiveTutorialId(tutorial.id)}
-                        className={`flex w-full flex-col gap-1.5 rounded-lg border p-1.5 text-left cursor-pointer transition-colors ${
+                        className={`relative flex w-full min-w-0 flex-col gap-1 rounded-lg border p-1 text-left cursor-pointer transition-colors ${
                           isActive
                             ? 'border-accent-300 bg-accent-100/60'
                             : 'border-background-200/60 bg-background-50 hover:border-foreground-300'
                         }`}
                       >
-                        <span className="relative h-16 w-full flex-shrink-0 overflow-hidden rounded-md bg-background-100">
+                        <span className="relative h-12 w-full flex-shrink-0 overflow-hidden rounded bg-background-100 sm:h-14">
                           {tutorial.coverUrl ? (
                             <img src={tutorial.coverUrl} alt={tutorial.title} className="h-full w-full object-cover" />
                           ) : (
                             <span className="flex h-full w-full items-center justify-center text-foreground-300">
-                              <i className="ri-video-line"></i>
+                              <i className="ri-video-line text-sm"></i>
                             </span>
                           )}
                         </span>
-                        <span className="min-w-0 w-full px-0.5">
-                          <span className="line-clamp-2 block text-[10px] font-bold leading-snug text-foreground-900">{tutorial.title}</span>
-                          <span className="mt-0.5 block text-[9px] text-foreground-400">Tutoriel {index + 1}</span>
+                        <span className="min-w-0 w-full">
+                          <span className="line-clamp-2 block text-[9px] font-bold leading-tight text-foreground-900 sm:text-[10px]">{tutorial.title}</span>
+                          <span className="mt-0.5 hidden truncate text-[9px] text-foreground-400 sm:block">Tutoriel {index + 1}</span>
                         </span>
                         <i
-                          className={`absolute right-1.5 top-1.5 text-base ${
+                          className={`absolute right-1 top-1 text-sm ${
                             isActive ? 'ri-play-circle-fill text-accent-600' : 'ri-play-circle-line text-background-50 drop-shadow'
                           }`}
                         ></i>

@@ -30,7 +30,11 @@ export default function BlogPostsTag() {
       .eq('status', 'published');
 
     if (isTenant && tenant) {
+      // Site d'un commerce : uniquement ses propres articles.
       query = query.eq('idcommerce', tenant.id);
+    } else {
+      // Site principal Zifek : uniquement les articles de la plateforme.
+      query = query.is('idcommerce', null);
     }
 
     query

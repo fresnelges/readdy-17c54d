@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
-import { slugify, type BlogArticle } from '@/lib/blog';
+import { listBlogCities, slugify, type BlogArticle } from '@/lib/blog';
 import { listBlogCategories, type BlogCategory } from '@/lib/blogCategories';
 import ImagePicker from '@/components/feature/ImagePicker';
 import BlogRichEditor from '@/components/feature/BlogRichEditor';
@@ -68,6 +68,7 @@ const EMPTY: Partial<BlogArticle> = {
   tags: '',
   status: 'draft',
   category_id: null,
+  ville: null,
 };
 
 export default function BlogEditorPage() {
@@ -79,6 +80,7 @@ export default function BlogEditorPage() {
 
   const [draft, setDraft] = useState<Partial<BlogArticle>>({ ...EMPTY });
   const [categories, setCategories] = useState<BlogCategory[]>([]);
+  const [cities, setCities] = useState<string[]>([]);
   const [loading, setLoading] = useState(isEdit);
   const [saving, setSaving] = useState(false);
   const [aiBusy, setAiBusy] = useState(false);
@@ -91,6 +93,15 @@ export default function BlogEditorPage() {
   const toast = useCallback((text: string) => {
     setNotice(text);
     window.setTimeout(() => setNotice(''), 4500);
+  }, []);
+
+  // Villes proposées à la rédaction (depuis la base de données).
+  useEffect(() => {
+    let alive = true;
+    listBlogCities()
+      .then((list) => { if (alive) setCities(list); })
+      .catch(() => {});
+    return () => { alive = false; };
   }, []);
 
   // Chargement de l'article existant + des catégories du commerce.
@@ -164,6 +175,9 @@ export default function BlogEditorPage() {
         cover_image: String(draft.cover_image || '').trim() || pickCover(title),
         tags: String(draft.tags || '').trim() || null,
         category_id: draft.category_id ? Number(draft.category_id) : null,
+        // Ville choisie ; vide = article global (toutes les villes).
+        ville: String(draft.ville || '').trim() || null,
+        author_name: user?.nomcommerce?.trim() || user?.name?.trim() || null,
         status: publish ? 'published' : 'draft',
         published_at: publish ? new Date().toISOString() : null,
         updated_at: new Date().toISOString(),
@@ -366,6 +380,25 @@ export default function BlogEditorPage() {
               />
               <p className="text-[10px] text-foreground-400 mt-1.5">Séparés par des virgules.</p>
             </div>
+          </div>
+
+          <div className="min-w-0">
+            <label className="block text-xs font-semibold text-foreground-600 mb-1">Ville concernée</label>
+            <select
+              value={String(draft.ville || '')}
+              onChange={(event) =>
+                setDraft((prev) => ({ ...prev, ville: event.target.value || null }))
+              }
+              className="w-full px-3 py-2.5 rounded-lg border border-background-200/70 bg-background-100 text-sm text-foreground-900 focus:outline-none cursor-pointer box-border"
+            >
+              <option value="">Globale — toutes les villes</option>
+              {cities.map((city) => (
+                <option key={city} value={city}>{city}</option>
+              ))}
+            </select>
+            <p className="text-[10px] text-foreground-400 mt-1.5">
+              « Globale » : l’article concerne n’importe quelle ville et reste visible partout.
+            </p>
           </div>
         </div>
 
