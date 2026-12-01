@@ -20,6 +20,7 @@ import {
   type MerchantCheckoutConfig,
 } from '@/lib/platformPayments';
 import ShopPaymentModal from '@/components/feature/ShopPaymentModal';
+import { notifyVendor } from '@/lib/marketplaceCatalog';
 
 export default function CommandePublic() {
   const navigate = useNavigate();
@@ -235,6 +236,30 @@ export default function CommandePublic() {
       const details = items
         .map((i) => `${i.product.name} ×${i.quantity}`)
         .join(', ');
+
+      // Commande passée sur une marketplace : les articles venant d'un commerce
+      // partenaire du réseau Zifek sont signalés explicitement, et le partenaire
+      // concerné reçoit sa propre notification.
+      const marketplaceId = Number(tenant?.id || 0);
+      const partnerGroups = new Map<number, { name: string; lines: string[] }>();
+      items.forEach((i) => {
+        const ownerId = Number(i.product.owner_id || 0);
+        if (!ownerId || ownerId === marketplaceId) return;
+        const entry = partnerGroups.get(ownerId) || {
+          name: i.product.owner_name || 'Partenaire du réseau',
+          lines: [],
+        };
+        entry.lines.push(`${i.product.name} ×${i.quantity}`);
+        partnerGroups.set(ownerId, entry);
+      });
+      const partnerMentions = [...partnerGroups.entries()].map(([id, group]) => ({
+        id,
+        name: group.name,
+        label: `${group.lines.join(', ')} — commandé chez le partenaire du réseau ${group.name}`,
+      }));
+      const partnerSuffix = partnerMentions.length > 0
+        ? ` | Réseau Zifek : ${partnerMentions.map((p) => p.label).join(' ; ')}`
+        : '';
       const clientId = cleanPhone || email.trim() || `invite_${Date.now()}`;
       // Identifiant lié au compte Zifek : sert au client pour retrouver ses achats.
       const accountUserId = user?.id ? String(user.id) : clientId;
@@ -269,7 +294,7 @@ export default function CommandePublic() {
             tel: cleanPhone,
             adresse: address.trim(),
             whatsapp: cleanPhone,
-            details,
+            details: `${details}${partnerSuffix}`,
             user_id: accountUserId,
             monaie: currency,
             methodepayment: payMode === 'online' ? 'Zifek en ligne' : 'A convenir',
@@ -279,7 +304,7 @@ export default function CommandePublic() {
             statut_com_vendeur: 'En attente',
             statut_com_client: 'En attente',
             ville: city.trim(),
-            noteclient: notes.trim(),
+            noteclient: `${notes.trim()}${partnerSuffix}`.trim(),
             items_json: items.map((i) => ({
               id: i.product.id,
               name: i.product.name,
@@ -290,7 +315,7 @@ export default function CommandePublic() {
             currency,
             subtotal_items: subtotal,
             tax_total: vat || null,
-            customer_notes: notes.trim() || null,
+            customer_notes: `${notes.trim()}${partnerSuffix}`.trim() || null,
             recipient: {
               name: cleanName,
               email: email.trim(),
@@ -362,6 +387,16 @@ export default function CommandePublic() {
         title: 'Nouvelle commande',
         body: `Commande — ${totalCount} article${totalCount > 1 ? 's' : ''} — ${grandTotal.toLocaleString()} ${currency}`,
         url: notificationTargetUrl('order', { publicationId: createdId }),
+      });
+
+      // 🤝 Réseau Zifek : chaque commerce partenaire concerné est prévenu
+      // directement, avec le détail de ce qui lui a été commandé.
+      partnerMentions.forEach((partner) => {
+        void notifyVendor(
+          partner.id,
+          `Commande réseau reçue via ${tenant?.nomcommerce || 'une marketplace'} — n° ${createdId ?? ''} : ${partner.label}. Client : ${cleanName}.`,
+          { type: 'order', publicationId: createdId ?? 0 },
+        );
       });
 
       // Suivi Facebook Pixel : achat réalisé

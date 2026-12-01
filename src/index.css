@@ -568,6 +568,53 @@ h1, h2, h3, h4, h5, h6 {
   margin-top: 0.5em;
 }
 
+/* Fichier joint (PDF) inséré dans un article */
+.blog-figure .blog-file {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.85rem 1rem;
+  text-decoration: none;
+  color: oklch(var(--foreground-900));
+  background: oklch(var(--background-50));
+  border: 1px solid oklch(var(--background-200) / 0.7);
+  border-radius: 12px;
+}
+.blog-figure .blog-file:hover {
+  border-color: oklch(var(--primary-300));
+}
+.blog-file-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 9999px;
+  background: oklch(var(--accent-100));
+  color: oklch(var(--accent-900));
+  flex-shrink: 0;
+}
+.blog-file-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+.blog-file-text strong {
+  font-size: 0.85rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.blog-file-text small {
+  font-size: 0.7rem;
+  color: oklch(var(--foreground-500));
+}
+.blog-file-dl {
+  flex-shrink: 0;
+  color: oklch(var(--primary-600));
+}
+
 /* Images et vidéos présentes dans un article (y compris anciens contenus) */
 .blog-content img {
   max-width: 100%;

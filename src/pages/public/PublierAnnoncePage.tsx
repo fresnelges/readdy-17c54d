@@ -21,6 +21,7 @@ export default function PublierAnnoncePage() {
   const isMarketplace = Boolean(tenant) && (isMarketplaceTheme(theme) || isMarketplaceAccount(tenant?.type, tenant?.typecompte));
 
   const [categories, setCategories] = useState<MarketplaceCategory[]>([]);
+  const [cities, setCities] = useState<string[]>([]);
   const [form, setForm] = useState({ titre: '', description: '', prix: '', ville: '', telephone: '', owner: '', idcategorie: '' });
   const [image, setImage] = useState('');
   const [uploading, setUploading] = useState(false);
@@ -37,11 +38,37 @@ export default function PublierAnnoncePage() {
     fetchMarketplaceCategories(marketplaceId).then(setCategories).catch(() => setCategories([]));
   }, [marketplaceId]);
 
+  // Villes proposées : elles viennent de la base de données (`ville`).
+  useEffect(() => {
+    let alive = true;
+    supabase
+      .from('ville')
+      .select('nom_ville')
+      .order('nom_ville', { ascending: true })
+      .then(({ data }) => {
+        if (!alive) return;
+        const list = ((data as { nom_ville: string | null }[] | null) || [])
+          .map((row) => String(row.nom_ville || '').trim())
+          .filter(Boolean);
+        setCities([...new Set(list)]);
+      })
+      .catch(() => { if (alive) setCities([]); });
+    return () => { alive = false; };
+  }, []);
+
   useEffect(() => {
     if (!form.ville && tenant?.Ville) setForm((f) => ({ ...f, ville: tenant.Ville, telephone: f.telephone || tenant.telephone || '' }));
   }, [tenant, form.ville]);
 
+  const cityOptions = useMemo(() => {
+    const own = String(tenant?.Ville || '').trim();
+    const list = [...cities];
+    if (own && !list.includes(own)) list.unshift(own);
+    return list;
+  }, [cities, tenant?.Ville]);
+
   const rootCategories = useMemo(() => categories.filter((c) => !c.parent_id), [categories]);
+  const childrenOf = (parentId: number) => categories.filter((c) => c.parent_id === parentId);
 
   const upload = async (file: File | undefined) => {
     if (!file) return;
@@ -201,10 +228,21 @@ export default function PublierAnnoncePage() {
                 className="w-full px-3 py-2.5 bg-background-100 border border-background-200/70 rounded-lg text-sm text-foreground-900 focus:outline-none focus:border-primary-300 cursor-pointer"
               >
                 <option value="">Sans catégorie</option>
-                {rootCategories.map((c) => (
-                  <option key={c.id} value={c.id}>{c.nom}</option>
-                ))}
+                {rootCategories.map((c) => {
+                  const kids = childrenOf(c.id);
+                  return (
+                    <optgroup key={c.id} label={c.nom}>
+                      <option value={c.id}>{c.nom}</option>
+                      {kids.map((child) => (
+                        <option key={child.id} value={child.id}>— {child.nom}</option>
+                      ))}
+                    </optgroup>
+                  );
+                })}
               </select>
+              <p className="text-[11px] text-foreground-400 mt-1">
+                Les catégories sont celles enregistrées par {storeName}.
+              </p>
             </div>
             <div className="min-w-0">
               <label className="block text-xs font-medium text-foreground-600 mb-1.5">Prix (optionnel)</label>
@@ -217,14 +255,20 @@ export default function PublierAnnoncePage() {
               />
             </div>
             <div className="min-w-0">
-              <label className="block text-xs font-medium text-foreground-600 mb-1.5">Ville</label>
-              <input
-                type="text"
+              <label className="block text-xs font-medium text-foreground-600 mb-1.5">Ville concernée</label>
+              <select
                 value={form.ville}
-                onChange={(e) => setForm({ ...form, ville: e.target.value.slice(0, 80) })}
-                placeholder="Ex : Casablanca"
-                className="w-full px-3 py-2.5 bg-background-100 border border-background-200/70 rounded-lg text-sm text-foreground-900 focus:outline-none focus:border-primary-300"
-              />
+                onChange={(e) => setForm({ ...form, ville: e.target.value })}
+                className="w-full px-3 py-2.5 bg-background-100 border border-background-200/70 rounded-lg text-sm text-foreground-900 focus:outline-none focus:border-primary-300 cursor-pointer"
+              >
+                <option value="">Globale — toutes les villes</option>
+                {cityOptions.map((city) => (
+                  <option key={city} value={city}>{city}</option>
+                ))}
+              </select>
+              <p className="text-[11px] text-foreground-400 mt-1">
+                « Globale » : votre annonce s&apos;affiche pour toutes les villes.
+              </p>
             </div>
             <div className="min-w-0">
               <label className="block text-xs font-medium text-foreground-600 mb-1.5">Téléphone *</label>

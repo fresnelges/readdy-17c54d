@@ -11,6 +11,7 @@ import { normalizeCurrency } from '@/lib/currency';
 import { isDigitalProduct } from '@/lib/productType';
 import { menuRoleLabel } from '@/lib/menuRole';
 import { getOrganizationByCommerce } from '@/lib/zifekCore';
+import { fetchMarketplaceSellerIds, fetchSellersByIds } from '@/lib/marketplaceCatalog';
 import ReviewsSection from '@/components/feature/ReviewsSection';
 import RecommendedSection from '@/components/feature/RecommendedSection';
 import FavoriteButton from '@/components/feature/FavoriteButton';
@@ -56,6 +57,9 @@ export default function DetailProduitPage() {
   const [quantity, setQuantity] = useState(1);
   const [added, setAdded] = useState(false);
   const [organizationId, setOrganizationId] = useState<number | null>(null);
+  // Produit d'un commerce partenaire du réseau (vendu via une marketplace).
+  const [partnerId, setPartnerId] = useState<number | null>(null);
+  const [partnerName, setPartnerName] = useState('');
 
   const monaie = normalizeCurrency(product?.currency || tenant?.monaie || currency || 'MAD');
   const { display, original } = useDisplayCurrency(monaie);
@@ -70,21 +74,45 @@ export default function DetailProduitPage() {
     // avant de connaître le commerce courant (isolation par commerce).
     if (tenantLoading) return;
     setLoading(true);
-    let query = supabase
-      .from('product_items')
-      .select('*')
-      .eq('id', Number(id));
-    // Sur la boutique d'un commerce, on n'accepte QUE ses propres produits.
-    if (isTenant && tenant) query = query.eq('idcommerce', tenant.id);
-    query
-      .maybeSingle()
-      .then(({ data, error: fetchError }) => {
-        if (fetchError) setError(fetchError.message);
-        else if (!data) setError('Produit introuvable');
-        else setProduct(data as ProductItem);
-      })
-      .catch(() => setError('Erreur de chargement'))
-      .finally(() => setLoading(false));
+    let cancelled = false;
+    (async () => {
+      try {
+        const { data, error: fetchError } = await supabase
+          .from('product_items')
+          .select('*')
+          .eq('id', Number(id))
+          .maybeSingle();
+        if (cancelled) return;
+        if (fetchError) { setError(fetchError.message); return; }
+        if (!data) { setError('Produit introuvable'); return; }
+        const row = data as ProductItem;
+
+        // Isolation : sur la boutique d'un commerce, seuls SES produits sont
+        // accessibles… sauf ceux des commerces du même réseau Zifek, qui sont
+        // justement proposés sur la marketplace pour être commandés ici.
+        if (isTenant && tenant) {
+          const tenantId = Number(tenant.id);
+          const commerceId = Number(row.idcommerce || row.owner || 0);
+          if (commerceId !== tenantId) {
+            const allowed = await fetchMarketplaceSellerIds(tenantId);
+            if (cancelled) return;
+            if (!allowed.includes(commerceId)) {
+              setError('Produit introuvable');
+              return;
+            }
+            setPartnerId(commerceId);
+            const sellers = await fetchSellersByIds([commerceId]);
+            if (!cancelled) setPartnerName(sellers[0]?.nomcommerce || 'Partenaire du réseau');
+          }
+        }
+        setProduct(row);
+      } catch {
+        if (!cancelled) setError('Erreur de chargement');
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
   }, [id, isTenant, tenant, tenantLoading]);
 
   useEffect(() => {
@@ -152,6 +180,8 @@ export default function DetailProduitPage() {
       stock: digital ? 9999 : (stock ?? 9999),
       product_type: product.product_type || 'physical',
       digital_file_url: product.digital_file_url,
+      owner_id: partnerId ?? product.idcommerce ?? product.owner ?? undefined,
+      owner_name: partnerName || undefined,
     });
     trackAddToCart({
       content_ids: [String(product.id)],
@@ -322,6 +352,16 @@ export default function DetailProduitPage() {
                 </span>
               )}
             </div>
+
+            {partnerId && (
+              <div className="mb-5 flex items-start gap-2 rounded-lg border border-accent-200/70 bg-accent-50 px-3 py-2.5">
+                <i className="ri-share-forward-line text-accent-600 mt-0.5"></i>
+                <p className="text-[11px] md:text-xs text-foreground-700 leading-relaxed">
+                  Produit d&apos;un commerce partenaire du réseau Zifek : <strong>{partnerName}</strong>.
+                  Votre commande est transmise directement à ce commerce, en indiquant le partenaire du réseau concerné.
+                </p>
+              </div>
+            )}
 
             {product.description && (
               <p className="text-sm text-foreground-600 leading-relaxed mb-6 whitespace-pre-line">

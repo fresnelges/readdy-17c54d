@@ -235,7 +235,7 @@ export default function BlogRichEditor({ value, onChange, placeholder }: BlogRic
     setError('');
   };
 
-  /** Envoi de plusieurs images d'un coup, insérées les unes après les autres. */
+  /** Envoi de plusieurs fichiers d'un coup, insérés les uns après les autres. */
   const uploadImages = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
     setUploading(true);
@@ -244,10 +244,23 @@ export default function BlogRichEditor({ value, onChange, placeholder }: BlogRic
       for (const file of Array.from(files)) {
         // eslint-disable-next-line no-await-in-loop
         const url = await uploadMediaFile(file, 'blog');
-        insertImage(url);
+        if (file.type.startsWith('video/')) {
+          const inner = `<video src="${url}" controls playsinline></video>`;
+          insertNode(buildFigure(inner));
+        } else if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name)) {
+          insertNode(buildFigure(
+            `<a class="blog-file" href="${url}" target="_blank" rel="noopener noreferrer">`
+            + `<span class="blog-file-icon"><i class="ri-file-pdf-2-line"></i></span>`
+            + `<span class="blog-file-text"><strong>${escapeHtml(file.name)}</strong><small>PDF — cliquez pour ouvrir</small></span>`
+            + `<span class="blog-file-dl"><i class="ri-download-2-line"></i></span>`
+            + '</a>',
+          ));
+        } else {
+          insertImage(url);
+        }
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Une image n'a pas pu être envoyée.");
+      setError(err instanceof Error ? err.message : "Un fichier n'a pas pu être envoyé.");
     } finally {
       setUploading(false);
     }
@@ -387,15 +400,15 @@ export default function BlogRichEditor({ value, onChange, placeholder }: BlogRic
             <>
               <div className="flex items-center gap-1.5 text-[11px] text-foreground-600">
                 <i className="ri-cursor-line"></i>
-                L’image sera insérée à l’endroit où vous avez placé le curseur.
+                L’image, la vidéo ou le PDF sera inséré à l’endroit où vous avez placé le curseur.
               </div>
               <div className="flex flex-col sm:flex-row gap-2">
                 <label className="flex items-center justify-center gap-2 h-9 px-3 rounded-md bg-primary-500 text-background-50 text-xs font-semibold cursor-pointer whitespace-nowrap hover:bg-primary-600 transition-colors">
                   {uploading ? <i className="ri-loader-4-line animate-spin"></i> : <i className="ri-upload-2-line"></i>}
-                  {uploading ? 'Envoi…' : 'Téléverser'}
+                  {uploading ? 'Envoi…' : 'Téléverser (image, vidéo, PDF)'}
                   <input
                     type="file"
-                    accept="image/*"
+                    accept="image/*,video/*,application/pdf"
                     multiple
                     className="hidden"
                     onChange={(e) => void uploadImages(e.target.files)}

@@ -231,6 +231,67 @@ export async function fetchSellerNetworks(userId: number): Promise<Reseau[]> {
   return fetchUserReseaux(userId);
 }
 
+// ── Produits des partenaires du réseau (marketplace) ───────────
+
+/**
+ * Produit d'un commerce membre du même réseau que la marketplace.
+ * Ces produits ne sont pas publiés comme annonces : ils viennent des fiches
+ * produits du commerce partenaire et sont donc affichés tels quels.
+ */
+export interface NetworkPartnerItem {
+  id: number;
+  name: string;
+  description: string | null;
+  price: number;
+  discount_enabled: boolean;
+  discount_price: number | null;
+  currency: string | null;
+  media: unknown;
+  idcommerce: number | null;
+  sellerName: string;
+}
+
+/**
+ * Produits actifs des commerces du réseau Zifek rattachés à cette marketplace.
+ * Permet à une marketplace d'afficher les produits des partenaires du réseau
+ * et de les commander directement (la commande repart vers le commerce
+ * concerné avec la mention du partenaire).
+ */
+export async function fetchNetworkPartnerItems(
+  marketplaceId: number,
+  limit = 9,
+): Promise<NetworkPartnerItem[]> {
+  if (!marketplaceId) return [];
+  try {
+    const ids = await fetchNetworkSellerIds(marketplaceId);
+    if (ids.length === 0) return [];
+    const { data, error } = await supabase
+      .from('product_items')
+      .select('id, name, description, price, discount_enabled, discount_price, currency, media, idcommerce, created_at')
+      .in('idcommerce', ids)
+      .eq('status', 'active')
+      .order('created_at', { ascending: false })
+      .limit(limit);
+    if (error || !data) return [];
+    const sellers = await fetchSellersByIds(ids);
+    const names = new Map(sellers.map((s) => [s.userId, s.nomcommerce]));
+    return (data as Record<string, unknown>[]).map((row) => ({
+      id: Number(row.id),
+      name: (row.name as string) || '',
+      description: (row.description as string) || null,
+      price: Number(row.price || 0),
+      discount_enabled: Boolean(row.discount_enabled),
+      discount_price: row.discount_price == null ? null : Number(row.discount_price),
+      currency: (row.currency as string) || null,
+      media: row.media,
+      idcommerce: row.idcommerce == null ? null : Number(row.idcommerce),
+      sellerName: names.get(Number(row.idcommerce)) || 'Partenaire du réseau',
+    }));
+  } catch {
+    return [];
+  }
+}
+
 /** Identifiants des réseaux d'un compte (lecture rapide). */
 export async function fetchSellerReseauIds(userId: number): Promise<number[]> {
   return fetchUserReseauIds(userId);

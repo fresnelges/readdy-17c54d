@@ -310,7 +310,7 @@ export default function MixteHome() {
       {rendered}
       <HomeEventsSection />
       <ThemeExtraBlocksRenderer />
-      <ZifekBlogSection />
+      <ZifekBlogSection compact limit={9} />
     </div>
   );
 }

@@ -316,7 +316,7 @@ export default function BoutiqueHome() {
       {rendered}
       <HomeEventsSection />
       <ThemeExtraBlocksRenderer />
-      <ZifekBlogSection />
+      <ZifekBlogSection compact limit={9} />
     </div>
   );
 }

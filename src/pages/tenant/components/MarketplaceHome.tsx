@@ -10,6 +10,7 @@ import { resolveMediaUrl } from '@/lib/mediaUrl';
 import { getOpenState, hasOpeningHours } from '@/lib/restaurantHours';
 import AnnonceCard from '@/components/feature/marketplace/AnnonceCard';
 import MarketplaceBlogSection from '@/components/feature/marketplace/MarketplaceBlogSection';
+import NetworkPartnerProducts from '@/components/feature/marketplace/NetworkPartnerProducts';
 import VendorRatingBadge from '@/components/feature/marketplace/VendorRatingBadge';
 import { fetchVendorRatings, type VendorRating } from '@/lib/vendorReviews';
 import {
@@ -40,16 +41,8 @@ import type { Reseau } from '@/lib/networks';
 
 const ANNOUNCES_LIMIT = 6; // 3 colonnes × 2 lignes (identique PC / mobile)
 const CATALOG_LIMIT = 9; // 3 colonnes × 3 lignes (identique PC / mobile)
-const SELLERS_LIMIT = 6;
+const SELLERS_LIMIT = 9; // 3 colonnes × 3 lignes (identique PC / mobile)
 
-const SELLER_SOCIALS: { key: keyof MarketplaceSeller; icon: string; label: string }[] = [
-  { key: 'lienfacebook', icon: 'ri-facebook-circle-line', label: 'Facebook' },
-  { key: 'lieninstagram', icon: 'ri-instagram-line', label: 'Instagram' },
-  { key: 'lientiktok', icon: 'ri-tiktok-line', label: 'TikTok' },
-  { key: 'lientwitter', icon: 'ri-twitter-x-line', label: 'X' },
-  { key: 'lienlinkedin', icon: 'ri-linkedin-box-line', label: 'LinkedIn' },
-  { key: 'lienyoutube', icon: 'ri-youtube-line', label: 'YouTube' },
-];
 
 function SectionHeading({
   icon,
@@ -362,7 +355,10 @@ export default function MarketplaceHome() {
     );
   }
 
-  // 5. Pub (Recommandation)
+  // 5. Produits des partenaires du réseau Zifek (3×3 compact)
+  blocks.push(<NetworkPartnerProducts key="network-partners" />);
+
+  // 5b. Pub (Recommandation)
   blocks.push(<AdBannerBlock key="ads-1" banners={adBanners} />);
 
   // 6. Vendeurs mis en avant (Recommandation)
@@ -371,81 +367,56 @@ export default function MarketplaceHome() {
       <section key="sellers" className="py-10 md:py-14 bg-background-100/50">
         <div className="w-full px-4 md:px-6 max-w-7xl mx-auto">
           <SectionHeading icon="ri-user-star-line" title="Vendeurs mis en avant" linkTo="/vendeurs" />
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 md:gap-5">
+          <div className="grid grid-cols-3 gap-2 md:gap-3">
             {sellers.map((s) => {
               const img = resolveMediaUrl(s.image);
               const open = hasOpeningHours(s.horairesJson) ? getOpenState(s.horairesJson) : null;
-              const socials = SELLER_SOCIALS
-                .map((net) => ({ ...net, url: String(s[net.key] || '').trim() }))
-                .filter((net) => /^https?:\/\//i.test(net.url));
               return (
                 <Link
                   key={s.userId}
                   to={`/boutique/${s.userId}`}
-                  className="bg-background-50 border border-background-200/70 rounded-lg p-4 flex items-center gap-4 hover:border-background-300/60 transition-colors no-underline"
+                  className="relative bg-background-50 border border-background-200/70 rounded-lg p-2 md:p-2.5 flex flex-col items-center text-center gap-1.5 hover:border-primary-200 transition-colors no-underline"
                 >
-                  <div className="w-14 h-14 rounded-full bg-background-100 overflow-hidden flex items-center justify-center flex-shrink-0">
+                  {s.isFeatured && (
+                    <span className="absolute top-1.5 right-1.5 w-4 h-4 rounded-full bg-accent-500 text-background-50 flex items-center justify-center" title="Mis en avant">
+                      <i className="ri-star-fill text-[8px]"></i>
+                    </span>
+                  )}
+                  <div className="w-10 h-10 md:w-12 md:h-12 rounded-full bg-background-100 overflow-hidden flex items-center justify-center flex-shrink-0">
                     {img ? (
                       <img src={img} alt={s.nomcommerce} className="w-full h-full object-cover" />
                     ) : (
-                      <span className="text-lg font-bold text-foreground-400">
+                      <span className="text-sm font-bold text-foreground-400">
                         {s.nomcommerce.charAt(0).toUpperCase()}
                       </span>
                     )}
                   </div>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <h3 className="text-sm font-semibold text-foreground-900 truncate">{s.nomcommerce}</h3>
-                      {open && (
-                        <span
-                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold flex-shrink-0 ${open.open ? 'bg-green-100 text-green-700' : 'bg-red-50 text-red-600'}`}
-                        >
-                          <span className={`w-1.5 h-1.5 rounded-full ${open.open ? 'bg-green-500' : 'bg-red-500'}`}></span>
-                          {open.open ? 'Ouvert' : 'Fermé'}
-                        </span>
-                      )}
-                    </div>
-                    {s.ville && (
-                      <span className="text-[11px] text-foreground-400 flex items-center gap-1">
-                        <i className="ri-map-pin-line"></i>
-                        {s.ville}{s.pays ? `, ${s.pays}` : ''}
-                      </span>
-                    )}
-                    {open && open.todayLabel && (
-                      <span className="text-[11px] text-foreground-400 flex items-center gap-1 mt-0.5">
-                        <i className="ri-time-line text-xs"></i>
-                        {open.todayLabel === 'Fermé' ? "Fermé aujourd'hui" : `Aujourd'hui : ${open.todayLabel}`}
-                      </span>
-                    )}
-                    {s.description && (
-                      <p className="text-xs text-foreground-500 line-clamp-1 mt-1">{s.description}</p>
-                    )}
-                    <div className="mt-1">
-                      <VendorRatingBadge
-                        average={sellerRatings[s.userId]?.average ?? 0}
-                        count={sellerRatings[s.userId]?.count ?? 0}
-                      />
-                    </div>
-                    {catLabels[s.userId]?.souscategorieNom && (
-                      <span className="inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded-full bg-accent-100 text-accent-900 text-[10px] font-semibold">
-                        <i className="ri-price-tag-2-line text-[9px]"></i>
-                        {catLabels[s.userId].souscategorieNom}
-                      </span>
-                    )}
-                    {socials.length > 0 && (
-                      <div className="flex items-center gap-1.5 mt-2">
-                        {socials.map((net) => (
-                          <span key={net.key as string} title={net.label} className="w-6 h-6 flex items-center justify-center rounded-full bg-background-100 text-foreground-500">
-                            <i className={`${net.icon} text-xs`}></i>
-                          </span>
-                        ))}
-                      </div>
-                    )}
+                  <h3 className="text-[11px] md:text-xs font-semibold text-foreground-900 leading-tight line-clamp-2 w-full">
+                    {s.nomcommerce}
+                  </h3>
+                  {s.ville && (
+                    <span className="text-[9px] md:text-[10px] text-foreground-400 flex items-center justify-center gap-0.5 w-full truncate">
+                      <i className="ri-map-pin-line"></i>
+                      <span className="truncate">{s.ville}</span>
+                    </span>
+                  )}
+                  {open && (
+                    <span
+                      className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9px] font-semibold ${open.open ? 'bg-green-100 text-green-700' : 'bg-red-50 text-red-600'}`}
+                    >
+                      <span className={`w-1 h-1 rounded-full ${open.open ? 'bg-green-500' : 'bg-red-500'}`}></span>
+                      {open.open ? 'Ouvert' : 'Fermé'}
+                    </span>
+                  )}
+                  <div className="mt-auto">
+                    <VendorRatingBadge
+                      average={sellerRatings[s.userId]?.average ?? 0}
+                      count={sellerRatings[s.userId]?.count ?? 0}
+                    />
                   </div>
-                  {s.isFeatured && (
-                    <span className="flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-accent-500 text-background-50 flex-shrink-0 self-start">
-                      <i className="ri-star-fill"></i>
-                      En avant
+                  {catLabels[s.userId]?.souscategorieNom && (
+                    <span className="inline-flex max-w-full items-center gap-1 px-1.5 py-0.5 rounded-full bg-accent-100 text-accent-900 text-[9px] font-semibold truncate">
+                      {catLabels[s.userId].souscategorieNom}
                     </span>
                   )}
                 </Link>
