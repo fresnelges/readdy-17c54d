@@ -7,7 +7,7 @@ import { supabase } from '@/lib/supabase';
 import { resolveStoreName } from '@/lib/display';
 import { getMainSiteUrl } from '@/lib/domain';
 import { isMarketplaceTheme, isMarketplaceMixedAccount, isMarketplaceAccount } from '@/lib/marketplace';
-import { fetchVendorRelation } from '@/lib/marketplaceCatalog';
+import { fetchVendorRelation, fetchMarketplaceSellerIds } from '@/lib/marketplaceCatalog';
 import LanguageSwitcher from '@/components/feature/LanguageSwitcher';
 import CurrencySwitcher from '@/components/feature/CurrencySwitcher';
 import { getStoreCapabilities } from '@/lib/accountType';
@@ -77,6 +77,11 @@ export default function TenantNavbar() {
   const { user, logout } = useAuth(); // Get logged-in user (if any)
   const { count: cartCount } = useCart();
   const [navCounts, setNavCounts] = useState({ products: 0, services: 0, hebergements: 0, formations: 0, events: 0 });
+  // Présence réelle de contenus pour n'afficher que les liens utiles :
+  // « Blog » seulement s'il existe un article publié, « Annonces » seulement
+  // s'il existe au moins une annonce sur la marketplace.
+  const [blogCount, setBlogCount] = useState(0);
+  const [annoncesCount, setAnnoncesCount] = useState(0);
   const [hebergementInstalled, setHebergementInstalled] = useState(false);
   const [logoFailedUrl, setLogoFailedUrl] = useState('');
   const [bookingInfo, setBookingInfo] = useState<{ hasBooking: boolean; defaultServiceId: number | null }>({ hasBooking: false, defaultServiceId: null });
@@ -176,6 +181,41 @@ export default function TenantNavbar() {
     return () => { cancelled = true; };
   }, [tenant]);
 
+  // Blog publié + annonces disponibles : pilote l'affichage des liens.
+  useEffect(() => {
+    if (!tenant) return undefined;
+    let cancelled = false;
+    const marketplace =
+      isMarketplaceAccount(tenant.type, tenant.typecompte) ||
+      isMarketplaceTheme(theme) ||
+      isMarketplaceMixedAccount(tenant.type, tenant.typecompte);
+    (async () => {
+      try {
+        const [blogRes, sellerIds] = await Promise.all([
+          supabase
+            .from('blog_articles')
+            .select('id', { count: 'exact', head: true })
+            .eq('status', 'published')
+            .eq('idcommerce', tenant.id),
+          marketplace ? fetchMarketplaceSellerIds(Number(tenant.id)) : Promise.resolve([] as number[]),
+        ]);
+        if (cancelled) return;
+        setBlogCount(blogRes.count || 0);
+        if (!marketplace) return;
+        const ids = sellerIds.length > 0 ? sellerIds : [Number(tenant.id)];
+        const { count } = await supabase
+          .from('annonce')
+          .select('id', { count: 'exact', head: true })
+          .eq('publique', 1)
+          .in('idvendeur', ids);
+        if (!cancelled) setAnnoncesCount(count || 0);
+      } catch {
+        /* le menu reste utilisable même si le comptage échoue */
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [tenant, theme]);
+
   // Reconnaissance « vendeur de cette marketplace » : un compte n'est vendeur
   // ICI que s'il possède un rattachement (userwebsite) avec ce commerce. Le
   // typecompte vendeur est global, mais l'espace vendeur n'apparaît que sur ce site.
@@ -229,6 +269,11 @@ export default function TenantNavbar() {
     allLinks.push({ key: 'services', path: '/marketplace/services', label: 'Services', icon: 'ri-service-line', isExternal: false });
     allLinks.push({ key: 'produits', path: '/marketplace/produits', label: 'Produits', icon: 'ri-shopping-bag-line', isExternal: false });
     allLinks.push({ key: 'professionnels', path: '/vendeurs', label: 'Professionnels', icon: 'ri-store-2-line', isExternal: false });
+    // La page « Annonces » n'apparaît que s'il existe au moins une annonce,
+    // juste avant « Publier une annonce ».
+    if (annoncesCount > 0) {
+      allLinks.push({ key: 'annonces', path: '/annonces', label: 'Annonces', icon: 'ri-megaphone-line', isExternal: false });
+    }
     // Publier une annonce : accès direct au formulaire public de dépôt d'annonce.
     allLinks.push({ key: 'publier', path: '/publier-annonce', label: 'Publier une annonce', icon: 'ri-megaphone-line', isExternal: false });
   } else {
@@ -276,6 +321,11 @@ export default function TenantNavbar() {
     } else {
       allLinks.push({ key: 'vendeur', path: '/vendeur/inscription', label: 'Vendre', icon: 'ri-star-line', isExternal: false });
     }
+  }
+
+  // Blog : le lien n'apparaît que si au moins un article est publié sur ce site.
+  if (blogCount > 0) {
+    allLinks.push({ key: 'blog', path: '/blog', label: 'Blog', icon: 'ri-article-line', isExternal: false });
   }
 
   // Les pages personnalisées du marchand ne sont plus affichées automatiquement

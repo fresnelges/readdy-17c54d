@@ -535,13 +535,13 @@ h1, h2, h3, h4, h5, h6 {
   font-weight: 600;
 }
 
-/* Médias insérés n'importe où dans l'article */
+/* Médias insérés n'importe où dans l'article.
+   Aucun fond ni cadre : le média fait partie du texte et ne doit pas
+   ressembler à une zone de saisie séparée. */
 .blog-figure {
   display: block;
   max-width: 100%;
-  border-radius: 12px;
-  overflow: hidden;
-  background: oklch(var(--background-100));
+  background: transparent;
   margin: 1.5rem auto;
 }
 .blog-figure img,
@@ -552,6 +552,12 @@ h1, h2, h3, h4, h5, h6 {
   height: auto;
   border: 0;
   border-radius: 12px;
+}
+/* Un média inséré n'est jamais éditable : pas de curseur ni de cadre
+   de saisie à l'intérieur. */
+.blog-editor .blog-figure[contenteditable='false'] {
+  cursor: default;
+  outline: none;
 }
 .blog-figure .blog-video {
   position: relative;

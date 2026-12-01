@@ -88,7 +88,7 @@ export default function AnnoncesPage() {
     });
   }, [annonces, query, city, category]);
 
-  const pager = useProgressiveList(filtered, 12);
+  const pager = useProgressiveList(filtered, 16);
 
   return (
     <div className="min-h-screen bg-background-50">
@@ -122,7 +122,7 @@ export default function AnnoncesPage() {
 
       <section className="pb-16">
         <div className="w-full px-4 md:px-6 max-w-7xl mx-auto">
-          <div className="mb-6">
+          <div className="mb-4">
             <MarketplaceFilters
               query={query}
               onQueryChange={setQuery}
@@ -161,7 +161,7 @@ export default function AnnoncesPage() {
               <p className="text-xs text-foreground-400 mb-4">
                 {filtered.length} annonce{filtered.length > 1 ? 's' : ''} trouvée{filtered.length > 1 ? 's' : ''}
               </p>
-              <div className="grid grid-cols-2 md:grid-cols-3 gap-3 md:gap-5">
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5 md:gap-3">
                 {pager.visible.map((a) => (
                   <AnnonceCard key={a.id} annonce={a} monaie={monaie} categoryNames={categoryNameMap} />
                 ))}

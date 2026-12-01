@@ -82,6 +82,8 @@ export default function AnnonceCard({ annonce, monaie, className = '', sellerNam
           <img
             src={img}
             alt={annonce.titre}
+            loading="lazy"
+            decoding="async"
             className="w-full h-full object-cover object-top group-hover:scale-105 transition-transform duration-300"
           />
         ) : (

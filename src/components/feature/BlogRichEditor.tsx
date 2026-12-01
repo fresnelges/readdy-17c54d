@@ -205,6 +205,11 @@ export default function BlogRichEditor({ value, onChange, placeholder }: BlogRic
   const buildFigure = (inner: string): HTMLElement => {
     const fig = document.createElement('figure');
     fig.className = 'blog-figure';
+    // Le média fait partie du texte mais n'est PAS une zone de saisie :
+    // il ne doit jamais accueillir de curseur ni de zone d'édition propre.
+    // Le curseur reste dans la zone de texte de l'article, avant ou après.
+    fig.setAttribute('contenteditable', 'false');
+    fig.setAttribute('draggable', 'false');
     fig.setAttribute('data-align', mediaAlign);
     fig.setAttribute('data-size', mediaSize);
     fig.setAttribute('style', `width:${SIZE_WIDTH[mediaSize]};margin:${mediaAlign === 'center' ? '1.5rem auto' : mediaAlign === 'right' ? '1.5rem 0 1.5rem auto' : '1.5rem auto 1.5rem 0'};`);

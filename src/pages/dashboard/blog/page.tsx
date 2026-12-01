@@ -13,6 +13,7 @@ import {
   type CommerceBlogStats,
 } from '@/lib/blog';
 import { listBlogCategories, type BlogCategory } from '@/lib/blogCategories';
+import BlogViewsChart from './components/BlogViewsChart';
 
 // ─────────────────────────────────────────────────────────────
 // Blog du marchand — liste des articles.
@@ -28,7 +29,7 @@ export default function MerchantBlogPage() {
 
   const [articles, setArticles] = useState<BlogArticle[]>([]);
   const [categories, setCategories] = useState<BlogCategory[]>([]);
-  const [stats, setStats] = useState<CommerceBlogStats>({ articles: 0, views: 0, avgSeconds: 0, byArticle: {} });
+  const [stats, setStats] = useState<CommerceBlogStats>({ articles: 0, views: 0, avgSeconds: 0, byArticle: {}, daily: [] });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
@@ -52,7 +53,7 @@ export default function MerchantBlogPage() {
       const [list, cats, blogStats] = await Promise.all([
         listArticlesForCommerce(commerceId),
         listBlogCategories(commerceId).catch(() => [] as BlogCategory[]),
-        getCommerceBlogStats(commerceId).catch(() => ({ articles: 0, views: 0, avgSeconds: 0, byArticle: {} })),
+        getCommerceBlogStats(commerceId).catch(() => ({ articles: 0, views: 0, avgSeconds: 0, byArticle: {}, daily: [] })),
       ]);
       setArticles(list);
       setCategories(cats);
@@ -245,6 +246,8 @@ export default function MerchantBlogPage() {
           </p>
         </div>
       </div>
+
+      <BlogViewsChart daily={stats.daily} />
 
       <div className="flex flex-col sm:flex-row gap-2.5 mb-5">
         <div className="relative flex-1 max-w-md">

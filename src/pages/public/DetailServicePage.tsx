@@ -9,6 +9,7 @@ import { getOrganizationByCommerce } from '@/lib/zifekCore';
 import ReviewsSection from '@/components/feature/ReviewsSection';
 import RecommendedSection from '@/components/feature/RecommendedSection';
 import FavoriteButton from '@/components/feature/FavoriteButton';
+import ProductGallery from '@/components/feature/ProductGallery';
 
 interface ServiceItem {
   id: number;
@@ -37,7 +38,6 @@ export default function DetailServicePage() {
   const [bookingServiceId, setBookingServiceId] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [activeImage, setActiveImage] = useState(0);
   const [organizationId, setOrganizationId] = useState<number | null>(null);
   const [categoryChain, setCategoryChain] = useState<{ id: number; nom: string }[]>([]);
 
@@ -193,34 +193,8 @@ export default function DetailServicePage() {
         </nav>
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-12">
-          {/* Visuel */}
-          <div>
-            <div className="aspect-square bg-background-100 rounded-xl overflow-hidden border border-background-200/70">
-              {images[activeImage] ? (
-                <img src={images[activeImage]} alt={service.titre} className="w-full h-full object-cover" />
-              ) : (
-                <div className="w-full h-full flex items-center justify-center">
-                  <i className="ri-service-line text-4xl text-foreground-300"></i>
-                </div>
-              )}
-            </div>
-            {images.length > 1 && (
-              <div className="flex items-center gap-3 mt-4 flex-wrap">
-                {images.map((img, i) => (
-                  <button
-                    key={img}
-                    type="button"
-                    onClick={() => setActiveImage(i)}
-                    className={`w-16 h-16 rounded-lg overflow-hidden border-2 cursor-pointer transition-colors ${
-                      activeImage === i ? 'border-primary-500' : 'border-background-200/70 hover:border-background-300/60'
-                    }`}
-                  >
-                    <img src={img} alt={`${service.titre} ${i + 1}`} className="w-full h-full object-cover" />
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
+          {/* Visuel — à gauche, agrandissable */}
+          <ProductGallery images={images} alt={service.titre} />
 
           {/* Infos */}
           <div>

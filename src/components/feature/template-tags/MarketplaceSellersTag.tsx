@@ -83,7 +83,7 @@ export default function MarketplaceSellersTag({ limit }: { limit?: number }) {
   }
 
   return (
-    <div className="grid grid-cols-2 md:grid-cols-3 gap-3 md:gap-5">
+    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5 md:gap-3">
       {sellers.map((seller) => {
         const img = resolveMediaUrl(seller.image);
         const open = hasOpeningHours(seller.horairesJson) ? getOpenState(seller.horairesJson) : null;
@@ -94,12 +94,12 @@ export default function MarketplaceSellersTag({ limit }: { limit?: number }) {
           <Link
             key={seller.userId}
             to={`/boutique/${seller.userId}`}
-            className="block bg-background-50 border border-background-200/70 rounded-lg p-5 hover:border-background-300/60 transition-colors no-underline"
+            className="block bg-background-50 border border-background-200/70 rounded-lg p-3 hover:border-background-300/60 transition-colors no-underline"
           >
-            <div className="flex items-center gap-3 mb-4">
-              <div className="w-12 h-12 rounded-full bg-background-100 flex items-center justify-center overflow-hidden flex-shrink-0">
+            <div className="flex items-center gap-2.5 mb-2.5">
+              <div className="w-10 h-10 rounded-full bg-background-100 flex items-center justify-center overflow-hidden flex-shrink-0">
                 {img ? (
-                  <img src={img} alt={seller.nomcommerce} className="w-full h-full object-cover" />
+                  <img src={img} alt={seller.nomcommerce} loading="lazy" decoding="async" className="w-full h-full object-cover" />
                 ) : (
                   <span className="text-lg font-bold text-foreground-400">
                     {seller.nomcommerce.charAt(0).toUpperCase()}
@@ -108,7 +108,7 @@ export default function MarketplaceSellersTag({ limit }: { limit?: number }) {
               </div>
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
-                  <h3 className="text-sm font-semibold text-foreground-900 truncate">{seller.nomcommerce}</h3>
+                  <h3 className="text-xs font-semibold text-foreground-900 truncate">{seller.nomcommerce}</h3>
                   {open && (
                     <span
                       className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold flex-shrink-0 ${open.open ? 'bg-green-100 text-green-700' : 'bg-red-50 text-red-600'}`}
@@ -145,7 +145,7 @@ export default function MarketplaceSellersTag({ limit }: { limit?: number }) {
               </div>
             </div>
             {seller.description && (
-              <p className="text-xs text-foreground-500 line-clamp-2 mb-3">{seller.description}</p>
+              <p className="text-[11px] text-foreground-500 line-clamp-2 mb-2">{seller.description}</p>
             )}
             <div className="flex items-center gap-3 text-[11px] text-foreground-400">
               {seller.telephone && (
@@ -162,12 +162,12 @@ export default function MarketplaceSellersTag({ limit }: { limit?: number }) {
               )}
             </div>
             {socials.length > 0 && (
-              <div className="flex items-center gap-1.5 mt-3 pt-3 border-t border-background-200/60">
+              <div className="flex items-center gap-2 flex-wrap mt-2 pt-2 border-t border-background-200/60">
                 {socials.map((s) => (
                   <span
                     key={s.key as string}
                     title={s.label}
-                    className="w-7 h-7 flex items-center justify-center rounded-full bg-background-100 text-foreground-500"
+                    className="w-6 h-6 flex items-center justify-center rounded-full bg-background-100 text-foreground-500"
                   >
                     <i className={`${s.icon} text-xs`}></i>
                   </span>

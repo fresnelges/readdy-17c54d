@@ -8,6 +8,7 @@ import { resolveMediaUrl } from '@/lib/mediaUrl';
 import { buildWhatsAppUrl, cleanWhatsAppNumber, useStoreWhatsApp } from '@/hooks/useStoreWhatsApp';
 import { useCart } from '@/hooks/useCart';
 import AnnonceCard from '@/components/feature/marketplace/AnnonceCard';
+import ProductGallery from '@/components/feature/ProductGallery';
 import VendorRatingBadge from '@/components/feature/marketplace/VendorRatingBadge';
 import { fetchVendorRatings, type VendorRating } from '@/lib/vendorReviews';
 import { useThemePageTracking } from '@/hooks/useThemePageTracking';
@@ -77,7 +78,6 @@ export default function DetailAnnoncePage() {
   const [quantity, setQuantity] = useState(1);
   const [added, setAdded] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [active, setActive] = useState(0);
 
   useEffect(() => {
     if (!Number.isFinite(annonceId) || annonceId <= 0) {
@@ -263,49 +263,32 @@ export default function DetailAnnoncePage() {
         </nav>
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-12">
-          {/* Galerie */}
+          {/* Galerie — visuel à gauche, agrandissable, détail à droite */}
           <div>
-            <div className="relative aspect-square bg-background-100 rounded-xl overflow-hidden border border-background-200/70">
-              {images[active] ? (
-                <img src={images[active]} alt={annonce.titre} className="w-full h-full object-cover object-top" />
-              ) : (
-                <div className="w-full h-full flex items-center justify-center">
-                  <i className="ri-image-line text-4xl text-foreground-300"></i>
-                </div>
+            <ProductGallery
+              images={images}
+              alt={annonce.titre}
+              overlay={(
+                <>
+                  <span className={`absolute top-3 left-3 px-2.5 py-1 rounded-full text-[11px] font-semibold capitalize flex items-center gap-1 ${badge.className}`}>
+                    <i className={badge.icon}></i>
+                    {badge.label}
+                  </span>
+                  {annonce.is_boost && (
+                    <span className="absolute top-3 right-3 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-accent-500 text-background-50 flex items-center gap-1">
+                      <i className="ri-flashlight-fill"></i>
+                      À la une
+                    </span>
+                  )}
+                  {unavailable && (
+                    <span className="absolute top-3 left-1/2 -translate-x-1/2 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-red-500 text-white flex items-center gap-1">
+                      <i className="ri-forbid-2-line"></i>
+                      Indisponible
+                    </span>
+                  )}
+                </>
               )}
-              <span className={`absolute top-3 left-3 px-2.5 py-1 rounded-full text-[11px] font-semibold capitalize flex items-center gap-1 ${badge.className}`}>
-                <i className={badge.icon}></i>
-                {badge.label}
-              </span>
-              {annonce.is_boost && (
-                <span className="absolute top-3 right-3 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-accent-500 text-background-50 flex items-center gap-1">
-                  <i className="ri-flashlight-fill"></i>
-                  À la une
-                </span>
-              )}
-              {unavailable && (
-                <span className="absolute bottom-3 left-3 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-red-500 text-white flex items-center gap-1">
-                  <i className="ri-forbid-2-line"></i>
-                  Indisponible
-                </span>
-              )}
-            </div>
-            {images.length > 1 && (
-              <div className="flex items-center gap-3 mt-4 flex-wrap">
-                {images.map((img, i) => (
-                  <button
-                    key={img}
-                    type="button"
-                    onClick={() => setActive(i)}
-                    className={`w-16 h-16 rounded-lg overflow-hidden border-2 cursor-pointer transition-colors ${
-                      active === i ? 'border-primary-500' : 'border-background-200/70 hover:border-background-300/60'
-                    }`}
-                  >
-                    <img src={img} alt={`${annonce.titre} ${i + 1}`} className="w-full h-full object-cover object-top" />
-                  </button>
-                ))}
-              </div>
-            )}
+            />
 
             {/* Vidéos courtes du contenu (produits & services) */}
             {videos.length > 0 && (

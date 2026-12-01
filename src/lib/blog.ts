@@ -198,11 +198,34 @@ export interface ArticleStat {
   avgSeconds: number;
 }
 
+export interface BlogDailyView {
+  /** Jour au format AAAA-MM-JJ. */
+  date: string;
+  /** Nombre de lectures ce jour-là. */
+  views: number;
+}
+
 export interface CommerceBlogStats {
   articles: number;
   views: number;
   avgSeconds: number;
   byArticle: Record<number, ArticleStat>;
+  /** Série des lectures jour par jour (14 derniers jours). */
+  daily: BlogDailyView[];
+}
+
+/** Construit la série des n derniers jours (aujourd'hui inclus). */
+function buildDailySeries(dayViews: Record<string, number>, days = 14): BlogDailyView[] {
+  const out: BlogDailyView[] = [];
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  for (let i = days - 1; i >= 0; i -= 1) {
+    const d = new Date(today);
+    d.setDate(today.getDate() - i);
+    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    out.push({ date: key, views: dayViews[key] || 0 });
+  }
+  return out;
 }
 
 /**
@@ -210,7 +233,7 @@ export interface CommerceBlogStats {
  * lecture par article (à partir de `blog_visits`).
  */
 export async function getCommerceBlogStats(commerceId: number): Promise<CommerceBlogStats> {
-  const empty: CommerceBlogStats = { articles: 0, views: 0, avgSeconds: 0, byArticle: {} };
+  const empty: CommerceBlogStats = { articles: 0, views: 0, avgSeconds: 0, byArticle: {}, daily: buildDailySeries({}) };
   if (!commerceId) return empty;
   try {
     const { data: mine } = await supabase
@@ -224,6 +247,7 @@ export async function getCommerceBlogStats(commerceId: number): Promise<Commerce
     ids.forEach((id) => { byArticle[id] = { views: 0, avgSeconds: 0 }; });
     const durationSum: Record<number, number> = {};
     const durationCount: Record<number, number> = {};
+    const dayViews: Record<string, number> = {};
     let totalDuration = 0;
     let totalWithDuration = 0;
 
@@ -232,7 +256,7 @@ export async function getCommerceBlogStats(commerceId: number): Promise<Commerce
       const slice = ids.slice(i, i + chunkSize);
       const { data, error } = await supabase
         .from('blog_visits')
-        .select('article_id, duration_seconds')
+        .select('article_id, duration_seconds, created_at')
         .in('article_id', slice)
         .limit(5000);
 
@@ -251,7 +275,14 @@ export async function getCommerceBlogStats(commerceId: number): Promise<Commerce
         continue;
       }
 
-      ((data || []) as { article_id: number | null; duration_seconds: number | null }[]).forEach((row) => {
+      ((data || []) as { article_id: number | null; duration_seconds: number | null; created_at: string | null }[]).forEach((row) => {
+        if (row.created_at) {
+          const d = new Date(row.created_at);
+          if (!Number.isNaN(d.getTime())) {
+            const dayKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+            dayViews[dayKey] = (dayViews[dayKey] || 0) + 1;
+          }
+        }
         if (row.article_id == null) return;
         const key = Number(row.article_id);
         if (!byArticle[key]) return;
@@ -278,6 +309,7 @@ export async function getCommerceBlogStats(commerceId: number): Promise<Commerce
       views,
       avgSeconds: totalWithDuration > 0 ? Math.round(totalDuration / totalWithDuration) : 0,
       byArticle,
+      daily: buildDailySeries(dayViews),
     };
   } catch {
     return empty;

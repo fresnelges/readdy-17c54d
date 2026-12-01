@@ -1,54 +1,73 @@
-import { useEffect } from 'react';
+import { useEffect, lazy, Suspense } from 'react';
 import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import { useTenant } from '@/hooks/useTenant';
 import { getMainSiteUrl } from '@/lib/domain';
 import { THEME_BASE_CSS, THEME_SCOPE_CSS } from '@/lib/themeBaseCss';
 import { isStyledTheme } from '@/lib/themeUsability';
 import TenantThemeShell from './TenantThemeShell';
-import TenantHome from './TenantHome';
-import ProduitsPublic from '@/pages/public/ProduitsPage';
-import HebergementsPage from '@/pages/public/HebergementsPage';
-import DetailHebergementPage from '@/pages/public/DetailHebergementPage';
-import EventsPage from '@/pages/public/EventsPage';
-import DetailEventPage from '@/pages/public/DetailEventPage';
-import FormationsPage from '@/pages/public/FormationsPage';
-import DetailFormationPage from '@/pages/public/DetailFormationPage';
 import TenantSiteGate from '@/components/feature/TenantSiteGate';
 import TenantColorBridge from '@/components/feature/TenantColorBridge';
-import DetailProduitPage from '@/pages/public/DetailProduitPage';
-import DetailAnnoncePage from '@/pages/public/DetailAnnoncePage';
-import RecherchePublic from '@/pages/public/RecherchePage';
-import ServicesPublic from '@/pages/public/ServicesPage';
-import PartenairesPublic from '@/pages/public/PartenairesPage';
-import PortfolioPublic from '@/pages/public/PortfolioPage';
-import DetailPortfolioPublicPage from '@/pages/public/DetailPortfolioPage';
-import OrganigramPublicPage from '@/pages/public/OrganigramPage';
-import EquipePublic from '@/pages/public/EquipePage';
-import PanierPublic from '@/pages/public/PanierPage';
-import CommandePublic from '@/pages/public/CommandePage';
-import BookingPage from '@/pages/public/BookingPage';
-import PublicFormPage from '@/pages/public/FormPage';
-import ZCallRoomPage from '@/pages/public/ZCallRoomPage';
-import NotFound from '@/pages/NotFound';
-import TenantThemePage from './TenantThemePage';
-import VendeurRegisterPage from './VendeurRegisterPage';
-import { TenantLoginClientPage, TenantRegisterClientPage } from './TenantClientAuth';
-import VendeursPage from '@/pages/public/VendeursPage';
-import CategoriesPage from '@/pages/public/CategoriesPage';
-import AnnoncesPage from '@/pages/public/AnnoncesPage';
-import PublierAnnoncePage from '@/pages/public/PublierAnnoncePage';
-import MarketplaceCatalogPage from '@/pages/public/MarketplaceCatalogPage';
-import CategorySellersPage from '@/pages/public/CategorySellersPage';
-import VendorShopPage from '@/pages/public/VendorShopPage';
-import VendeurEspacePage from './vendeur/page';
-import VendorAppHost from './vendeur/VendorAppHost';
 import FacebookPixel from '@/components/feature/FacebookPixel';
 import TenantVisitTracker, { ProductViewTracker } from '@/components/feature/TenantVisitTracker';
 import CreatorRefTracker from '@/components/feature/CreatorRefTracker';
 import { getStoreCapabilities } from '@/lib/accountType';
-import CustomPage from '@/pages/public/CustomPage';
-import MyLinksPage from './MyLinksPage';
-import { TenantBlogPage, TenantBlogArticlePage } from './TenantBlog';
+
+// ─────────────────────────────────────────────────────────────
+// Chargement différé (code splitting).
+// Le site public ne télécharge d'abord que la page d'accueil : les
+// autres pages (produits, services, blog, panier, tableaux…) arrivent
+// à la demande. Résultat : la première page s'affiche nettement plus
+// vite, en particulier sur mobile et sur réseau lent.
+// ─────────────────────────────────────────────────────────────
+const TenantHome = lazy(() => import('./TenantHome'));
+const ProduitsPublic = lazy(() => import('@/pages/public/ProduitsPage'));
+const HebergementsPage = lazy(() => import('@/pages/public/HebergementsPage'));
+const DetailHebergementPage = lazy(() => import('@/pages/public/DetailHebergementPage'));
+const EventsPage = lazy(() => import('@/pages/public/EventsPage'));
+const DetailEventPage = lazy(() => import('@/pages/public/DetailEventPage'));
+const FormationsPage = lazy(() => import('@/pages/public/FormationsPage'));
+const DetailFormationPage = lazy(() => import('@/pages/public/DetailFormationPage'));
+const DetailProduitPage = lazy(() => import('@/pages/public/DetailProduitPage'));
+const DetailAnnoncePage = lazy(() => import('@/pages/public/DetailAnnoncePage'));
+const RecherchePublic = lazy(() => import('@/pages/public/RecherchePage'));
+const ServicesPublic = lazy(() => import('@/pages/public/ServicesPage'));
+const PartenairesPublic = lazy(() => import('@/pages/public/PartenairesPage'));
+const PortfolioPublic = lazy(() => import('@/pages/public/PortfolioPage'));
+const DetailPortfolioPublicPage = lazy(() => import('@/pages/public/DetailPortfolioPage'));
+const OrganigramPublicPage = lazy(() => import('@/pages/public/OrganigramPage'));
+const EquipePublic = lazy(() => import('@/pages/public/EquipePage'));
+const PanierPublic = lazy(() => import('@/pages/public/PanierPage'));
+const CommandePublic = lazy(() => import('@/pages/public/CommandePage'));
+const BookingPage = lazy(() => import('@/pages/public/BookingPage'));
+const PublicFormPage = lazy(() => import('@/pages/public/FormPage'));
+const ZCallRoomPage = lazy(() => import('@/pages/public/ZCallRoomPage'));
+const NotFound = lazy(() => import('@/pages/NotFound'));
+const TenantThemePage = lazy(() => import('./TenantThemePage'));
+const VendeurRegisterPage = lazy(() => import('./VendeurRegisterPage'));
+const VendeursPage = lazy(() => import('@/pages/public/VendeursPage'));
+const CategoriesPage = lazy(() => import('@/pages/public/CategoriesPage'));
+const AnnoncesPage = lazy(() => import('@/pages/public/AnnoncesPage'));
+const PublierAnnoncePage = lazy(() => import('@/pages/public/PublierAnnoncePage'));
+const MarketplaceCatalogPage = lazy(() => import('@/pages/public/MarketplaceCatalogPage'));
+const CategorySellersPage = lazy(() => import('@/pages/public/CategorySellersPage'));
+const VendorShopPage = lazy(() => import('@/pages/public/VendorShopPage'));
+const VendeurEspacePage = lazy(() => import('./vendeur/page'));
+const VendorAppHost = lazy(() => import('./vendeur/VendorAppHost'));
+const CustomPage = lazy(() => import('@/pages/public/CustomPage'));
+const MyLinksPage = lazy(() => import('./MyLinksPage'));
+const TenantBlogPage = lazy(() => import('./TenantBlog').then((m) => ({ default: m.TenantBlogPage })));
+const TenantBlogArticlePage = lazy(() => import('./TenantBlog').then((m) => ({ default: m.TenantBlogArticlePage })));
+const TenantLoginClientPage = lazy(() => import('./TenantClientAuth').then((m) => ({ default: m.TenantLoginClientPage })));
+const TenantRegisterClientPage = lazy(() => import('./TenantClientAuth').then((m) => ({ default: m.TenantRegisterClientPage })));
+
+/** Petit indicateur de chargement pendant l'arrivée d'une page. */
+function PageLoading() {
+  return (
+    <div className="flex items-center justify-center py-24">
+      <i className="ri-loader-4-line animate-spin text-2xl text-primary-500"></i>
+    </div>
+  );
+}
 
 // Pages gérées par le thème (rendues depuis sitewebthemepage) accessibles
 // via leurs propres chemins « classiques » utilisés par les gabarits.
@@ -179,6 +198,7 @@ export default function TenantStore() {
 
         <TenantSiteGate>
           <TenantThemeShell>
+          <Suspense fallback={<PageLoading />}>
           <Routes>
             <Route path="/" element={<TenantHome />} />
             <Route path="/search" element={<RecherchePublic />} />
@@ -239,6 +259,7 @@ export default function TenantStore() {
             <Route path="/mylinks" element={<MyLinksPage />} />
             <Route path="*" element={<NotFound />} />
           </Routes>
+          </Suspense>
           </TenantThemeShell>
         </TenantSiteGate>
       </div>

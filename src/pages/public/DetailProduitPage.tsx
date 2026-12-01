@@ -15,6 +15,7 @@ import { fetchMarketplaceSellerIds, fetchSellersByIds } from '@/lib/marketplaceC
 import ReviewsSection from '@/components/feature/ReviewsSection';
 import RecommendedSection from '@/components/feature/RecommendedSection';
 import FavoriteButton from '@/components/feature/FavoriteButton';
+import ProductGallery from '@/components/feature/ProductGallery';
 import { useThemePageTracking } from '@/hooks/useThemePageTracking';
 
 interface ProductItem {
@@ -53,7 +54,6 @@ export default function DetailProduitPage() {
   const [categoryName, setCategoryName] = useState<string>('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [activeImage, setActiveImage] = useState(0);
   const [quantity, setQuantity] = useState(1);
   const [added, setAdded] = useState(false);
   const [organizationId, setOrganizationId] = useState<number | null>(null);
@@ -242,38 +242,8 @@ export default function DetailProduitPage() {
         </nav>
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-12">
-          {/* Galerie */}
-          <div>
-            <div className="aspect-square bg-background-100 rounded-xl overflow-hidden border border-background-200/70">
-              {images[activeImage] ? (
-                <img
-                  src={images[activeImage]}
-                  alt={product.name}
-                  className="w-full h-full object-cover"
-                />
-              ) : (
-                <div className="w-full h-full flex items-center justify-center">
-                  <i className="ri-shopping-bag-line text-4xl text-foreground-300"></i>
-                </div>
-              )}
-            </div>
-            {images.length > 1 && (
-              <div className="flex items-center gap-3 mt-4 flex-wrap">
-                {images.map((img, i) => (
-                  <button
-                    key={img}
-                    type="button"
-                    onClick={() => setActiveImage(i)}
-                    className={`w-16 h-16 rounded-lg overflow-hidden border-2 cursor-pointer transition-colors ${
-                      activeImage === i ? 'border-primary-500' : 'border-background-200/70 hover:border-background-300/60'
-                    }`}
-                  >
-                    <img src={img} alt={`${product.name} ${i + 1}`} className="w-full h-full object-cover" />
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
+          {/* Galerie — visuel à gauche, agrandissable */}
+          <ProductGallery images={images} alt={product.name} />
 
           {/* Infos */}
           <div>
