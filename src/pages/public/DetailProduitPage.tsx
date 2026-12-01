@@ -1,9 +1,10 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useTenant } from '@/hooks/useTenant';
 import { useCart } from '@/hooks/useCart';
 import { getProductImages } from '@/lib/productMedia';
+import { resolveMediaUrl } from '@/lib/mediaUrl';
 import { trackAddToCart } from '@/lib/facebookPixel';
 import { useStoreWhatsApp, buildWhatsAppUrl } from '@/hooks/useStoreWhatsApp';
 import { useDisplayCurrency } from '@/hooks/useDisplayCurrency';
@@ -160,7 +161,12 @@ export default function DetailProduitPage() {
     }
   }, [product?.category_id]);
 
-  const images = product ? getProductImages(product.media) : [];
+  const images = useMemo(() => {
+    const all = (product ? getProductImages(product.media) : [])
+      .map((url) => resolveMediaUrl(url))
+      .filter(Boolean);
+    return [...new Set(all)];
+  }, [product]);
   const price = Number(product?.price || 0);
   const promo = Boolean(product?.discount_enabled && product?.discount_price != null);
   const effectivePrice = promo ? Number(product?.discount_price) : price;
@@ -241,12 +247,14 @@ export default function DetailProduitPage() {
           <span className="text-foreground-600 truncate max-w-[200px]">{product.name}</span>
         </nav>
 
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-12">
-          {/* Galerie — visuel à gauche, agrandissable */}
-          <ProductGallery images={images} alt={product.name} />
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-start">
+          {/* Galerie — visuel compact à gauche, agrandissable */}
+          <div className="lg:col-span-5 min-w-0">
+            <ProductGallery images={images} alt={product.name} />
+          </div>
 
-          {/* Infos */}
-          <div>
+          {/* Infos — plus large, à droite */}
+          <div className="lg:col-span-7 min-w-0">
             {(categoryName || menuRoleLabel(product.menu_role)) && (
               <div className="flex items-center gap-2 flex-wrap mb-3">
                 {menuRoleLabel(product.menu_role) && (

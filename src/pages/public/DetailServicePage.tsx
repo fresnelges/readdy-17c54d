@@ -1,9 +1,10 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useTenant } from '@/hooks/useTenant';
 import { useStoreWhatsApp, buildWhatsAppUrl } from '@/hooks/useStoreWhatsApp';
 import { htmlToText } from '@/lib/display';
+import { resolveMediaUrl } from '@/lib/mediaUrl';
 import { useDisplayCurrency } from '@/hooks/useDisplayCurrency';
 import { getOrganizationByCommerce } from '@/lib/zifekCore';
 import ReviewsSection from '@/components/feature/ReviewsSection';
@@ -139,12 +140,19 @@ export default function DetailServicePage() {
     return () => { cancelled = true; };
   }, [service?.owner, service?.titre]);
 
-  const images = service?.product_image
-    ? service.product_image.split('|').filter(Boolean).filter((url) => {
+  const images = useMemo(() => {
+    if (!service?.product_image) return [];
+    const all = service.product_image
+      .split('|')
+      .filter(Boolean)
+      .filter((url) => {
         const lower = url.toLowerCase();
         return !(lower.endsWith('.mp4') || lower.endsWith('.webm') || lower.endsWith('.mov'));
       })
-    : [];
+      .map((url) => resolveMediaUrl(url))
+      .filter(Boolean);
+    return [...new Set(all)];
+  }, [service?.product_image]);
 
   const price = Number(service?.prix || 0);
   const promo = service?.prix_promo != null ? Number(service.prix_promo) : null;
@@ -192,12 +200,14 @@ export default function DetailServicePage() {
           <span className="text-foreground-600 truncate max-w-[200px]">{service.titre}</span>
         </nav>
 
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-12">
-          {/* Visuel — à gauche, agrandissable */}
-          <ProductGallery images={images} alt={service.titre} />
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-start">
+          {/* Visuel — compact à gauche, agrandissable */}
+          <div className="lg:col-span-5 min-w-0">
+            <ProductGallery images={images} alt={service.titre} />
+          </div>
 
-          {/* Infos */}
-          <div>
+          {/* Infos — plus large, à droite */}
+          <div className="lg:col-span-7 min-w-0">
             {/* Chaîne de catégories complète (Catégorie › Sous-catégorie › Sous-sous) */}
             {categoryChain.length > 0 && (
               <nav className="flex items-center gap-1.5 flex-wrap mb-3" aria-label="Catégories du service">

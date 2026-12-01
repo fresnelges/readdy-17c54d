@@ -2,9 +2,10 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 
 // ─────────────────────────────────────────────────────────────
 // Galerie média des fiches détail (annonce, produit, service).
-// • visuel principal compact, à gauche du détail
-// • miniatures cliquables pour changer d'image instantanément
-// • clic sur le visuel → plein écran (zoom) avec précédent/suivant
+// • visuel principal compact, à gauche du bloc d'informations
+// • miniatures cliquables : le visuel principal change immédiatement
+// • flèches précédent / suivant directement sur le visuel
+// • clic sur le visuel → plein écran (zoom) avec navigation clavier
 // ─────────────────────────────────────────────────────────────
 
 interface ProductGalleryProps {
@@ -20,9 +21,10 @@ export default function ProductGallery({
   images,
   alt,
   overlay,
-  maxHeightClass = 'max-h-[340px] md:max-h-[400px]',
+  maxHeightClass = 'max-h-[260px] sm:max-h-[300px] lg:max-h-[330px]',
 }: ProductGalleryProps) {
-  const list = useMemo(() => images.filter(Boolean), [images]);
+  // On garde une liste stable et dédupliquée, sans entrées vides.
+  const list = useMemo(() => [...new Set((images || []).filter(Boolean))], [images]);
   const [active, setActive] = useState(0);
   const [zoom, setZoom] = useState(false);
 
@@ -32,12 +34,20 @@ export default function ProductGallery({
     setActive(0);
   }, [signature]);
 
-  const safeActive = Math.min(active, Math.max(0, list.length - 1));
+  const safeActive = list.length === 0 ? 0 : Math.min(Math.max(active, 0), list.length - 1);
+  const currentImage = list[safeActive] || '';
+
+  const selectImage = useCallback((index: number) => {
+    setActive(index);
+  }, []);
 
   const step = useCallback(
     (dir: number) => {
       if (list.length < 2) return;
-      setActive((current) => (current + dir + list.length) % list.length);
+      setActive((current) => {
+        const safe = Math.min(Math.max(current, 0), list.length - 1);
+        return (safe + dir + list.length) % list.length;
+      });
     },
     [list.length],
   );
@@ -64,49 +74,85 @@ export default function ProductGallery({
 
   return (
     <>
-      <div>
-        {/* Visuel principal */}
+      <div className="w-full">
+        {/* Visuel principal compact */}
         <div
           role="button"
           tabIndex={0}
           onClick={() => setZoom(true)}
           onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') setZoom(true); }}
-          className={`group relative w-full aspect-[4/3] ${maxHeightClass} bg-background-100 rounded-xl overflow-hidden border border-background-200/70 cursor-zoom-in`}
+          className={`group relative w-full aspect-[5/4] ${maxHeightClass} bg-background-100 rounded-xl overflow-hidden border border-background-200/70 cursor-zoom-in`}
           aria-label={`Agrandir : ${alt}`}
         >
           <img
-            src={list[safeActive]}
+            key={currentImage}
+            src={currentImage}
             alt={`${alt} ${safeActive + 1}`}
             title={alt}
             className="w-full h-full object-cover object-top"
           />
           {overlay}
-          <span className="absolute bottom-3 right-3 w-8 h-8 rounded-full bg-foreground-950/60 text-background-50 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
+
+          {/* Flèches : changement d'image immédiat, même sans miniatures visibles */}
+          {list.length > 1 && (
+            <>
+              <button
+                type="button"
+                onClick={(e) => { e.stopPropagation(); step(-1); }}
+                aria-label="Image précédente"
+                className="absolute left-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-background-50/85 text-foreground-800 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer border border-background-200/70"
+              >
+                <i className="ri-arrow-left-s-line text-lg"></i>
+              </button>
+              <button
+                type="button"
+                onClick={(e) => { e.stopPropagation(); step(1); }}
+                aria-label="Image suivante"
+                className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-background-50/85 text-foreground-800 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer border border-background-200/70"
+              >
+                <i className="ri-arrow-right-s-line text-lg"></i>
+              </button>
+            </>
+          )}
+
+          <span className="absolute bottom-2.5 right-2.5 w-8 h-8 rounded-full bg-foreground-950/55 text-background-50 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
             <i className="ri-zoom-in-line text-sm"></i>
           </span>
           {list.length > 1 && (
-            <span className="absolute bottom-3 left-3 px-2 py-0.5 rounded-full bg-foreground-950/60 text-background-50 text-[10px] font-semibold">
+            <span className="absolute bottom-2.5 left-2.5 px-2 py-0.5 rounded-full bg-foreground-950/55 text-background-50 text-[10px] font-semibold">
               {safeActive + 1} / {list.length}
             </span>
           )}
         </div>
 
-        {/* Miniatures : le clic change immédiatement le visuel principal */}
+        {/* Miniatures : un clic remplace le visuel principal */}
         {list.length > 1 && (
-          <div className="flex items-center gap-2 mt-3 overflow-x-auto no-scrollbar">
-            {list.map((img, index) => (
-              <button
-                key={`${img}-${index}`}
-                type="button"
-                onClick={() => setActive(index)}
-                aria-label={`Visuel ${index + 1}`}
-                className={`w-14 h-14 md:w-16 md:h-16 rounded-lg overflow-hidden border-2 flex-shrink-0 cursor-pointer transition-colors ${
-                  safeActive === index ? 'border-primary-500' : 'border-background-200/70 hover:border-background-300/60'
-                }`}
-              >
-                <img src={img} alt={`${alt} ${index + 1}`} loading="lazy" decoding="async" className="w-full h-full object-cover object-top" />
-              </button>
-            ))}
+          <div className="flex items-center gap-2 mt-2.5 overflow-x-auto no-scrollbar">
+            {list.map((img, index) => {
+              const selected = safeActive === index;
+              return (
+                <button
+                  key={`${img}-${index}`}
+                  type="button"
+                  onClick={(e) => { e.preventDefault(); e.stopPropagation(); selectImage(index); }}
+                  aria-label={`Afficher l'image ${index + 1}`}
+                  aria-pressed={selected}
+                  className={`w-12 h-12 md:w-14 md:h-14 rounded-lg overflow-hidden border-2 flex-shrink-0 cursor-pointer transition-colors ${
+                    selected
+                      ? 'border-primary-500'
+                      : 'border-background-200/70 hover:border-primary-300'
+                  }`}
+                >
+                  <img
+                    src={img}
+                    alt={`${alt} ${index + 1}`}
+                    loading="lazy"
+                    decoding="async"
+                    className={`w-full h-full object-cover object-top transition-opacity ${selected ? 'opacity-100' : 'opacity-80 hover:opacity-100'}`}
+                  />
+                </button>
+              );
+            })}
           </div>
         )}
       </div>
@@ -133,9 +179,10 @@ export default function ProductGallery({
             </button>
           )}
           <img
-            src={list[safeActive]}
+            key={currentImage}
+            src={currentImage}
             alt={alt}
-            className="max-h-[88vh] max-w-full object-contain rounded-lg"
+            className="max-h-[86vh] max-w-full object-contain rounded-lg"
           />
           {list.length > 1 && (
             <button
@@ -146,6 +193,21 @@ export default function ProductGallery({
             >
               <i className="ri-arrow-right-s-line text-xl"></i>
             </button>
+          )}
+          {list.length > 1 && (
+            <div className="absolute bottom-5 left-1/2 -translate-x-1/2 flex items-center gap-1.5">
+              {list.map((img, index) => (
+                <button
+                  key={`dot-${img}-${index}`}
+                  type="button"
+                  onClick={() => selectImage(index)}
+                  aria-label={`Visuel ${index + 1}`}
+                  className={`w-2.5 h-2.5 rounded-full transition-colors cursor-pointer ${
+                    safeActive === index ? 'bg-white' : 'bg-white/35 hover:bg-white/60'
+                  }`}
+                />
+              ))}
+            </div>
           )}
         </div>
       )}

@@ -262,9 +262,9 @@ export default function DetailAnnoncePage() {
           <span className="text-foreground-600 truncate max-w-[220px]">{annonce.titre}</span>
         </nav>
 
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-12">
-          {/* Galerie — visuel à gauche, agrandissable, détail à droite */}
-          <div>
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-start">
+          {/* Galerie — visuel compact à gauche, agrandissable, détail à droite */}
+          <div className="lg:col-span-5 min-w-0">
             <ProductGallery
               images={images}
               alt={annonce.titre}
@@ -313,8 +313,8 @@ export default function DetailAnnoncePage() {
             )}
           </div>
 
-          {/* Infos */}
-          <div>
+          {/* Infos — plus large, à droite */}
+          <div className="lg:col-span-7 min-w-0">
             <h1 className="text-2xl md:text-3xl font-bold font-heading text-foreground-950 mb-3">{annonce.titre}</h1>
 
             {/* Chaîne de catégories complète (Catégorie › Sous-catégorie › Sous-sous) */}
