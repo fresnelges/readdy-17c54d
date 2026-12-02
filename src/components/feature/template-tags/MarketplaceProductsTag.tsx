@@ -91,12 +91,13 @@ export default function MarketplaceProductsTag({ limit }: { limit?: number }) {
           key={product.id}
           className="bg-background-50 border border-background-200/70 rounded-lg overflow-hidden hover:border-background-300/60 transition-colors group cursor-pointer"
         >
-          <div className="aspect-[4/3] bg-background-100 flex items-center justify-center overflow-hidden">
+          <div className="relative aspect-[4/3] bg-background-100 flex items-center justify-center overflow-hidden">
             {product.image ? (
               <img
                 src={product.image}
                 alt={product.titre}
-                className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                title={product.titre}
+                className="max-w-full max-h-full w-auto h-auto object-contain p-1.5"
                 onError={(e) => {
                   (e.target as HTMLImageElement).style.display = 'none';
                 }}

@@ -117,7 +117,7 @@ export default function MarketplaceBlogSection() {
                   src={a.cover_image || FALLBACK_COVER}
                   alt={a.title}
                   title={`${a.title} — blog`}
-                  className="w-full h-full object-cover object-top group-hover:scale-[1.03] transition-transform duration-500"
+                  className="w-full h-full object-contain p-1.5"
                 />
               </div>
               <div className="p-2 md:p-2.5 flex-1 flex flex-col">

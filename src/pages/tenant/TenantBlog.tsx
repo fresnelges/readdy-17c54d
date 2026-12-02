@@ -170,7 +170,7 @@ export function TenantBlogPage() {
                       src={a.cover_image || FALLBACK_COVER}
                       alt={a.title}
                       title={`${a.title} — blog`}
-                      className="w-full h-full object-cover object-top group-hover:scale-[1.03] transition-transform duration-500"
+                      className="w-full h-full object-contain p-1.5"
                     />
                   </div>
                   <div className="p-3.5 flex-1 flex flex-col">
@@ -301,7 +301,7 @@ export function TenantBlogArticlePage() {
           src={article.cover_image || FALLBACK_COVER}
           alt={article.title}
           title={`${article.title} — blog`}
-          className="w-full h-full object-cover object-top"
+          className="w-full h-full object-contain p-2"
         />
       </div>
 
@@ -348,7 +348,7 @@ export function TenantBlogArticlePage() {
                 className="group bg-background-50 border border-background-200/70 rounded-lg overflow-hidden no-underline hover:border-primary-200 transition-colors"
               >
                 <div className="w-full aspect-[16/10] overflow-hidden bg-background-100">
-                  <img src={a.cover_image || FALLBACK_COVER} alt={a.title} title={a.title} className="w-full h-full object-cover object-top" />
+                  <img src={a.cover_image || FALLBACK_COVER} alt={a.title} title={a.title} className="w-full h-full object-contain p-1.5" />
                 </div>
                 <div className="p-3.5">
                   <h3 className="text-sm font-semibold text-foreground-950 leading-snug line-clamp-2 group-hover:text-primary-700 transition-colors">{a.title}</h3>

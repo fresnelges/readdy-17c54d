@@ -75,7 +75,7 @@ export default function NetworkPartnerProducts() {
                       src={img}
                       alt={item.name}
                       title={`${item.name} — partenaire du réseau`}
-                      className="w-full h-full object-cover object-top group-hover:scale-[1.03] transition-transform duration-500"
+                      className="w-full h-full object-contain p-1.5"
                     />
                   ) : (
                     <div className="w-full h-full flex items-center justify-center">

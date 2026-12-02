@@ -85,11 +85,12 @@ export default function BlogPostsTag() {
           key={post.id}
           className="bg-background-50 border border-background-200/70 rounded-lg overflow-hidden hover:border-background-300/60 transition-all duration-200"
         >
-          <div className="h-44 bg-background-100 overflow-hidden">
+          <div className="w-full aspect-[16/10] bg-background-100 overflow-hidden">
             <img
               src={post.featured_image || FALLBACK_IMG}
               alt={post.title}
-              className="w-full h-full object-cover"
+              title={post.title}
+              className="w-full h-full object-contain p-1.5"
               onError={(e) => {
                 (e.target as HTMLImageElement).src = FALLBACK_IMG;
               }}

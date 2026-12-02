@@ -117,7 +117,8 @@ export default function ProductsTag({ limit, categoryIds }: ProductsTagProps) {
                 <img
                   src={imgSrc}
                   alt={product.name}
-                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                  title={`${product.name} — produit`}
+                  className="w-full h-full object-contain p-1.5"
                 />
               ) : (
                 <div className="w-full h-full flex items-center justify-center">

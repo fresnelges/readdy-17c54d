@@ -145,14 +145,13 @@ export default function RecommendedSection({
                         src={image}
                         alt={p.name}
                         title={`${p.name} — produit`}
-                        className="w-full h-full object-cover object-top transition-transform duration-500 group-hover:scale-[1.06]"
+                        className="w-full h-full object-contain p-1.5"
                       />
                     ) : (
                       <div className="w-full h-full flex items-center justify-center">
                         <i className="ri-shopping-bag-line text-3xl text-foreground-300"></i>
                       </div>
                     )}
-                    <div className="absolute inset-0 bg-gradient-to-t from-foreground-950/70 via-foreground-950/5 to-transparent"></div>
                     {promo && (
                       <span className="absolute top-2.5 left-2.5 px-2 py-0.5 bg-accent-500 text-background-50 rounded-full text-[10px] font-bold">
                         Promo
@@ -186,14 +185,13 @@ export default function RecommendedSection({
                         src={image}
                         alt={s.titre}
                         title={`${s.titre} — service`}
-                        className="w-full h-full object-cover object-top transition-transform duration-500 group-hover:scale-[1.06]"
+                        className="w-full h-full object-contain p-1.5"
                       />
                     ) : (
                       <div className="w-full h-full flex items-center justify-center">
                         <i className="ri-service-line text-3xl text-foreground-300"></i>
                       </div>
                     )}
-                    <div className="absolute inset-0 bg-gradient-to-t from-foreground-950/70 via-foreground-950/5 to-transparent"></div>
                     <span className="absolute bottom-2.5 left-2.5 rounded-full bg-background-50/95 px-2.5 py-1 text-xs font-bold text-primary-700">
                       {display(promo ?? price, currency)}
                     </span>

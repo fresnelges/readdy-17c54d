@@ -77,14 +77,15 @@ export default function AnnonceCard({ annonce, monaie, className = '', sellerNam
         aria-label={annonce.titre}
       ></Link>
 
-      <div className="relative h-24 md:h-32 bg-background-100 overflow-hidden pointer-events-none">
+      <div className="relative w-full aspect-[4/3] bg-background-100 overflow-hidden pointer-events-none flex items-center justify-center">
         {img ? (
           <img
             src={img}
             alt={annonce.titre}
+            title={annonce.titre}
             loading="lazy"
             decoding="async"
-            className="w-full h-full object-cover object-top group-hover:scale-105 transition-transform duration-300"
+            className="max-w-full max-h-full w-auto h-auto object-contain p-1.5"
           />
         ) : (
           <div className="w-full h-full flex items-center justify-center">

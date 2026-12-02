@@ -282,7 +282,7 @@ export default function BlogPage() {
                       src={featured.cover_image || FALLBACK_COVER}
                       alt={featured.title}
                       title={`${featured.title} — blog Zifek`}
-                      className="w-full h-full object-cover object-top group-hover:scale-[1.02] transition-transform duration-500"
+                      className="w-full h-full object-contain p-2"
                     />
                   </div>
                   <div className="p-5 md:p-8 flex flex-col justify-center">
@@ -341,7 +341,7 @@ export default function BlogPage() {
                         title={`${a.title} — blog Zifek`}
                         loading="lazy"
                         decoding="async"
-                        className="w-full h-full object-cover object-top group-hover:scale-[1.03] transition-transform duration-500"
+                        className="w-full h-full object-contain p-1.5"
                       />
                     </div>
                     <div className="p-2.5 md:p-3 flex-1 flex flex-col">

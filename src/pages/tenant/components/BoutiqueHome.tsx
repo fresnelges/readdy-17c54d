@@ -132,20 +132,19 @@ export default function BoutiqueHome() {
         data-product-shop="true"
         className="group relative flex flex-col overflow-hidden rounded-xl border border-background-200/70 bg-background-50 transition-all duration-300 hover:-translate-y-0.5 hover:border-primary-300/80"
       >
-        <Link to={`/product/${product.id}`} className="relative block aspect-[4/3] bg-background-100 overflow-hidden no-underline">
+        <Link to={`/product/${product.id}`} className="relative flex items-center justify-center aspect-[4/3] bg-background-100 overflow-hidden no-underline">
           {imgSrc ? (
             <img
               src={imgSrc}
               alt={product.name}
               title={`${product.name} — produit`}
-              className="w-full h-full object-cover object-top transition-transform duration-500 group-hover:scale-[1.06]"
+              className="max-w-full max-h-full w-auto h-auto object-contain p-2"
             />
           ) : (
             <div className="w-full h-full flex items-center justify-center">
               <i className="ri-shopping-bag-line text-3xl text-foreground-300"></i>
             </div>
           )}
-          <div className="absolute inset-0 bg-gradient-to-t from-foreground-950/70 via-foreground-950/5 to-transparent"></div>
           <div className="absolute top-2.5 left-2.5 flex flex-col items-start gap-1">
             {badge && (
               <span className="px-2 py-0.5 bg-accent-500 text-background-50 rounded-full text-[10px] font-bold flex items-center gap-1">

@@ -91,7 +91,8 @@ export default function ServicesTag() {
                 <img
                   src={coverUrl}
                   alt={service.titre}
-                  className="w-full h-full object-cover"
+                  title={service.titre}
+                  className="w-full h-full object-contain p-1.5"
                   onError={(e) => {
                     (e.target as HTMLImageElement).style.display = 'none';
                   }}

@@ -32,18 +32,24 @@ export const THEME_SCOPE_CSS = `
 `;
 
 export const THEME_BASE_CSS = `
-h1, h2, h3, h4, h5, h6 { font-family: 'Playfair Display', Georgia, serif; font-weight: 600; line-height: 1.15; letter-spacing: -0.02em; color: var(--chart-fg, #1a1817); }
-h1 { font-size: clamp(2.2rem, 5vw, 3.6rem); }
-h2 { font-size: clamp(1.6rem, 3.5vw, 2.3rem); }
-h3 { font-size: clamp(1.15rem, 2vw, 1.45rem); }
-h4 { font-size: 1.08rem; }
-h5 { font-family: 'Inter', sans-serif; font-size: 0.8rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; }
-p { line-height: 1.7; }
-a { text-decoration: none; color: inherit; transition: color 200ms ease, opacity 200ms ease; }
-ul { list-style: none; }
+/* Typographie et images : uniquement dans le contenu issu du thème.
+   Ces règles ne doivent JAMAIS toucher les pages de l'application
+   (fiches produit, listes, panier, tableau de bord), sinon les titres
+   deviennent énormes et les images perdent leur cadrage. */
+.zifek-theme-scope h1, .zifek-theme-scope h2, .zifek-theme-scope h3, .zifek-theme-scope h4, .zifek-theme-scope h5, .zifek-theme-scope h6 { font-family: 'Playfair Display', Georgia, serif; font-weight: 600; line-height: 1.15; letter-spacing: -0.02em; color: var(--chart-fg, #1a1817); }
+.zifek-theme-scope h1 { font-size: clamp(2.2rem, 5vw, 3.6rem); }
+.zifek-theme-scope h2 { font-size: clamp(1.6rem, 3.5vw, 2.3rem); }
+.zifek-theme-scope h3 { font-size: clamp(1.15rem, 2vw, 1.45rem); }
+.zifek-theme-scope h4 { font-size: 1.08rem; }
+.zifek-theme-scope h5 { font-family: 'Inter', sans-serif; font-size: 0.8rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; }
+.zifek-theme-scope p { line-height: 1.7; }
+.zifek-theme-scope a { text-decoration: none; color: inherit; transition: color 200ms ease, opacity 200ms ease; }
+.zifek-theme-scope ul { list-style: none; }
 
 .zifek-theme-root { background: var(--chart-bg, #faf8f5); color: var(--chart-fg, #2d2a26); font-family: 'Inter', system-ui, -apple-system, sans-serif; font-size: 15px; line-height: 1.65; }
-.zifek-theme-root img { max-width: 100%; height: auto; }
+/* Les images du thème restent contenues ; celles de l'application gardent
+   leur cadrage Tailwind (object-contain, hauteurs, ratios…). */
+.zifek-theme-scope img { max-width: 100%; height: auto; }
 
 .container { width: 100%; max-width: 1240px; margin: 0 auto; padding: 0 24px; }
 .section { padding: 96px 0; }

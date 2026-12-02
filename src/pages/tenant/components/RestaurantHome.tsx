@@ -180,11 +180,12 @@ export default function RestaurantHome() {
           data-product-shop="true"
           className="bg-background-50 border border-background-200/70 rounded-2xl overflow-hidden grid grid-cols-1 md:grid-cols-2"
         >
-          <Link to={`/product/${promo.id}`} className="block h-56 md:h-full min-h-[224px] bg-background-100 overflow-hidden no-underline">
+          <Link to={`/product/${promo.id}`} className="flex items-center justify-center h-56 md:h-full min-h-[224px] bg-background-100 overflow-hidden no-underline">
             <img
               src={getProductImage(promo.media) || ''}
               alt={promo.name}
-              className="w-full h-full object-cover"
+              title={`${promo.name} — plat`}
+              className="max-w-full max-h-full w-auto h-auto object-contain p-2"
               onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }}
             />
           </Link>
