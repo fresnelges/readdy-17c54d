@@ -2,10 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
-import { listBlogCities, slugify, type BlogArticle } from '@/lib/blog';
+import { articleMediaList, listBlogCities, slugify, type BlogArticle, type BlogArticleMedia } from '@/lib/blog';
 import { listBlogCategories, type BlogCategory } from '@/lib/blogCategories';
 import ImagePicker from '@/components/feature/ImagePicker';
 import BlogRichEditor from '@/components/feature/BlogRichEditor';
+import BlogMediaEditor from '@/components/feature/BlogMediaEditor';
 import { runDocumentAi } from '@/lib/documentAi';
 import { uploadMediaFile } from '@/hooks/useUpload';
 
@@ -69,6 +70,7 @@ const EMPTY: Partial<BlogArticle> = {
   status: 'draft',
   category_id: null,
   ville: null,
+  media: [],
 };
 
 export default function BlogEditorPage() {
@@ -132,7 +134,8 @@ export default function BlogEditorPage() {
           if (!data) {
             setError('Cet article est introuvable.');
           } else {
-            setDraft(data as BlogArticle);
+            const loaded = data as BlogArticle;
+            setDraft({ ...loaded, media: articleMediaList(loaded.media) });
           }
         }
       } catch (err) {
@@ -182,6 +185,7 @@ export default function BlogEditorPage() {
         published_at: publish ? new Date().toISOString() : null,
         updated_at: new Date().toISOString(),
         idcommerce: commerceId || null,
+        media: articleMediaList(draft.media),
       };
 
       let savedId = draft.id ?? null;
@@ -475,6 +479,11 @@ export default function BlogEditorPage() {
             </div>
           </div>
         </div>
+
+        <BlogMediaEditor
+          value={articleMediaList(draft.media)}
+          onChange={(media: BlogArticleMedia[]) => setDraft((prev) => ({ ...prev, media }))}
+        />
       </div>
 
       <div className="mt-5 flex items-center justify-end gap-2">

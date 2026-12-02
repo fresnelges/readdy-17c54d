@@ -3,8 +3,10 @@ import { Link, useParams } from 'react-router-dom';
 import Navbar from '@/pages/home/components/Navbar';
 import Footer from '@/pages/home/components/Footer';
 import ArticleContent from '@/components/feature/ArticleContent';
+import BlogMediaCarousel from '@/components/feature/BlogMediaCarousel';
 import {
   articleAuthorName,
+  articleMediaList,
   articleCityLabel,
   formatArticleDate,
   getArticleBySlug,
@@ -69,8 +71,8 @@ export default function BlogArticlePage() {
             const cat = categories.find((item) => Number(item.id) === Number(visible.category_id));
             if (alive && cat) setCategoryLink({ name: cat.nom, to: blogCategoryPath(cat) });
           }
-          const all = await listPublishedArticles(8);
-          if (alive) setRelated(all.filter((a) => a.id !== visible.id).slice(0, 3));
+          const all = await listPublishedArticles(10);
+          if (alive) setRelated(all.filter((a) => a.id !== visible.id).slice(0, 6));
         }
       } catch (err) {
         if (alive) setError(err instanceof Error ? err.message : 'Impossible de charger cet article.');
@@ -177,38 +179,66 @@ export default function BlogArticlePage() {
                 <div className="mt-6">
                   <ArticleContent content={article.content} />
                 </div>
+
+                <BlogMediaCarousel media={articleMediaList(article.media)} title={article.title} />
               </div>
             </article>
 
             {related.length > 0 && (
-              <section className="max-w-5xl mx-auto px-4 md:px-6 py-12 md:py-16">
-                <h2 className="text-lg font-bold font-heading text-foreground-950 mb-5">À lire ensuite</h2>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                  {related.map((a) => (
+              <section className="border-t border-background-200/70 bg-background-100/60">
+                <div className="max-w-5xl mx-auto px-4 md:px-6 py-12 md:py-16">
+                  <div className="flex flex-wrap items-end justify-between gap-3 mb-5">
+                    <div className="min-w-0">
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-secondary-700 mb-1">
+                        Continuer la lecture
+                      </p>
+                      <h2 className="text-lg md:text-xl font-bold font-heading text-foreground-950">
+                        Articles suggérés sur ce blog
+                      </h2>
+                    </div>
                     <Link
-                      key={a.id}
-                      to={`/blog/${a.slug || a.id}`}
-                      className="group bg-background-50 border border-background-200/70 rounded-lg overflow-hidden no-underline hover:border-primary-200 transition-colors"
+                      to="/blog"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-background-50 border border-background-200/70 text-foreground-700 text-xs font-semibold whitespace-nowrap no-underline hover:border-primary-300 hover:text-primary-700 transition-colors"
                     >
-                      <div className="w-full h-32 overflow-hidden bg-background-100">
-                        <img
-                          src={a.cover_image || FALLBACK_COVER}
-                          alt={a.title}
-                          title={`${a.title} — blog Zifek`}
-                          className="w-full h-full object-cover object-top"
-                        />
-                      </div>
-                      <div className="p-4">
-                        <h3 className="text-sm font-semibold text-foreground-950 leading-snug group-hover:text-primary-700 transition-colors">
-                          {a.title}
-                        </h3>
-                        <p className="mt-1 text-[11px] text-foreground-500 truncate">
-                          Rédigé par {articleAuthorName(a)}
-                        </p>
-                        <p className="mt-0.5 text-[11px] text-foreground-400">{formatArticleDate(a.published_at || a.created_at)}</p>
-                      </div>
+                      <i className="ri-article-line"></i>Tous les articles
                     </Link>
-                  ))}
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                    {related.map((a) => (
+                      <Link
+                        key={a.id}
+                        to={`/blog/${a.slug || a.id}`}
+                        className="group bg-background-50 border border-background-200/70 rounded-lg overflow-hidden no-underline hover:border-primary-300 transition-colors"
+                      >
+                        <div className="w-full h-36 overflow-hidden bg-background-100">
+                          <img
+                            src={a.cover_image || FALLBACK_COVER}
+                            alt={a.title}
+                            title={`${a.title} — blog Zifek`}
+                            className="w-full h-full object-cover object-top transition-transform duration-300 group-hover:scale-105"
+                          />
+                        </div>
+                        <div className="p-4">
+                          <h3 className="text-sm font-semibold text-foreground-950 leading-snug group-hover:text-primary-700 transition-colors line-clamp-2">
+                            {a.title}
+                          </h3>
+                          {a.excerpt && (
+                            <p className="mt-1.5 text-[11px] text-foreground-500 leading-snug line-clamp-2">{a.excerpt}</p>
+                          )}
+                          <div className="mt-2.5 flex items-center justify-between gap-2 text-[10px] text-foreground-400">
+                            <span className="flex items-center gap-1 min-w-0 truncate">
+                              <i className="ri-user-3-line"></i>
+                              {articleAuthorName(a)}
+                            </span>
+                            <span className="flex items-center gap-1 whitespace-nowrap">
+                              <i className="ri-time-line"></i>
+                              {readingMinutes(a.content)} min
+                            </span>
+                          </div>
+                        </div>
+                      </Link>
+                    ))}
+                  </div>
                 </div>
               </section>
             )}

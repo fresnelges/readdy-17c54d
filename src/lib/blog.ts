@@ -6,6 +6,16 @@ import { supabase } from '@/lib/supabase';
 // dans `blog_visits` (une ligne par ouverture de page ou d'article).
 // ─────────────────────────────────────────────────────────────
 
+/**
+ * Média de la galerie d'un article : une photo ou une vidéo.
+ * Stocké dans la colonne JSONB `media` de `blog_articles`.
+ */
+export interface BlogArticleMedia {
+  url: string;
+  type: 'image' | 'video';
+  caption?: string | null;
+}
+
 export interface BlogArticle {
   id: number;
   title: string;
@@ -26,11 +36,46 @@ export interface BlogArticle {
   ville?: string | null;
   /** Nom de la personne / du site qui a rédigé l'article. */
   author_name?: string | null;
+  /** Galerie de photos et vidéos de l'article. */
+  media?: BlogArticleMedia[] | null;
 }
 
 /** Colonnes utilisées partout pour lire un article. */
 export const ARTICLE_COLUMNS =
-  'id, title, slug, excerpt, content, cover_image, tags, status, published_at, created_at, updated_at, category_id, idcommerce, author_id, ville, author_name';
+  'id, title, slug, excerpt, content, cover_image, tags, status, published_at, created_at, updated_at, category_id, idcommerce, author_id, ville, author_name, media';
+
+/**
+ * Normalise la galerie média d'un article : ne garde que les entrées valides
+ * et devine le type (photo / vidéo) quand il manque.
+ */
+export function articleMediaList(media: BlogArticle['media']): BlogArticleMedia[] {
+  if (!Array.isArray(media)) return [];
+  const out: BlogArticleMedia[] = [];
+  media.forEach((raw) => {
+    if (!raw) return;
+    const item = typeof raw === 'string' ? { url: raw } : (raw as Partial<BlogArticleMedia>);
+    const url = String(item.url || '').trim();
+    if (!url) return;
+    const explicit = String(item.type || '').toLowerCase();
+    const looksVideo =
+      /\.(mp4|webm|ogv|mov|m4v|mkv)$/i.test(url.split('?')[0]) ||
+      /youtube\.com|youtu\.be|vimeo\.com|dailymotion\.com/i.test(url);
+    const type: 'image' | 'video' =
+      explicit === 'video' || explicit === 'image' ? (explicit as 'image' | 'video') : looksVideo ? 'video' : 'image';
+    out.push({ url, type, caption: item.caption ? String(item.caption) : null });
+  });
+  return out;
+}
+
+/** Vrai si l'URL pointe vers un fichier vidéo lisible directement. */
+export function isDirectVideoUrl(url: string): boolean {
+  return /\.(mp4|webm|ogv|mov|m4v)$/i.test(String(url || '').split('?')[0].toLowerCase());
+}
+
+/** Vrai si l'URL est une vidéo hébergée sur une plateforme externe. */
+export function isExternalVideoUrl(url: string): boolean {
+  return /youtube\.com|youtu\.be|vimeo\.com|dailymotion\.com/i.test(String(url || ''));
+}
 
 export function slugify(value: string): string {
   return value
