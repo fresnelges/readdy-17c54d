@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, useLocation } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 import {
@@ -48,6 +48,9 @@ const ITEMS_PER_PAGE = 20;
 
 export default function FormResponsesPage() {
   const navigate = useNavigate();
+  const { pathname } = useLocation();
+  // Contexte marché / vendeur : les retours restent dans le bon espace.
+  const basePath = pathname.startsWith('/vendor-dashboard') ? '/vendor-dashboard/app/forms' : '/dashboard/forms';
   const { user } = useAuth();
   const { id: formIdParam } = useParams<{ id: string }>();
   const formId = formIdParam ? parseInt(formIdParam, 10) : null;
@@ -458,7 +461,7 @@ export default function FormResponsesPage() {
           </div>
           <p className="text-foreground-500 mb-4">{error || 'Formulaire introuvable.'}</p>
           <button
-            onClick={() => navigate('/dashboard/forms')}
+            onClick={() => navigate(basePath)}
             className="px-5 py-2.5 bg-primary-500 text-background-50 rounded-full text-sm font-medium cursor-pointer hover:bg-primary-600 transition-colors"
           >
             Retour à la liste
@@ -498,7 +501,7 @@ export default function FormResponsesPage() {
         </div>
         <div className="flex items-center gap-2 flex-wrap">
           <button
-            onClick={() => navigate(`/dashboard/forms/${formId}/edit`)}
+            onClick={() => navigate(`${basePath}/${formId}/edit`)}
             className="flex items-center gap-2 px-4 py-2.5 border border-background-200/70 rounded-full text-sm text-foreground-700 hover:bg-background-100 cursor-pointer transition-colors whitespace-nowrap"
           >
             <i className="ri-edit-line"></i>

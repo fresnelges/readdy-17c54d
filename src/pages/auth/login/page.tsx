@@ -1,11 +1,15 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { useAuth, isSuperAdmin } from '@/hooks/useAuth';
+import { useAuth, type ZifekUser } from '@/hooks/useAuth';
+import { useTenant } from '@/hooks/useTenant';
+import { fetchVendorRelation } from '@/lib/marketplaceCatalog';
+import { accountEntryPath, isVendorAccount } from '@/lib/accountEntry';
 import Navbar from '@/pages/home/components/Navbar';
 import Footer from '@/pages/home/components/Footer';
 
 export default function LoginPage() {
   const { user, login, loading } = useAuth();
+  const { tenant } = useTenant();
   const navigate = useNavigate();
 
   const [identifier, setIdentifier] = useState('');
@@ -13,20 +17,29 @@ export default function LoginPage() {
   const [error, setError] = useState('');
   const [showPassword, setShowPassword] = useState(false);
 
+  // Un compte VENDEUR (9) rattaché à ce site va vers son espace vendeur ;
+  // tous les autres suivent la règle commune par type de compte.
+  const goToEntry = useCallback(async (target: ZifekUser) => {
+    if (isVendorAccount(target.typecompte)) {
+      let vendorHere = false;
+      if (tenant?.id) {
+        try {
+          vendorHere = !!(await fetchVendorRelation(Number(tenant.id), target.id));
+        } catch {
+          vendorHere = false;
+        }
+      }
+      navigate(vendorHere ? '/vendor-dashboard' : '/dashboard', { replace: true });
+      return;
+    }
+    navigate(accountEntryPath(target.typecompte), { replace: true });
+  }, [navigate, tenant?.id]);
+
   // Redirect if already logged in
   useEffect(() => {
-    if (user) {
-      if (isSuperAdmin(user.typecompte)) {
-        navigate('/superadmin', { replace: true });
-      } else if (user.typecompte === 6) {
-        navigate('/mon-compte', { replace: true });
-      } else if (user.typecompte === 8) {
-        navigate('/developpeur', { replace: true });
-      } else {
-        navigate('/dashboard', { replace: true });
-      }
-    }
-  }, [user, navigate]);
+    if (!user) return;
+    goToEntry(user).catch(() => navigate('/dashboard', { replace: true }));
+  }, [user, goToEntry, navigate]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -39,15 +52,7 @@ export default function LoginPage() {
 
     const result = await login(identifier, password);
     if (result.success && result.user) {
-      if (isSuperAdmin(result.user.typecompte)) {
-        navigate('/superadmin');
-      } else if (result.user.typecompte === 6) {
-        navigate('/mon-compte');
-      } else if (result.user.typecompte === 8) {
-        navigate('/developpeur');
-      } else {
-        navigate('/dashboard');
-      }
+      await goToEntry(result.user);
     } else {
       setError(result.error || 'Erreur de connexion.');
     }

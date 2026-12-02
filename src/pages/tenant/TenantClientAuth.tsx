@@ -1,9 +1,10 @@
-import { useState, useEffect, type FormEvent } from 'react';
-import { useNavigate, Link, useSearchParams } from 'react-router-dom';
-import { useAuth, isSuperAdmin, type ClientRegisterData } from '@/hooks/useAuth';
+import { useState, useEffect, useCallback, type FormEvent } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { useAuth, isSuperAdmin, type ClientRegisterData, type ZifekUser } from '@/hooks/useAuth';
 import { useTenant } from '@/hooks/useTenant';
 import { supabase } from '@/lib/supabase';
 import { TYPE_COMPTE_ASSOCIATION } from '@/lib/accountType';
+import { accountEntryPath, isVendorAccount } from '@/lib/accountEntry';
 import { affiliateUserToAssociation } from '@/lib/assocMembers';
 import { resolveStoreName } from '@/lib/display';
 import { validateUsername } from '@/lib/username';
@@ -37,7 +38,6 @@ function goToAccount(redirect?: string | null) {
 export function TenantLoginClientPage() {
   const { user, login, loading } = useAuth();
   const { tenant, theme } = useTenant();
-  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const redirectTo = searchParams.get('redirect') || '';
   const [identifier, setIdentifier] = useState('');
@@ -51,12 +51,32 @@ export function TenantLoginClientPage() {
     document.title = `Connexion · ${storeName}`;
   }, [storeName]);
 
-  // Déjà connecté → espace client (toujours sur le même domaine).
+  // Chaque type de compte rejoint son espace : le client reste sur la
+  // marketplace (/mon-compte, même domaine), le vendeur va à son tableau de
+  // bord vendeur, et les comptes professionnels (marchand, association,
+  // créateur, développeur, super-admin) à leur espace habituel.
+  const goToEntry = useCallback(async (target: ZifekUser) => {
+    if (isSuperAdmin(target.typecompte)) {
+      window.location.assign('/superadmin');
+      return;
+    }
+    if (isVendorAccount(target.typecompte)) {
+      window.location.assign('/vendor-dashboard');
+      return;
+    }
+    const path = accountEntryPath(target.typecompte);
+    if (path === '/mon-compte') {
+      goToAccount(redirectTo);
+      return;
+    }
+    window.location.assign(path);
+  }, [redirectTo]);
+
+  // Déjà connecté → espace adapté au type de compte.
   useEffect(() => {
     if (!user) return;
-    if (isSuperAdmin(user.typecompte)) navigate('/superadmin', { replace: true });
-    else goToAccount(redirectTo);
-  }, [user, navigate, redirectTo]);
+    void goToEntry(user);
+  }, [user, goToEntry]);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -67,8 +87,7 @@ export function TenantLoginClientPage() {
     }
     const result = await login(identifier, password);
     if (result.success && result.user) {
-      if (isSuperAdmin(result.user.typecompte)) navigate('/superadmin');
-      else goToAccount(redirectTo);
+      await goToEntry(result.user);
     } else {
       setError(result.error || 'Erreur de connexion.');
     }

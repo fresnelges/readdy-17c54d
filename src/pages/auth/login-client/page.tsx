@@ -1,9 +1,9 @@
 import { useState, useEffect, useCallback } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { useAuth, isSuperAdmin, type ZifekUser } from '@/hooks/useAuth';
+import { useAuth, type ZifekUser } from '@/hooks/useAuth';
 import { useTenant } from '@/hooks/useTenant';
-import { TYPE_COMPTE_VENDEUR } from '@/lib/marketplace';
 import { fetchVendorRelation } from '@/lib/marketplaceCatalog';
+import { accountEntryPath, isVendorAccount } from '@/lib/accountEntry';
 import Navbar from '@/pages/home/components/Navbar';
 import Footer from '@/pages/home/components/Footer';
 import TenantColorBridge from '@/components/feature/TenantColorBridge';
@@ -20,21 +20,9 @@ export default function LoginClientPage() {
 
   // Redirection après connexion selon le type de compte. Un compte VENDEUR
   // (typecompte 9) qui possède un rattachement vendeur sur CETTE marketplace
-  // est envoyé vers son tableau de bord vendeur ; sinon vers le dashboard.
+  // est envoyé vers son tableau de bord vendeur ; sinon vers son espace habituel.
   const redirectForUser = useCallback(async (target: ZifekUser) => {
-    if (isSuperAdmin(target.typecompte)) {
-      navigate('/superadmin', { replace: true });
-      return;
-    }
-    if (target.typecompte === 6) {
-      navigate('/mon-compte', { replace: true });
-      return;
-    }
-    if (target.typecompte === 8) {
-      navigate('/developpeur', { replace: true });
-      return;
-    }
-    if (target.typecompte === TYPE_COMPTE_VENDEUR) {
+    if (isVendorAccount(target.typecompte)) {
       let vendorHere = false;
       if (tenant?.id) {
         try {
@@ -47,7 +35,7 @@ export default function LoginClientPage() {
       navigate(vendorHere ? '/vendor-dashboard' : '/dashboard', { replace: true });
       return;
     }
-    navigate('/dashboard', { replace: true });
+    navigate(accountEntryPath(target.typecompte), { replace: true });
   }, [navigate, tenant?.id]);
 
   useEffect(() => {
@@ -92,7 +80,7 @@ export default function LoginClientPage() {
               Bienvenue sur Zifek
             </h1>
             <p className="text-foreground-500 text-sm">
-              Connectez-vous à votre compte client
+              Connectez-vous à votre compte Zifek
             </p>
           </div>
 

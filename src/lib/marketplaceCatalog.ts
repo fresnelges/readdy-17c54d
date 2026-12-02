@@ -44,6 +44,8 @@ export interface MarketplaceAnnonce {
   is_vendor_featured: boolean;
   /** Disponibilité déclarée par le vendeur (false = rupture de stock / non disponible). */
   disponible: boolean | null;
+  /** Formulaire (table forms) à remplir depuis la fiche du contenu (0 / null = aucun). */
+  form_id?: number | null;
   publique: number;
   created: string | null;
 }
@@ -408,7 +410,7 @@ export async function fetchMarketplaceAnnonces(
     if (sellerIds.length > 0) {
       const { data, error } = await supabase
         .from('annonce')
-        .select('id, titre, type, description, prix, ville, pays, telephone, image, video, idcategorie, idcategorie_parent, idcategorie_grandparent, idvendeur, owner, sp, is_boost, disponible, created')
+        .select('id, titre, type, description, prix, ville, pays, telephone, image, video, idcategorie, idcategorie_parent, idcategorie_grandparent, idvendeur, owner, sp, is_boost, disponible, form_id, created')
         .eq('publique', 1)
         .in('idvendeur', sellerIds)
         .order('created', { ascending: false });
@@ -474,7 +476,7 @@ export async function fetchMarketplaceAdBanners(
 // ── Fiche détaillée d'une annonce ──────────────────────────────
 
 const ANNONCE_COLUMNS =
-  'id, titre, type, description, prix, ville, pays, telephone, image, video, idcategorie, idcategorie_parent, idcategorie_grandparent, idvendeur, owner, sp, is_boost, is_vendor_featured, disponible, publique, created';
+  'id, titre, type, description, prix, ville, pays, telephone, image, video, idcategorie, idcategorie_parent, idcategorie_grandparent, idvendeur, owner, sp, is_boost, is_vendor_featured, disponible, form_id, publique, created';
 
 /**
  * Annonces déposées par des visiteurs sans compte sur une marketplace.
@@ -819,6 +821,16 @@ export async function fetchMarketplaceAdminAnnonces(
   } catch {
     return [];
   }
+}
+
+/**
+ * Relie (ou retire) un formulaire à un contenu (annonce, service, produit).
+ * Le formulaire doit appartenir au même propriétaire que le contenu.
+ */
+export async function setAnnonceForm(annonceId: number, formId: number | null): Promise<void> {
+  const value = formId && formId > 0 ? formId : null;
+  const { error } = await supabase.from('annonce').update({ form_id: value }).eq('id', annonceId);
+  if (error) throw error;
 }
 
 /** Active / désactive la mise en avant d'une annonce. */

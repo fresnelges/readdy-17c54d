@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useLocation } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 import { buildSubdomain } from '@/lib/domain';
@@ -15,6 +15,12 @@ interface FormItem {
 export default function FormsPage() {
   const { user } = useAuth();
   const navigate = useNavigate();
+  const { pathname } = useLocation();
+  // La même page sert au marchand (/dashboard/forms) et au vendeur d'une
+  // marketplace (/vendor-dashboard/app/forms). Les liens internes suivent
+  // donc le contexte courant.
+  const basePath = pathname.startsWith('/vendor-dashboard') ? '/vendor-dashboard/app/forms' : '/dashboard/forms';
+  const isVendorContext = pathname.startsWith('/vendor-dashboard');
   const [forms, setForms] = useState<FormItem[]>([]);
   const [responseCounts, setResponseCounts] = useState<Record<number, number>>({});
   const [loading, setLoading] = useState(true);
@@ -23,7 +29,9 @@ export default function FormsPage() {
   const [copiedId, setCopiedId] = useState<number | null>(null);
 
   // Base d'URL publique de partage : le sous-domaine du marchand (ex: https://festore.zifek.fr).
-  const shareBase = user?.user_name ? buildSubdomain(user.user_name) : '';
+  // Un vendeur de marketplace n'a pas de site propre : le formulaire se partage
+  // depuis le site de la marketplace où il l'utilise.
+  const shareBase = !isVendorContext && user?.user_name ? buildSubdomain(user.user_name) : '';
 
   const fetchForms = useCallback(async () => {
     if (!user) return;
@@ -176,7 +184,7 @@ export default function FormsPage() {
           <p className="text-sm text-foreground-500 mt-1">Créez et gérez vos formulaires personnalisés</p>
         </div>
         <button
-          onClick={() => navigate('/dashboard/forms/new')}
+          onClick={() => navigate(`${basePath}/new`)}
           className="flex items-center gap-2 px-4 py-2.5 bg-primary-500 text-background-50 rounded-full text-sm font-medium whitespace-nowrap cursor-pointer hover:bg-primary-600 transition-colors"
         >
           <i className="ri-add-line"></i>
@@ -206,7 +214,7 @@ export default function FormsPage() {
           <p className="text-foreground-500 mb-1">Aucun formulaire créé</p>
           <p className="text-xs text-foreground-400 mb-4">Cliquez sur "Nouveau formulaire" pour commencer</p>
           <button
-            onClick={() => navigate('/dashboard/forms/new')}
+            onClick={() => navigate(`${basePath}/new`)}
             className="px-5 py-2.5 bg-primary-500 text-background-50 rounded-full text-sm font-medium cursor-pointer hover:bg-primary-600 transition-colors"
           >
             <i className="ri-add-line mr-1.5"></i>
@@ -250,7 +258,7 @@ export default function FormsPage() {
                     })}
                   </span>
                   <button
-                    onClick={() => navigate(`/dashboard/forms/${form.id}/responses`)}
+                    onClick={() => navigate(`${basePath}/${form.id}/responses`)}
                     className="ml-auto flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-accent-50 text-accent-700 hover:bg-accent-100 cursor-pointer transition-colors whitespace-nowrap"
                     title="Voir les réponses"
                   >
@@ -261,7 +269,7 @@ export default function FormsPage() {
 
                 <div className="flex items-center gap-2 mt-3 pt-3 border-t border-background-200/70">
                   <button
-                    onClick={() => navigate(`/dashboard/forms/${form.id}/edit`)}
+                    onClick={() => navigate(`${basePath}/${form.id}/edit`)}
                     className="flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium text-primary-600 hover:bg-primary-50 cursor-pointer transition-colors whitespace-nowrap"
                   >
                     <i className="ri-edit-line text-xs"></i>

@@ -261,7 +261,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
 
       const foundUser = users[0];
-      const storedHash = foundUser.password;
+      const storedHash = typeof foundUser.password === 'string' ? foundUser.password : '';
+      if (!storedHash) {
+        return { success: false, error: 'Identifiant ou mot de passe incorrect.' };
+      }
       let passwordOk = false;
 
       // Check if it's a bcrypt hash (starts with $2)

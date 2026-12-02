@@ -9,6 +9,7 @@ import {
   fetchMarketplaceAdminAnnonces,
   fetchMarketplaceVendors,
   setAnnonceBoost,
+  setAnnonceForm,
   setVendorFeatured,
   setAnnoncePubliee,
   setVendorStatus,
@@ -84,6 +85,8 @@ export default function MarketplaceAdminPage() {
   const [annonces, setAnnonces] = useState<MarketplaceAnnonce[]>([]);
   const [vendors, setVendors] = useState<MarketplaceVendorRow[]>([]);
   const [ratings, setRatings] = useState<Record<number, VendorRating>>({});
+  // Formulaires du marchand : permettent de relier un formulaire à une annonce.
+  const [forms, setForms] = useState<{ id: number; title: string }[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
@@ -205,6 +208,19 @@ export default function MarketplaceAdminPage() {
   const vendorPager = useProgressiveList(filteredVendors, 12);
   const pendingPager = useProgressiveList(filteredPending, 12);
 
+  useEffect(() => {
+    if (!merchantId) return;
+    let active = true;
+    supabase
+      .from('forms')
+      .select('id, title')
+      .eq('commerceid', merchantId)
+      .order('created_at', { ascending: false })
+      .then(({ data }) => { if (active) setForms((data as { id: number; title: string }[]) || []); })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [merchantId]);
+
   const toggleAnnonce = async (a: MarketplaceAnnonce) => {
     const next = !a.is_boost;
     setBusy(`a${a.id}`);
@@ -230,6 +246,19 @@ export default function MarketplaceAdminPage() {
       setError('Impossible de mettre à jour le vendeur.');
     } finally {
       setBusy(null);
+    }
+  };
+
+  // Relie (ou retire) un formulaire sur l'annonce choisie.
+  const changeAnnonceForm = async (a: MarketplaceAnnonce, formId: string) => {
+    const value = formId ? Number(formId) : null;
+    const previous = a.form_id ?? null;
+    setAnnonces((prev) => prev.map((x) => (x.id === a.id ? { ...x, form_id: value } : x)));
+    try {
+      await setAnnonceForm(a.id, value);
+    } catch {
+      setAnnonces((prev) => prev.map((x) => (x.id === a.id ? { ...x, form_id: previous } : x)));
+      setError('Impossible de relier ce formulaire.');
     }
   };
 
@@ -457,7 +486,15 @@ export default function MarketplaceAdminPage() {
       ) : tab === 'categories' ? (
         merchantId ? <CategoryManager commerceId={merchantId} /> : null
       ) : tab === 'annonces' ? (
-        annoncePager.total === 0 ? (
+        <>
+        {forms.length === 0 && (
+          <div className="mb-4 px-4 py-2.5 rounded-lg bg-secondary-50 border border-secondary-200/70 text-xs text-foreground-600 flex flex-wrap items-center gap-2">
+            <i className="ri-survey-line text-secondary-600"></i>
+            <span>Vous pouvez relier un formulaire à une annonce. Créez d&apos;abord un formulaire dans l&apos;application Formulaires.</span>
+            <Link to="/dashboard/forms" className="text-primary-600 font-medium no-underline hover:text-primary-700 whitespace-nowrap">Ouvrir Formulaires →</Link>
+          </div>
+        )}
+        {annoncePager.total === 0 ? (
           <EmptyBlock icon="ri-megaphone-line" text="Aucune annonce publiée par vos vendeurs pour le moment." />
         ) : (
           <>
@@ -498,6 +535,29 @@ export default function MarketplaceAdminPage() {
                       <p className="text-[11px] text-foreground-400 truncate">
                         {[a.owner, a.ville].filter(Boolean).join(' · ') || '—'}
                       </p>
+                      {forms.length > 0 && (
+                        <div className="mt-1.5">
+                          <label className="sr-only" htmlFor={`annonce-form-${a.id}`}>Formulaire lié</label>
+                          <div className="relative">
+                            <i className="ri-survey-line absolute left-2 top-1/2 -translate-y-1/2 text-[10px] text-secondary-600 pointer-events-none"></i>
+                            <select
+                              id={`annonce-form-${a.id}`}
+                              value={a.form_id ? String(a.form_id) : ''}
+                              onChange={(e) => changeAnnonceForm(a, e.target.value)}
+                              className="w-full pl-6 pr-6 py-1 rounded-full border border-background-200/70 bg-background-50 text-[10px] text-foreground-700 focus:outline-none focus:border-primary-300 cursor-pointer appearance-none"
+                            >
+                              <option value="">Sans formulaire</option>
+                              {a.form_id && !forms.some((f) => f.id === Number(a.form_id)) && (
+                                <option value={String(a.form_id)}>Formulaire #{a.form_id}</option>
+                              )}
+                              {forms.map((f) => (
+                                <option key={f.id} value={String(f.id)}>{f.title}</option>
+                              ))}
+                            </select>
+                            <i className="ri-arrow-down-s-line absolute right-1.5 top-1/2 -translate-y-1/2 text-foreground-400 text-xs pointer-events-none"></i>
+                          </div>
+                        </div>
+                      )}
                       <div className="mt-auto pt-2 flex items-center justify-between gap-2">
                         <span className="text-sm font-bold text-primary-600">{priceLabel(a.prix)}</span>
                         <div className="flex items-center gap-1.5">
@@ -540,7 +600,8 @@ export default function MarketplaceAdminPage() {
               label="annonces"
             />
           </>
-        )
+        )}
+        </>
       ) : tab === 'demandes' ? (
         pendingPager.total === 0 ? (
           <EmptyBlock icon="ri-user-add-line" text="Aucune demande de vente en attente. Vous êtes à jour." />

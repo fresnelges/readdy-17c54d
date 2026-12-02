@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, useLocation } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 
@@ -60,6 +60,9 @@ export default function FormBuilderPage() {
   const { user } = useAuth();
   const navigate = useNavigate();
   const { id: formIdParam } = useParams<{ id: string }>();
+  const { pathname } = useLocation();
+  // Espace vendeur ou tableau de bord marchand : on revient d'où l'on vient.
+  const basePath = pathname.startsWith('/vendor-dashboard') ? '/vendor-dashboard/app/forms' : '/dashboard/forms';
 
   const isEditMode = Boolean(formIdParam);
   const formId = formIdParam ? parseInt(formIdParam, 10) : null;
@@ -430,13 +433,13 @@ export default function FormBuilderPage() {
 
       setSuccess(true);
       setTimeout(() => {
-        navigate('/dashboard/forms');
+        navigate(basePath);
       }, 1500);
     } catch {
       setError('Erreur lors de la sauvegarde du formulaire.');
     }
     setSaving(false);
-  }, [title, description, coverImage, fields, user, navigate, isEditMode, formId]);
+  }, [title, description, coverImage, fields, user, navigate, isEditMode, formId, basePath]);
 
   // ---- Success screen ----
   if (success) {

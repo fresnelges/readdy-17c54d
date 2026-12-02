@@ -431,6 +431,16 @@ export default function DetailAnnoncePage() {
                 </button>
               )}
 
+              {Number(annonce.form_id || 0) > 0 && (
+                <Link
+                  to={`/forms/${annonce.form_id}`}
+                  className="w-full flex items-center justify-center gap-2 py-3 rounded-full text-sm font-bold bg-accent-500 text-background-50 hover:bg-accent-600 transition-colors cursor-pointer whitespace-nowrap no-underline"
+                >
+                  <i className="ri-survey-line"></i>
+                  Remplir le formulaire
+                </Link>
+              )}
+
               {whatsappNumber && (
                 <a
                   href={whatsappUrl}

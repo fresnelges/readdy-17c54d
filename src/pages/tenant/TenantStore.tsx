@@ -53,6 +53,8 @@ const CategorySellersPage = lazy(() => import('@/pages/public/CategorySellersPag
 const VendorShopPage = lazy(() => import('@/pages/public/VendorShopPage'));
 const VendeurEspacePage = lazy(() => import('./vendeur/page'));
 const VendorAppHost = lazy(() => import('./vendeur/VendorAppHost'));
+const FormBuilderPage = lazy(() => import('@/pages/dashboard/apps/forms/new/page'));
+const FormResponsesPage = lazy(() => import('@/pages/dashboard/apps/forms/responses/page'));
 const CustomPage = lazy(() => import('@/pages/public/CustomPage'));
 const MyLinksPage = lazy(() => import('./MyLinksPage'));
 const TenantBlogPage = lazy(() => import('./TenantBlog').then((m) => ({ default: m.TenantBlogPage })));
@@ -248,6 +250,10 @@ export default function TenantStore() {
             <Route path="/vendeur/espace" element={<VendeurEspacePage />} />
             <Route path="/vendor-dashboard" element={<VendeurEspacePage />} />
             <Route path="/vendor-dashboard/app/:slug" element={<VendorAppHost />} />
+            {/* Création / édition / réponses de formulaires DANS le compte vendeur */}
+            <Route path="/vendor-dashboard/app/forms/new" element={<FormBuilderPage />} />
+            <Route path="/vendor-dashboard/app/forms/:id/edit" element={<FormBuilderPage />} />
+            <Route path="/vendor-dashboard/app/forms/:id/responses" element={<FormResponsesPage />} />
             <Route path="/vendeurs" element={<VendeursPage />} />
             <Route path="/categories" element={<CategoriesPage />} />
             <Route path="/annonces" element={<AnnoncesPage />} />

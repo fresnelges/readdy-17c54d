@@ -4,6 +4,7 @@ import { uploadMediaFile } from '@/hooks/useUpload';
 import { resolveMediaUrl } from '@/lib/mediaUrl';
 import { fetchCommerceCategories, type CommerceCategory } from '@/lib/marketplaceCategories';
 import { fetchAnnonceGallery, saveAnnonceGallery, parseMediaList } from '@/lib/marketplaceCatalog';
+import { fetchVendorSharedApps } from '@/lib/appSharing';
 import type { ZifekUser } from '@/hooks/useAuth';
 
 export interface AnnonceItem {
@@ -24,6 +25,8 @@ export interface AnnonceItem {
   is_vendor_featured?: boolean | null;
   /** Disponibilité déclarée par le vendeur (false = rupture / non disponible). */
   disponible?: boolean | null;
+  /** Formulaire à remplir par les visiteurs depuis la fiche (0 / null = aucun). */
+  form_id?: number | null;
   created: string | null;
 }
 
@@ -145,6 +148,12 @@ export default function VendorProductForm({
   const [subSubCatId, setSubSubCatId] = useState<string>('');
 
   const [categories, setCategories] = useState<CommerceCategory[]>([]);
+  // Formulaire lié : uniquement si la marketplace a ouvert l'application
+  // « Formulaires » à ses vendeurs. Le vendeur choisit un formulaire qu'il a
+  // lui-même créé (commerceid = son propre compte).
+  const [forms, setForms] = useState<{ id: number; title: string }[]>([]);
+  const [formId, setFormId] = useState<string>(editing?.form_id ? String(editing.form_id) : '');
+  const [formsAllowed, setFormsAllowed] = useState(false);
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [loadingGallery, setLoadingGallery] = useState(false);
@@ -156,6 +165,35 @@ export default function VendorProductForm({
   // Les annonces (classées) n'accueillent que des images, les produits &
   // services acceptent en plus de courtes vidéos.
   const allowVideo = nature !== 'annonces';
+
+  // Formulaires du vendeur : affichés seulement si la marketplace a partagé
+  // l'application « Formulaires » avec lui (ou si un formulaire est déjà lié).
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      if (!marketplaceId) {
+        setFormsAllowed(false);
+        setForms([]);
+        return;
+      }
+      const shared = await fetchVendorSharedApps(marketplaceId, user.id);
+      if (!active) return;
+      const allowed = shared.some((a) => (a.nompage || '').toLowerCase() === 'forms');
+      setFormsAllowed(allowed);
+      if (!allowed) {
+        setForms([]);
+        return;
+      }
+      const { data, error } = await supabase
+        .from('forms')
+        .select('id, title')
+        .eq('commerceid', user.id)
+        .order('created_at', { ascending: false });
+      if (!active || error) return;
+      setForms((data as { id: number; title: string }[]) || []);
+    })().catch(() => { /* best-effort */ });
+    return () => { active = false; };
+  }, [marketplaceId, user.id]);
 
   // Catégories strictement issues de CETTE marketplace (isolées par commerce).
   useEffect(() => {
@@ -340,6 +378,7 @@ export default function VendorProductForm({
         click: '',
         publique: Number(publique),
         disponible,
+        form_id: formId ? Number(formId) : null,
         idcategorie: finalCategoryId,
         idcategorie_parent: parentCategoryId,
         idcategorie_grandparent: grandparentCategoryId,
@@ -507,6 +546,31 @@ export default function VendorProductForm({
               </div>
             )}
           </div>
+
+          {/* Formulaire lié (services & annonces) — visible si la marketplace a ouvert l'app */}
+          {nature !== 'produits' && (formsAllowed || (editing?.form_id ?? 0) > 0) && (
+            <div className="rounded-lg border border-secondary-200/70 bg-secondary-50/40 p-3.5">
+              <label className="flex items-center gap-1.5 text-xs font-semibold text-foreground-700 mb-1.5">
+                <i className="ri-survey-line text-secondary-600"></i>
+                Formulaire à remplir (facultatif)
+              </label>
+              <select
+                value={formId}
+                onChange={(e) => setFormId(e.target.value)}
+                className="w-full px-3 py-2.5 rounded-lg border border-background-200/70 bg-background-50 text-sm text-foreground-900 focus:outline-none focus:border-primary-300 cursor-pointer"
+              >
+                <option value="">Aucun formulaire</option>
+                {forms.map((f) => (
+                  <option key={f.id} value={String(f.id)}>{f.title}</option>
+                ))}
+              </select>
+              <p className="text-[11px] text-foreground-500 mt-1.5 leading-relaxed">
+                {forms.length > 0
+                  ? 'Un bouton « Remplir le formulaire » apparaîtra sur la fiche publique de ce contenu.'
+                  : 'Vous n\u2019avez encore créé aucun formulaire. Ouvrez l\u2019application Formulaires depuis votre espace vendeur pour en créer un.'}
+              </p>
+            </div>
+          )}
 
           <div>
             <label className="block text-xs font-semibold text-foreground-600 mb-1.5">Description</label>
