@@ -10,6 +10,7 @@ import {
   fetchMarketplaceVendors,
   setAnnonceBoost,
   setAnnonceForm,
+  deleteMarketplaceAnnonce,
   setVendorFeatured,
   setAnnoncePubliee,
   setVendorStatus,
@@ -35,7 +36,35 @@ import { fetchMarketplaceSettings, setMarketplaceAutoApprove } from '@/lib/marke
 //   • modère (masque / réaffiche) annonces et vendeurs
 // ─────────────────────────────────────────────────────────────
 
-type Tab = 'categories' | 'annonces' | 'demandes' | 'vendeurs' | 'classement';
+type Tab = 'categories' | 'produits' | 'services' | 'annonces' | 'demandes' | 'vendeurs' | 'classement';
+
+/** Onglets de contenus : chacun affiche UNE nature de publication. */
+const CONTENT_TABS: Tab[] = ['produits', 'services', 'annonces'];
+
+function isContentTab(tab: Tab): boolean {
+  return CONTENT_TABS.includes(tab);
+}
+
+const CONTENT_META: Record<string, { title: string; hint: string; icon: string; empty: string }> = {
+  produits: {
+    title: 'Produits publiés sur la marketplace',
+    hint: 'Articles vendus par vos vendeurs, commandables en ligne.',
+    icon: 'ri-shopping-bag-3-line',
+    empty: 'Aucun produit publié par vos vendeurs pour le moment.',
+  },
+  services: {
+    title: 'Services publiés sur la marketplace',
+    hint: 'Prestations proposées par vos vendeurs.',
+    icon: 'ri-service-line',
+    empty: 'Aucun service publié par vos vendeurs pour le moment.',
+  },
+  annonces: {
+    title: 'Annonces publiées sur la marketplace',
+    hint: 'Annonces classiques déposées par les vendeurs ou les visiteurs (immobilier, véhicules, emploi…).',
+    icon: 'ri-megaphone-line',
+    empty: 'Aucune annonce publiée sur votre marketplace pour le moment.',
+  },
+};
 
 function priceLabel(prix: string | null): string {
   const n = Number(prix);
@@ -91,6 +120,8 @@ export default function MarketplaceAdminPage() {
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
+  // Contenu en attente de confirmation de suppression.
+  const [deleting, setDeleting] = useState<MarketplaceAnnonce | null>(null);
   // Réglages de la marketplace : approbation automatique des vendeurs.
   const [autoApprove, setAutoApprove] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
@@ -153,16 +184,30 @@ export default function MarketplaceAdminPage() {
   const hiddenAnnonces = annonces.filter((a) => Number(a.publique) !== 1).length;
   const suspendedVendors = vendors.filter((v) => Number(v.statut) === 0).length;
 
+  // Chaque nature de contenu est isolée : produits, services, annonces.
+  const productsList = useMemo(() => annonces.filter((a) => isProductType(a.type)), [annonces]);
+  const servicesList = useMemo(() => annonces.filter((a) => isServiceType(a.type)), [annonces]);
+  const classifiedList = useMemo(
+    () => annonces.filter((a) => !isProductType(a.type) && !isServiceType(a.type)),
+    [annonces],
+  );
+
+  const tabContent = useMemo(() => {
+    if (tab === 'produits') return productsList;
+    if (tab === 'services') return servicesList;
+    return classifiedList;
+  }, [tab, productsList, servicesList, classifiedList]);
+
   const filteredAnnonces = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return annonces;
-    return annonces.filter(
+    if (!q) return tabContent;
+    return tabContent.filter(
       (a) =>
         (a.titre || '').toLowerCase().includes(q) ||
         (a.owner || '').toLowerCase().includes(q) ||
         (a.ville || '').toLowerCase().includes(q),
     );
-  }, [annonces, query]);
+  }, [tabContent, query]);
 
   const filteredVendors = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -205,6 +250,8 @@ export default function MarketplaceAdminPage() {
   }, [vendors, ratings, query]);
 
   const annoncePager = useProgressiveList(filteredAnnonces, 12);
+  const contentMeta =
+    tab === 'produits' ? CONTENT_META.produits : tab === 'services' ? CONTENT_META.services : CONTENT_META.annonces;
   const vendorPager = useProgressiveList(filteredVendors, 12);
   const pendingPager = useProgressiveList(filteredPending, 12);
 
@@ -278,6 +325,29 @@ export default function MarketplaceAdminPage() {
     } catch {
       setAnnonces((prev) => prev.map((x) => (x.id === a.id ? { ...x, publique: a.publique } : x)));
       setError('Impossible de mettre à jour la publication.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  // Suppression définitive d'un contenu publié sur la marketplace.
+  const confirmDelete = async () => {
+    if (!deleting) return;
+    const target = deleting;
+    setDeleting(null);
+    setBusy(`d${target.id}`);
+    try {
+      await deleteMarketplaceAnnonce(target.id);
+      setAnnonces((prev) => prev.filter((x) => x.id !== target.id));
+      if (target.idvendeur && Number(target.idvendeur) !== merchantId) {
+        await notifyVendor(
+          target.idvendeur,
+          `Votre publication « ${target.titre} » a été supprimée par la marketplace.`,
+          { senderId: merchantId ?? undefined, type: 'system' },
+        );
+      }
+    } catch (err) {
+      setError(err instanceof Error && err.message ? `Suppression impossible : ${err.message}` : 'Impossible de supprimer ce contenu.');
     } finally {
       setBusy(null);
     }
@@ -387,10 +457,10 @@ export default function MarketplaceAdminPage() {
 
       {/* Stats */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4 mb-6">
-        <StatCard icon="ri-user-add-line" label="Demandes en attente" value={pendingVendors.length} tone="bg-accent-100 text-accent-700" />
-        <StatCard icon="ri-megaphone-line" label="Annonces" value={annonces.length} tone="bg-primary-100 text-primary-700" />
-        <StatCard icon="ri-store-2-line" label="Vendeurs" value={vendors.length} tone="bg-secondary-100 text-secondary-900" />
-        <StatCard icon="ri-star-line" label="Vendeurs en avant" value={featuredCount} tone="bg-accent-100 text-accent-700" />
+        <StatCard icon="ri-shopping-bag-3-line" label="Produits" value={productsList.length} tone="bg-primary-100 text-primary-700" />
+        <StatCard icon="ri-service-line" label="Services" value={servicesList.length} tone="bg-secondary-100 text-secondary-900" />
+        <StatCard icon="ri-megaphone-line" label="Annonces" value={classifiedList.length} tone="bg-accent-100 text-accent-700" />
+        <StatCard icon="ri-store-2-line" label="Vendeurs" value={vendors.length} tone="bg-background-100 text-foreground-700" />
       </div>
 
       {/* Réglages : approbation des vendeurs */}
@@ -441,7 +511,9 @@ export default function MarketplaceAdminPage() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
         <div className="flex items-center gap-1 bg-background-100 rounded-full p-1 w-fit">
           {tabButton('categories', 'ri-price-tag-3-line', 'Catégories')}
-          {tabButton('annonces', 'ri-megaphone-line', 'Annonces')}
+          {tabButton('produits', 'ri-shopping-bag-3-line', 'Produits', productsList.length)}
+          {tabButton('services', 'ri-service-line', 'Services', servicesList.length)}
+          {tabButton('annonces', 'ri-megaphone-line', 'Annonces', classifiedList.length)}
           {tabButton('demandes', 'ri-user-add-line', 'Demandes', pendingVendors.length)}
           {tabButton('vendeurs', 'ri-store-2-line', 'Vendeurs')}
           {tabButton('classement', 'ri-trophy-line', 'Classement')}
@@ -453,7 +525,7 @@ export default function MarketplaceAdminPage() {
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder={tab === 'categories' ? 'Rechercher une catégorie…' : tab === 'annonces' ? 'Rechercher une annonce…' : tab === 'demandes' ? 'Rechercher une demande…' : 'Rechercher un vendeur…'}
+            placeholder={tab === 'categories' ? 'Rechercher une catégorie…' : tab === 'produits' ? 'Rechercher un produit…' : tab === 'services' ? 'Rechercher un service…' : tab === 'annonces' ? 'Rechercher une annonce…' : tab === 'demandes' ? 'Rechercher une demande…' : 'Rechercher un vendeur…'}
             className="w-full h-11 pl-9 pr-3 rounded-lg border border-background-200/70 bg-background-50 text-sm text-foreground-950 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300 focus:ring-1 focus:ring-primary-300"
           />
         </div>
@@ -485,17 +557,26 @@ export default function MarketplaceAdminPage() {
         </div>
       ) : tab === 'categories' ? (
         merchantId ? <CategoryManager commerceId={merchantId} /> : null
-      ) : tab === 'annonces' ? (
+      ) : isContentTab(tab) ? (
         <>
-        {forms.length === 0 && (
+        <div className="mb-4 flex items-start gap-3">
+          <div className="w-9 h-9 rounded-lg bg-background-100 text-foreground-700 flex items-center justify-center flex-shrink-0">
+            <i className={`${contentMeta.icon} text-base`}></i>
+          </div>
+          <div className="min-w-0">
+            <h2 className="text-sm font-semibold text-foreground-900">{contentMeta.title}</h2>
+            <p className="text-[11px] text-foreground-500">{contentMeta.hint}</p>
+          </div>
+        </div>
+        {forms.length === 0 && tab !== 'produits' && (
           <div className="mb-4 px-4 py-2.5 rounded-lg bg-secondary-50 border border-secondary-200/70 text-xs text-foreground-600 flex flex-wrap items-center gap-2">
             <i className="ri-survey-line text-secondary-600"></i>
-            <span>Vous pouvez relier un formulaire à une annonce. Créez d&apos;abord un formulaire dans l&apos;application Formulaires.</span>
+            <span>Vous pouvez relier un formulaire à un service ou à une annonce. Créez d&apos;abord un formulaire dans l&apos;application Formulaires.</span>
             <Link to="/dashboard/forms" className="text-primary-600 font-medium no-underline hover:text-primary-700 whitespace-nowrap">Ouvrir Formulaires →</Link>
           </div>
         )}
         {annoncePager.total === 0 ? (
-          <EmptyBlock icon="ri-megaphone-line" text="Aucune annonce publiée par vos vendeurs pour le moment." />
+          <EmptyBlock icon={contentMeta.icon} text={query.trim() ? 'Aucun résultat pour cette recherche.' : contentMeta.empty} />
         ) : (
           <>
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
@@ -535,7 +616,7 @@ export default function MarketplaceAdminPage() {
                       <p className="text-[11px] text-foreground-400 truncate">
                         {[a.owner, a.ville].filter(Boolean).join(' · ') || '—'}
                       </p>
-                      {forms.length > 0 && (
+                      {forms.length > 0 && !isProductType(a.type) && (
                         <div className="mt-1.5">
                           <label className="sr-only" htmlFor={`annonce-form-${a.id}`}>Formulaire lié</label>
                           <div className="relative">
@@ -569,6 +650,15 @@ export default function MarketplaceAdminPage() {
                           className="w-8 h-8 flex items-center justify-center rounded-full bg-background-100 text-foreground-600 hover:bg-background-200/70 transition-colors cursor-pointer disabled:opacity-50"
                         >
                           <i className={busy === `p${a.id}` ? 'ri-loader-4-line animate-spin' : Number(a.publique) === 1 ? 'ri-eye-off-line' : 'ri-eye-line'}></i>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDeleting(a)}
+                          disabled={busy === `d${a.id}`}
+                          title="Supprimer définitivement ce contenu"
+                          className="w-8 h-8 flex items-center justify-center rounded-full bg-background-100 text-foreground-600 hover:bg-red-50 hover:text-red-600 transition-colors cursor-pointer disabled:opacity-50"
+                        >
+                          <i className={busy === `d${a.id}` ? 'ri-loader-4-line animate-spin' : 'ri-delete-bin-line'}></i>
                         </button>
                         <button
                           type="button"
@@ -727,6 +817,43 @@ export default function MarketplaceAdminPage() {
           .
         </span>
       </p>
+
+      {deleting && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div className="absolute inset-0 bg-black/40" onClick={() => setDeleting(null)} />
+          <div className="relative w-full max-w-sm bg-background-50 border border-background-200/70 rounded-xl p-6">
+            <div className="flex items-center gap-3 mb-4">
+              <div className="w-10 h-10 rounded-full bg-red-50 flex items-center justify-center flex-shrink-0">
+                <i className="ri-error-warning-line text-red-500 text-lg"></i>
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-sm font-semibold text-foreground-950">Supprimer ce contenu ?</h3>
+                <p className="text-xs text-foreground-500 mt-0.5">Cette action est irréversible.</p>
+              </div>
+            </div>
+            <p className="text-xs text-foreground-600 mb-5">
+              <strong>{deleting.titre}</strong> sera définitivement retiré de la marketplace, avec ses photos.
+            </p>
+            <div className="flex items-center justify-end gap-3">
+              <button
+                type="button"
+                onClick={() => setDeleting(null)}
+                className="px-4 py-2 rounded-full text-sm font-medium text-foreground-600 hover:bg-background-100 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                Annuler
+              </button>
+              <button
+                type="button"
+                onClick={confirmDelete}
+                className="px-5 py-2 rounded-full text-sm font-semibold bg-red-500 text-white hover:bg-red-600 transition-colors cursor-pointer whitespace-nowrap flex items-center gap-2"
+              >
+                <i className="ri-delete-bin-line"></i>
+                Supprimer
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

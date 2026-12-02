@@ -806,16 +806,23 @@ export interface MarketplaceVendorRow {
 export async function fetchMarketplaceAdminAnnonces(
   marketplaceId: number,
 ): Promise<MarketplaceAnnonce[]> {
+  if (!marketplaceId) return [];
   const sellerIds = await fetchMarketplaceSellerIds(marketplaceId);
-  if (sellerIds.length === 0) return [];
   try {
-    const { data, error } = await supabase
-      .from('annonce')
-      .select(ANNONCE_COLUMNS)
-      .in('idvendeur', sellerIds)
-      .order('created', { ascending: false });
-    if (error || !data) return [];
-    const list = (data as unknown as MarketplaceAnnonce[]) || [];
+    let list: MarketplaceAnnonce[] = [];
+    if (sellerIds.length > 0) {
+      const { data, error } = await supabase
+        .from('annonce')
+        .select(ANNONCE_COLUMNS)
+        .in('idvendeur', sellerIds)
+        .order('created', { ascending: false });
+      if (!error && data) list = data as unknown as MarketplaceAnnonce[];
+    }
+    // Annonces déposées par les visiteurs sans compte sur cette marketplace :
+    // elles sont rattachées au commerce et doivent pouvoir être modérées.
+    const publicAds = await fetchPublicMarketplaceAnnonces(marketplaceId);
+    const seen = new Set(list.map((a) => Number(a.id)));
+    publicAds.forEach((a) => { if (!seen.has(Number(a.id))) list.push(a); });
     list.sort((a, b) => Number(b.is_boost) - Number(a.is_boost));
     return list;
   } catch {
@@ -945,6 +952,22 @@ export async function setAnnoncePubliee(annonceId: number, publique: boolean): P
  */
 export async function setAnnonceDisponible(annonceId: number, disponible: boolean): Promise<void> {
   const { error } = await supabase.from('annonce').update({ disponible }).eq('id', annonceId);
+  if (error) throw error;
+}
+
+/**
+ * Supprime définitivement un contenu (produit, service ou annonce) publié sur
+ * la marketplace. La galerie photos liée (`annonces_images`) est retirée
+ * d'abord pour ne pas laisser d'images orphelines.
+ */
+export async function deleteMarketplaceAnnonce(annonceId: number): Promise<void> {
+  if (!Number.isFinite(annonceId) || annonceId <= 0) return;
+  try {
+    await supabase.from('annonces_images').delete().eq('idannonce', annonceId);
+  } catch {
+    /* la galerie est nettoyée au mieux */
+  }
+  const { error } = await supabase.from('annonce').delete().eq('id', annonceId);
   if (error) throw error;
 }
 
