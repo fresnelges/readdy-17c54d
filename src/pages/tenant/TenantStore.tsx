@@ -260,6 +260,11 @@ export default function TenantStore() {
             <Route path="/publier-annonce" element={<PublierAnnoncePage />} />
             <Route path="/marketplace/produits" element={<MarketplaceCatalogPage annonceType="produits" />} />
             <Route path="/marketplace/services" element={<MarketplaceCatalogPage annonceType="services" />} />
+            {/* Fiches détaillées accessibles sous le même préfixe /marketplace */}
+            <Route path="/marketplace/produits/:id" element={<DetailAnnoncePage />} />
+            <Route path="/marketplace/services/:id" element={<DetailAnnoncePage />} />
+            <Route path="/marketplace/annonces" element={<AnnoncesPage />} />
+            <Route path="/marketplace/annonces/:id" element={<DetailAnnoncePage />} />
             <Route path="/marketplace/categorie/:id" element={<CategorySellersPage />} />
             <Route path="/boutique/:id" element={<VendorShopPage />} />
             <Route path="/mylinks" element={<MyLinksPage />} />

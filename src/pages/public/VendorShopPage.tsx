@@ -8,6 +8,8 @@ import { buildWhatsAppUrl, cleanWhatsAppNumber } from '@/hooks/useStoreWhatsApp'
 import { getOpenState, hasOpeningHours, WEEKDAYS, normalizeOpeningHours } from '@/lib/restaurantHours';
 import type { Reseau } from '@/lib/networks';
 import AnnonceCard from '@/components/feature/marketplace/AnnonceCard';
+import ReviewsSection from '@/components/feature/ReviewsSection';
+import { getOrganizationByCommerce } from '@/lib/zifekCore';
 import { fetchVendorRatings, type VendorRating } from '@/lib/vendorReviews';
 import {
   fetchSellersByIds,
@@ -70,6 +72,8 @@ export default function VendorShopPage() {
   const [defaultBookingId, setDefaultBookingId] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
+  // Organisation du vendeur : identifiant de rattachement des avis.
+  const [organizationId, setOrganizationId] = useState<number | null>(null);
 
   useEffect(() => {
     if (!Number.isFinite(vendorId) || vendorId <= 0) {
@@ -117,6 +121,19 @@ export default function VendorShopPage() {
   useEffect(() => {
     document.title = seller ? `${seller.nomcommerce} — ${storeName}` : `Boutique — ${storeName}`;
   }, [seller, storeName]);
+
+  // Résolution de l'organisation du vendeur pour les avis.
+  useEffect(() => {
+    if (!Number.isFinite(vendorId) || vendorId <= 0) {
+      setOrganizationId(null);
+      return;
+    }
+    let cancelled = false;
+    getOrganizationByCommerce(vendorId)
+      .then((org) => { if (!cancelled) setOrganizationId(org?.id ?? vendorId); })
+      .catch(() => { if (!cancelled) setOrganizationId(vendorId); });
+    return () => { cancelled = true; };
+  }, [vendorId]);
 
   const sellerImg = resolveMediaUrl(seller?.image);
   const hasHours = hasOpeningHours(seller?.horairesJson);
@@ -512,6 +529,17 @@ export default function VendorShopPage() {
             </CollapsibleSection>
           </div>
         )}
+
+        {/* Avis des clients sur la boutique du vendeur */}
+        <section className="mt-10">
+          <ReviewsSection
+            organizationId={organizationId}
+            entityType="business"
+            entityId={vendorId}
+            title="Avis sur cette boutique"
+            emptyLabel="Aucun avis publié sur cette boutique pour le moment."
+          />
+        </section>
       </div>
     </div>
   );

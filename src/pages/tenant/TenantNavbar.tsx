@@ -87,6 +87,14 @@ export default function TenantNavbar() {
   const [bookingInfo, setBookingInfo] = useState<{ hasBooking: boolean; defaultServiceId: number | null }>({ hasBooking: false, defaultServiceId: null });
   // Vrai si le compte connecté est vendeur de CETTE marketplace (rattachement userwebsite).
   const [isVendorHere, setIsVendorHere] = useState(false);
+  // Menu déroulant mobile (bouton burger) : donne accès à TOUS les liens
+  // du site public, y compris sur une marketplace (blog, produits, services…).
+  const [mobileOpen, setMobileOpen] = useState(false);
+
+  // Referme le menu à chaque changement de page.
+  useEffect(() => {
+    setMobileOpen(false);
+  }, [location.pathname]);
 
   // ── Dynamic Google Font loading ──────────────────────────────
   useEffect(() => {
@@ -202,7 +210,7 @@ export default function TenantNavbar() {
         if (cancelled) return;
         setBlogCount(blogRes.count || 0);
         if (!marketplace) return;
-        const ids = sellerIds.length > 0 ? sellerIds : [Number(tenant.id)];
+        const ids = [...new Set([...sellerIds, Number(tenant.id)])];
         const { count } = await supabase
           .from('annonce')
           .select('id', { count: 'exact', head: true })
@@ -383,7 +391,9 @@ export default function TenantNavbar() {
             {/* L'enveloppe pousse la rangée de liens vers la droite ; si les
                 liens sont trop nombreux, la rangée se réduit et défile
                 horizontalement (le premier lien reste accessible). */}
-            <div className="flex-1 min-w-0 flex justify-end overflow-hidden">
+            {/* Liens de navigation — bureau (à partir de md) : rangée
+                complète, défilement horizontal si nécessaire. */}
+            <div className="hidden md:flex flex-1 min-w-0 justify-end overflow-hidden">
             <nav
               className="min-w-0 flex items-center gap-0.5 overflow-x-auto no-scrollbar py-1 md:pr-2"
               aria-label="Navigation de la boutique"
@@ -419,6 +429,18 @@ export default function TenantNavbar() {
               ))}
             </nav>
             </div>
+
+            {/* Bouton burger — mobile uniquement : ouvre le menu déroulant
+                qui contient TOUS les liens du site public. */}
+            <button
+              type="button"
+              onClick={() => setMobileOpen((v) => !v)}
+              aria-label={mobileOpen ? 'Fermer le menu' : 'Ouvrir le menu'}
+              aria-expanded={mobileOpen}
+              className="md:hidden ml-auto w-9 h-9 flex items-center justify-center rounded-full text-foreground-700 bg-background-100 hover:bg-background-200/70 transition-colors cursor-pointer flex-shrink-0"
+            >
+              <i className={`${mobileOpen ? 'ri-close-line' : 'ri-menu-line'} text-lg`}></i>
+            </button>
 
             <div className="flex items-center gap-1 shrink-0">
               {/* ── Cart button (uniquement si le site vend des produits) ── */}
@@ -498,6 +520,51 @@ export default function TenantNavbar() {
               </div>
             </div>
           </div>
+
+          {/* Panneau déroulant mobile : liste verticale de tous les liens. */}
+          {mobileOpen && (
+            <div className="md:hidden pb-3">
+              <div className="flex flex-col gap-1 border-t border-background-200/70 pt-2">
+                {allLinks.map((link) =>
+                  link.isExternal ? (
+                    <a
+                      key={`m-${link.key}`}
+                      href={link.path}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() => setMobileOpen(false)}
+                      className="flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-medium text-foreground-700 hover:bg-background-100 no-underline whitespace-nowrap"
+                    >
+                      <i className={`${link.icon} text-base text-primary-600`}></i>
+                      <span>{link.label}</span>
+                      <i className="ri-external-link-line text-xs text-foreground-400 ml-auto"></i>
+                    </a>
+                  ) : (
+                    <Link
+                      key={`m-${link.key}`}
+                      to={link.path}
+                      onClick={() => {
+                        setMobileOpen(false);
+                        if (link.key === 'reserver') void trackReserveClick(tenant.id);
+                      }}
+                      className={`flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-medium no-underline whitespace-nowrap ${
+                        isActive(link.path, false)
+                          ? 'bg-primary-500 text-background-50'
+                          : 'text-foreground-700 hover:bg-background-100'
+                      }`}
+                    >
+                      <i className={`${link.icon} text-base`}></i>
+                      <span>{link.label}</span>
+                    </Link>
+                  )
+                )}
+              </div>
+              <div className="flex items-center gap-2 mt-3 pt-3 border-t border-background-200/70">
+                <LanguageSwitcher compact />
+                <CurrencySwitcher compact nativeCurrency={tenant?.monaie || 'MAD'} />
+              </div>
+            </div>
+          )}
 
         </div>
       </nav>

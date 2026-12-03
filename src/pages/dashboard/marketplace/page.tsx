@@ -1,12 +1,15 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 import { resolveMediaUrl } from '@/lib/mediaUrl';
+import { uploadMediaFile } from '@/hooks/useUpload';
 import { useProgressiveList } from '@/hooks/useProgressiveList';
 import ProgressiveFooter from '@/components/feature/marketplace/ProgressiveFooter';
 import {
   fetchMarketplaceAdminAnnonces,
+  fetchMarketplaceCategories,
+  createMarketplaceAnnonce,
   fetchMarketplaceVendors,
   setAnnonceBoost,
   setAnnonceForm,
@@ -19,6 +22,7 @@ import {
   isProductType,
   isServiceType,
   type MarketplaceAnnonce,
+  type MarketplaceCategory,
   type MarketplaceVendorRow,
 } from '@/lib/marketplaceCatalog';
 import CategoryManager from './components/CategoryManager';
@@ -126,6 +130,23 @@ export default function MarketplaceAdminPage() {
   const [autoApprove, setAutoApprove] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
 
+  // ── Création d'une annonce directement depuis la marketplace ──
+  const [createOpen, setCreateOpen] = useState(false);
+  const [categories, setCategories] = useState<MarketplaceCategory[]>([]);
+  const [creating, setCreating] = useState(false);
+  const [uploadingImage, setUploadingImage] = useState(false);
+  const [createError, setCreateError] = useState('');
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
+  const [newAnnonce, setNewAnnonce] = useState({
+    titre: '',
+    description: '',
+    prix: '',
+    ville: '',
+    telephone: '',
+    idcategorie: '',
+    image: '',
+  });
+
   useEffect(() => {
     if (!merchantId) return;
     let active = true;
@@ -147,6 +168,65 @@ export default function MarketplaceAdminPage() {
       setError("Impossible d'enregistrer le réglage.");
     } finally {
       setSavingSettings(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!merchantId) return;
+    let active = true;
+    fetchMarketplaceCategories(merchantId)
+      .then((list) => { if (active) setCategories(list); })
+      .catch(() => { if (active) setCategories([]); });
+    return () => { active = false; };
+  }, [merchantId]);
+
+  /** Upload de la photo de couverture de la nouvelle annonce. */
+  const handleImage = async (file: File | undefined) => {
+    if (!file) return;
+    setCreateError('');
+    if (!file.type.startsWith('image/')) {
+      setCreateError('Seules les images sont acceptées.');
+      return;
+    }
+    setUploadingImage(true);
+    try {
+      const url = await uploadMediaFile(file, 'marketplace-annonces');
+      setNewAnnonce((prev) => ({ ...prev, image: url }));
+    } catch (err) {
+      setCreateError(err instanceof Error ? err.message : "L'image n'a pas pu être envoyée.");
+    } finally {
+      setUploadingImage(false);
+    }
+  };
+
+  /** Enregistre la nouvelle annonce puis rafraîchit la liste. */
+  const submitAnnonce = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!merchantId) return;
+    setCreateError('');
+    if (newAnnonce.titre.trim().length < 5) { setCreateError('Le titre doit contenir au moins 5 caractères.'); return; }
+    if (newAnnonce.description.trim().length < 20) { setCreateError('Décrivez votre annonce en au moins 20 caractères.'); return; }
+    setCreating(true);
+    try {
+      await createMarketplaceAnnonce({
+        marketplaceId: merchantId,
+        titre: newAnnonce.titre,
+        description: newAnnonce.description,
+        prix: newAnnonce.prix,
+        ville: newAnnonce.ville,
+        telephone: newAnnonce.telephone,
+        owner: user?.nomcommerce || user?.name || 'Marketplace',
+        categoryId: newAnnonce.idcategorie ? Number(newAnnonce.idcategorie) : null,
+        image: newAnnonce.image,
+      });
+      setNewAnnonce({ titre: '', description: '', prix: '', ville: '', telephone: '', idcategorie: '', image: '' });
+      setCreateOpen(false);
+      setTab('annonces');
+      await load();
+    } catch (err) {
+      setCreateError(err instanceof Error ? err.message : "La publication de l'annonce a échoué.");
+    } finally {
+      setCreating(false);
     }
   };
 
@@ -445,14 +525,24 @@ export default function MarketplaceAdminPage() {
             <p className="text-sm text-foreground-500">Validez vos vendeurs et mettez en avant leurs contenus.</p>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={load}
-          className="flex items-center gap-2 px-4 py-2.5 rounded-full bg-background-100 text-foreground-700 text-sm font-medium hover:bg-background-200/70 transition-colors cursor-pointer whitespace-nowrap w-fit"
-        >
-          <i className="ri-refresh-line"></i>
-          Actualiser
-        </button>
+        <div className="flex items-center gap-2 flex-wrap">
+          <button
+            type="button"
+            onClick={() => { setCreateError(''); setCreateOpen(true); }}
+            className="flex items-center gap-2 px-4 py-2.5 rounded-full bg-primary-500 text-background-50 text-sm font-semibold hover:bg-primary-600 transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <i className="ri-add-line"></i>
+            Créer une annonce
+          </button>
+          <button
+            type="button"
+            onClick={load}
+            className="flex items-center gap-2 px-4 py-2.5 rounded-full bg-background-100 text-foreground-700 text-sm font-medium hover:bg-background-200/70 transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <i className="ri-refresh-line"></i>
+            Actualiser
+          </button>
+        </div>
       </div>
 
       {/* Stats */}
@@ -817,6 +907,173 @@ export default function MarketplaceAdminPage() {
           .
         </span>
       </p>
+
+      {createOpen && (
+        <div className="fixed inset-0 z-50 flex items-start md:items-center justify-center p-4 overflow-y-auto">
+          <div className="absolute inset-0 bg-black/40" onClick={() => !creating && setCreateOpen(false)} />
+          <form
+            onSubmit={submitAnnonce}
+            className="relative w-full max-w-2xl bg-background-50 border border-background-200/70 rounded-xl p-5 md:p-6 my-8"
+          >
+            <div className="flex items-start justify-between gap-3 mb-4">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-lg bg-primary-100 text-primary-700 flex items-center justify-center flex-shrink-0">
+                  <i className="ri-megaphone-line text-lg"></i>
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-base font-bold font-heading text-foreground-950">Créer une annonce</h3>
+                  <p className="text-[11px] text-foreground-500">Elle sera publiée dans la page Annonces de votre marketplace.</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCreateOpen(false)}
+                disabled={creating}
+                className="w-8 h-8 flex items-center justify-center rounded-full text-foreground-500 hover:bg-background-100 transition-colors cursor-pointer disabled:opacity-50"
+                aria-label="Fermer"
+              >
+                <i className="ri-close-line"></i>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="block sm:col-span-2 min-w-0">
+                <span className="block text-xs font-medium text-foreground-600 mb-1">Titre de l&apos;annonce *</span>
+                <input
+                  type="text"
+                  value={newAnnonce.titre}
+                  onChange={(e) => setNewAnnonce((p) => ({ ...p, titre: e.target.value.slice(0, 120) }))}
+                  placeholder="Ex : Appartement 3 pièces centre-ville"
+                  className="w-full px-3 py-2.5 rounded-lg border border-background-200/70 bg-background-50 text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300"
+                />
+              </label>
+
+              <label className="block min-w-0">
+                <span className="block text-xs font-medium text-foreground-600 mb-1">Catégorie</span>
+                <select
+                  value={newAnnonce.idcategorie}
+                  onChange={(e) => setNewAnnonce((p) => ({ ...p, idcategorie: e.target.value }))}
+                  className="w-full px-3 py-2.5 rounded-lg border border-background-200/70 bg-background-50 text-sm text-foreground-900 focus:outline-none focus:border-primary-300 cursor-pointer"
+                >
+                  <option value="">Sans catégorie</option>
+                  {categories.filter((c) => !c.parent_id).map((cat) => {
+                    const children = categories.filter((c) => c.parent_id === cat.id);
+                    return (
+                      <optgroup key={cat.id} label={cat.nom}>
+                        <option value={cat.id}>{cat.nom}</option>
+                        {children.map((child) => (
+                          <option key={child.id} value={child.id}>— {child.nom}</option>
+                        ))}
+                      </optgroup>
+                    );
+                  })}
+                </select>
+              </label>
+
+              <label className="block min-w-0">
+                <span className="block text-xs font-medium text-foreground-600 mb-1">Prix (optionnel)</span>
+                <input
+                  type="text"
+                  value={newAnnonce.prix}
+                  onChange={(e) => setNewAnnonce((p) => ({ ...p, prix: e.target.value.slice(0, 40) }))}
+                  placeholder="Ex : 1 500 MAD"
+                  className="w-full px-3 py-2.5 rounded-lg border border-background-200/70 bg-background-50 text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300"
+                />
+              </label>
+
+              <label className="block min-w-0">
+                <span className="block text-xs font-medium text-foreground-600 mb-1">Ville</span>
+                <input
+                  type="text"
+                  value={newAnnonce.ville}
+                  onChange={(e) => setNewAnnonce((p) => ({ ...p, ville: e.target.value.slice(0, 80) }))}
+                  placeholder="Ex : Casablanca"
+                  className="w-full px-3 py-2.5 rounded-lg border border-background-200/70 bg-background-50 text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300"
+                />
+              </label>
+
+              <label className="block min-w-0">
+                <span className="block text-xs font-medium text-foreground-600 mb-1">Téléphone</span>
+                <input
+                  type="tel"
+                  value={newAnnonce.telephone}
+                  onChange={(e) => setNewAnnonce((p) => ({ ...p, telephone: e.target.value.slice(0, 30) }))}
+                  placeholder="06 00 00 00 00"
+                  className="w-full px-3 py-2.5 rounded-lg border border-background-200/70 bg-background-50 text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300"
+                />
+              </label>
+
+              <label className="block sm:col-span-2 min-w-0">
+                <span className="block text-xs font-medium text-foreground-600 mb-1">Description *</span>
+                <textarea
+                  value={newAnnonce.description}
+                  onChange={(e) => setNewAnnonce((p) => ({ ...p, description: e.target.value.slice(0, 900) }))}
+                  rows={4}
+                  placeholder="Décrivez votre annonce…"
+                  className="w-full px-3 py-2.5 rounded-lg border border-background-200/70 bg-background-50 text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300 resize-none"
+                />
+              </label>
+
+              <div className="sm:col-span-2">
+                <span className="block text-xs font-medium text-foreground-600 mb-1.5">Photo de couverture</span>
+                <div className="flex items-center gap-3">
+                  <div className="w-20 h-20 rounded-lg bg-background-100 border border-background-200/70 overflow-hidden flex items-center justify-center flex-shrink-0">
+                    {newAnnonce.image ? (
+                      <img src={resolveMediaUrl(newAnnonce.image)} alt="Aperçu" className="w-full h-full object-cover object-top" />
+                    ) : uploadingImage ? (
+                      <i className="ri-loader-4-line animate-spin text-foreground-400"></i>
+                    ) : (
+                      <i className="ri-image-line text-xl text-foreground-300"></i>
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => imageInputRef.current?.click()}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-background-100 text-foreground-700 text-xs font-medium hover:bg-background-200/70 transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      <i className="ri-upload-cloud-line"></i>
+                      {newAnnonce.image ? 'Remplacer la photo' : 'Choisir une photo'}
+                    </button>
+                    <input
+                      ref={imageInputRef}
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      className="hidden"
+                      onChange={(e) => { void handleImage(e.target.files?.[0]); e.target.value = ''; }}
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {createError && (
+              <p className="mt-3 text-xs text-red-600 flex items-start gap-1.5">
+                <i className="ri-error-warning-line mt-0.5 flex-shrink-0"></i>{createError}
+              </p>
+            )}
+
+            <div className="flex items-center justify-end gap-3 mt-5">
+              <button
+                type="button"
+                onClick={() => setCreateOpen(false)}
+                disabled={creating}
+                className="px-4 py-2 rounded-full text-sm font-medium text-foreground-600 hover:bg-background-100 transition-colors cursor-pointer whitespace-nowrap disabled:opacity-50"
+              >
+                Annuler
+              </button>
+              <button
+                type="submit"
+                disabled={creating || uploadingImage}
+                className="inline-flex items-center gap-2 px-5 py-2 rounded-full bg-primary-500 text-background-50 text-sm font-semibold hover:bg-primary-600 transition-colors cursor-pointer whitespace-nowrap disabled:opacity-50"
+              >
+                {creating ? <i className="ri-loader-4-line animate-spin"></i> : <i className="ri-send-plane-line"></i>}
+                Publier l&apos;annonce
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {deleting && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">

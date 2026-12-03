@@ -10,6 +10,8 @@ import { useCart } from '@/hooks/useCart';
 import AnnonceCard from '@/components/feature/marketplace/AnnonceCard';
 import ProductGallery from '@/components/feature/ProductGallery';
 import VendorRatingBadge from '@/components/feature/marketplace/VendorRatingBadge';
+import ReviewsSection from '@/components/feature/ReviewsSection';
+import { getOrganizationByCommerce } from '@/lib/zifekCore';
 import { fetchVendorRatings, type VendorRating } from '@/lib/vendorReviews';
 import { useThemePageTracking } from '@/hooks/useThemePageTracking';
 import DetailProduitPage from '@/pages/public/DetailProduitPage';
@@ -78,6 +80,8 @@ export default function DetailAnnoncePage() {
   const [quantity, setQuantity] = useState(1);
   const [added, setAdded] = useState(false);
   const [loading, setLoading] = useState(true);
+  // Organisation du vendeur : identifiant utilisé pour rattacher les avis.
+  const [organizationId, setOrganizationId] = useState<number | null>(null);
 
   useEffect(() => {
     if (!Number.isFinite(annonceId) || annonceId <= 0) {
@@ -119,6 +123,20 @@ export default function DetailAnnoncePage() {
   useEffect(() => {
     document.title = annonce ? `${annonce.titre} — ${storeName}` : `Annonce — ${storeName}`;
   }, [annonce, storeName]);
+
+  // Résolution de l'organisation du vendeur (avis du socle).
+  useEffect(() => {
+    const commerceId = annonce?.idvendeur ? Number(annonce.idvendeur) : null;
+    if (!commerceId) {
+      setOrganizationId(null);
+      return;
+    }
+    let cancelled = false;
+    getOrganizationByCommerce(commerceId)
+      .then((org) => { if (!cancelled) setOrganizationId(org?.id ?? commerceId); })
+      .catch(() => { if (!cancelled) setOrganizationId(commerceId); });
+    return () => { cancelled = true; };
+  }, [annonce?.idvendeur]);
 
   // Chaîne de catégories complète : Catégorie › Sous-catégorie › Sous-sous-catégorie.
   // L'ordre du plus général (grand-parent) au plus précis (catégorie sélectionnée).
@@ -502,6 +520,17 @@ export default function DetailAnnoncePage() {
             )}
           </div>
         </div>
+
+        {/* Avis des clients sur ce contenu (produit, service ou annonce) */}
+        <section className="mt-12">
+          <ReviewsSection
+            organizationId={organizationId}
+            entityType={isProduct ? 'product' : isService ? 'service' : 'business'}
+            entityId={annonce.id}
+            title="Avis des clients"
+            emptyLabel="Aucun avis publié pour le moment. Soyez le premier à partager votre expérience."
+          />
+        </section>
 
         {/* Carte de localisation */}
         <section className="mt-12">

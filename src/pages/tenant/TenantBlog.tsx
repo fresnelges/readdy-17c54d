@@ -2,8 +2,10 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useTenant } from '@/hooks/useTenant';
 import ArticleContent from '@/components/feature/ArticleContent';
+import BlogMediaCarousel from '@/components/feature/BlogMediaCarousel';
 import {
   articleAuthorName,
+  articleMediaList,
   articleCityLabel,
   formatArticleDate,
   getArticleBySlug,
@@ -334,6 +336,9 @@ export function TenantBlogArticlePage() {
           <div className="mt-6">
             <ArticleContent content={article.content} />
           </div>
+
+          {/* Galerie de l'article : photos et vidéos, défilement gauche/droite */}
+          <BlogMediaCarousel media={articleMediaList(article.media)} title={article.title} />
         </div>
       </article>
 

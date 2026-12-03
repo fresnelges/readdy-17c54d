@@ -971,6 +971,92 @@ export async function deleteMarketplaceAnnonce(annonceId: number): Promise<void>
   if (error) throw error;
 }
 
+/**
+ * Crée une annonce directement depuis la gestion de la marketplace.
+ *
+ * L'annonce est rattachée au commerce propriétaire (`idvendeur`) et marquée
+ * `sp = 'public'` : elle apparaît ainsi dans la page publique /annonces de la
+ * marketplace, aux côtés des annonces déposées par les visiteurs, et reste
+ * modifiable / supprimable depuis le tableau de bord.
+ */
+export interface MarketplaceAnnonceInput {
+  marketplaceId: number;
+  titre: string;
+  description: string;
+  prix?: string;
+  ville?: string;
+  telephone?: string;
+  owner?: string;
+  categoryId?: number | null;
+  image?: string;
+  type?: string;
+}
+
+export async function createMarketplaceAnnonce(
+  input: MarketplaceAnnonceInput,
+): Promise<number> {
+  if (!input.marketplaceId) throw new Error('Marketplace introuvable.');
+  const now = new Date();
+  const end = new Date(now.getTime() + 60 * 24 * 60 * 60 * 1000);
+  const toDate = (d: Date) => d.toISOString().slice(0, 10);
+
+  const payload = {
+    titre: input.titre.trim(),
+    type: (input.type || '').trim(),
+    description: input.description.trim(),
+    prix: (input.prix || '').trim(),
+    date_debut: toDate(now),
+    date_fin: toDate(end),
+    ville: (input.ville || '').trim(),
+    pays: '',
+    telephone: (input.telephone || '').trim(),
+    image: (input.image || '').trim(),
+    video: '',
+    ip: '',
+    idcategorie: input.categoryId && input.categoryId > 0 ? input.categoryId : null,
+    idvendeur: input.marketplaceId,
+    owner: (input.owner || '').trim() || 'Marketplace',
+    sp: 'public',
+    publique: 1,
+    disponible: true,
+    is_boost: false,
+    is_vendor_featured: false,
+    visibilite: 'public',
+    pourcentage: '',
+    click: '0',
+    created: now.toISOString(),
+  };
+
+  const { data, error } = await supabase
+    .from('annonce')
+    .insert(payload)
+    .select('id')
+    .maybeSingle();
+
+  if (error) {
+    // Certaines politiques empêchent la relecture : on réessaie sans retour.
+    const { error: retryError } = await supabase.from('annonce').insert(payload);
+    if (retryError) throw retryError;
+    const { data: found } = await supabase
+      .from('annonce')
+      .select('id')
+      .eq('titre', payload.titre)
+      .order('id', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    return Number((found as { id?: number } | null)?.id || 0);
+  }
+
+  const newId = Number((data as { id?: number } | null)?.id || 0);
+  if (newId && payload.image) {
+    await supabase
+      .from('annonces_images')
+      .insert({ idannonce: newId, image: payload.image })
+      .then(() => undefined, () => undefined);
+  }
+  return newId;
+}
+
 /** Masque (0) ou réactive (1) un vendeur de la marketplace. */
 export async function setVendorStatus(relationId: number, statut: number): Promise<void> {
   const { error } = await supabase.from('userwebsite').update({ statut }).eq('id', relationId);

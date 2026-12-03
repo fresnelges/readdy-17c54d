@@ -4,6 +4,8 @@ import { normalizeCurrency } from '@/lib/currency';
 import { resolveStoreName } from '@/lib/display';
 import AnnonceCard from '@/components/feature/marketplace/AnnonceCard';
 import MarketplaceFilters from '@/components/feature/marketplace/MarketplaceFilters';
+import ReviewsSection from '@/components/feature/ReviewsSection';
+import { getOrganizationByCommerce } from '@/lib/zifekCore';
 import ProgressiveFooter from '@/components/feature/marketplace/ProgressiveFooter';
 import { useProgressiveList } from '@/hooks/useProgressiveList';
 import {
@@ -42,6 +44,20 @@ export default function MarketplaceCatalogPage({ annonceType }: MarketplaceCatal
   const [city, setCity] = useState('');
   const [category, setCategory] = useState('');
   const [subCategory, setSubCategory] = useState('');
+  // Organisation de la marketplace : rattachement des avis visiteurs.
+  const [organizationId, setOrganizationId] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!merchantId) {
+      setOrganizationId(null);
+      return;
+    }
+    let cancelled = false;
+    getOrganizationByCommerce(merchantId)
+      .then((org) => { if (!cancelled) setOrganizationId(org?.id ?? merchantId); })
+      .catch(() => { if (!cancelled) setOrganizationId(merchantId); });
+    return () => { cancelled = true; };
+  }, [merchantId]);
 
   useEffect(() => {
     document.title = `${heading} — ${storeName}`;
@@ -184,6 +200,17 @@ export default function MarketplaceCatalogPage({ annonceType }: MarketplaceCatal
             </>
           )}
         </div>
+      </section>
+
+      {/* Avis des clients sur la marketplace */}
+      <section className="w-full px-4 md:px-6 max-w-7xl mx-auto pb-16">
+        <ReviewsSection
+          organizationId={organizationId}
+          entityType="business"
+          entityId={merchantId}
+          title={`Avis sur la marketplace ${storeName}`}
+          emptyLabel="Aucun avis publié pour le moment. Partagez votre expérience avec la marketplace."
+        />
       </section>
     </div>
   );
