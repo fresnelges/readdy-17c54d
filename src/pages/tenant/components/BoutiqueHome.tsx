@@ -12,7 +12,8 @@ import { heroBannerToItem, isBannerVisible, buildDefaultHeroBanner } from '@/lib
 import HeroBannerSlider from '@/components/feature/HeroBannerSlider';
 import { htmlToText, resolveStoreName } from '@/lib/display';
 import { useHomeConfig } from '@/hooks/useHomeConfig';
-import { normalizeBlockConfig, orderedEnabledBlocks, productsGridClass } from '@/lib/homeBlocks';
+import { normalizeBlockConfig, orderedEnabledBlocks, productsGridClass, isCustomBlockKey } from '@/lib/homeBlocks';
+import { CustomHomeBlockView, resolveCustomBlock } from '@/components/feature/CustomHomeBlocks';
 import { AboutSection } from './HomeSections';
 import { CtaSection, BookingCalendarSection } from './HomeExtraSections';
 import ZifekBlogSection from '@/components/feature/ZifekBlogSection';
@@ -295,7 +296,15 @@ export default function BoutiqueHome() {
     booking_calendar: bookingSection,
   };
 
-  const rendered = order.map((key) => sectionByKey[key]).filter(Boolean);
+  const rendered = order
+    .map((key) => {
+      if (isCustomBlockKey(key)) {
+        const block = resolveCustomBlock(key, config.customBlocks);
+        return block ? <CustomHomeBlockView key={key} block={block} /> : null;
+      }
+      return sectionByKey[key];
+    })
+    .filter(Boolean);
 
   if (rendered.length === 0) {
     return (

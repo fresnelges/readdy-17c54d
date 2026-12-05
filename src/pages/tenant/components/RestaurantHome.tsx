@@ -12,7 +12,8 @@ import { heroBannerToItem, isBannerVisible, buildDefaultHeroBanner } from '@/lib
 import HeroBannerSlider from '@/components/feature/HeroBannerSlider';
 import { htmlToText, resolveStoreName } from '@/lib/display';
 import { useHomeConfig } from '@/hooks/useHomeConfig';
-import { normalizeBlockConfig, restaurantBlockOrder } from '@/lib/homeBlocks';
+import { normalizeBlockConfig, restaurantBlockOrder, isCustomBlockKey } from '@/lib/homeBlocks';
+import { CustomHomeBlockView, resolveCustomBlock } from '@/components/feature/CustomHomeBlocks';
 import { getOpenState } from '@/lib/restaurantHours';
 import { MENU_ROLES, normalizeMenuRole } from '@/lib/menuRole';
 import { ProductsGrid, type HomeProduct } from './ProductGrid';
@@ -301,7 +302,15 @@ export default function RestaurantHome() {
     about: aboutSection,
   };
 
-  const rendered = order.map((key) => sectionByKey[key]).filter(Boolean);
+  const rendered = order
+    .map((key) => {
+      if (isCustomBlockKey(key)) {
+        const block = resolveCustomBlock(key, config.customBlocks);
+        return block ? <CustomHomeBlockView key={key} block={block} /> : null;
+      }
+      return sectionByKey[key];
+    })
+    .filter(Boolean);
 
   return (
     <div className="min-h-screen bg-background-50">

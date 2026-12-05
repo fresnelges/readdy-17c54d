@@ -5,6 +5,8 @@ import { uploadMediaFile } from '@/hooks/useUpload';
 import { validateThemeManifest, type ManifestValidationIssue } from '@/lib/themeManifestValidator';
 import { extractDemoBundle, type ThemeDemoBundle } from '@/lib/themeDemo';
 import { THEME_PAGE_KEYS, THEME_PAGE_LABELS } from '@/lib/themePageDefs';
+import { appendCustomBlockKeys, mergeCustomBlocks, parseManifestCustomBlocks } from '@/lib/customBlockSpec';
+import { normalizeBlockConfig, normalizeCustomBlocks, type CustomHomeBlock } from '@/lib/homeBlocks';
 
 interface ThemeCategory {
   id: number;
@@ -15,6 +17,8 @@ interface ZipThemeData {
   stylesheet: string;
   pages: Record<string, string>;
   demo: ThemeDemoBundle | null;
+  /** Blocs personnalisés livrés par le thème (manifeste ou custom-blocks.json). */
+  customBlocks: CustomHomeBlock[];
   info: {
     name?: string;
     description?: string;
@@ -233,12 +237,33 @@ export default function ImportThemeModal({
       }
     }
 
+    // ── Blocs personnalisés livrés par le thème ──
+    // 1) clé racine `customBlocks` du manifeste ;
+    // 2) sinon fichier `custom-blocks.json` à la racine du ZIP.
+    let manifestBlocks: unknown = null;
+    if (manifestRaw && typeof manifestRaw === 'object') {
+      manifestBlocks = (manifestRaw as Record<string, unknown>).customBlocks ?? null;
+    }
+    let fileBlocks: unknown = null;
+    const blocksFile = rootFile('custom-blocks.json');
+    if (blocksFile) {
+      try {
+        const parsedBlocks = JSON.parse(await blocksFile.async('string'));
+        if (Array.isArray(parsedBlocks)) fileBlocks = parsedBlocks;
+        else if (parsedBlocks && typeof parsedBlocks === 'object') {
+          fileBlocks = (parsedBlocks as Record<string, unknown>).customBlocks ?? null;
+        }
+      } catch { /* fichier illisible → ignoré */ }
+    }
+    const rawBlocks = Array.isArray(manifestBlocks) && manifestBlocks.length > 0 ? manifestBlocks : fileBlocks;
+    const customBlocks = parseManifestCustomBlocks(rawBlocks);
+
     // ── Dossier de démonstration (optionnel) ──
     // Certains thèmes livrés dans un dossier contiennent `demo/` avec
     // les pages HTML de présentation : on le conserve pour la vitrine.
     const demo = await extractDemoBundle(zip);
 
-    return { stylesheet, pages, info, demo };
+    return { stylesheet, pages, info, demo, customBlocks };
   };
 
   const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -318,7 +343,7 @@ export default function ImportThemeModal({
     setError('');
 
     try {
-      const { info, stylesheet, pages, demo } = importedData;
+      const { info, stylesheet, pages, demo, customBlocks } = importedData;
       const themeName = (nameOverride || info?.name || 'Thème importé').trim();
       const themeDesc = info?.description || '';
       const themeVersion = info?.version || '1.0';
@@ -366,6 +391,7 @@ export default function ImportThemeModal({
         demo_files: demo || null,
         demo_entry: demo?.entry || null,
         demo_updated_at: demo ? new Date().toISOString() : null,
+        custom_blocks: customBlocks,
       };
 
       if (userIdcommerce) {
@@ -418,9 +444,52 @@ export default function ImportThemeModal({
         fichierblocdecouvert: '',
       });
 
+      // ── Blocs personnalisés du thème ──
+      // Les blocs sont enregistrés sur le thème (colonne custom_blocks) puis
+      // fusionnés dans la configuration d'accueil du commerce importateur, de
+      // sorte qu'ils apparaissent immédiatement dans le dashboard et sur le
+      // site. Les blocs déjà présents ne sont jamais écrasés.
+      let addedBlocks = 0;
+      if (customBlocks.length > 0) {
+        const commerceId = Number(userIdcommerce);
+        if (Number.isInteger(commerceId) && commerceId > 0) {
+          setImportStep('Ajout des blocs personnalisés...');
+          try {
+            const { data: homeRow } = await supabase
+              .from('merchant_home_config')
+              .select('blocks, custom_blocks')
+              .eq('idcommerce', commerceId)
+              .maybeSingle();
+            const currentBlocks = normalizeCustomBlocks(
+              (homeRow as { custom_blocks?: unknown } | null)?.custom_blocks ?? [],
+            );
+            const merged = mergeCustomBlocks(currentBlocks, customBlocks);
+            const blockOrder = appendCustomBlockKeys(
+              normalizeBlockConfig((homeRow as { blocks?: unknown } | null)?.blocks),
+              customBlocks,
+            );
+            const { error: homeError } = await supabase
+              .from('merchant_home_config')
+              .upsert(
+                {
+                  idcommerce: commerceId,
+                  blocks: blockOrder,
+                  custom_blocks: merged,
+                  updated_at: new Date().toISOString(),
+                },
+                { onConflict: 'idcommerce' },
+              );
+            if (!homeError) addedBlocks = merged.length - currentBlocks.length;
+          } catch { /* non bloquant : le thème reste importé */ }
+        }
+      }
+
       const pageCount = Object.keys(pages).filter((k) => pages[k]).length;
       const totalKeys = Object.keys(pages).length;
-      setImportStep(`✅ Import réussi ! ${pageCount}/${totalKeys} pages avec contenu`);
+      const blocksInfo = customBlocks.length > 0
+        ? ` · ${customBlocks.length} bloc(s) personnalisé(s)${addedBlocks > 0 ? ` dont ${addedBlocks} ajouté(s) à la page d'accueil` : ' déjà présents'}`
+        : '';
+      setImportStep(`✅ Import réussi ! ${pageCount}/${totalKeys} pages avec contenu${blocksInfo}`);
 
       setTimeout(() => {
         onImported();
@@ -473,7 +542,7 @@ export default function ImportThemeModal({
                   Sélectionne un fichier ZIP de thème
                 </p>
                 <p className="text-xs text-foreground-400">
-                  Le ZIP doit contenir <code className="bg-background-100 px-1.5 py-0.5 rounded text-[11px] font-mono">style.css</code>, un dossier <code className="bg-background-100 px-1.5 py-0.5 rounded text-[11px] font-mono">pages/</code> et optionnellement <code className="bg-background-100 px-1.5 py-0.5 rounded text-[11px] font-mono">theme-info.json</code>
+                  Le ZIP doit contenir <code className="bg-background-100 px-1.5 py-0.5 rounded text-[11px] font-mono">style.css</code>, un dossier <code className="bg-background-100 px-1.5 py-0.5 rounded text-[11px] font-mono">pages/</code>, et optionnellement <code className="bg-background-100 px-1.5 py-0.5 rounded text-[11px] font-mono">theme-manifest.json</code> avec ses <code className="bg-background-100 px-1.5 py-0.5 rounded text-[11px] font-mono">customBlocks</code> ou un fichier <code className="bg-background-100 px-1.5 py-0.5 rounded text-[11px] font-mono">custom-blocks.json</code>
                 </p>
               </div>
 
@@ -517,6 +586,12 @@ export default function ImportThemeModal({
                 <i className="ri-check-line text-accent-600"></i>
                 <span className="text-xs text-accent-800">
                   ZIP analysé — {filledPages.length}/{Object.keys(importedData.pages).length} pages avec contenu, CSS : {importedData.stylesheet.length.toLocaleString()} car.
+                  {importedData.customBlocks.length > 0 && (
+                    <span className="block text-[11px] text-accent-700 mt-0.5">
+                      <i className="ri-layout-masonry-line mr-1"></i>
+                      {importedData.customBlocks.length} bloc(s) personnalisé(s) détecté(s) — enregistrés en base à l’import.
+                    </span>
+                  )}
                 </span>
               </div>
 
@@ -619,6 +694,31 @@ export default function ImportThemeModal({
                     </div>
                   ) : (
                     <p className="text-xs text-foreground-400 py-2">Aucune métadonnée (theme-info.json) trouvée dans le ZIP.</p>
+                  )}
+
+                  {/* Blocs personnalisés détectés */}
+                  {importedData.customBlocks.length > 0 && (
+                    <div className="p-3 rounded-lg border border-secondary-200/70 bg-secondary-50/60">
+                      <div className="flex items-center gap-2 mb-2">
+                        <i className="ri-layout-masonry-line text-secondary-600"></i>
+                        <span className="text-xs font-semibold text-foreground-700 uppercase tracking-wider">Blocs personnalisés</span>
+                        <span className="text-[10px] bg-secondary-100 text-secondary-800 px-1.5 py-0.5 rounded-full">
+                          {importedData.customBlocks.length}
+                        </span>
+                      </div>
+                      <div className="space-y-1">
+                        {importedData.customBlocks.map((block) => (
+                          <div key={block.id} className="flex items-center gap-2 text-[11px] text-foreground-600">
+                            <i className="ri-check-line text-secondary-600"></i>
+                            <span className="truncate flex-1">{block.title || block.description || block.image}</span>
+                            <span className="text-[10px] font-mono text-foreground-400 flex-shrink-0">{block.layout}</span>
+                          </div>
+                        ))}
+                      </div>
+                      <p className="text-[10px] text-foreground-400 mt-2">
+                        Ces blocs seront enregistrés sur le thème et ajoutés à votre page d’accueil (les blocs existants ne sont jamais écrasés).
+                      </p>
+                    </div>
                   )}
 
                   {/* Cover image section */}

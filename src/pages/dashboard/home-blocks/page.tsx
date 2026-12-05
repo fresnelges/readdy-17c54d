@@ -9,12 +9,17 @@ import {
   HOME_BLOCKS,
   defaultBlockConfig,
   blockLabel,
+  customBlockKey,
+  isCustomBlockKey,
   SERVICE_COLUMN_OPTIONS,
   PRODUCT_COLUMN_OPTIONS,
+  type CustomHomeBlock,
   type HomeBlockConfig,
+  type HomeBlockDef,
 } from '@/lib/homeBlocks';
 import SortableBlockRow from './components/SortableBlockRow';
 import FeaturedList, { type FeaturedItem } from './components/FeaturedList';
+import CustomBlocksManager from './components/CustomBlocksManager';
 import { DndContext, closestCenter, PointerSensor, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
 import { SortableContext, verticalListSortingStrategy, arrayMove } from '@dnd-kit/sortable';
 
@@ -35,10 +40,12 @@ interface FeaturedServiceRow {
 export default function HomeBlocksPage() {
   const { user } = useAuth();
   const merchantId = user ? getCommerceId(user) : null;
-  const { config, loading, error, saveBlocks, setServicesColumns, setProductsColumns, saveAbout, saveCta } = useHomeConfig(merchantId);
+  const { config, loading, error, saveBlocks, saveCustomBlocks, setServicesColumns, setProductsColumns, saveAbout, saveCta } = useHomeConfig(merchantId);
   const [blocks, setBlocks] = useState<HomeBlockConfig[]>([]);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [savingCustom, setSavingCustom] = useState(false);
+  const [customSaved, setCustomSaved] = useState(false);
 
   // Services de réservation (pour le calendrier par défaut)
   const [bookingServices, setBookingServices] = useState<{ id: number; service_name: string }[]>([]);
@@ -132,9 +139,21 @@ export default function HomeBlocksPage() {
   }, [user]);
 
   const caps = getStoreCapabilities(user?.type, user?.typecompte);
+
+  // Définitions des blocs personnalisés (traitées comme des blocs transverses).
+  const customDefs: HomeBlockDef[] = config.customBlocks.map((cb) => ({
+    key: customBlockKey(cb.id),
+    label: cb.title.trim() || 'Bloc personnalisé',
+    description: cb.description.trim() || 'Bloc personnalisé (titre, texte, image, arrière-plan).',
+    icon: 'ri-layout-masonry-line',
+    scope: 'both',
+    defaultEnabled: true,
+  }));
+  const allDefs: HomeBlockDef[] = [...HOME_BLOCKS, ...customDefs];
+
   // Blocs visibles : ceux transverses (bannière) + ceux pertinents pour le type de compte.
   // Un compte Mixte voit donc les blocs produits ET services.
-  const visibleDefs = HOME_BLOCKS.filter((b) => {
+  const visibleDefs = allDefs.filter((b) => {
     if (b.scope === 'both') return true;
     // « Produits en vedette » est inutile pour la restauration (remplacé par la Promo du moment).
     if (b.key === 'featured_products' && caps.restaurant) return false;
@@ -189,7 +208,33 @@ export default function HomeBlocksPage() {
   };
 
   const handleReset = () => {
-    setBlocks(defaultBlockConfig());
+    // Conserve les blocs personnalisés : seuls les blocs natifs sont réinitialisés.
+    const keepCustom = blocks.filter((b) => isCustomBlockKey(b.key));
+    setBlocks([...defaultBlockConfig(), ...keepCustom]);
+  };
+
+  const handleSaveCustomBlocks = async (list: CustomHomeBlock[]) => {
+    setSavingCustom(true);
+    setCustomSaved(false);
+    const validKeys = new Set(list.map((b) => customBlockKey(b.id)));
+    const nextBlocks = (() => {
+      const next = blocks.filter((b) => !isCustomBlockKey(b.key) || validKeys.has(b.key));
+      list.forEach((b) => {
+        const key = customBlockKey(b.id);
+        const idx = next.findIndex((x) => x.key === key);
+        if (idx === -1) next.push({ key, enabled: b.enabled });
+        else next[idx] = { ...next[idx], enabled: b.enabled };
+      });
+      return next;
+    })();
+    const okCustom = await saveCustomBlocks(list);
+    const okOrder = okCustom ? await saveBlocks(nextBlocks) : false;
+    if (okCustom) setBlocks(nextBlocks);
+    setSavingCustom(false);
+    if (okCustom && okOrder) {
+      setCustomSaved(true);
+      setTimeout(() => setCustomSaved(false), 2500);
+    }
   };
 
   const handleSaveDefault = async () => {
@@ -302,14 +347,16 @@ export default function HomeBlocksPage() {
 
   const orderedVisible = visibleDefs
     .map((def) => blocks.find((b) => b.key === def.key) || { key: def.key, enabled: def.defaultEnabled })
-    .map((b) => HOME_BLOCKS.find((d) => d.key === b.key)! )
+    .map((b) => allDefs.find((d) => d.key === b.key)!)
     .filter(Boolean);
 
   const orderedRows = (() => {
     const visibleKeys = visibleDefs.map((d) => d.key);
-    const list: HomeBlockConfig[] = [];
-    blocks.forEach((b) => {
-      if (visibleKeys.includes(b.key)) list.push(b);
+    const list: HomeBlockConfig[] = blocks.filter((b) => visibleKeys.includes(b.key));
+    // Filet de sécurité : un bloc personnalisé enregistré mais absent de l'ordre
+    // est ajouté à la fin pour rester gérable depuis cette page.
+    customDefs.forEach((d) => {
+      if (!list.some((b) => b.key === d.key)) list.push({ key: d.key, enabled: true });
     });
     return list;
   })();
@@ -366,7 +413,7 @@ export default function HomeBlocksPage() {
             <SortableContext items={orderedRows.map((b) => b.key)} strategy={verticalListSortingStrategy}>
               <div className="space-y-2">
                 {orderedRows.map((b) => {
-                  const def = orderedVisible.find((d) => d.key === b.key) || HOME_BLOCKS.find((d) => d.key === b.key)!;
+                  const def = orderedVisible.find((d) => d.key === b.key) || allDefs.find((d) => d.key === b.key)!;
                   return (
                     <SortableBlockRow
                       key={b.key}
@@ -410,6 +457,14 @@ export default function HomeBlocksPage() {
           )}
         </div>
       </div>
+
+      {/* Blocs personnalisés */}
+      <CustomBlocksManager
+        customBlocks={config.customBlocks}
+        saving={savingCustom}
+        saved={customSaved}
+        onSave={handleSaveCustomBlocks}
+      />
 
       {/* Mise en page de la grille « Nos services » */}
       {caps.services && (

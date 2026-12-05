@@ -21,6 +21,7 @@ import MarketplaceHome from './components/MarketplaceHome';
 import ZifekBlogSection from '@/components/feature/ZifekBlogSection';
 import ThemeExtraBlocksRenderer from '@/components/feature/ThemeExtraBlocksRenderer';
 import HomeEventsSection from './components/HomeEventsSection';
+import CustomHomeBlocksRenderer from '@/components/feature/CustomHomeBlocks';
 
 interface StatsData {
   productCount: number;
@@ -90,6 +91,7 @@ export default function TenantHome() {
       <div className="min-h-screen bg-background-50">
         <TemplateRenderer content={themeHomeContent} />
         <ThemeExtraBlocksRenderer />
+        <CustomHomeBlocksRenderer />
         <HomeEventsSection />
       </div>
     );

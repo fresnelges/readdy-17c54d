@@ -54,12 +54,15 @@ Catégorie : « {{CATEGORIE}} »{{TYPE_BLOCK}}{{BUSINESS_BLOCK}}
 1. N'utilise QUE les template tags Zifek existants :
    - Simples : {{site_name}} {{site_description}} {{site_logo}} {{site_phone}} {{site_email}} {{site_address}} {{site_about}} {{site_url}} {{year}}
    - Blocs : {{products}} {{products limit="6"}} {{services}} {{blog_posts}} {{partners}} {{team}} {{portfolio}} {{testimonials}} {{stats}} {{contact_form}} {{booking_form}} {{faq}} {{gallery}} {{hebergements}} {{hero_banners}}
+   - Blocs personnalisés : {{custom_blocks}} (tous les blocs du marchand, dans son ordre) ou {{custom_block id="bloc-…"}} (un bloc précis)
    - Marketplace : {{marketplace_products}} {{marketplace_sellers}} {{marketplace_search}} {{marketplace_categories}} {{featured_products}}
 2. ⛔ INTERDIT : toute syntaxe d'un autre moteur de thèmes (style Liquid/Shopify) : {{merchant.name}}, {{merchant.email}}, {{cart.item_count}}, {{customer.name}}, {{product.name}}, {{product.price}}, {{category.name}}, {{post.title}}, {{routes.products}}, {{homepage.hero.title}} et les boucles {{#bloc}}…{{/bloc}}, {{else}}, {% … %}. N'invente AUCUNE balise pointée ou préfixée.
 3. ⛔ INTERDIT : les boucles/sections manuelles. N'écris PAS {{#products}} … {{/products}} avec une répétition {{product.name}} à l'intérieur. Écris la balise unique {{products}} : le moteur génère toute la grille.
 4. JAMAIS de JavaScript, de fetch, ni d'appels API dans le HTML.
 5. Le CSS fourni doit être conservé (design identique). Tu peux ajouter les quelques règles de confort nécessaires au rendu dynamique, mais sans altérer l'apparence existante.
 6. Les pages obligatoires doivent toutes exister : {{PAGES_KEYS}}.
+7. 🧱 BLOCS PERSONNALISÉS : la page "home" doit contenir {{custom_blocks}} (ou plusieurs {{custom_block id="…"}}), placé entre deux sections natives — JAMAIS dans head, header, navmenu ou footer. Le style de ces sections doit déjà exister dans le CSS : section pleine largeur, carte interne arrondie (16 px), image 46 % à gauche ou à droite, texte centré en variante "center", et image de fond voilée en variante "overlay". Prévois les classes .custom-block, .custom-block__card, .custom-block__media, .custom-block__title, .custom-block__text, .custom-block__button et leurs variantes responsive (colonne sur mobile).
+8. 🧱 Un bloc personnalisé est composé de : id (unique), title, description (≤600 car.), buttonLabel, buttonUrl, image, backgroundType ("none" | "texture" | "image"), backgroundTexture ("dots" | "grid" | "diagonal" | "paper" | "bands"), backgroundImage, layout ("left" | "right" | "center" | "overlay"), enabled. Si tu renvoies le champ "customBlocks", chaque entrée doit respecter exactement ces clés.
 
 📤 FORMAT DE RÉPONSE EXIGÉ (JSON strict, sans markdown) :
 {

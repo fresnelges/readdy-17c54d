@@ -4,8 +4,10 @@ import {
   EMPTY_HOME_CONFIG,
   defaultBlockConfig,
   normalizeBlockConfig,
+  normalizeCustomBlocks,
   normalizeServicesColumns,
   normalizeProductsColumns,
+  type CustomHomeBlock,
   type HomeBlockConfig,
   type MerchantHomeConfig,
 } from '@/lib/homeBlocks';
@@ -22,6 +24,7 @@ interface UseHomeConfigResult {
   setProductsColumns: (columns: number) => Promise<boolean>;
   saveAbout: (title: string, content: string) => Promise<boolean>;
   saveCta: (data: { title: string; text: string; buttonLabel: string; url: string }) => Promise<boolean>;
+  saveCustomBlocks: (blocks: CustomHomeBlock[]) => Promise<boolean>;
   setPromoProduct: (productId: number | null) => Promise<boolean>;
   saveOpeningHours: (hours: unknown | null) => Promise<boolean>;
   refresh: () => Promise<void>;
@@ -48,12 +51,13 @@ export function useHomeConfig(merchantId: number | null): UseHomeConfigResult {
     try {
       const { data, error: fetchError } = await supabase
         .from(TABLE)
-        .select('blocks, default_booking_service_id, services_columns, products_columns, about_title, about_content, cta_title, cta_text, cta_button_label, cta_url, promo_product_id, opening_hours')
+        .select('blocks, custom_blocks, default_booking_service_id, services_columns, products_columns, about_title, about_content, cta_title, cta_text, cta_button_label, cta_url, promo_product_id, opening_hours')
         .eq('idcommerce', merchantId)
         .maybeSingle();
       if (fetchError) throw fetchError;
       const row = data as {
         blocks?: unknown;
+        custom_blocks?: unknown;
         default_booking_service_id?: number | null;
         services_columns?: number | null;
         products_columns?: number | null;
@@ -80,6 +84,7 @@ export function useHomeConfig(merchantId: number | null): UseHomeConfigResult {
         ctaUrl: typeof row?.cta_url === 'string' ? row.cta_url : '',
         promoProductId: row?.promo_product_id != null ? Number(row.promo_product_id) : null,
         openingHours: row?.opening_hours ?? null,
+        customBlocks: normalizeCustomBlocks(row?.custom_blocks ?? []),
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Impossible de charger la configuration.');
@@ -182,6 +187,15 @@ export function useHomeConfig(merchantId: number | null): UseHomeConfigResult {
     [upsert],
   );
 
+  const saveCustomBlocks = useCallback(
+    async (blocks: CustomHomeBlock[]): Promise<boolean> => {
+      const ok = await upsert({ custom_blocks: blocks });
+      if (ok) setConfig((prev) => ({ ...prev, customBlocks: blocks }));
+      return ok;
+    },
+    [upsert],
+  );
+
   const setPromoProduct = useCallback(
     async (productId: number | null): Promise<boolean> => {
       const ok = await upsert({ promo_product_id: productId });
@@ -210,6 +224,7 @@ export function useHomeConfig(merchantId: number | null): UseHomeConfigResult {
     setProductsColumns,
     saveAbout,
     saveCta,
+    saveCustomBlocks,
     setPromoProduct,
     saveOpeningHours,
     refresh,

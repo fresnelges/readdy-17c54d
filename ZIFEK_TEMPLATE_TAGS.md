@@ -79,6 +79,110 @@ Chaque bloc gère lui-même : chargement, état vide, erreur, et le rendu dynami
 
 ---
 
+## 3bis. BLOCS PERSONNALISÉS
+
+Le marchand crée ses propres sections dans **Dashboard → Blocs de la page d'accueil → Blocs personnalisés**.
+Chaque bloc contient : un **titre**, une **description**, un **bouton** (facultatif), une **image** et un
+**arrière-plan** (texture ou image), avec une disposition : image à gauche, image à droite, centré, ou image en fond.
+
+| Balise | Affiche | Attributs |
+|---|---|---|
+| `{{custom_blocks}}` | **Tous** les blocs personnalisés activés, dans l'ordre du dashboard | — |
+| `{{custom_block id="bloc-123"}}` | **Un seul** bloc personnalisé, ciblé par son identifiant | `id="…"` (obligatoire) |
+
+### Comment les disposer
+
+1. `{{custom_blocks}}` se place comme une **section pleine largeur** de la page d'accueil, entre deux blocs natifs.
+2. Ne **jamais** l'imbriquer dans `<head>`, `<header>`, `<nav>` ou `<footer>`.
+3. Pour un placement précis (ex. un bandeau juste après le hero), utiliser `{{custom_block id="…"}}` autant de fois que nécessaire.
+4. Chaque balise est **déjà contenue dans sa propre section** : ne pas l'entourer d'un `<section>` avec padding (double espacement).
+5. Les blocs masqués dans le dashboard ne sont jamais rendus (aucun espace vide).
+
+```html
+<main>
+  {{hero_banners}}
+  {{custom_blocks}}
+  {{featured_products limit="6"}}
+  {{services}}
+  {{testimonials}}
+</main>
+```
+
+### Composition exacte d'un bloc personnalisé
+
+Un bloc est une **section autonome pleine largeur** : ne jamais l'entourer d'une autre `<section>` avec padding.
+
+| Champ | Type | Obligatoire | Valeurs / défaut | Rôle |
+|---|---|---|---|---|
+| `id` | chaîne | oui | `bloc-<slug-unique>` | Identifiant stable, ciblé par `{{custom_block id="…"}}` |
+| `title` | chaîne | non | — | Titre du bloc (h2) |
+| `description` | chaîne | non | 600 car. max | Texte du bloc (retours à la ligne conservés) |
+| `buttonLabel` | chaîne | non | — | Libellé du bouton (vide = pas de bouton) |
+| `buttonUrl` | chaîne | non | `/contact` ou `https://…` | Destination du bouton (externe = nouvel onglet) |
+| `image` | URL | non | — | Image d'illustration (paysage 16:9 conseillé) |
+| `backgroundType` | énum | oui | `none` · `texture` · `image` | Type d'arrière-plan |
+| `backgroundTexture` | énum | non | `dots` · `grid` · `diagonal` · `paper` · `bands` | Motif (si `texture`) |
+| `backgroundImage` | URL | non | — | Photo de fond (si `image`, voile clair automatique) |
+| `layout` | énum | oui | `left` · `right` · `center` · `overlay` | Disposition |
+| `enabled` | booléen | non | `true` | `false` = bloc non rendu (aucun espace vide) |
+
+#### Structure HTML produite
+
+```html
+<section class="custom-block custom-block--{layout}">
+  <div class="container custom-block__inner">
+    <div class="custom-block__card">                <!-- fond + bordure fine + radius 16px -->
+      <div class="custom-block__media"><img /></div>  <!-- 46 % desktop, pleine largeur mobile -->
+      <div class="custom-block__content">
+        <h2 class="custom-block__title">Titre</h2>
+        <p class="custom-block__text">Description</p>
+        <a class="custom-block__button" href="…">Libellé</a>
+      </div>
+    </div>
+  </div>
+</section>
+```
+
+| `layout` | Composition |
+|---|---|
+| `left` | Image à gauche (46 %), texte à droite. Mobile : image au-dessus. |
+| `right` | Texte à gauche, image à droite (`row-reverse`). Mobile : image au-dessus. |
+| `center` | Texte centré (max 2xl) puis image pleine largeur en dessous. |
+| `overlay` | Image en fond (`object-fit: cover`), voile sombre 60 %, texte clair centré par-dessus. Sans image → retombe sur `center`. |
+
+Le CSS doit rester lisible sans image, sans bouton, ou avec seulement un titre. Les couleurs proviennent des jetons du thème, jamais de valeurs figées.
+
+### Déclaration d'un thème qui livre ses blocs (`theme-manifest.json`)
+
+```json
+{
+  "manifestVersion": "1.0.0",
+  "theme": { "name": "Atelier", "version": "1.0" },
+  "customBlocks": [
+    {
+      "id": "bloc-ouverture-atelier",
+      "title": "Notre atelier vous ouvre ses portes",
+      "description": "Venez découvrir nos matières et rencontrer l'équipe.",
+      "buttonLabel": "Prendre rendez-vous",
+      "buttonUrl": "/contact",
+      "image": "https://…/atelier.jpg",
+      "backgroundType": "texture",
+      "backgroundTexture": "paper",
+      "backgroundImage": "",
+      "layout": "left",
+      "enabled": true
+    }
+  ]
+}
+```
+
+À l'import, ces blocs sont enregistrés sur le thème puis fusionnés dans la configuration
+d'accueil du commerce (les blocs existants ne sont jamais écrasés) et deviennent modifiables
+dans **Dashboard → Blocs de la page d'accueil**. Un fichier `custom-blocks.json` à la racine du
+ZIP est également accepté (tableau, ou objet avec la clé `customBlocks`).
+
+---
+
 ## 4. LES 4 PAGES DE STRUCTURE OBLIGATOIRES
 
 Pour qu'un site tienne debout, ces 4 pages **doivent** exister :

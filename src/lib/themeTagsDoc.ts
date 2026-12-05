@@ -1,4 +1,5 @@
 import { THEME_TAGS } from '@/lib/themeTags';
+import { buildCustomBlocksMarkdown } from '@/lib/customBlockSpec';
 
 // ============================================================
 // Documentation officielle des balises Zifek.
@@ -48,6 +49,7 @@ export const BEST_PRACTICES: string[] = [
   'Pas de JavaScript, pas de fetch(), pas d’appel réseau dans les pages : le moteur gère le rendu.',
   'Les états vides sont gérés par les blocs : ne code jamais d’état vide manuellement.',
   'Pour un thème marketplace, utilise les balises marketplace_*.',
+  'Les blocs personnalisés se placent avec {{custom_blocks}} (tous) ou {{custom_block id="…"}} (un seul), hors de head/header/nav/footer.',
   'Chemins de routes : chemins relatifs simples (/produits, /panier…).',
 ];
 
@@ -91,6 +93,40 @@ export function buildZifekTagsMarkdown(): string {
     });
     lines.push('');
   }
+
+  lines.push('## 3bis. BLOCS PERSONNALISÉS');
+  lines.push('');
+  lines.push('Le marchand crée ses propres sections dans **Dashboard → Blocs de la page d’accueil → Blocs personnalisés**.');
+  lines.push('Chaque bloc contient : un titre, une description, un bouton (facultatif), une image et un arrière-plan');
+  lines.push('(texture ou image), ainsi qu’une disposition (image à gauche/droite, centré, image en fond).');
+  lines.push('');
+  lines.push('| Balise | Affiche | Attributs |');
+  lines.push('|---|---|---|');
+  lines.push('| `{{custom_blocks}}` | Tous les blocs personnalisés activés, dans l’ordre du dashboard | — |');
+  lines.push('| `{{custom_block id="bloc-123"}}` | Un seul bloc personnalisé, ciblé par son identifiant | `id="…"` (obligatoire) |');
+  lines.push('');
+  lines.push('### Bonne disposition dans une page');
+  lines.push('');
+  lines.push('1. `{{custom_blocks}}` se place comme une **section pleine largeur** de la page d’accueil, entre deux blocs natifs.');
+  lines.push('2. Ne jamais l’imbriquer dans une balise `<head>`, `<header>`, `<nav>` ou `<footer>`.');
+  lines.push('3. Pour un placement précis (ex. un bandeau après le hero), utiliser `{{custom_block id="…"}}` autant de fois que nécessaire.');
+  lines.push('4. Chaque balise est déjà contenue dans sa propre section : ne pas l’entourer d’un `<section>` avec padding, sous peine de double espacement.');
+  lines.push('5. Les blocs masqués dans le dashboard ne sont jamais rendus (aucun espace vide).');
+  lines.push('');
+  lines.push('Exemple d’agencement (page `home`) :');
+  lines.push('');
+  lines.push('```html');
+  lines.push('<main>');
+  lines.push('  {{hero_banners}}');
+  lines.push('  {{custom_blocks}}');
+  lines.push('  {{featured_products limit="6"}}');
+  lines.push('  {{services}}');
+  lines.push('  {{testimonials}}');
+  lines.push('</main>');
+  lines.push('```');
+  lines.push('');
+  lines.push(buildCustomBlocksMarkdown());
+  lines.push('');
 
   lines.push('## 4. LES 4 PAGES DE STRUCTURE OBLIGATOIRES');
   lines.push('');

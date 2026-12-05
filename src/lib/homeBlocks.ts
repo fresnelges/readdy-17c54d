@@ -35,6 +35,121 @@ export interface HomeBlockConfig {
   enabled: boolean;
 }
 
+// ─────────────────────────────────────────────────────────────
+// Blocs PERSONNALISÉS
+// Créés librement par le marchand (titre, texte, bouton, image et
+// arrière-plan). Ils apparaissent dans la liste des blocs sous la clé
+// `custom:<id>` et se rendent sur la page d'accueil quel que soit le
+// thème (y compris un thème importé qui n'a pas ces blocs natifs).
+// ─────────────────────────────────────────────────────────────
+
+export type CustomBlockBackground = 'none' | 'texture' | 'image';
+export type CustomBlockTexture = 'dots' | 'grid' | 'diagonal' | 'paper' | 'bands';
+export type CustomBlockLayout = 'left' | 'right' | 'center' | 'overlay';
+
+export interface CustomHomeBlock {
+  id: string;
+  title: string;
+  description: string;
+  buttonLabel: string;
+  buttonUrl: string;
+  image: string;
+  backgroundType: CustomBlockBackground;
+  backgroundTexture: CustomBlockTexture;
+  backgroundImage: string;
+  layout: CustomBlockLayout;
+  enabled: boolean;
+}
+
+export const CUSTOM_BLOCK_PREFIX = 'custom:';
+
+export function customBlockKey(id: string): string {
+  return `${CUSTOM_BLOCK_PREFIX}${id}`;
+}
+
+export function isCustomBlockKey(key: string): boolean {
+  return key.startsWith(CUSTOM_BLOCK_PREFIX);
+}
+
+export function customBlockIdFromKey(key: string): string {
+  return isCustomBlockKey(key) ? key.slice(CUSTOM_BLOCK_PREFIX.length) : '';
+}
+
+export const CUSTOM_BLOCK_TEXTURES: { value: CustomBlockTexture; label: string }[] = [
+  { value: 'dots', label: 'Pointillés' },
+  { value: 'grid', label: 'Quadrillage' },
+  { value: 'diagonal', label: 'Hachures' },
+  { value: 'paper', label: 'Papier grainé' },
+  { value: 'bands', label: 'Bandes' },
+];
+
+export const CUSTOM_BLOCK_LAYOUTS: { value: CustomBlockLayout; label: string; icon: string }[] = [
+  { value: 'left', label: 'Image à gauche', icon: 'ri-layout-left-line' },
+  { value: 'right', label: 'Image à droite', icon: 'ri-layout-right-line' },
+  { value: 'center', label: 'Centré', icon: 'ri-layout-row-line' },
+  { value: 'overlay', label: 'Image en fond', icon: 'ri-image-fill' },
+];
+
+export function emptyCustomBlock(index = 0): CustomHomeBlock {
+  return {
+    id: `bloc-${Date.now()}-${index}`,
+    title: '',
+    description: '',
+    buttonLabel: '',
+    buttonUrl: '',
+    image: '',
+    backgroundType: 'none',
+    backgroundTexture: 'dots',
+    backgroundImage: '',
+    layout: 'left',
+    enabled: true,
+  };
+}
+
+function asText(value: unknown): string {
+  return value === undefined || value === null ? '' : String(value);
+}
+
+/** Normalise un bloc personnalisé relu depuis la base (champs manquants tolérés). */
+export function normalizeCustomBlock(raw: unknown, index = 0): CustomHomeBlock {
+  const row = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const bg = asText(row.backgroundType) as CustomBlockBackground;
+  const texture = asText(row.backgroundTexture) as CustomBlockTexture;
+  const layout = asText(row.layout) as CustomBlockLayout;
+  return {
+    id: asText(row.id) || `bloc-${index}`,
+    title: asText(row.title),
+    description: asText(row.description),
+    buttonLabel: asText(row.buttonLabel),
+    buttonUrl: asText(row.buttonUrl),
+    image: asText(row.image),
+    backgroundType: ['none', 'texture', 'image'].includes(bg) ? bg : 'none',
+    backgroundTexture: CUSTOM_BLOCK_TEXTURES.some((t) => t.value === texture) ? texture : 'dots',
+    backgroundImage: asText(row.backgroundImage),
+    layout: CUSTOM_BLOCK_LAYOUTS.some((l) => l.value === layout) ? layout : 'left',
+    enabled: row.enabled !== false,
+  };
+}
+
+/** Normalise la liste complète des blocs personnalisés. */
+export function normalizeCustomBlocks(raw: unknown): CustomHomeBlock[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const result: CustomHomeBlock[] = [];
+  raw.forEach((item, index) => {
+    const block = normalizeCustomBlock(item, index);
+    if (seen.has(block.id)) return;
+    seen.add(block.id);
+    result.push(block);
+  });
+  return result;
+}
+
+/** Un bloc personnalisé est-il réellement affichable ? */
+export function isCustomBlockRenderable(block: CustomHomeBlock): boolean {
+  return Boolean(block.title.trim() || block.description.trim() || block.image.trim());
+}
+
 // L'ordre de ce tableau sert d'ordre par défaut.
 // Pour un compte Mixte, l'ordre effectif devient :
 //   Bannière → Services en vedette → Nos services → Produits en vedette
@@ -172,7 +287,9 @@ export function normalizeBlockConfig(raw: unknown): HomeBlockConfig[] {
     raw.forEach((entry) => {
       const obj = entry as { key?: unknown; enabled?: unknown };
       const key = typeof obj?.key === 'string' ? obj.key : '';
-      if (!key || seen.has(key) || !BLOCK_MAP.has(key)) return;
+      // Les clés `custom:<id>` sont libres : on les conserve telles quelles.
+      const known = BLOCK_MAP.has(key) || isCustomBlockKey(key);
+      if (!key || seen.has(key) || !known) return;
       seen.add(key);
       result.push({ key, enabled: obj.enabled !== false });
     });
@@ -203,7 +320,9 @@ export function blockLabel(def: HomeBlockDef, restaurant: boolean): string {
  */
 export function restaurantBlockOrder(blocks: HomeBlockConfig[]): string[] {
   const allowed = new Set(['banner', 'promo', 'products', 'about']);
-  return blocks.filter((b) => allowed.has(b.key) && b.enabled).map((b) => b.key);
+  return blocks
+    .filter((b) => (allowed.has(b.key) || isCustomBlockKey(b.key)) && b.enabled)
+    .map((b) => b.key);
 }
 
 /** Blocs pertinents pour un type de commerce. */
@@ -224,6 +343,8 @@ export function isBlockEnabled(blocks: HomeBlockConfig[], key: string): boolean 
 export function orderedEnabledBlocks(blocks: HomeBlockConfig[], scope: HomeScopeQuery): string[] {
   return blocks
     .filter((b) => {
+      // Les blocs personnalisés s'affichent sur toutes les pages d'accueil.
+      if (isCustomBlockKey(b.key)) return b.enabled;
       const def = BLOCK_MAP.get(b.key);
       return Boolean(def) && blockMatchesScope(def!, scope) && b.enabled;
     })
@@ -250,6 +371,8 @@ export interface MerchantHomeConfig {
   promoProductId: number | null;
   /** Horaires d'ouverture (restauration). null = non configuré. */
   openingHours: unknown | null;
+  /** Blocs personnalisés créés par le marchand. */
+  customBlocks: CustomHomeBlock[];
 }
 
 /** Colonnes proposées pour les grilles « Nos services » / « Nos produits ». */
@@ -309,4 +432,5 @@ export const EMPTY_HOME_CONFIG: MerchantHomeConfig = {
   ctaUrl: '',
   promoProductId: null,
   openingHours: null,
+  customBlocks: [],
 };

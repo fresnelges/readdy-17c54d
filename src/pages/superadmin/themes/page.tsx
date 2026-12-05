@@ -62,6 +62,7 @@ interface Theme {
   business_category?: string | null;
   demo_files?: unknown;
   demo_entry?: string | null;
+  custom_blocks?: unknown;
 }
 
 interface ThemePage {
@@ -1339,6 +1340,7 @@ export default function ThemeBuilderPage() {
           active: 0,
           idauteur: theme.idauteur,
           idcommerce: theme.idcommerce,
+          custom_blocks: theme.custom_blocks ?? [],
         })
         .select('id')
         .single();
@@ -1472,6 +1474,7 @@ export default function ThemeBuilderPage() {
           screenshot: 'assets/screenshot.png',
         },
         pages: PAGE_DEFS.map(p => p.key),
+        customBlocks: Array.isArray(theme.custom_blocks) ? theme.custom_blocks : [],
         templateTags: {
           simple: ['site_name', 'site_description', 'site_logo', 'site_phone', 'site_email', 'site_address', 'site_about', 'year'],
           blocks: ['products', 'services', 'blog_posts', 'partners', 'team', 'portfolio', 'testimonials', 'stats', 'contact_form', 'booking_form', 'faq', 'gallery'],
@@ -1679,6 +1682,10 @@ NE génère JAMAIS de scripts, de fetch() ou d'appels API dans les pages. Le mot
 
 🧩 Balises de blocs (composants complets avec loading/empty/error) :
 {{products}} · {{products limit="N"}} · {{services}} · {{blog_posts}} · {{partners}} · {{team}} · {{portfolio}} · {{testimonials}} · {{stats}} · {{contact_form}} · {{booking_form}} · {{faq}} · {{gallery}} · {{gallery limit="N"}}
+
+🧱 Balises de blocs personnalisés (sections du marchand : titre, texte, bouton, image, arrière-plan) :
+{{custom_blocks}} · {{custom_block id="bloc-…"}}
+La page home DOIT contenir {{custom_blocks}} entre deux sections natives (jamais dans head, header, navmenu, footer) et le CSS doit prévoir .custom-block / .custom-block__card / .custom-block__media / .custom-block__title / .custom-block__text / .custom-block__button (variantes left, right, center, overlay).
 
 🛒 Balises Marketplace :
 {{marketplace_products}} · {{marketplace_products limit="N"}} · {{marketplace_sellers}} · {{marketplace_sellers limit="N"}} · {{marketplace_search placeholder="..."}} · {{marketplace_categories}} · {{featured_products}} · {{featured_products limit="N"}}

@@ -34,6 +34,7 @@ import RestaurationTag from '@/components/feature/template-tags/RestaurationTag'
 import DefaultFormTag from '@/components/feature/template-tags/DefaultFormTag';
 import HeroBannersTag from '@/components/feature/template-tags/HeroBannersTag';
 import AccountButtonTag, { CartButtonTag } from '@/components/feature/template-tags/AccountButtonTag';
+import CustomBlocksTag from '@/components/feature/template-tags/CustomBlocksTag';
 
 // ── Moteur de rendu des pages de thème ──────────────────────────────
 // Le HTML du thème est injecté d'un seul bloc (donc les sections, grilles
@@ -100,6 +101,8 @@ const KNOWN_BLOCK_TAGS = new Set([
   'hero_banners',
   'account_button',
   'cart_button',
+  'custom_blocks',
+  'custom_block',
 ]);
 
 /** Correspondance des balises de routes (style Liquid) vers les chemins du thème. */
@@ -374,6 +377,10 @@ function renderBlock(block: BlockRef, key: string): ReactNode {
       return <AccountButtonTag key={key} />;
     case 'cart_button':
       return <CartButtonTag key={key} />;
+    case 'custom_blocks':
+      return <CustomBlocksTag key={key} />;
+    case 'custom_block':
+      return <CustomBlocksTag key={key} id={attrs.id} />;
     default:
       return null;
   }

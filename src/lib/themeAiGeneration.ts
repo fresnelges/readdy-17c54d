@@ -4,6 +4,8 @@ import { logAiUsage, readUsage } from '@/lib/aiUsageLog';
 import { getBusinessCategory } from '@/lib/themeBusinessCategories';
 import { getReferencePages, type ThemeReferenceFileRecord } from '@/lib/themeReferenceFiles';
 import type { ThemePageDef } from '@/lib/themePageDefs';
+import { parseManifestCustomBlocks } from '@/lib/customBlockSpec';
+import type { CustomHomeBlock } from '@/lib/homeBlocks';
 
 // ============================================================
 // Génération d'un thème Zifek par IA, pilotée par :
@@ -36,7 +38,31 @@ export interface GenerateThemeResult {
 
 const TEMPLATE_TAGS_DOC = `🔤 Balises simples : {{site_name}} · {{site_description}} · {{site_logo}} · {{site_phone}} · {{site_email}} · {{site_address}} · {{site_about}} · {{site_url}} · {{year}}
 🧩 Balises de blocs : {{products}} · {{products limit="N"}} · {{services}} · {{hero_banners}} · {{hebergements}} · {{blog_posts}} · {{partners}} · {{team}} · {{portfolio}} · {{organigramme}} · {{testimonials}} · {{stats}} · {{stat_products}} · {{stat_services}} · {{stat_projects}} · {{stat_portfolio}} · {{contact_form}} · {{booking_form}} · {{faq}} · {{gallery}}
+🧱 Blocs personnalisés : {{custom_blocks}} (tous les blocs activés, dans l'ordre du dashboard) · {{custom_block id="bloc-…"}} (un seul bloc ciblé par son identifiant)
 🛒 Marketplace : {{marketplace_products}} · {{marketplace_sellers}} · {{marketplace_search}} · {{marketplace_categories}} · {{featured_products}}`;
+
+// Composition exacte d'un bloc personnalisé (titre, texte, bouton, image,
+// arrière-plan), pour que l'IA sache en générer et réserver leur style.
+const CUSTOM_BLOCKS_DOC = `🧱 COMPOSITION D'UN BLOC PERSONNALISÉ (à réserver dans le CSS et à déclarer dans "customBlocks")
+Champs d'un bloc : id (unique, ex. "bloc-ouverture"), title, description (≤600 car.), buttonLabel, buttonUrl (chemin interne "/contact" ou URL https), image (URL absolue), backgroundType ("none" | "texture" | "image"), backgroundTexture ("dots" | "grid" | "diagonal" | "paper" | "bands"), backgroundImage (URL absolue), layout ("left" | "right" | "center" | "overlay"), enabled (booléen).
+
+Composition rendue (section autonome pleine largeur, jamais dans head/header/nav/footer) :
+<section class="custom-block custom-block--{layout}">
+  <div class="container custom-block__inner">
+    <div class="custom-block__card">            → fond du bloc + bordure fine + radius 16px
+      <div class="custom-block__media"><img/></div>   → image (46 % de largeur en desktop, pleine largeur en mobile)
+      <div class="custom-block__content">
+        <h2 class="custom-block__title">Titre</h2>
+        <p class="custom-block__text">Description</p>
+        <a class="custom-block__button" href="…">Libellé</a>
+      </div>
+    </div>
+  </div>
+</section>
+• layout "left" : image à gauche puis texte · "right" : texte à gauche, image à droite (row-reverse) · "center" : texte centré puis image pleine largeur dessous · "overlay" : image en fond, voile sombre, texte clair par-dessus.
+• Sur mobile, toute disposition passe en colonne (image au-dessus du texte).
+• Avec backgroundType "texture", le motif est dessiné avec les couleurs du thème ; avec "image", un voile clair de lisibilité est appliqué automatiquement.
+• Le style doit rester lisible même sans image, sans bouton, ou avec seulement un titre.`;
 
 // Syntaxe d'un autre moteur (Liquid/Shopify) à ne JAMAIS utiliser.
 const FORBIDDEN_TAGS_PATTERNS = `{{merchant.name}}, {{merchant.email}}, {{cart.item_count}}, {{customer.name}}, {{product.name}}, {{product.price}}, {{category.name}}, {{post.title}}, {{routes.products}}, {{homepage.hero.title}}, {{#bloc}}…{{/bloc}}, {{else}}, {% … %}`;
@@ -69,6 +95,10 @@ ${referenceBlock}${userBlock}
 ⚠️ RÈGLES ABSOLUES
 1. N'utilise QUE les template tags Zifek existants, écrits EXACTEMENT comme ci-dessous (sans point, sans préfixe, sans attribut autre que limit — et suffix/label pour les compteurs stat_*) :
 ${TEMPLATE_TAGS_DOC}
+
+1bis. 🧱 BLOCS PERSONNALISÉS : la page "home" DOIT contenir {{custom_blocks}} (ou plusieurs {{custom_block id="…"}}), placé entre deux sections natives — JAMAIS dans head, header, navmenu ou footer. Prépare le CSS .custom-block / .custom-block__card / .custom-block__media / .custom-block__title / .custom-block__text / .custom-block__button pour les 4 dispositions.
+${CUSTOM_BLOCKS_DOC}
+
 2. ⛔ INTERDIT : toute syntaxe d'un autre moteur de thèmes (style Liquid/Shopify). Exemples INTERDITS : ${FORBIDDEN_TAGS_PATTERNS}. N'invente AUCUNE balise pointée ou préfixée (merchant., cart., customer., product., routes., homepage., products_page., post., category., testimonial.…).
 3. ⛔ INTERDIT : les boucles et sections manuelles. N'écris PAS {{#products}} … {{/products}}, ni une répétition avec {{product.name}} à l'intérieur. Écris simplement la balise unique {{products}} (ou {{products limit="N"}}) : le moteur génère TOUTE la grille lui-même.
 4. JAMAIS de JavaScript, de fetch() ni d'appel API dans le HTML.
@@ -85,8 +115,25 @@ ${TEMPLATE_TAGS_DOC}
     "head": "<title>{{site_name}} — {{site_description}}</title>...",
     "header": "<header class=\\"site-header\\">...</header>",
     ...une entrée par clé de page listée ci-dessous, avec le contenu HTML...
-  }
+  },
+  "customBlocks": [
+    {
+      "id": "bloc-<slug-court-unique>",
+      "title": "Titre du bloc",
+      "description": "Texte du bloc",
+      "buttonLabel": "Libellé du bouton",
+      "buttonUrl": "/produits",
+      "image": "https://…",
+      "backgroundType": "texture",
+      "backgroundTexture": "paper",
+      "backgroundImage": "",
+      "layout": "left",
+      "enabled": true
+    }
+  ]
 }
+
+🧱 "customBlocks" : génère 2 à 3 blocs personnalisés cohérents avec le design (par exemple un bandeau d'ouverture, une mise en avant éditoriale, un appel à l'action visuel). Chaque bloc respecte EXACTEMENT les champs de la composition ci-dessus, avec un id unique. Tu peux aussi renvoyer un tableau vide si le design n'en a pas besoin.
 
 📑 PAGES À GÉNÉRER (génère EXACTEMENT ces clés, ni plus ni moins) :
 ${pagesList}
@@ -97,6 +144,7 @@ Réponds UNIQUEMENT avec l'objet JSON, sans texte avant ni après.`;
 interface AiThemeJson {
   stylesheet?: string;
   pages?: Record<string, string | { title?: string; content?: string }>;
+  customBlocks?: unknown;
 }
 
 async function callAi(system: string, userContent: string, apiKey: string): Promise<{ json: AiThemeJson; usage: { requestTokens: number; responseTokens: number } }> {
@@ -176,7 +224,7 @@ export async function generateThemeFromReference(
   onProgress('Construction du prompt...');
   const system = buildSystemPrompt(reference, businessCategoryId, themeTypeName, pageDefs, instructions);
   const cleanName = themeName.trim() || `Thème ${themeTypeName || reference.titre}`;
-  const userContent = `Génère un thème premium nommé « ${cleanName} » (type : ${themeTypeName || 'général'}). Renvoie le JSON { "stylesheet": "...", "pages": {...} } avec TOUTES les pages demandées.`;
+  const userContent = `Génère un thème premium nommé « ${cleanName} » (type : ${themeTypeName || 'général'}). Renvoie le JSON { "stylesheet": "...", "pages": {...}, "customBlocks": [...] } avec TOUTES les pages demandées et 2 à 3 blocs personnalisés.`;
 
   onProgress('Génération par l\'IA (cela peut prendre un moment)...');
   const startedAt = Date.now();
@@ -211,6 +259,8 @@ export async function generateThemeFromReference(
     throw new Error('L\'IA n\'a renvoyé aucune page exploitable.');
   }
 
+  const customBlocks: CustomHomeBlock[] = parseManifestCustomBlocks(aiResult.customBlocks);
+
   onProgress('Enregistrement du thème...');
 
   const dossierSlug = cleanName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'theme';
@@ -231,6 +281,7 @@ export async function generateThemeFromReference(
     dossier: dossierSlug,
     imagecouverture: '',
     is_imported: true,
+    custom_blocks: customBlocks,
   };
   if (userIdcommerce) insertPayload.idcommerce = userIdcommerce;
 

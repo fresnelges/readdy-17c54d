@@ -1,5 +1,6 @@
 import { THEME_TAGS, type ThemeTagDef } from '@/lib/themeTags';
 import { PAGE_DEFS } from '@/lib/themePageDefs';
+import { CUSTOM_BLOCKS_MANIFEST_EXAMPLE, buildCustomBlocksMarkdown } from '@/lib/customBlockSpec';
 
 // ============================================================
 // Fichier « CODE TAGS » : spécification complète et autonome à
@@ -31,7 +32,7 @@ const CATEGORY_TITLES: { category: ThemeTagDef['category']; title: string; intro
 ];
 
 const PAGE_TAG_HINTS: Record<string, string> = {
-  home: '{{site_name}}, {{site_description}}, {{hero_banners}}, {{products limit="6"}}, {{services}}, {{stats}}, {{testimonials}}, {{contact_form}}',
+  home: '{{site_name}}, {{site_description}}, {{hero_banners}}, {{custom_blocks}}, {{products limit="6"}}, {{services}}, {{stats}}, {{testimonials}}, {{contact_form}}',
   head: '{{site_name}}, {{site_description}}, {{site_url}}',
   header: '{{site_logo}}, {{site_name}}, {{account_button}}, {{cart_button}}',
   navmenu: '{{account_button}}, {{cart_button}} + liens statiques',
@@ -274,6 +275,27 @@ export function buildThemeCodeTagsFile(): string {
   lines.push('---');
   lines.push('');
 
+  // ── 5.5 Blocs personnalisés ───────────────────────────────────
+  lines.push('### 5.5 Blocs personnalisés — composition complète');
+  lines.push('');
+  lines.push('Les blocs personnalisés sont créés par le marchand, mais **un thème peut en livrer** :');
+  lines.push('ils sont alors insérés en base à l’import du thème. L’agent doit donc prévoir leur');
+  lines.push('emplacement dans la page `home` et leur style CSS.');
+  lines.push('');
+  lines.push(buildCustomBlocksMarkdown());
+  lines.push('');
+  lines.push('#### Déclaration machine-readable dans le manifeste');
+  lines.push('');
+  lines.push('Clé racine facultative `customBlocks` (tableau). Chaque entrée est normalisée à l’import :');
+  lines.push('identifiant unique généré si absent, bloc vide ignoré, `enabled` vrai par défaut.');
+  lines.push('');
+  lines.push('```json');
+  lines.push(JSON.stringify(CUSTOM_BLOCKS_MANIFEST_EXAMPLE, null, 2));
+  lines.push('```');
+  lines.push('');
+  lines.push('---');
+  lines.push('');
+
   // ── 6. Squelettes de référence ────────────────────────────────
   lines.push('## 6. SQUELETTES DE RÉFÉRENCE');
   lines.push('');
@@ -424,6 +446,8 @@ export function buildThemeCodeTagsFile(): string {
   lines.push('- [ ] Aucun paragraphe métier écrit en dur.');
   lines.push('- [ ] `theme-manifest.json` valide, nom de thème unique.');
   lines.push('- [ ] Le ZIP contient `style.css`, `pages/` et `theme-manifest.json` à la racine du contenu.');
+  lines.push('- [ ] La page `home` place `{{custom_blocks}}` entre deux sections natives, hors head/header/navmenu/footer.');
+  lines.push('- [ ] Si le thème déclare `customBlocks`, chaque bloc respecte la composition de la section 5.5 (champs + identifiant unique).');
   lines.push('');
   lines.push('---');
   lines.push('');

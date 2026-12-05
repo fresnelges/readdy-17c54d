@@ -65,6 +65,9 @@ export const THEME_TAGS: ThemeTagDef[] = [
   { name: 'hero_banners', category: 'block', usage: '{{hero_banners}}', description: "Bannières d'accueil du marchand (slider automatique si plusieurs, ou simple image). Cible une bannière précise avec index=\"N\" (position) ou banner=\"ID\".", supportsLimit: true, extraAttrs: ['index', 'banner'] },
 
   // ── Balises natives de barre de navigation ──
+  { name: 'custom_blocks', category: 'block', usage: '{{custom_blocks}}', description: 'Tous les blocs personnalisés activés du marchand (titre, description, bouton, image, arrière-plan texture ou image), dans l’ordre défini dans Blocs de la page d’accueil.', supportsLimit: false },
+  { name: 'custom_block', category: 'block', usage: '{{custom_block id="bloc-123"}}', description: 'UN bloc personnalisé précis, ciblé par son identifiant (visible dans le dashboard → Blocs de la page d’accueil). Idéal pour placer un bloc à un endroit choisi du thème.', extraAttrs: ['id'] },
+
   { name: 'account_button', category: 'block', usage: '{{account_button}}', description: "Bouton compte NATIF dans la barre de navigation : affiche le NOM D'UTILISATEUR connecté (avec avatar et lien vers l'espace compte) et le bouton « Connexion » uniquement lorsque la session est fermée. À utiliser à la place d'un bouton « Se connecter » codé en dur." },
   { name: 'cart_button', category: 'block', usage: '{{cart_button}}', description: 'Bouton panier natif avec compteur d’articles en temps réel, dans la barre de navigation.' },
 

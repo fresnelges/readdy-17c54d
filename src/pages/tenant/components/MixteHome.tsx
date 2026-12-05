@@ -6,7 +6,8 @@ import { useHeroBanners } from '@/hooks/useHeroBanners';
 import { heroBannerToItem, isBannerVisible, buildDefaultHeroBanner } from '@/lib/heroBanners';
 import HeroBannerSlider from '@/components/feature/HeroBannerSlider';
 import { useHomeConfig } from '@/hooks/useHomeConfig';
-import { normalizeBlockConfig, orderedEnabledBlocks } from '@/lib/homeBlocks';
+import { normalizeBlockConfig, orderedEnabledBlocks, isCustomBlockKey } from '@/lib/homeBlocks';
+import { CustomHomeBlockView, resolveCustomBlock } from '@/components/feature/CustomHomeBlocks';
 import { htmlToText, resolveStoreName } from '@/lib/display';
 import { normalizeCurrency } from '@/lib/currency';
 import { ProductsGrid, type HomeProduct } from './ProductGrid';
@@ -164,6 +165,10 @@ export default function MixteHome() {
   }
 
   const renderBlock = (key: string): ReactNode => {
+    if (isCustomBlockKey(key)) {
+      const block = resolveCustomBlock(key, config.customBlocks);
+      return block ? <CustomHomeBlockView key={key} block={block} /> : null;
+    }
     switch (key) {
       case 'banner':
         return heroDisplay.length > 0 ? (

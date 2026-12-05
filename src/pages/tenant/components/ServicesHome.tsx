@@ -6,7 +6,8 @@ import { useHeroBanners } from '@/hooks/useHeroBanners';
 import { heroBannerToItem, isBannerVisible, buildDefaultHeroBanner } from '@/lib/heroBanners';
 import HeroBannerSlider from '@/components/feature/HeroBannerSlider';
 import { useHomeConfig } from '@/hooks/useHomeConfig';
-import { normalizeBlockConfig, orderedEnabledBlocks } from '@/lib/homeBlocks';
+import { normalizeBlockConfig, orderedEnabledBlocks, isCustomBlockKey } from '@/lib/homeBlocks';
+import { CustomHomeBlockView, resolveCustomBlock } from '@/components/feature/CustomHomeBlocks';
 import { htmlToText, resolveStoreName } from '@/lib/display';
 import { normalizeCurrency } from '@/lib/currency';
 import {
@@ -134,6 +135,10 @@ export default function ServicesHome() {
   }
 
   const renderBlock = (key: string) => {
+    if (isCustomBlockKey(key)) {
+      const block = resolveCustomBlock(key, config.customBlocks);
+      return block ? <CustomHomeBlockView key={key} block={block} /> : null;
+    }
     switch (key) {
       case 'banner':
         return heroDisplay.length > 0 ? (

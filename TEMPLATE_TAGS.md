@@ -82,6 +82,61 @@ Chacune accepte l'attribut optionnel `limit="N"` (sauf indication contraire).
 
 ---
 
+## 3bis. Balises de blocs personnalisés
+
+Blocs créés par le marchand dans **Dashboard → Blocs de la page d'accueil → Blocs personnalisés**
+(titre, description, bouton facultatif, image, arrière-plan texture ou image).
+
+| Balise | Affiche |
+|---|---|
+| `{{custom_blocks}}` | Tous les blocs personnalisés activés, dans l'ordre du dashboard |
+| `{{custom_block id="bloc-123"}}` | Un seul bloc personnalisé (identifiant visible dans le dashboard) |
+
+**Disposition :** placer `{{custom_blocks}}` comme section pleine largeur de la page (jamais dans
+`head`, `header`, `nav` ou `footer`). Chaque balise gère déjà sa propre section : ne pas l'envelopper
+dans un `<section>` avec padding. Pour un emplacement précis, répéter `{{custom_block id="…"}}`.
+
+### Composition d'un bloc personnalisé
+
+| Champ | Type | Obligatoire | Valeurs / défaut |
+|---|---|---|---|
+| `id` | chaîne | oui | `bloc-<slug-unique>` |
+| `title` | chaîne | non | Titre (h2) |
+| `description` | chaîne | non | Texte, 600 car. max |
+| `buttonLabel` | chaîne | non | Vide = aucun bouton |
+| `buttonUrl` | chaîne | non | `/contact` ou `https://…` |
+| `image` | URL | non | Illustration paysage 16:9 conseillé |
+| `backgroundType` | énum | oui | `none` · `texture` · `image` |
+| `backgroundTexture` | énum | non | `dots` · `grid` · `diagonal` · `paper` · `bands` |
+| `backgroundImage` | URL | non | Fond photo (voile clair automatique) |
+| `layout` | énum | oui | `left` · `right` · `center` · `overlay` |
+| `enabled` | booléen | non | `true` — `false` = bloc non rendu |
+
+```html
+<section class="custom-block custom-block--{layout}">
+  <div class="container custom-block__inner">
+    <div class="custom-block__card">
+      <div class="custom-block__media"><img /></div>
+      <div class="custom-block__content">
+        <h2 class="custom-block__title">Titre</h2>
+        <p class="custom-block__text">Description</p>
+        <a class="custom-block__button" href="…">Libellé</a>
+      </div>
+    </div>
+  </div>
+</section>
+```
+
+* `left` : image à gauche (46 %), texte à droite · `right` : texte à gauche, image à droite ·
+  `center` : texte centré puis image pleine largeur dessous · `overlay` : image en fond, voile
+  sombre, texte clair par-dessus (sans image → retombe sur `center`).
+* Mobile : toute disposition passe en colonne (image au-dessus du texte).
+* Un thème peut livrer ses propres blocs via la clé `customBlocks` de `theme-manifest.json`
+  (ou un fichier `custom-blocks.json` à la racine du ZIP) : ils sont insérés en base à l'import
+  et deviennent modifiables dans **Dashboard → Blocs de la page d'accueil**.
+
+---
+
 ## 4. Usage recommandé par page (gabarit par défaut)
 
 ### Layout (présent sur tout le site)

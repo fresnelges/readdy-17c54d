@@ -172,6 +172,73 @@ export function validateThemeManifest(raw: unknown): ManifestValidationResult {
     }
   }
 
+  // ── customBlocks (optional, array of blocks) ──
+  if (m.customBlocks !== undefined && m.customBlocks !== null) {
+    if (!Array.isArray(m.customBlocks)) {
+      warnings.push({ path: 'customBlocks', message: '"customBlocks" devrait être un tableau de blocs personnalisés.' });
+    } else {
+      const allowedLayouts = ['left', 'right', 'center', 'overlay'];
+      const allowedBackgrounds = ['none', 'texture', 'image'];
+      const allowedTextures = ['dots', 'grid', 'diagonal', 'paper', 'bands'];
+      const ids = new Set<string>();
+      (m.customBlocks as unknown[]).forEach((entry, i) => {
+        const base = `customBlocks[${i}]`;
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+          warnings.push({ path: base, message: 'Chaque bloc doit être un objet avec au minimum un titre, une description ou une image.' });
+          return;
+        }
+        const block = entry as Record<string, unknown>;
+        const id = typeof block.id === 'string' ? block.id.trim() : '';
+        if (id) {
+          if (ids.has(id)) {
+            warnings.push({ path: `${base}.id`, message: `Identifiant de bloc en double "${id}". L'import en générera un nouveau pour éviter un conflit.` });
+          }
+          ids.add(id);
+        }
+        if (
+          typeof block.backgroundType === 'string'
+          && block.backgroundType !== ''
+          && !allowedBackgrounds.includes(block.backgroundType)
+        ) {
+          warnings.push({ path: `${base}.backgroundType`, message: `Valeur inconnue "${block.backgroundType}". Valeurs acceptées : ${allowedBackgrounds.join(', ')}.` });
+        }
+        if (
+          typeof block.backgroundTexture === 'string'
+          && block.backgroundTexture !== ''
+          && !allowedTextures.includes(block.backgroundTexture)
+        ) {
+          warnings.push({ path: `${base}.backgroundTexture`, message: `Texture inconnue "${block.backgroundTexture}". Valeurs acceptées : ${allowedTextures.join(', ')}.` });
+        }
+        if (
+          typeof block.layout === 'string'
+          && block.layout !== ''
+          && !allowedLayouts.includes(block.layout)
+        ) {
+          warnings.push({ path: `${base}.layout`, message: `Disposition inconnue "${block.layout}". Valeurs acceptées : ${allowedLayouts.join(', ')}.` });
+        }
+        const textFields = ['title', 'description', 'buttonLabel', 'buttonUrl', 'image', 'backgroundImage'];
+        textFields.forEach((field) => {
+          const value = block[field];
+          if (value !== undefined && value !== null && typeof value !== 'string') {
+            warnings.push({ path: `${base}.${field}`, message: `"${field}" devrait être une chaîne, reçu: ${typeof value}.` });
+          }
+        });
+        if (typeof block.description === 'string' && block.description.length > 600) {
+          warnings.push({ path: `${base}.description`, message: 'La description d’un bloc est limitée à 600 caractères ; le surplus sera tronqué à l’import.' });
+        }
+        if (block.enabled !== undefined && typeof block.enabled !== 'boolean') {
+          warnings.push({ path: `${base}.enabled`, message: `"enabled" devrait être un booléen, reçu: ${typeof block.enabled}.` });
+        }
+        const hasContent = ['title', 'description', 'image'].some(
+          (field) => typeof block[field] === 'string' && (block[field] as string).trim() !== '',
+        );
+        if (!hasContent) {
+          warnings.push({ path: base, message: 'Bloc vide (ni titre, ni description, ni image) : il sera ignoré à l’import.' });
+        }
+      });
+    }
+  }
+
   // ── exportedAt (optional, string) ──
   if (m.exportedAt !== undefined && m.exportedAt !== null) {
     if (typeof m.exportedAt !== 'string') {
@@ -182,7 +249,7 @@ export function validateThemeManifest(raw: unknown): ManifestValidationResult {
   }
 
   // ── Unknown top-level keys ──
-  const knownKeys = ['manifestVersion', 'theme', 'pages', 'templateTags', 'assets', 'compatibility', 'exportedAt'];
+  const knownKeys = ['manifestVersion', 'theme', 'pages', 'templateTags', 'assets', 'compatibility', 'exportedAt', 'customBlocks'];
   const extraKeys = Object.keys(m).filter((k) => !knownKeys.includes(k));
   for (const ek of extraKeys) {
     warnings.push({ path: ek, message: `Clé de premier niveau inconnue "${ek}". Serait-ce une faute de frappe ?` });
