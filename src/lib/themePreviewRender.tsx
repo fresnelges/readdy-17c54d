@@ -1,5 +1,53 @@
 import { SIMPLE_TAG_SAMPLES, THEME_TAGS } from '@/lib/themeTags';
 import { parseBlockSchema } from '@/lib/themeBlocks';
+import type { CustomHomeBlock } from '@/lib/homeBlocks';
+
+function escapeHtml(value: string): string {
+  return String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+/**
+ * Rendu HTML d'aperçu fidèle des blocs personnalisés d'un thème.
+ * Reproduit les 4 dispositions (image à gauche, à droite, centrée, en fond)
+ * et les arrière-plans (texture / image) directement dans l'aperçu public.
+ */
+export function renderCustomBlocksPreviewHtml(blocks: CustomHomeBlock[] | undefined): string {
+  if (!Array.isArray(blocks) || blocks.length === 0) return '';
+  return blocks
+    .filter((b) => b && b.enabled !== false && (b.title?.trim() || b.description?.trim() || b.image?.trim()))
+    .map((b) => {
+      const title = b.title ? `<h2 style="font-size:1.8rem;font-weight:700;margin:0 0 12px;">${escapeHtml(b.title)}</h2>` : '';
+      const desc = b.description ? `<p style="font-size:15px;line-height:1.7;margin:0 0 16px;opacity:.8;white-space:pre-line;">${escapeHtml(b.description)}</p>` : '';
+      const btn = b.buttonLabel
+        ? `<span style="display:inline-flex;align-items:center;gap:6px;padding:11px 24px;border-radius:9999px;background:#c2654a;color:#fff;font-size:14px;font-weight:600;">${escapeHtml(b.buttonLabel)} →</span>`
+        : '';
+      const img = b.image ? `<img src="${escapeHtml(b.image)}" alt="${escapeHtml(b.title || 'Bloc')}" style="width:100%;height:100%;object-fit:cover;object-position:top;border-radius:12px;display:block;" />` : '';
+      const text = `<div style="flex:1;min-width:0;">${title}${desc}${btn}</div>`;
+
+      const bg = b.backgroundType === 'image' && b.backgroundImage
+        ? `<div style="position:absolute;inset:0;background:url('${escapeHtml(b.backgroundImage)}') center/cover;opacity:.18;"></div>`
+        : b.backgroundType === 'texture'
+          ? `<div style="position:absolute;inset:0;background-image:radial-gradient(rgba(0,0,0,.08) 1.5px,transparent 1.5px);background-size:16px 16px;"></div>`
+          : '';
+
+      let inner: string;
+      if (b.layout === 'overlay' && b.image) {
+        inner = `<div style="position:relative;border-radius:16px;overflow:hidden;height:320px;">${img}<div style="position:absolute;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;text-align:center;padding:32px;color:#fff;"><div style="max-width:640px;">${title}${desc}${btn}</div></div></div>`;
+      } else if (b.layout === 'center') {
+        inner = `<div style="text-align:center;max-width:720px;margin:0 auto;">${title}${desc}${btn}${b.image ? `<div style="margin-top:20px;height:280px;border-radius:12px;overflow:hidden;">${img}</div>` : ''}</div>`;
+      } else {
+        const reverse = b.layout === 'right';
+        inner = `<div style="display:flex;gap:32px;align-items:center;flex-direction:${reverse ? 'row-reverse' : 'row'};flex-wrap:wrap;">${b.image ? `<div style="flex:0 0 44%;min-width:240px;height:260px;border-radius:12px;overflow:hidden;">${img}</div>` : ''}${text}</div>`;
+      }
+
+      return `<section style="padding:56px 24px;"><div style="max-width:1200px;margin:0 auto;position:relative;border:1px solid rgba(0,0,0,.08);border-radius:18px;background:#fff;overflow:hidden;"><div style="position:relative;padding:36px;">${bg}${inner}</div></div></section>`;
+    })
+    .join('');
+}
 
 // ============================================================
 // Rendu d'aperçu pour les thèmes.
@@ -146,6 +194,7 @@ export interface PreviewDocumentInput {
   pages: Record<string, string>;
   homeKey?: string;
   title?: string;
+  customBlocksHtml?: string;
 }
 
 /**
@@ -157,6 +206,7 @@ export function buildThemePreviewDocument({
   pages,
   homeKey = 'home',
   title = 'Aperçu du thème',
+  customBlocksHtml = '',
 }: PreviewDocumentInput): string {
   const render = (c?: string) => renderPreviewContent(c || '');
   const headTags = render(pages.head);
@@ -165,7 +215,7 @@ export function buildThemePreviewDocument({
   const mainKey = pages[homeKey] !== undefined ? homeKey : (pages.home !== undefined ? 'home' : Object.keys(pages)[0]);
   const mainHtml = render(mainKey ? pages[mainKey] : '');
 
-  const body = `${headerHtml}<main>${mainHtml || '<p style="padding:40px;font:14px sans-serif;color:#999;">Cette page est vide</p>'}</main>${footerHtml}`;
+  const body = `${headerHtml}<main>${mainHtml || '<p style="padding:40px;font:14px sans-serif;color:#999;">Cette page est vide</p>'}${customBlocksHtml}</main>${footerHtml}`;
 
   return `<!DOCTYPE html>
 <html lang="fr">

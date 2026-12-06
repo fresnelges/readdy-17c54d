@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import ThemePreviewFrame from '@/components/feature/ThemePreviewFrame';
-import { buildThemePreviewDocument } from '@/lib/themePreviewRender';
+import { buildThemePreviewDocument, renderCustomBlocksPreviewHtml } from '@/lib/themePreviewRender';
+import type { CustomHomeBlock } from '@/lib/homeBlocks';
 
 interface ThemePreviewModalProps {
   themeId: number;
   title: string;
   stylesheet: string;
+  customBlocks?: CustomHomeBlock[];
   onClose: () => void;
 }
 
@@ -24,7 +26,7 @@ const LAYOUT_PAGES = new Set(['head', 'header', 'navmenu', 'footer', 'head_tags'
  * (accueil, produits, contact…), avec boutons précédent/suivant,
  * rechargement et sélecteur de largeur d'écran.
  */
-export default function ThemePreviewModal({ themeId, title, stylesheet, onClose }: ThemePreviewModalProps) {
+export default function ThemePreviewModal({ themeId, title, stylesheet, customBlocks, onClose }: ThemePreviewModalProps) {
   const [pages, setPages] = useState<Record<string, string>>({});
   const [pageList, setPageList] = useState<PageEntry[]>([]);
   const [activeKey, setActiveKey] = useState('');
@@ -69,12 +71,13 @@ export default function ThemePreviewModal({ themeId, title, stylesheet, onClose 
 
   // Reconstruit le document uniquement quand la page active change (perf).
   const documentHtml = useMemo(() => {
+    const customBlocksHtml = activeKey === 'home' ? renderCustomBlocksPreviewHtml(customBlocks) : '';
     if (!activeKey || pages[activeKey] === undefined) return '';
     if (LAYOUT_PAGES.has(activeKey)) {
-      return buildThemePreviewDocument({ stylesheet: stylesheet || '', pages: { home: pages[activeKey] }, homeKey: 'home', title: `Aperçu — ${title}` });
+      return buildThemePreviewDocument({ stylesheet: stylesheet || '', pages: { home: pages[activeKey] }, homeKey: 'home', title: `Aperçu — ${title}`, customBlocksHtml });
     }
-    return buildThemePreviewDocument({ stylesheet: stylesheet || '', pages, homeKey: activeKey, title: `Aperçu — ${title}` });
-  }, [activeKey, pages, stylesheet, title]);
+    return buildThemePreviewDocument({ stylesheet: stylesheet || '', pages, homeKey: activeKey, title: `Aperçu — ${title}`, customBlocksHtml });
+  }, [activeKey, pages, stylesheet, title, customBlocks]);
 
   const currentIndex = pageList.findIndex((p) => p.key === activeKey);
   const goPrev = () => { if (currentIndex > 0) setActiveKey(pageList[currentIndex - 1].key); };

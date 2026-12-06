@@ -35,6 +35,8 @@ import { isBlockSchema, serializeBlockSchema } from '@/lib/themeBlocks';
 import { convertHtmlToBlocks } from '@/lib/htmlToBlocksAi';
 import { PAGE_DEFS, type PageDef } from '@/lib/themePageDefs';
 import { downloadThemeCodeTagsFile, CODE_TAGS_FILE_NAME } from '@/lib/themeCodeTagsFile';
+import CustomBlocksManager from '@/pages/dashboard/home-blocks/components/CustomBlocksManager';
+import { normalizeCustomBlocks, type CustomHomeBlock } from '@/lib/homeBlocks';
 
 // ============ TYPES ============
 interface ThemeCategory {
@@ -565,6 +567,9 @@ export default function ThemeBuilderPage() {
   // Theme contenu + paramettre (Zifek compatibility)
   const [themeContenu, setThemeContenu] = useState<ThemeContenu | null>(null);
   const [themeParamettre, setThemeParamettre] = useState<ThemeParamettre | null>(null);
+  const [themeCustomBlocks, setThemeCustomBlocks] = useState<CustomHomeBlock[]>([]);
+  const [savingCustomBlocks, setSavingCustomBlocks] = useState(false);
+  const [customBlocksSaved, setCustomBlocksSaved] = useState(false);
   const [savingContenu, setSavingContenu] = useState(false);
   const [contenuSaved, setContenuSaved] = useState(false);
   const [versionRestoreKey, setVersionRestoreKey] = useState(0);
@@ -839,6 +844,8 @@ export default function ThemeBuilderPage() {
 
     await fetchThemePages(theme.id);
     await fetchThemeContenuParamettre(theme.id);
+    setThemeCustomBlocks(normalizeCustomBlocks(theme.custom_blocks));
+    setCustomBlocksSaved(false);
     setContenuSaved(false);
     setTimeout(() => ensureThemeHasAllPages(theme.id), 200);
   };
@@ -934,6 +941,22 @@ export default function ThemeBuilderPage() {
       setTimeout(() => setThemeSaved(false), 2000);
     } catch { /* */ } finally {
       setSavingTheme(false);
+    }
+  };
+
+  const handleSaveCustomBlocks = async (blocks: CustomHomeBlock[]) => {
+    if (!editingTheme) return;
+    setSavingCustomBlocks(true);
+    try {
+      const normalized = normalizeCustomBlocks(blocks);
+      await supabase.from('sitewebtheme').update({ custom_blocks: normalized }).eq('id', editingTheme.id);
+      setThemeCustomBlocks(normalized);
+      setEditingTheme((prev) => (prev ? { ...prev, custom_blocks: normalized } : prev));
+      setThemes((prev) => prev.map((t) => (t.id === editingTheme.id ? { ...t, custom_blocks: normalized } : t)));
+      setCustomBlocksSaved(true);
+      setTimeout(() => setCustomBlocksSaved(false), 2000);
+    } finally {
+      setSavingCustomBlocks(false);
     }
   };
 
@@ -2700,6 +2723,14 @@ Réponds UNIQUEMENT avec l'objet JSON, pas de texte avant ou après.`;
                       />
                     </div>
 
+                    {/* ===== Blocs personnalisés du thème ===== */}
+                    <CustomBlocksManager
+                      customBlocks={themeCustomBlocks}
+                      saving={savingCustomBlocks}
+                      saved={customBlocksSaved}
+                      onSave={handleSaveCustomBlocks}
+                    />
+
                     {/* ===== Contenu du menu (sitewebthemecontenu) ===== */}
                     <div className="p-4 rounded-lg border border-foreground-300/60 bg-background-100/50">
                       <div className="flex items-center gap-2 mb-3">
@@ -2957,6 +2988,28 @@ Réponds UNIQUEMENT avec l'objet JSON, pas de texte avant ou après.`;
                               <p className={`mt-2 mb-1 text-[11px] px-3 py-1.5 rounded-md ${blockConvertMsg.startsWith('✓') ? 'bg-accent-50 text-accent-800' : 'bg-secondary-50 text-secondary-800'}`}>
                                 {blockConvertMsg}
                               </p>
+                            )}
+                            {themeCustomBlocks.length > 0 && (
+                              <div className="flex items-center gap-1.5 flex-wrap p-2 rounded-lg bg-background-100/70 border border-background-200/70">
+                                <span className="text-[10px] font-semibold uppercase tracking-wider text-foreground-400">
+                                  <i className="ri-layout-masonry-line mr-1"></i>Insérer un bloc
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => { setPageContent((prev) => prev + '\n{{custom_blocks}}'); setPageDirty(true); }}
+                                  className="px-2 py-1 rounded-full bg-primary-50 text-primary-700 text-[11px] font-medium hover:bg-primary-100 transition-colors cursor-pointer whitespace-nowrap"
+                                  title="Insérer tous les blocs personnalisés"
+                                >{'{{custom_blocks}}'}</button>
+                                {themeCustomBlocks.map((b) => (
+                                  <button
+                                    key={b.id}
+                                    type="button"
+                                    onClick={() => { setPageContent((prev) => prev + '\n' + '{{custom_block id="' + b.id + '"}}'); setPageDirty(true); }}
+                                    className="px-2 py-1 rounded-full bg-secondary-50 text-secondary-700 text-[11px] font-medium hover:bg-secondary-100 transition-colors cursor-pointer whitespace-nowrap max-w-[160px] truncate"
+                                    title={b.title || b.id}
+                                  >{b.title || b.id}</button>
+                                ))}
+                              </div>
                             )}
                             {pageEditMode === 'blocks' ? (
                               <PageBlockEditor
@@ -3491,6 +3544,7 @@ Réponds UNIQUEMENT avec l'objet JSON, pas de texte avant ou après.`;
           themeId={previewTheme.id}
           title={previewTheme.titre || 'Sans nom'}
           stylesheet={previewTheme.stylesheet || ''}
+          customBlocks={normalizeCustomBlocks(previewTheme.custom_blocks)}
           onClose={() => setPreviewTheme(null)}
         />
       )}

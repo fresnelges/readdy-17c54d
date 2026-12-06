@@ -545,8 +545,8 @@ export default function ProductsPage() {
           }
         }
       } catch { /* best-effort */ }
-    } catch {
-      // silent
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Suppression impossible. Réessayez.');
     }
   };
 

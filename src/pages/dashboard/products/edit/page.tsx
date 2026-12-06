@@ -5,7 +5,7 @@ import { supabase } from '@/lib/supabase';
 import { useAuth, isSuperAdmin } from '@/hooks/useAuth';
 import { getCommerceId } from '@/lib/ownership';
 import { normalizeCurrency } from '@/lib/currency';
-import { uploadDigitalFile, DIGITAL_FILE_LIMIT_LABEL } from '@/hooks/useUpload';
+import { uploadDigitalFile, uploadMediaFile, DIGITAL_FILE_LIMIT_LABEL } from '@/hooks/useUpload';
 import {
   listAccessForProduct,
   listZifekClientsByIds,
@@ -121,7 +121,9 @@ export default function EditProductPage() {
   const [costPrice, setCostPrice] = useState('');
   const [discountEnabled, setDiscountEnabled] = useState(false);
   const [discountPrice, setDiscountPrice] = useState('');
-  const [mediaUrl, setMediaUrl] = useState('');
+  const [mediaList, setMediaList] = useState<{ url: string; type: string }[]>([]);
+  const [mediaUploading, setMediaUploading] = useState(false);
+  const mediaFileRef = useRef<HTMLInputElement>(null);
   const [seoTitle, setSeoTitle] = useState('');
   const [seoDescription, setSeoDescription] = useState('');
   const [seoKeywords, setSeoKeywords] = useState('');
@@ -192,7 +194,7 @@ export default function EditProductPage() {
         setCostPrice(product.cost_price != null ? String(product.cost_price) : '');
         setDiscountEnabled(product.discount_enabled || false);
         setDiscountPrice(product.discount_price ? String(product.discount_price) : '');
-        if (product.media && product.media.length > 0) setMediaUrl(product.media[0].url || '');
+        setMediaList(Array.isArray(product.media) ? (product.media as { url: string; type: string }[]).filter((m) => m && m.url) : []);
         setSeoTitle(product.seo_title || '');
         setSeoDescription(product.seo_description || '');
         setSeoKeywords(product.seo_keywords || '');
@@ -334,6 +336,31 @@ export default function EditProductPage() {
     }
   };
 
+  const handleAddMediaFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    if (mediaFileRef.current) mediaFileRef.current.value = '';
+    if (files.length === 0) return;
+    setMediaUploading(true);
+    setMsg(null);
+    try {
+      const urls: string[] = [];
+      for (const file of files) {
+        // eslint-disable-next-line no-await-in-loop
+        const url = await uploadMediaFile(file, 'products');
+        urls.push(url);
+      }
+      setMediaList((prev) => [...prev, ...urls.map((url) => ({ url, type: 'image' }))]);
+    } catch (err: unknown) {
+      setMsg({ type: 'error', text: err instanceof Error ? err.message : "Erreur lors du téléversement de l'image" });
+    } finally {
+      setMediaUploading(false);
+    }
+  };
+
+  const handleRemoveMedia = (index: number) => {
+    setMediaList((prev) => prev.filter((_, i) => i !== index));
+  };
+
   // ── Accès clients (produits digitaux) ─────────────────────────────
   const loadAccess = useCallback(async () => {
     if (!productId) return;
@@ -435,7 +462,7 @@ export default function EditProductPage() {
     setMsg(null);
 
     try {
-      const media: { url: string; type: string }[] = mediaUrl.trim() ? [{ url: mediaUrl.trim(), type: 'image' }] : [];
+      const media: { url: string; type: string }[] = mediaList.filter((m) => m && m.url);
 
       let productUpdate = supabase.from('product_items').update({
         name: name.trim(),
@@ -677,17 +704,37 @@ export default function EditProductPage() {
           </div>
 
           <div>
-            <label className="block text-sm font-semibold text-foreground-800 mb-1.5">{t('prf.image_url', { defaultValue: 'Image (URL)' })}</label>
-            <input type="url" value={mediaUrl} onChange={(e) => setMediaUrl(e.target.value)}
-              className="w-full px-3 py-2.5 bg-background-50 border border-background-200/70 rounded-lg text-sm text-foreground-900 focus:outline-none focus:border-primary-300 transition-colors" />
-            <button type="button" onClick={() => setLibraryOpen(true)} className="mt-2 inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-secondary-50 text-secondary-700 text-xs font-semibold whitespace-nowrap hover:bg-secondary-100 transition-colors cursor-pointer">
-              <i className="ri-image-2-line"></i> Choisir depuis la médiathèque
-            </button>
+            <label className="block text-sm font-semibold text-foreground-800 mb-1.5">Médias du produit</label>
+            <p className="text-[11px] text-foreground-400 mb-2">Ajoutez plusieurs photos, réorganisez-les ou supprimez les anciennes. Formats acceptés : JPG, PNG, WEBP, GIF.</p>
+            <input ref={mediaFileRef} type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/avif" multiple className="hidden" onChange={handleAddMediaFiles} />
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="button" onClick={() => mediaFileRef.current?.click()} disabled={mediaUploading}
+                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-primary-50 text-primary-700 text-xs font-semibold whitespace-nowrap hover:bg-primary-100 transition-colors cursor-pointer disabled:opacity-50">
+                {mediaUploading ? <i className="ri-loader-4-line animate-spin"></i> : <i className="ri-upload-2-line"></i>}
+                Ajouter des images
+              </button>
+              <button type="button" onClick={() => setLibraryOpen(true)}
+                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-secondary-50 text-secondary-700 text-xs font-semibold whitespace-nowrap hover:bg-secondary-100 transition-colors cursor-pointer">
+                <i className="ri-image-2-line"></i> Médiathèque
+              </button>
+              <span className="text-xs text-foreground-400">{mediaList.length} média{mediaList.length > 1 ? 's' : ''}</span>
+            </div>
           </div>
 
-          {mediaUrl && (
-            <div className="w-24 h-24 rounded-lg border border-background-200/70 overflow-hidden bg-background-100">
-              <img src={mediaUrl} alt="Aperçu" className="w-full h-full object-cover" onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }} />
+          {mediaList.length > 0 && (
+            <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-3">
+              {mediaList.map((m, index) => (
+                <div key={`${m.url}-${index}`} className="relative aspect-square rounded-lg border border-background-200/70 overflow-hidden bg-background-100 group">
+                  <img src={m.url} alt={`Média ${index + 1}`} className="w-full h-full object-cover" onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }} />
+                  {index === 0 && (
+                    <span className="absolute top-1 left-1 px-1.5 py-0.5 bg-primary-500 text-background-50 rounded text-[10px] font-medium">Couverture</span>
+                  )}
+                  <button type="button" onClick={() => handleRemoveMedia(index)} title="Supprimer cette image"
+                    className="absolute top-1 right-1 w-6 h-6 flex items-center justify-center rounded-full bg-red-500 text-white shadow-sm opacity-90 hover:opacity-100 transition-opacity cursor-pointer">
+                    <i className="ri-delete-bin-line text-[11px]"></i>
+                  </button>
+                </div>
+              ))}
             </div>
           )}
 
@@ -1062,9 +1109,16 @@ export default function EditProductPage() {
         isOpen={libraryOpen}
         onClose={() => setLibraryOpen(false)}
         ownerId={getCommerceId(user)}
-        onSelect={(urls) => { if (urls[0]) setMediaUrl(urls[0]); }}
-        multi={false}
-        initialSelected={mediaUrl ? [mediaUrl] : []}
+        onSelect={(urls) => {
+          if (urls.length === 0) return;
+          setMediaList((prev) => {
+            const existing = new Set(prev.map((m) => m.url));
+            const additions = urls.filter((u) => !existing.has(u)).map((url) => ({ url, type: 'image' }));
+            return [...prev, ...additions];
+          });
+        }}
+        multi
+        initialSelected={mediaList.map((m) => m.url)}
       />
     </div>
   );
