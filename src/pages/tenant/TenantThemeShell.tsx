@@ -7,6 +7,7 @@ import { getStoreCapabilities } from '@/lib/accountType';
 import TemplateRenderer from '@/components/feature/TemplateRenderer';
 import TenantNavbar from './TenantNavbar';
 import TenantFooter from './TenantFooter';
+import TenantSocialBar from './TenantSocialBar';
 import TenantSidebar from './TenantSidebar';
 import ChatLiveWidget from '@/components/feature/ChatLiveWidget';
 import TenantPwaBridge from '@/components/feature/TenantPwaBridge';
@@ -174,6 +175,9 @@ export default function TenantThemeShell({ children }: TenantThemeShellProps) {
         </Link>
       )}
 
+      {/* Le thème fournit son propre pied de page : on ajoute malgré tout la
+          barre des réseaux sociaux du commerce pour qu'elle reste visible. */}
+      {hasFooter && <TenantSocialBar />}
       {hasFooter ? <TemplateRenderer content={pages.footer.content} /> : <TenantFooter />}
 
       {/* Barre latérale : accès rapide aux sections (dont Hébergements) */}

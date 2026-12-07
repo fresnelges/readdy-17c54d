@@ -1279,7 +1279,57 @@ export function useSuperStats(params: Params, commerces: CommerceOption[]) {
       });
 
       // ── Derniers visiteurs ─────────────────────────────────
-      const recentVisits: RecentVisit[] = (allRows as (VisitRow & { __kind: string })[])
+      // ⚠️ Les tables historiques (`visitesiteweb`, `visiteproduitsiteweb`…)
+      // enregistrent une colonne `ip` VIDE depuis le navigateur : impossible
+      // de connaître l'IP réelle côté client. C'est pourquoi tous les
+      // visiteurs s'affichaient avec la même valeur (« Non géolocalisée »).
+      // La VRAIE IP est captée côté serveur par l'Edge Function
+      // `theme-visit-track` et stockée dans `theme_page_visits`. On construit
+      // donc la liste à partir de cette table, puis on complète avec les
+      // anciennes lignes qui auraient une IP exploitable.
+      const themeKindLabel = (path: string | null | undefined): string => {
+        const { kind } = parseVisitKind(path);
+        switch (kind) {
+          case 'product': return 'Page produit';
+          case 'service': return 'Page service';
+          case 'booking': return 'Réservation';
+          case 'form': return 'Formulaire';
+          case 'hebergement': return 'Hébergement';
+          default: return 'Site web';
+        }
+      };
+
+      const themeRecent: RecentVisit[] = themePeriodViews
+        .filter((row) => row.created_at)
+        .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))
+        .slice(0, 12)
+        .map((row, index) => ({
+          id: `theme-${row.boutique_id ?? 0}-${index}`,
+          kind: themeKindLabel(row.path),
+          boutique: commerceNameById.get(row.boutique_id ?? 0) || 'Boutique',
+          ip: maskIp(row.ip),
+          date: String(row.created_at),
+          source: row.source,
+        }));
+
+      const legacyWithIp: RecentVisit[] = (allRows as (VisitRow & { __kind: string })[])
+        .filter((row) => row.date && row.ip && row.ip.trim())
+        .sort((a, b) => String(b.date).localeCompare(String(a.date)))
+        .map((row, index) => ({
+          id: `${row.__kind}-${row.id}-${index}`,
+          kind: KIND_BY_TABLE[row.__kind] || 'Visite',
+          boutique: row.boutique_nom || row.boutique
+            || commerceNameById.get(row.boutique_id ?? 0)
+            || 'Accueil Zifek',
+          ip: maskIp(row.ip),
+          date: String(row.date),
+          source: row.source,
+        }));
+
+      // Repli : si aucune IP réelle n'est encore disponible (période sans
+      // suivi de thème), on garde les anciennes lignes pour ne pas vider la
+      // carte « Derniers visiteurs ».
+      const legacyFallback: RecentVisit[] = (allRows as (VisitRow & { __kind: string })[])
         .filter((row) => row.date)
         .sort((a, b) => String(b.date).localeCompare(String(a.date)))
         .slice(0, 12)
@@ -1293,6 +1343,12 @@ export function useSuperStats(params: Params, commerces: CommerceOption[]) {
           date: String(row.date),
           source: row.source,
         }));
+
+      const recentVisits: RecentVisit[] = (themeRecent.length > 0 || legacyWithIp.length > 0)
+        ? [...themeRecent, ...legacyWithIp]
+            .sort((a, b) => String(b.date).localeCompare(String(a.date)))
+            .slice(0, 12)
+        : legacyFallback;
 
       // ── Géolocalisation (pays / villes) ────────────────────
       let geo = await loadGeo(siteIds, startIso, endIso);

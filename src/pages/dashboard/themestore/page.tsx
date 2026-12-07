@@ -1854,7 +1854,7 @@ export default function ThemeStorePage() {
           <p className="text-foreground-600">Aucun thème trouvé</p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 2xl:grid-cols-4 gap-5">
+        <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-4">
           {/* Carte « Design natif » : aucun thème, le site utilise la charte du commerce */}
           <div
             className={`bg-background-50 border rounded-lg overflow-hidden transition-all flex flex-col ${
@@ -1863,11 +1863,11 @@ export default function ThemeStorePage() {
                 : 'border-background-200/70 hover:border-background-300/60'
             }`}
           >
-            <div className="relative h-48 overflow-hidden bg-gradient-to-br from-background-100 via-background-50 to-secondary-50 flex items-center justify-center">
+            <div className="relative h-32 overflow-hidden bg-gradient-to-br from-background-100 via-background-50 to-secondary-50 flex items-center justify-center">
               <div className="flex items-center gap-2">
-                <span className="w-10 h-10 rounded-lg bg-primary-500"></span>
-                <span className="w-10 h-10 rounded-lg bg-accent-500"></span>
-                <span className="w-10 h-10 rounded-lg bg-secondary-500"></span>
+                <span className="w-7 h-7 rounded-md bg-primary-500"></span>
+                <span className="w-7 h-7 rounded-md bg-accent-500"></span>
+                <span className="w-7 h-7 rounded-md bg-secondary-500"></span>
               </div>
               <span className="absolute top-3 left-3 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-background-50/90 text-foreground-700 backdrop-blur-sm">
                 Inclus
@@ -1878,7 +1878,7 @@ export default function ThemeStorePage() {
                 </span>
               )}
             </div>
-            <div className="p-4 flex flex-col flex-1">
+            <div className="p-3 flex flex-col flex-1">
               <h3 className="text-sm font-semibold text-foreground-900 mb-1">Design natif Zifek</h3>
               <p className="text-xs text-foreground-500 leading-relaxed mb-4 flex-1 line-clamp-2">
                 La vitrine intégrée : rapide, responsive, et aux couleurs de votre charte graphique.
@@ -1922,7 +1922,7 @@ export default function ThemeStorePage() {
                 }`}
               >
                 {/* Preview image from DB */}
-                <div className="relative h-48 bg-background-100 overflow-hidden">
+                <div className="relative h-32 bg-background-100 overflow-hidden">
                   <img
                     src={theme.imagecouverture}
                     alt={theme.titre}
@@ -1969,7 +1969,7 @@ export default function ThemeStorePage() {
                 </div>
 
                 {/* Content */}
-                <div className="p-4 flex flex-col flex-1">
+                <div className="p-3 flex flex-col flex-1">
                   <h3 className="text-sm font-semibold text-foreground-900 mb-1">{theme.titre}</h3>
                   <p className="text-xs text-foreground-500 leading-relaxed mb-4 flex-1 line-clamp-2">
                     {safeDescription(theme.description)}

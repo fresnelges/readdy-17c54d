@@ -10,7 +10,7 @@ import {
 } from '@/pages/association/sections';
 import { supabase } from '@/lib/supabase';
 import { avatarOr } from '@/lib/defaultImages';
-import { appMeta, appPath, type InstallableApp } from '@/lib/installableApps';
+import { appMeta, type InstallableApp } from '@/lib/installableApps';
 
 // ─────────────────────────────────────────────────────────────
 // Espace association (typecompte = 80).
@@ -113,8 +113,12 @@ export default function AssociationLayout() {
     });
   };
 
+  // Toutes les applications installées s'ouvrent DANS l'espace association
+  // (jamais /dashboard) pour que l'utilisateur ne change pas d'univers.
   const installedAppPath = (nompage: string) =>
-    nompage === 'sportteam' ? '/association/sportteam' : appPath(nompage);
+    nompage === 'sportteam' ? '/association/sportteam'
+      : nompage === 'gksimulator' ? '/association/gksimulator'
+        : `/association/${nompage}`;
 
   const isActive = (to: string) =>
     to === '/association'

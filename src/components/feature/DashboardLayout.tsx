@@ -794,6 +794,12 @@ export default function DashboardLayout() {
     }
     if (Number(user.typecompte) === TYPE_COMPTE_CLIENT) {
       navigate('/mon-compte', { replace: true });
+      return;
+    }
+    // Un compte association ne doit jamais rester dans le tableau de bord
+    // commerçant : toutes ses pages sont accessibles sous /association.
+    if (isAssociationAccount(user.typecompte)) {
+      navigate('/association', { replace: true });
     }
   }, [user, navigate]);
 
@@ -925,6 +931,12 @@ export default function DashboardLayout() {
   // Sécurité d'affichage : un compte client ne voit jamais l'interface marchand
   // pendant le temps de la redirection (aucun flash du menu dashboard).
   if (Number(user.typecompte) === TYPE_COMPTE_CLIENT) {
+    return null;
+  }
+
+  // Un compte association ne voit jamais l'interface marchande : on évite
+  // tout flash du menu dashboard pendant la redirection vers /association.
+  if (isAssociationAccount(user.typecompte)) {
     return null;
   }
 

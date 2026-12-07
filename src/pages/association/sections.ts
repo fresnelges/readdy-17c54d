@@ -498,10 +498,10 @@ export const ASSOC_NAV_GROUPS: AssocNavGroup[] = [
     icon: 'ri-megaphone-line',
     items: [
       { key: 'annonces', label: 'Annonces & circulaires', icon: 'ri-notification-3-line', to: '/association/communication' },
-      { key: 'clients', label: 'Clients & communication', icon: 'ri-contacts-book-2-line', to: '/dashboard/customers' },
-      { key: 'messages', label: 'Messages', icon: 'ri-chat-3-line', to: '/dashboard/messages' },
-      { key: 'besoins', label: 'Besoins', icon: 'ri-hand-heart-line', to: '/dashboard/besoins' },
-      { key: 'evenements', label: 'Événements', icon: 'ri-calendar-event-line', to: '/dashboard/events' },
+      { key: 'clients', label: 'Clients & communication', icon: 'ri-contacts-book-2-line', to: '/association/customers' },
+      { key: 'messages', label: 'Messages', icon: 'ri-chat-3-line', to: '/association/messages' },
+      { key: 'besoins', label: 'Besoins', icon: 'ri-hand-heart-line', to: '/association/besoins' },
+      { key: 'evenements', label: 'Événements', icon: 'ri-calendar-event-line', to: '/association/events' },
     ],
   },
   {
@@ -519,10 +519,10 @@ export const ASSOC_NAV_GROUPS: AssocNavGroup[] = [
     label: 'Mon site internet',
     icon: 'ri-global-line',
     items: [
-      { key: 'siteweb', label: 'Mon siteweb', icon: 'ri-global-line', to: '/dashboard/mon-siteweb' },
-      { key: 'blog', label: 'Blog', icon: 'ri-article-line', to: '/dashboard/blog' },
-      { key: 'temoignage', label: 'Mon témoignage', icon: 'ri-chat-quote-line', to: '/dashboard/temoignages' },
-      { key: 'mylinks', label: 'Statistiques MyLinks', icon: 'ri-bar-chart-box-line', to: '/dashboard/mylinks-stats' },
+      { key: 'siteweb', label: 'Mon siteweb', icon: 'ri-global-line', to: '/association/mon-siteweb' },
+      { key: 'blog', label: 'Blog', icon: 'ri-article-line', to: '/association/blog' },
+      { key: 'temoignage', label: 'Mon témoignage', icon: 'ri-chat-quote-line', to: '/association/temoignages' },
+      { key: 'mylinks', label: 'Statistiques MyLinks', icon: 'ri-bar-chart-box-line', to: '/association/mylinks-stats' },
       { key: 'themestore', label: 'ThemeStore', icon: 'ri-palette-line', to: '/association/themestore' },
     ],
   },
@@ -531,9 +531,9 @@ export const ASSOC_NAV_GROUPS: AssocNavGroup[] = [
     label: 'Mon entreprise',
     icon: 'ri-building-4-line',
     items: [
-      { key: 'entreprise', label: 'Mon entreprise', icon: 'ri-organization-chart', to: '/dashboard/core' },
+      { key: 'entreprise', label: 'Mon entreprise', icon: 'ri-organization-chart', to: '/association/core' },
       { key: 'utilisateurs', label: "Gestion d'utilisateurs", icon: 'ri-user-settings-line', to: '/association/users' },
-      { key: 'journal', label: "Journal d'activité", icon: 'ri-history-line', to: '/dashboard/journal' },
+      { key: 'journal', label: "Journal d'activité", icon: 'ri-history-line', to: '/association/journal' },
     ],
   },
   {
@@ -541,10 +541,10 @@ export const ASSOC_NAV_GROUPS: AssocNavGroup[] = [
     label: 'Contenus & réglages',
     icon: 'ri-settings-3-line',
     items: [
-      { key: 'medias', label: 'Médias', icon: 'ri-image-line', to: '/dashboard/media' },
-      { key: 'documents', label: 'Documents', icon: 'ri-file-text-line', to: '/dashboard/documents' },
-      { key: 'stockage', label: 'Stockage', icon: 'ri-database-2-line', to: '/dashboard/storage' },
-      { key: 'parametres', label: 'Paramètres', icon: 'ri-settings-3-line', to: '/dashboard/settings' },
+      { key: 'medias', label: 'Médias', icon: 'ri-image-line', to: '/association/media' },
+      { key: 'documents', label: 'Documents', icon: 'ri-file-text-line', to: '/association/documents' },
+      { key: 'stockage', label: 'Stockage', icon: 'ri-database-2-line', to: '/association/storage' },
+      { key: 'parametres', label: 'Paramètres', icon: 'ri-settings-3-line', to: '/association/settings' },
     ],
   },
   {
@@ -552,7 +552,7 @@ export const ASSOC_NAV_GROUPS: AssocNavGroup[] = [
     label: 'Croissance & outils',
     icon: 'ri-line-chart-line',
     items: [
-      { key: 'statistiques', label: 'Statistiques', icon: 'ri-line-chart-line', to: '/dashboard/analytics' },
+      { key: 'statistiques', label: 'Statistiques', icon: 'ri-line-chart-line', to: '/association/analytics' },
       { key: 'sportteam', label: 'SPORT TEAM', icon: 'ri-basketball-line', to: '/association/sportteam' },
       { key: 'gksimulator', label: 'GK Simulator', icon: 'ri-line-chart-line', to: '/association/gksimulator' },
       { key: 'appstore', label: 'AppStore', icon: 'ri-apps-2-line', to: '/association/appstore' },

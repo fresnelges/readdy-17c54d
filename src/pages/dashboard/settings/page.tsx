@@ -24,8 +24,8 @@ import { convertAccountBalance } from '@/lib/currencySwitch';
 // Ancienne UI « Domaine » conservée mais désactivée (remplacée par <DomainSettings />).
 const DOMAIN_LEGACY_DISABLED = false;
 
-type SettingsTab = 'profile' | 'password' | 'domain' | 'site' | 'pwa' | 'apparence' | 'notifications' | 'assistant' | 'integrations' | 'reseau' | 'monde3d' | 'parrainage' | 'affiliation' | 'maintenance' | 'danger';
-const SETTINGS_TABS: SettingsTab[] = ['profile', 'password', 'domain', 'site', 'pwa', 'apparence', 'notifications', 'assistant', 'integrations', 'reseau', 'monde3d', 'parrainage', 'affiliation', 'maintenance', 'danger'];
+type SettingsTab = 'profile' | 'password' | 'domain' | 'site' | 'pwa' | 'apparence' | 'social' | 'notifications' | 'assistant' | 'integrations' | 'reseau' | 'monde3d' | 'parrainage' | 'affiliation' | 'maintenance' | 'danger';
+const SETTINGS_TABS: SettingsTab[] = ['profile', 'password', 'domain', 'site', 'pwa', 'apparence', 'social', 'notifications', 'assistant', 'integrations', 'reseau', 'monde3d', 'parrainage', 'affiliation', 'maintenance', 'danger'];
 
 function cleanDisplayUrl(url: string): string {
   return url.replace(/^https?:\/\//, '');
@@ -121,6 +121,19 @@ export default function SettingsPage() {
   });
   const [passwordError, setPasswordError] = useState('');
 
+  // ── Réseaux sociaux du commerce (affichés sur le site public) ──
+  const [social, setSocial] = useState({
+    facebook: '',
+    instagram: '',
+    tiktok: '',
+    twitter: '',
+    linkedin: '',
+    youtube: '',
+  });
+  const [savingSocial, setSavingSocial] = useState(false);
+  const [socialError, setSocialError] = useState('');
+  const [socialSaved, setSocialSaved] = useState(false);
+
   // Domain state
   const [domainInput, setDomainInput] = useState('');
   const [hasCustomDomain, setHasCustomDomain] = useState(false);
@@ -138,6 +151,48 @@ export default function SettingsPage() {
   const currentDomain = hasCustomDomain ? domainInput : subdomain;
   const domainApex = domainInput.trim().toLowerCase().replace(/^www\./, '');
   const domainPrefersWww = domainInput.trim().toLowerCase().startsWith('www.');
+
+  // Initialise les liens réseaux sociaux depuis le compte connecté.
+  useEffect(() => {
+    if (!user) return;
+    setSocial({
+      facebook: user.lienfacebook || '',
+      instagram: user.lieninstagram || '',
+      tiktok: user.lientiktok || '',
+      twitter: user.lientwitter || '',
+      linkedin: user.lienlinkedin || '',
+      youtube: user.lienyoutube || '',
+    });
+  }, [user]);
+
+  const handleSaveSocial = async () => {
+    if (!user) return;
+    setSavingSocial(true);
+    setSocialError('');
+    setSocialSaved(false);
+    try {
+      const patch = {
+        lienfacebook: social.facebook.trim(),
+        lieninstagram: social.instagram.trim(),
+        lientiktok: social.tiktok.trim(),
+        lientwitter: social.twitter.trim(),
+        lienlinkedin: social.linkedin.trim(),
+        lienyoutube: social.youtube.trim(),
+      };
+      const { error } = await supabase
+        .from('users')
+        .update(patch)
+        .eq('id', user.id);
+      if (error) throw error;
+      updateUser(patch);
+      setSocialSaved(true);
+      setTimeout(() => setSocialSaved(false), 3000);
+    } catch {
+      setSocialError('L’enregistrement des réseaux sociaux a échoué. Réessayez.');
+    } finally {
+      setSavingSocial(false);
+    }
+  };
 
   // Fetch pays and monnaie lists
   useEffect(() => {
@@ -600,6 +655,7 @@ export default function SettingsPage() {
             { id: 'site' as const, label: 'Site internet', icon: 'ri-store-2-line' },
             { id: 'pwa' as const, label: 'Application', icon: 'ri-smartphone-line' },
             { id: 'apparence' as const, label: t('settings.tab_appearance', { defaultValue: 'Apparence' }), icon: 'ri-palette-line' },
+            { id: 'social' as const, label: 'Réseaux sociaux', icon: 'ri-share-line' },
             { id: 'notifications' as const, label: t('settings.tab_notifications', { defaultValue: 'Notifications' }), icon: 'ri-notification-3-line' },
             { id: 'assistant' as const, label: 'Assistant', icon: 'ri-robot-2-line' },
             { id: 'integrations' as const, label: 'Mes intégrations', icon: 'ri-plug-line' },
@@ -1284,6 +1340,69 @@ export default function SettingsPage() {
                 </div>
               )}
             </div>
+          </div>
+        )}
+
+        {activeTab === 'social' && (
+          <div className="bg-background-50 border border-background-200/70 rounded-lg p-5 md:p-6">
+            <h3 className="text-sm font-semibold text-foreground-700 flex items-center gap-2">
+              <i className="ri-share-line text-primary-600"></i>Réseaux sociaux
+            </h3>
+            <p className="text-xs text-foreground-500 mt-1 mb-5 leading-relaxed">
+              Ajoutez les liens de vos pages. Ils s’affichent automatiquement dans le pied de page
+              de votre site public (« Suivez-nous »), quel que soit le thème utilisé.
+            </p>
+            <div className="space-y-3">
+              {[
+                { key: 'facebook' as const, icon: 'ri-facebook-circle-line', label: 'Facebook', ph: 'https://facebook.com/mapage' },
+                { key: 'instagram' as const, icon: 'ri-instagram-line', label: 'Instagram', ph: 'https://instagram.com/moncompte' },
+                { key: 'tiktok' as const, icon: 'ri-tiktok-line', label: 'TikTok', ph: 'https://tiktok.com/@moncompte' },
+                { key: 'twitter' as const, icon: 'ri-twitter-x-line', label: 'X / Twitter', ph: 'https://x.com/moncompte' },
+                { key: 'linkedin' as const, icon: 'ri-linkedin-box-line', label: 'LinkedIn', ph: 'https://linkedin.com/company/monentreprise' },
+                { key: 'youtube' as const, icon: 'ri-youtube-line', label: 'YouTube', ph: 'https://youtube.com/@machaine' },
+              ].map((s) => (
+                <div key={s.key} className="flex items-center gap-3">
+                  <span className="w-10 h-10 rounded-lg bg-background-100 text-foreground-600 flex items-center justify-center flex-shrink-0">
+                    <i className={`${s.icon} text-lg`}></i>
+                  </span>
+                  <div className="flex-1 min-w-0">
+                    <label className="block text-xs font-medium text-foreground-600 mb-1">{s.label}</label>
+                    <input
+                      type="url"
+                      value={social[s.key]}
+                      onChange={(e) => setSocial((prev) => ({ ...prev, [s.key]: e.target.value }))}
+                      maxLength={200}
+                      placeholder={s.ph}
+                      className="w-full box-border min-w-0 px-3 py-2.5 bg-background-100 border border-background-200/70 rounded-lg text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300 transition-colors"
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+            {socialError && (
+              <p className="text-xs text-red-600 mt-3 flex items-start gap-1">
+                <i className="ri-error-warning-line mt-0.5"></i>
+                <span>{socialError}</span>
+              </p>
+            )}
+            <div className="flex items-center gap-3 mt-5">
+              <button
+                onClick={handleSaveSocial}
+                disabled={savingSocial}
+                className="flex items-center gap-2 px-6 py-2.5 bg-primary-500 text-background-50 rounded-full text-sm font-medium whitespace-nowrap hover:bg-primary-600 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                {savingSocial ? <><i className="ri-loader-4-line animate-spin"></i>Sauvegarde...</> : <><i className="ri-check-line"></i>Enregistrer</>}
+              </button>
+              {socialSaved && (
+                <span className="text-sm text-accent-600 flex items-center gap-1">
+                  <i className="ri-checkbox-circle-line"></i>Réseaux mis à jour
+                </span>
+              )}
+            </div>
+            <p className="text-[11px] text-foreground-400 mt-3 leading-relaxed flex items-start gap-1">
+              <i className="ri-information-line mt-0.5"></i>
+              <span>Seuls les liens commençant par http:// ou https:// sont affichés sur le site.</span>
+            </p>
           </div>
         )}
 
