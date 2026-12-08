@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
 import {
   MEMBERS,
   getCommunityById,
   joinCommunity,
+  listChannels,
   listSearchableCommunities,
   removeMember,
   type Community,
+  type CommunityChannel,
   type CommunityDirectoryItem,
 } from '@/lib/community';
 import { supabase } from '@/lib/supabase';
@@ -39,6 +40,11 @@ export default function CommunitySearchTab({ user }: Props) {
   const [error, setError] = useState('');
   const [busyId, setBusyId] = useState<number | null>(null);
   const [notice, setNotice] = useState('');
+  // Fiche détaillée d'une communauté : elle s'ouvre ICI, dans l'espace
+  // personnel, pour ne jamais renvoyer l'utilisateur vers le site public.
+  const [detail, setDetail] = useState<{ community: Community; memberCount: number; channelCount: number } | null>(null);
+  const [detailChannels, setDetailChannels] = useState<CommunityChannel[]>([]);
+  const [detailLoading, setDetailLoading] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -123,6 +129,19 @@ export default function CommunitySearchTab({ user }: Props) {
       toast('Action impossible pour le moment.');
     } finally {
       setBusyId(null);
+    }
+  };
+
+  const openDetail = async (community: Community, memberCount = 0, channelCount = 0) => {
+    setDetail({ community, memberCount, channelCount });
+    setDetailChannels([]);
+    setDetailLoading(true);
+    try {
+      setDetailChannels(await listChannels(community.id));
+    } catch {
+      setDetailChannels([]);
+    } finally {
+      setDetailLoading(false);
     }
   };
 
@@ -234,12 +253,13 @@ export default function CommunitySearchTab({ user }: Props) {
               ? 'Essayez un autre nom, ou parcourez l’annuaire complet des communautés.'
               : 'Les communautés publiques apparaîtront ici dès leur création.'}
           </p>
-          <Link
-            to="/communautes"
-            className="mt-4 inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full bg-primary-500 text-background-50 text-xs font-semibold whitespace-nowrap no-underline hover:bg-primary-600"
+          <button
+            type="button"
+            onClick={() => void load()}
+            className="mt-4 inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full bg-primary-500 text-background-50 text-xs font-semibold whitespace-nowrap cursor-pointer hover:bg-primary-600"
           >
-            <i className="ri-compass-3-line"></i>Parcourir l’annuaire
-          </Link>
+            <i className="ri-refresh-line"></i>Actualiser la liste
+          </button>
         </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
@@ -285,12 +305,13 @@ export default function CommunitySearchTab({ user }: Props) {
                   </p>
 
                   <div className="mt-2.5 flex items-center gap-1.5">
-                    <Link
-                      to={`/communautes/${community.slug || community.id}`}
-                      className="flex-1 text-center py-2 rounded-full bg-background-100 text-foreground-700 text-[11px] font-semibold whitespace-nowrap no-underline hover:bg-background-200/70"
+                    <button
+                      type="button"
+                      onClick={() => void openDetail(community, memberCount, channelCount)}
+                      className="flex-1 text-center py-2 rounded-full bg-background-100 text-foreground-700 text-[11px] font-semibold whitespace-nowrap cursor-pointer hover:bg-background-200/70"
                     >
                       <i className="ri-eye-line mr-1"></i>Voir
-                    </Link>
+                    </button>
                     {membership ? (
                       <button
                         type="button"
@@ -330,15 +351,137 @@ export default function CommunitySearchTab({ user }: Props) {
           <h3 className="text-sm font-bold font-heading text-foreground-950 mb-2">Mes communautés privées</h3>
           <div className="flex flex-wrap gap-2">
             {Object.values(myCommunities).map((community) => (
-              <Link
+              <button
                 key={community.id}
-                to={`/communautes/${community.slug || community.id}`}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-full bg-background-50 border border-background-200/70 text-xs font-medium text-foreground-700 whitespace-nowrap no-underline hover:bg-background-100"
+                type="button"
+                onClick={() => void openDetail(community)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-full bg-background-50 border border-background-200/70 text-xs font-medium text-foreground-700 whitespace-nowrap cursor-pointer hover:bg-background-100"
               >
                 <i className="ri-lock-line text-[11px]"></i>
                 {community.name}
-              </Link>
+              </button>
             ))}
+          </div>
+        </div>
+      )}
+      {detail && (
+        <div className="fixed inset-0 z-[75] flex items-end justify-center p-0 sm:items-center sm:p-4">
+          <div className="absolute inset-0 bg-foreground-950/50" onClick={() => setDetail(null)} aria-hidden="true" />
+          <div className="relative max-h-[90vh] w-full overflow-y-auto rounded-t-2xl bg-background-50 sm:max-w-2xl sm:rounded-2xl">
+            <div className="relative h-32 bg-background-100 overflow-hidden">
+              {detail.community.cover ? (
+                <img src={detail.community.cover} alt={detail.community.name} className="h-full w-full object-cover object-top" />
+              ) : (
+                <div className="flex h-full w-full items-center justify-center">
+                  <i className="ri-group-line text-2xl text-foreground-300"></i>
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={() => setDetail(null)}
+                className="absolute right-2.5 top-2.5 flex h-8 w-8 items-center justify-center rounded-full bg-background-50/90 text-foreground-700 cursor-pointer hover:text-foreground-950"
+                title="Fermer"
+              >
+                <i className="ri-close-line"></i>
+              </button>
+            </div>
+
+            <div className="p-4 sm:p-5">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-base font-bold font-heading text-foreground-950">{detail.community.name}</h3>
+                {detail.community.visibility === 'private' && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-secondary-100 px-2 py-0.5 text-[10px] font-semibold text-secondary-900">
+                    <i className="ri-lock-line"></i>Privée
+                  </span>
+                )}
+                <span className="inline-flex items-center gap-1 rounded-full bg-accent-100 px-2 py-0.5 text-[10px] font-semibold text-accent-900">
+                  <i className="ri-coin-line"></i>
+                  {detail.community.access_type === 'paid'
+                    ? `${Number(detail.community.price || 0).toLocaleString('fr-FR')} ${detail.community.currency || ''}`
+                    : 'Gratuit'}
+                </span>
+                {statusBadge(detail.community.id)}
+              </div>
+              <p className="mt-1.5 text-xs leading-relaxed text-foreground-600 whitespace-pre-wrap">
+                {detail.community.description || 'Un espace d’échange autour d’un centre d’intérêt commun.'}
+              </p>
+
+              <div className="mt-3 flex flex-wrap items-center gap-3 text-[11px] text-foreground-500">
+                <span className="inline-flex items-center gap-1">
+                  <i className="ri-user-3-line"></i>
+                  {detail.memberCount} membre{detail.memberCount > 1 ? 's' : ''}
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <i className="ri-chat-3-line"></i>
+                  {detail.channelCount || detailChannels.length} salon{(detail.channelCount || detailChannels.length) > 1 ? 's' : ''}
+                </span>
+              </div>
+
+              <h4 className="mt-4 mb-2 text-[10px] font-semibold uppercase tracking-wider text-foreground-400">
+                Salons de la communauté
+              </h4>
+              <div className="rounded-lg border border-background-200/60 divide-y divide-background-200/50">
+                {detailLoading ? (
+                  <div className="flex items-center justify-center py-6">
+                    <i className="ri-loader-4-line animate-spin text-lg text-foreground-400"></i>
+                  </div>
+                ) : detailChannels.length === 0 ? (
+                  <p className="px-3 py-4 text-[11px] text-foreground-400">Aucun salon pour le moment.</p>
+                ) : (
+                  detailChannels.map((channel) => (
+                    <div key={channel.id} className="flex items-center gap-2 px-3 py-2">
+                      <span className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-md bg-background-100 text-foreground-600">
+                        <i
+                          className={
+                            channel.kind === 'voice'
+                              ? 'ri-mic-line'
+                              : channel.kind === 'announcement'
+                                ? 'ri-megaphone-line'
+                                : 'ri-hashtag'
+                          }
+                        ></i>
+                      </span>
+                      <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground-800">#{channel.name}</span>
+                      <span className="rounded-full bg-background-100 px-2 py-0.5 text-[9px] font-semibold text-foreground-500 whitespace-nowrap">
+                        {channel.kind === 'voice' ? 'Vocal' : channel.kind === 'announcement' ? 'Annonce' : 'Texte'}
+                      </span>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              <div className="mt-4 flex items-center gap-2">
+                {memberships[detail.community.id] ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void leave(detail.community.id, detail.community.name).then(() => setDetail(null));
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-background-100 px-4 py-2.5 text-xs font-semibold text-red-600 whitespace-nowrap cursor-pointer hover:bg-red-50"
+                  >
+                    <i className="ri-logout-box-line"></i>
+                    {memberships[detail.community.id].status === 'pending' ? 'Annuler ma demande' : 'Quitter'}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => void join(detail.community)}
+                    disabled={busyId === detail.community.id}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-primary-500 px-4 py-2.5 text-xs font-semibold text-background-50 whitespace-nowrap cursor-pointer hover:bg-primary-600 disabled:opacity-60"
+                  >
+                    <i className="ri-user-add-line"></i>
+                    {detail.community.visibility === 'private' ? 'Demander à intégrer' : 'Rejoindre'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setDetail(null)}
+                  className="ml-auto rounded-full px-4 py-2.5 text-xs font-medium text-foreground-600 whitespace-nowrap cursor-pointer hover:bg-background-100"
+                >
+                  Fermer
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}

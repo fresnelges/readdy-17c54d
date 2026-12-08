@@ -149,6 +149,16 @@ export interface SuperStats {
   bookingVisits: number;
   formVisits: number;
   hebergementVisits: number;
+  /** Blog : liste des articles. */
+  blogVisits: number;
+  /** Blog : lecture d'un article (toutes pages d'articles). */
+  blogArticleVisits: number;
+  /** Annuaire et serveurs de communautés. */
+  communityVisits: number;
+  /** Documentation, API et plan du site. */
+  documentationVisits: number;
+  /** Toutes les autres pages publiques suivies. */
+  otherPageVisits: number;
   /** Réservations créées sur la période (rendez-vous). */
   bookings: number;
   /** Taux de conversion fiche service → réservation (%). null si aucune vue. */
@@ -255,6 +265,11 @@ const EMPTY_STATS: SuperStats = {
   bookingVisits: 0,
   formVisits: 0,
   hebergementVisits: 0,
+  blogVisits: 0,
+  blogArticleVisits: 0,
+  communityVisits: 0,
+  documentationVisits: 0,
+  otherPageVisits: 0,
   bookings: 0,
   serviceConversion: null,
   productConversion: null,
@@ -342,10 +357,39 @@ function maskIp(ip: string | null | undefined): string {
  * (`theme_page_visits`) : c'est le CHEMIN qui distingue la nature réelle de la
  * page (une fiche /service/:id est un service, /product/:id un produit, etc.).
  */
-type VisitKind = 'product' | 'service' | 'booking' | 'form' | 'hebergement' | 'other';
+type VisitKind =
+  | 'product'
+  | 'service'
+  | 'booking'
+  | 'form'
+  | 'hebergement'
+  | 'blog'
+  | 'blogArticle'
+  | 'community'
+  | 'documentation'
+  | 'other';
 
 function parseVisitKind(path: string | null | undefined): { kind: VisitKind; id: number | null } {
-  const p = (path || '').toLowerCase().split('?')[0];
+  const p = (path || '').toLowerCase().split('?')[0] || '/';
+
+  // Blog des sites : /blog (liste) et /blog/<article> (article).
+  if (p === '/blog' || p.startsWith('/blog/')) {
+    return { kind: /^\/blog\/[^/]+/.test(p) ? 'blogArticle' : 'blog', id: null };
+  }
+  // Annuaire / serveurs de communautés.
+  if (
+    p === '/communaute'
+    || p === '/communautes'
+    || p.startsWith('/communautes/')
+    || p.startsWith('/community/')
+  ) {
+    return { kind: 'community', id: null };
+  }
+  // Documentation, API et plan du site.
+  if (p.startsWith('/documentation') || p.startsWith('/api') || p.startsWith('/plan-du-site')) {
+    return { kind: 'documentation', id: null };
+  }
+
   const m = p.match(/^\/(product|produit|service|annonce|hebergement|booking|forms)(?:\/(\d+))?/);
   if (!m) return { kind: 'other', id: null };
   const seg = m[1];
@@ -857,7 +901,16 @@ export function useSuperStats(params: Params, commerces: CommerceOption[]) {
       // C'est LA source fiable : les tables historiques legacy sont restées
       // vides alors que les vues réelles sont enregistrées ici.
       const themeKindCount: Record<VisitKind, number> = {
-        product: 0, service: 0, booking: 0, form: 0, hebergement: 0, other: 0,
+        product: 0,
+        service: 0,
+        booking: 0,
+        form: 0,
+        hebergement: 0,
+        blog: 0,
+        blogArticle: 0,
+        community: 0,
+        documentation: 0,
+        other: 0,
       };
       const themeProductAgg = new Map<number, { total: number; ips: Set<string> }>();
       const themeServiceAgg = new Map<number, { total: number; ips: Set<string> }>();
@@ -1054,6 +1107,14 @@ export function useSuperStats(params: Params, commerces: CommerceOption[]) {
         if (!key) return;
         dayTotals.set(key, (dayTotals.get(key) || 0) + 1);
       });
+      // Les vues réelles suivies côté serveur (blog, articles, fiches,
+      // communautés, documentation…) doivent aussi apparaître dans le
+      // graphique quotidien, sinon les totaux ne correspondent pas.
+      themePeriodViews.forEach((row) => {
+        const key = dayKey(row.created_at);
+        if (!key) return;
+        dayTotals.set(key, (dayTotals.get(key) || 0) + 1);
+      });
       const visitsByDay = buildDays(startDate, endDate, dayTotals);
 
       // ── Comparatif superposé : période actuelle vs précédente ──
@@ -1141,6 +1202,23 @@ export function useSuperStats(params: Params, commerces: CommerceOption[]) {
         const entry = siteAgg.get(id)!;
         entry.total += 1;
         if (row.ip) entry.ips.add(row.ip);
+      });
+      // Fusion avec le suivi de thème : toute page vue d'un site (accueil,
+      // blog, article, fiche…) compte dans le classement des sites.
+      themePeriodViews.forEach((row) => {
+        if (row.boutique_id == null) return;
+        const id = row.boutique_id;
+        if (!siteAgg.has(id)) {
+          siteAgg.set(id, {
+            total: 0,
+            ips: new Set<string>(),
+            name: commerceNameById.get(id) || `Site #${id}`,
+          });
+        }
+        const entry = siteAgg.get(id)!;
+        entry.total += 1;
+        const ip = (row.ip || '').trim();
+        if (ip) entry.ips.add(ip);
       });
       const topSites: RankItem[] = Array.from(siteAgg.entries())
         .map(([id, data]) => {
@@ -1295,7 +1373,11 @@ export function useSuperStats(params: Params, commerces: CommerceOption[]) {
           case 'booking': return 'Réservation';
           case 'form': return 'Formulaire';
           case 'hebergement': return 'Hébergement';
-          default: return 'Site web';
+          case 'blog': return 'Page blog';
+          case 'blogArticle': return 'Article de blog';
+          case 'community': return 'Communauté';
+          case 'documentation': return 'Documentation';
+          default: return 'Page du site';
         }
       };
 
@@ -1367,12 +1449,13 @@ export function useSuperStats(params: Params, commerces: CommerceOption[]) {
       const traction = await loadTraction(siteIds);
 
       setStats({
-        visitsAllTime: siteAll + prodAll + servAll + landAll,
+        visitsAllTime: siteAll + prodAll + servAll + landAll
+          + themeAllRows.filter((row) => (row.event || 'view') === 'view').length,
         uniqueAllTime: Math.min(allIps.size, siteAll + prodAll + servAll + landAll),
         visitsPeriod: siteRows.length + prodRows.length + servRows.length + landRows.length
-          + themeKindCount.product + themeKindCount.service + themeKindCount.booking
-          + themeKindCount.form + themeKindCount.hebergement,
-        uniquePeriod: Math.min(periodIps.size, siteRows.length + prodRows.length + servRows.length + landRows.length),
+          + themePeriodViews.length,
+        uniquePeriod: Math.min(periodIps.size, siteRows.length + prodRows.length + servRows.length + landRows.length
+          + themePeriodViews.length),
         landingVisits: landRows.length,
         siteVisits: siteRows.length,
         productVisits: prodRows.length + themeKindCount.product,
@@ -1380,6 +1463,11 @@ export function useSuperStats(params: Params, commerces: CommerceOption[]) {
         bookingVisits: themeKindCount.booking,
         formVisits: themeKindCount.form,
         hebergementVisits: themeKindCount.hebergement,
+        blogVisits: themeKindCount.blog,
+        blogArticleVisits: themeKindCount.blogArticle,
+        communityVisits: themeKindCount.community,
+        documentationVisits: themeKindCount.documentation,
+        otherPageVisits: themeKindCount.other,
         bookings,
         serviceConversion: (servRows.length + themeKindCount.service) > 0
           ? (bookings / (servRows.length + themeKindCount.service)) * 100

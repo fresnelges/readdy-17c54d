@@ -377,6 +377,40 @@ export default function SuperAdminStatsPage() {
         />
       </div>
 
+      {/* ── KPI du blog, des communautés et de la documentation ── */}
+      <div className="grid grid-cols-2 md:grid-cols-3 gap-2.5 md:gap-3 mb-5 md:mb-6">
+        <KpiCard
+          icon="ri-article-line"
+          label="Visites des pages blog"
+          value={num(stats.blogVisits)}
+          iconClass="bg-accent-100 text-accent-700"
+        />
+        <KpiCard
+          icon="ri-quill-pen-line"
+          label="Lectures d'articles de blog"
+          value={num(stats.blogArticleVisits)}
+          iconClass="bg-primary-100 text-primary-700"
+        />
+        <KpiCard
+          icon="ri-discuss-line"
+          label="Visites des communautés"
+          value={num(stats.communityVisits)}
+          iconClass="bg-secondary-100 text-secondary-700"
+        />
+        <KpiCard
+          icon="ri-book-read-line"
+          label="Visites documentation & API"
+          value={num(stats.documentationVisits)}
+          iconClass="bg-accent-100 text-accent-700"
+        />
+        <KpiCard
+          icon="ri-pages-line"
+          label="Autres pages publiques"
+          value={num(stats.otherPageVisits)}
+          iconClass="bg-foreground-950 text-background-50"
+        />
+      </div>
+
       {/* ── Conversion fiche produit → commande (symétrique de service → réservation) ── */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 md:gap-3 mb-4">
         <KpiCard

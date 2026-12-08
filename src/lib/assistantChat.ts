@@ -17,7 +17,19 @@ export interface AssistantReply {
   reply: string;
   invoice?: AssistantDocument;
   article?: { id: number | null; title: string; slug: string; status: string };
+  /** Fiche (produit, service ou annonce) créée par l'assistant. */
+  catalog?: CatalogCreated;
 }
+
+/** Fiche créée depuis une photo ou un texte par l'assistant. */
+export interface CatalogCreated {
+  kind: string;
+  id: number;
+  title: string;
+  link: string;
+}
+
+export type CatalogKind = 'product' | 'service' | 'annonce';
 
 interface RawPayload {
   reply?: string;
@@ -91,6 +103,50 @@ export interface StoredMessage {
   date: string;
   /** Note vocale enregistrée avec le message (URL persistante). */
   audio?: { url: string; duration: number };
+}
+
+/**
+ * Devine le type de fiche visé par la demande du commerçant.
+ * « auto » laisse l'IA décider à partir de la photo et du texte.
+ */
+export function detectCatalogKind(text: string): CatalogKind | 'auto' {
+  const t = (text || '').toLowerCase();
+  if (/(annonce|petite annonce|marketplace)/.test(t)) return 'annonce';
+  if (/(service|prestation|formation|coaching|soin|consultation)/.test(t)) return 'service';
+  if (/(produit|article|stock|boutique|marchandise|article de vente)/.test(t)) return 'product';
+  return 'auto';
+}
+
+/**
+ * Vrai quand le commerçant demande d'AJOUTER quelque chose à son catalogue.
+ * Un article de blog est explicitement exclu (il a son propre parcours).
+ */
+export function isCatalogCreateRequest(text: string): boolean {
+  const t = (text || '').toLowerCase();
+  if (/(blog|r[eé]dige|ecris|[eé]cris|r[eé]sum[eé])/.test(t)) return false;
+  const verb = /(ajout|ajoute|ajouter|cr[eé]e|cr[eé]er|publie|publier|mets|mettre|met |enregistre|enregistrer|commercialise|ajoute[rz]?)/.test(t);
+  const noun = /(produit|article|service|prestation|annonce|offre|catalogue|boutique|marchandise)/.test(t);
+  return verb && noun;
+}
+
+/**
+ * Ajoute une fiche au catalogue (produit / service / annonce) à partir de
+ * photos et/ou d'une demande écrite. L'IA analyse les images, rédige le
+ * titre, la description et le prix, puis enregistre la fiche.
+ */
+export async function createCatalogItem(body: {
+  userId: number;
+  message: string;
+  images?: string[];
+  inlineImages?: string[];
+  kind?: CatalogKind | 'auto';
+}): Promise<AssistantReply> {
+  const { data, error } = await supabase.functions.invoke('zifek-catalog-create', { body });
+  if (error) throw new Error(await extractError(error));
+  const payload = (data || null) as { reply?: string; error?: string; catalog?: CatalogCreated } | null;
+  if (payload?.error) throw new Error(payload.error);
+  if (!payload?.reply) throw new Error(payload?.error || "Réponse vide de l'assistant");
+  return { reply: String(payload.reply), catalog: payload.catalog };
 }
 
 /** Historique enregistré (ordre chronologique), prêt à afficher. */

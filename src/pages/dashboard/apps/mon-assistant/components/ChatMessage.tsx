@@ -1,7 +1,9 @@
+import { Link } from 'react-router-dom';
 import SpeakButton from '@/components/feature/SpeakButton';
 import AiRichContent from '@/components/feature/AiRichContent';
 import InvoicePdfButton from './InvoicePdfButton';
 import type { AssistantDocument } from '@/pages/dashboard/apps/mon-assistant/types';
+import type { CatalogCreated } from '@/lib/assistantChat';
 
 interface ChatMessageProps {
   role: 'user' | 'assistant';
@@ -12,10 +14,19 @@ interface ChatMessageProps {
   voice?: string;
   /** Facture ou devis créé par l'assistant (bouton PDF direct). */
   invoice?: AssistantDocument;
+  /** Fiche créée par l'assistant (produit, service ou annonce). */
+  catalog?: CatalogCreated;
 }
 
-export default function ChatMessage({ role, content, lang = 'fr', voice, invoice }: ChatMessageProps) {
+const CATALOG_META: Record<string, { label: string; icon: string }> = {
+  product: { label: 'Voir le produit', icon: 'ri-shopping-bag-3-line' },
+  service: { label: 'Voir le service', icon: 'ri-service-line' },
+  annonce: { label: 'Voir l’annonce', icon: 'ri-megaphone-line' },
+};
+
+export default function ChatMessage({ role, content, lang = 'fr', voice, invoice, catalog }: ChatMessageProps) {
   const isUser = role === 'user';
+  const catalogMeta = catalog ? (CATALOG_META[catalog.kind] || CATALOG_META.product) : null;
 
   return (
     <div className={`flex items-start gap-2.5 ${isUser ? 'flex-row-reverse' : ''}`}>
@@ -46,6 +57,18 @@ export default function ChatMessage({ role, content, lang = 'fr', voice, invoice
               docType={invoice.docType}
             />
           </div>
+        )}
+        {!isUser && catalog && catalogMeta && (
+          <Link
+            to={catalog.link}
+            className="mt-2.5 flex items-center gap-2 px-3 py-2 rounded-lg bg-background-50 border border-background-200/70 text-xs font-semibold text-primary-700 hover:border-primary-300 hover:bg-primary-50 transition-colors cursor-pointer no-underline"
+          >
+            <span className="w-7 h-7 rounded-full bg-primary-100 text-primary-700 flex items-center justify-center flex-shrink-0">
+              <i className={`${catalogMeta.icon} text-sm`}></i>
+            </span>
+            <span className="min-w-0 flex-1 truncate">{catalogMeta.label}</span>
+            <i className="ri-arrow-right-line flex-shrink-0"></i>
+          </Link>
         )}
         {!isUser && (
           <div className="mt-2 pt-2 border-t border-background-200/60 flex items-center justify-end">

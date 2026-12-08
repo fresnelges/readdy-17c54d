@@ -1,3 +1,5 @@
+import type { CatalogCreated } from '@/lib/assistantChat';
+
 export interface HistoryEntry {
   id: number;
   question: string;
@@ -17,6 +19,8 @@ export interface Message {
   content: string;
   /** Renseigné quand l'assistant vient de créer une facture ou un devis. */
   invoice?: AssistantDocument;
+  /** Renseigné quand l'assistant vient d'ajouter une fiche au catalogue. */
+  catalog?: CatalogCreated;
   /** Note vocale envoyée : le texte part à l'IA, l'audio reste réécoutable. */
   audio?: { url: string; duration: number };
 }

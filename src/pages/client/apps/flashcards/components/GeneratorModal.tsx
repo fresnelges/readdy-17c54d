@@ -15,6 +15,10 @@ interface Props {
   onLaunch: (quiz: Quiz) => void;
   /** Le quiz est enregistré sans être lancé. */
   onSave: (quiz: Quiz) => void;
+  /** Onglet ouvert au démarrage. */
+  initialTab?: 'notes' | 'doc';
+  /** Document importé présélectionné (venant de « Nouveau jeu »). */
+  initialDocId?: number | null;
 }
 
 interface SourceNote {
@@ -38,15 +42,15 @@ interface NotebookOption {
  *  • d'un document personnel (Word, Excel, PowerPoint, PDF texte).
  * L'IA renvoie la durée du chrono, la structure d'affichage et les questions.
  */
-export default function GeneratorModal({ userId, t, onClose, onLaunch, onSave }: Props) {
-  const [tab, setTab] = useState<'notes' | 'doc'>('notes');
+export default function GeneratorModal({ userId, t, onClose, onLaunch, onSave, initialTab = 'notes', initialDocId = null }: Props) {
+  const [tab, setTab] = useState<'notes' | 'doc'>(initialTab);
   const [notes, setNotes] = useState<SourceNote[]>([]);
   const [notebooks, setNotebooks] = useState<NotebookOption[]>([]);
   const [selectedNotebook, setSelectedNotebook] = useState<string>('');
   const [docs, setDocs] = useState<DocDocument[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedNotes, setSelectedNotes] = useState<string[]>([]);
-  const [selectedDoc, setSelectedDoc] = useState<number | null>(null);
+  const [selectedDoc, setSelectedDoc] = useState<number | null>(initialDocId);
   const [generating, setGenerating] = useState(false);
   const [quiz, setQuiz] = useState<Quiz | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -74,7 +78,10 @@ export default function GeneratorModal({ userId, t, onClose, onLaunch, onSave }:
         );
       }
       const documents = await fetchDocuments(userId);
-      setDocs(documents.filter((doc) => docHasText(doc)));
+      // On garde TOUS les documents importés : un fichier fraîchement importé
+      // doit toujours être sélectionnable. Ceux dont le texte est trop court
+      // sont simplement signalés, et bloquent la génération avec un message.
+      setDocs(documents);
     } catch {
       setError('Impossible de charger vos sources.');
     } finally {
@@ -127,6 +134,19 @@ export default function GeneratorModal({ userId, t, onClose, onLaunch, onSave }:
   }, [tab, notes, docs, selectedNotes, selectedDoc, selectedNotebookOption]);
 
   const generate = async () => {
+    if (tab === 'doc') {
+      const picked = docs.find((item) => item.id === selectedDoc);
+      if (!picked) {
+        setError('Sélectionnez un document importé dans Zifek Documents.');
+        return;
+      }
+      if (!sourceText.trim()) {
+        setError(
+          `Le document « ${picked.name} » ne contient pas assez de texte pour créer un quiz. Ouvrez-le dans Zifek Documents, ajoutez du contenu puis enregistrez.`,
+        );
+        return;
+      }
+    }
     if (!sourceText.trim()) {
       setError('Choisissez au moins une source avec du contenu.');
       return;
@@ -375,33 +395,59 @@ Construis un quiz d'entraînement sur ce contenu précis. Les questions doivent 
                 </div>
               </div>
             ) : (
-              <div className="max-h-56 divide-y divide-background-200/40 overflow-y-auto rounded-lg border border-background-200/60">
-                {docs.length === 0 && (
-                  <p className="px-3 py-4 text-[11px] text-foreground-400">
-                    Aucun document avec du texte. Importez un fichier Word, Excel ou PowerPoint dans Zifek Documents.
+              <div>
+                <div className="mb-1.5 flex items-center justify-between gap-2">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-foreground-400">
+                    Documents importés — {docs.length}
                   </p>
-                )}
-                {docs.map((doc) => (
-                  <label
-                    key={doc.id}
-                    className={`flex cursor-pointer items-center gap-2 px-3 py-2.5 ${
-                      selectedDoc === doc.id ? 'bg-accent-50/70' : 'hover:bg-background-100/60'
-                    }`}
+                  <button
+                    type="button"
+                    onClick={() => void load()}
+                    className="inline-flex items-center gap-1 rounded-full bg-background-100 px-2.5 py-1 text-[10px] font-semibold text-foreground-600 whitespace-nowrap cursor-pointer hover:bg-background-200/70"
+                    title="Recharger la liste des documents"
                   >
-                    <input
-                      type="radio"
-                      name="doc-source"
-                      checked={selectedDoc === doc.id}
-                      onChange={() => setSelectedDoc(doc.id)}
-                      className="h-3.5 w-3.5 cursor-pointer accent-accent-600"
-                    />
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-[11px] font-medium text-foreground-800">{doc.name}</span>
-                      <span className="block text-[10px] uppercase text-foreground-400">{doc.doc_type}</span>
-                    </span>
-                    <i className="ri-file-text-line text-sm text-foreground-400"></i>
-                  </label>
-                ))}
+                    <i className="ri-refresh-line"></i>
+                    Actualiser
+                  </button>
+                </div>
+                <div className="max-h-56 divide-y divide-background-200/40 overflow-y-auto rounded-lg border border-background-200/60">
+                  {docs.length === 0 && (
+                    <p className="px-3 py-4 text-[11px] text-foreground-400">
+                      Aucun document importé. Importez un fichier Word, Excel, PowerPoint ou PDF dans Zifek Documents.
+                    </p>
+                  )}
+                  {docs.map((doc) => {
+                    const usable = docHasText(doc);
+                    return (
+                      <label
+                        key={doc.id}
+                        className={`flex cursor-pointer items-center gap-2 px-3 py-2.5 ${
+                          selectedDoc === doc.id ? 'bg-accent-50/70' : 'hover:bg-background-100/60'
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name="doc-source"
+                          checked={selectedDoc === doc.id}
+                          onChange={() => setSelectedDoc(doc.id)}
+                          className="h-3.5 w-3.5 cursor-pointer accent-accent-600"
+                        />
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-[11px] font-medium text-foreground-800">{doc.name}</span>
+                          <span className="block text-[10px] uppercase text-foreground-400">
+                            {doc.doc_type}
+                            {!usable && (
+                              <span className="ml-1.5 rounded-full bg-accent-100 px-1.5 py-0.5 text-[9px] font-bold normal-case tracking-normal text-accent-900">
+                                texte insuffisant
+                              </span>
+                            )}
+                          </span>
+                        </span>
+                        <i className="ri-file-text-line text-sm text-foreground-400"></i>
+                      </label>
+                    );
+                  })}
+                </div>
               </div>
             )}
 

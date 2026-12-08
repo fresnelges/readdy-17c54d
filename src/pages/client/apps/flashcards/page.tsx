@@ -5,6 +5,7 @@ import { useAppsT } from '@/lib/appsI18n';
 import AppShell from '@/pages/client/apps/components/AppShell';
 import { localGet, localSet, localId, useAppData } from '@/lib/appStorage';
 import { loadNotesState } from '@/lib/studySources';
+import { fetchDocumentsLite, type DocDocument } from '@/lib/documents';
 import type { Notebook } from '@/pages/client/apps/notes/notesUtils';
 import DeckCard from './components/DeckCard';
 import GeneratorModal from './components/GeneratorModal';
@@ -42,6 +43,15 @@ export default function ZifekFlashcardsPage() {
   const [creatingDeck, setCreatingDeck] = useState(false);
   const [creatingCard, setCreatingCard] = useState(false);
   const [generatorOpen, setGeneratorOpen] = useState(false);
+  // Source à ouvrir dans le générateur : notes, ou document importé.
+  const [generatorSource, setGeneratorSource] = useState<{ tab: 'notes' | 'doc'; docId: number | null }>({
+    tab: 'notes',
+    docId: null,
+  });
+  // Documents importés dans Zifek Documents, utilisables pour un quiz.
+  const [libraryDocs, setLibraryDocs] = useState<DocDocument[]>([]);
+  const [libraryDocsLoading, setLibraryDocsLoading] = useState(false);
+  const [selectedDocForDeck, setSelectedDocForDeck] = useState<number | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [deckDraft, setDeckDraft] = useState({ name: '', subject: '', chapter: '' });
   const [cardDraft, setCardDraft] = useState({ question: '', answer: '', explanation: '' });
@@ -197,8 +207,34 @@ export default function ZifekFlashcardsPage() {
     };
   }, [creatingDeck, user]);
 
-  const pickNotebook = (notebook: Notebook) => {
-    setSelectedNotebookId(notebook.id);
+  // Documents importés : rechargés à chaque ouverture du formulaire, pour
+  // qu'un fichier tout juste importé soit immédiatement sélectionnable.
+  useEffect(() => {
+    if (!creatingDeck || !user) return undefined;
+    let cancelled = false;
+    setLibraryDocsLoading(true);
+    fetchDocumentsLite(user.id)
+      .then((docs) => {
+        if (!cancelled) setLibraryDocs(docs);
+      })
+      .catch(() => {
+        if (!cancelled) setLibraryDocs([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLibraryDocsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [creatingDeck, user]);
+
+  /** Ouvre le générateur IA, éventuellement pré-réglé sur un document importé. */
+  const openGenerator = (tab: 'notes' | 'doc' = 'notes', docId: number | null = null) => {
+    setGeneratorSource({ tab, docId });
+    setGeneratorOpen(true);
+  };
+
+  const pickNotebook = (notebook: Notebook) => {    setSelectedNotebookId(notebook.id);
     setDeckDraft((prev) => ({
       ...prev,
       name: prev.name.trim() ? prev.name : notebook.name,
@@ -402,7 +438,7 @@ export default function ZifekFlashcardsPage() {
       }}
       headerExtra={
         <button
-          onClick={() => setGeneratorOpen(true)}
+          onClick={() => openGenerator()}
           className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-accent-500 text-background-50 text-[11px] font-semibold whitespace-nowrap cursor-pointer hover:bg-accent-600"
         >
           <i className="ri-sparkling-line"></i>
@@ -631,7 +667,7 @@ export default function ZifekFlashcardsPage() {
                 </span>
                 <div className="flex items-center gap-2 ms-auto">
                   <button
-                    onClick={() => setGeneratorOpen(true)}
+                    onClick={() => openGenerator()}
                     className="flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-background-100 text-foreground-700 text-xs font-semibold whitespace-nowrap cursor-pointer hover:bg-background-200/70"
                   >
                     <i className="ri-sparkling-line"></i>
@@ -730,6 +766,76 @@ export default function ZifekFlashcardsPage() {
                     )}
                   </div>
 
+                  <div>
+                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                      <label className="block text-[10px] font-semibold uppercase tracking-wider text-foreground-400">
+                        Ou générez depuis un document importé
+                      </label>
+                      <a
+                        href="/mon-compte/apps/zifek-documents"
+                        className="text-[10px] text-accent-700 font-semibold whitespace-nowrap hover:underline"
+                      >
+                        Importer un document
+                      </a>
+                    </div>
+
+                    {libraryDocsLoading ? (
+                      <div className="flex items-center justify-center py-6">
+                        <i className="ri-loader-4-line animate-spin text-lg text-foreground-400"></i>
+                      </div>
+                    ) : libraryDocs.length === 0 ? (
+                      <div className="rounded-lg border border-dashed border-background-300/70 px-4 py-4 text-center">
+                        <p className="text-[11px] text-foreground-500">
+                          Aucun document importé pour le moment. Importez un fichier Word, Excel, PowerPoint ou PDF
+                          dans Zifek Documents.
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-48 overflow-y-auto pr-1">
+                        {libraryDocs.map((doc) => {
+                          const active = doc.id === selectedDocForDeck;
+                          return (
+                            <button
+                              key={doc.id}
+                              type="button"
+                              onClick={() => setSelectedDocForDeck(active ? null : doc.id)}
+                              className={`text-left p-2.5 rounded-lg border transition-colors cursor-pointer ${
+                                active
+                                  ? 'border-accent-400 bg-accent-50/70'
+                                  : 'border-background-200/60 bg-background-50 hover:bg-background-100/60'
+                              }`}
+                            >
+                              <div className="flex items-center gap-2">
+                                <span className="w-8 h-8 rounded-md bg-background-100 text-foreground-600 flex items-center justify-center flex-shrink-0">
+                                  <i className="ri-file-text-line text-sm"></i>
+                                </span>
+                                <span className="min-w-0 flex-1">
+                                  <span className="block text-xs font-semibold text-foreground-900 truncate">
+                                    {doc.name}
+                                  </span>
+                                  <span className="block text-[10px] text-foreground-500 uppercase truncate">
+                                    {doc.doc_type}
+                                  </span>
+                                </span>
+                                {active && <i className="ri-checkbox-circle-fill text-accent-600 text-sm"></i>}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => openGenerator('doc', selectedDocForDeck)}
+                      disabled={!selectedDocForDeck}
+                      className="mt-2 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-accent-500 text-background-50 text-[11px] font-semibold whitespace-nowrap cursor-pointer hover:bg-accent-600 disabled:opacity-50"
+                    >
+                      <i className="ri-sparkling-line"></i>
+                      Créer le quiz avec l’IA depuis ce document
+                    </button>
+                  </div>
+
                   <div className="flex items-center gap-2">
                     <p className="text-[11px] text-foreground-400 flex-1">
                       {selectedNotebook
@@ -759,7 +865,7 @@ export default function ZifekFlashcardsPage() {
                   </p>
                   <div className="flex flex-wrap items-center justify-center gap-2 mt-4">
                     <button
-                      onClick={() => setGeneratorOpen(true)}
+                      onClick={() => openGenerator()}
                       className="px-4 py-2 rounded-full bg-accent-500 text-background-50 text-xs font-semibold whitespace-nowrap cursor-pointer hover:bg-accent-600"
                     >
                       <i className="ri-sparkling-line mr-1"></i>
@@ -798,7 +904,7 @@ export default function ZifekFlashcardsPage() {
                   <h2 className="text-sm font-bold font-heading text-foreground-950">{t('quiz.section')}</h2>
                   <span className="text-[11px] text-foreground-400">{quizzes.length}</span>
                   <button
-                    onClick={() => setGeneratorOpen(true)}
+                    onClick={() => openGenerator()}
                     className="ms-auto flex items-center gap-1.5 rounded-full bg-background-100 px-3 py-1.5 text-[11px] font-semibold text-foreground-700 whitespace-nowrap cursor-pointer hover:bg-background-200/70"
                   >
                     <i className="ri-add-line"></i>
@@ -813,7 +919,7 @@ export default function ZifekFlashcardsPage() {
                       adaptée à la matière (mathématiques, sciences, langues…).
                     </p>
                     <button
-                      onClick={() => setGeneratorOpen(true)}
+                      onClick={() => openGenerator()}
                       className="flex items-center gap-1.5 rounded-full bg-accent-500 px-3.5 py-2 text-[11px] font-semibold text-background-50 whitespace-nowrap cursor-pointer hover:bg-accent-600"
                     >
                       <i className="ri-sparkling-line"></i>
@@ -997,8 +1103,11 @@ export default function ZifekFlashcardsPage() {
 
       {generatorOpen && user && (
         <GeneratorModal
+          key={`${generatorSource.tab}-${generatorSource.docId ?? 0}`}
           userId={user.id}
           t={t}
+          initialTab={generatorSource.tab}
+          initialDocId={generatorSource.docId}
           onClose={() => setGeneratorOpen(false)}
           onLaunch={launchQuiz}
           onSave={saveQuizOnly}

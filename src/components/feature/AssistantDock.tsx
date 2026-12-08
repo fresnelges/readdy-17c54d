@@ -6,7 +6,16 @@ import ChatVoiceNote from '@/pages/client/dashboard/components/ChatVoiceNote';
 import type { AssistantDocument } from '@/pages/dashboard/apps/mon-assistant/types';
 import VoiceInputButton from '@/components/feature/VoiceInputButton';
 import { useMerchantVoice } from '@/hooks/useMerchantVoice';
-import { invokeAssistant, loadAssistantHistory, type StoredMessage } from '@/lib/assistantChat';
+import {
+  createCatalogItem,
+  detectCatalogKind,
+  invokeAssistant,
+  isCatalogCreateRequest,
+  loadAssistantHistory,
+  type CatalogCreated,
+  type StoredMessage,
+} from '@/lib/assistantChat';
+import { useAssistantAttachments, MAX_ASSISTANT_IMAGES, type PreparedAttachments } from '@/hooks/useAssistantAttachments';
 import { uploadVoiceNote } from '@/lib/voiceStorage';
 import type { VoiceResult } from '@/hooks/useVoiceDictation';
 
@@ -16,6 +25,8 @@ interface DockMessage {
   invoice?: AssistantDocument;
   /** Note vocale envoyée (réécoutable comme dans un chat classique). */
   audio?: { url: string; duration: number };
+  /** Fiche ajoutée au catalogue par l'assistant. */
+  catalog?: CatalogCreated;
 }
 
 const WELCOME =
@@ -93,6 +104,8 @@ export default function AssistantDock() {
   const [error, setError] = useState<string | null>(null);
   const [view, setView] = useState<'chat' | 'history'>('chat');
   const [conversations, setConversations] = useState<DockConversation[]>([]);
+  const attachments = useAssistantAttachments(user?.id);
+  const photoInputRef = useRef<HTMLInputElement>(null);
   const [blogOpen, setBlogOpen] = useState(false);
   const [topic, setTopic] = useState('');
   const [publishing, setPublishing] = useState(false);
@@ -129,13 +142,15 @@ export default function AssistantDock() {
     })();
   }, [open, user?.id]);
 
-  /** Envoie un message (texte libre ou transcription vocale). */
+  /** Envoie un message (texte libre, note vocale, photos d'un article). */
   const send = useCallback(async (
     text: string,
     voice?: { url: string; duration: number; blob?: Blob; mime?: string },
+    photos?: PreparedAttachments,
   ) => {
     const trimmed = text.trim();
-    if (!trimmed || !user?.id || loading) return;
+    const hasPhotos = Boolean(photos && (photos.inline.length > 0 || photos.urls.length > 0));
+    if ((!trimmed && !hasPhotos) || !user?.id || loading) return;
 
     // 🎙️ URL persistante de la note vocale (réécoutable après rechargement).
     let audio: { url: string; duration: number } | undefined = voice
@@ -153,18 +168,43 @@ export default function AssistantDock() {
     setError(null);
     setLoading(true);
     try {
-      const body = resolveActionBody(trimmed, user.id);
-      const payload = await invokeAssistant(audio ? { ...body, audio } : body);
-      setMessages((prev) => [...prev, { role: 'assistant', content: payload.reply, invoice: payload.invoice }]);
+      // 📸 Photo(s) jointe(s) ou demande d'ajout explicite → fiche catalogue :
+      // l'IA identifie l'article, rédige titre, description et prix, puis
+      // enregistre réellement le produit / service / annonce.
+      if (hasPhotos || isCatalogCreateRequest(trimmed)) {
+        const payload = await createCatalogItem({
+          userId: user.id,
+          message: trimmed || 'Ajoute ce produit à ma boutique.',
+          images: photos?.urls || [],
+          inlineImages: photos?.inline || [],
+          kind: detectCatalogKind(trimmed),
+        });
+        setMessages((prev) => [
+          ...prev,
+          { role: 'assistant', content: payload.reply, catalog: payload.catalog },
+        ]);
+        attachments.clear();
+      } else {
+        const body = resolveActionBody(trimmed, user.id);
+        const payload = await invokeAssistant(audio ? { ...body, audio } : body);
+        setMessages((prev) => [...prev, { role: 'assistant', content: payload.reply, invoice: payload.invoice }]);
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Une erreur est survenue');
     } finally {
       setLoading(false);
       inputRef.current?.focus();
     }
-  }, [user, loading]);
+  }, [user, loading, attachments]);
 
-  const ask = useCallback(() => { void send(input); }, [send, input]);
+  const ask = useCallback(async () => {
+    if (loading || attachments.preparing) return;
+    const text = input.trim();
+    if (!text && attachments.items.length === 0) return;
+    let prepared: PreparedAttachments | undefined;
+    if (attachments.items.length > 0) prepared = await attachments.prepare();
+    await send(text || 'Ajoute ce produit à ma boutique.', undefined, prepared);
+  }, [send, input, loading, attachments]);
 
   /** Repart d'une conversation vierge. */
   const startNewConversation = useCallback(() => {
@@ -344,7 +384,7 @@ export default function AssistantDock() {
                   </div>
                 </div>
               ) : (
-                <ChatMessage key={i} role={m.role} content={m.content} lang="fr" voice={merchantVoice} invoice={m.invoice} />
+                <ChatMessage key={i} role={m.role} content={m.content} lang="fr" voice={merchantVoice} invoice={m.invoice} catalog={m.catalog} />
               )
             ))}
 
@@ -405,6 +445,15 @@ export default function AssistantDock() {
               <i className="ri-quill-pen-ai-line"></i>
               Rédiger un article
             </button>
+            <button
+              type="button"
+              onClick={() => photoInputRef.current?.click()}
+              className="flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-background-100 text-[11px] font-medium text-foreground-700 hover:bg-background-200/70 transition-colors cursor-pointer whitespace-nowrap"
+              title="Ajouter un produit, un service ou une annonce à partir d’une photo"
+            >
+              <i className="ri-camera-line text-primary-600"></i>
+              Ajouter par photo
+            </button>
             <Link
               to="/dashboard/content-studio/voice"
               className="flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-background-100 text-[11px] font-medium text-foreground-700 hover:bg-background-200/70 transition-colors cursor-pointer whitespace-nowrap no-underline"
@@ -443,25 +492,65 @@ export default function AssistantDock() {
 
           {/* Saisie */}
           <div className="px-3 py-2.5 flex-shrink-0 border-t border-background-200/70">
+            {attachments.items.length > 0 && (
+              <div className="mb-2 flex items-center gap-2 overflow-x-auto">
+                {attachments.items.map((img) => (
+                  <div key={img.id} className="relative w-14 h-14 rounded-lg overflow-hidden border border-background-200/70 flex-shrink-0">
+                    <img src={img.preview} alt="Photo jointe" className="w-full h-full object-cover" />
+                    <button
+                      type="button"
+                      onClick={() => attachments.remove(img.id)}
+                      className="absolute top-0.5 right-0.5 w-5 h-5 flex items-center justify-center rounded-full bg-black/55 text-white hover:bg-red-500 transition-colors cursor-pointer"
+                      title="Retirer la photo"
+                    >
+                      <i className="ri-close-line text-[11px]"></i>
+                    </button>
+                  </div>
+                ))}
+                <span className="text-[10px] text-foreground-500 leading-tight whitespace-nowrap">
+                  Décrivez l’article<br />et envoyez
+                </span>
+              </div>
+            )}
+            {attachments.error && (
+              <p className="mb-1.5 text-[11px] text-red-600">{attachments.error}</p>
+            )}
+            <input
+              ref={photoInputRef}
+              type="file"
+              accept="image/jpeg,image/png,image/webp,image/gif,image/avif"
+              multiple
+              className="hidden"
+              onChange={(e) => { attachments.addFiles(e.target.files); e.target.value = ''; }}
+            />
             <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => photoInputRef.current?.click()}
+                disabled={loading || attachments.items.length >= MAX_ASSISTANT_IMAGES}
+                className="w-9 h-9 rounded-full bg-background-100 text-foreground-600 flex items-center justify-center hover:bg-background-200/70 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer flex-shrink-0"
+                title="Joindre une photo d’article"
+              >
+                <i className="ri-image-add-line text-sm"></i>
+              </button>
               <input
                 ref={inputRef}
                 type="text"
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); ask(); } }}
-                placeholder="Posez votre question ou dictez-la…"
+                placeholder="Posez une question ou joignez la photo d’un article…"
                 className="flex-1 min-w-0 px-3.5 py-2.5 rounded-full border border-background-200/70 bg-background-50 text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300 focus:ring-2 focus:ring-primary-100"
               />
               <VoiceInputButton userId={user.id} onVoiceResult={handleVoiceNote} />
               <button
                 type="button"
-                onClick={ask}
-                disabled={!input.trim() || loading}
+                onClick={() => { void ask(); }}
+                disabled={(!input.trim() && attachments.items.length === 0) || loading || attachments.preparing}
                 className="w-9 h-9 rounded-full bg-primary-500 text-background-50 flex items-center justify-center hover:bg-primary-600 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer flex-shrink-0"
                 title="Envoyer"
               >
-                <i className="ri-send-plane-fill text-sm"></i>
+                <i className={attachments.preparing ? 'ri-loader-4-line animate-spin text-sm' : 'ri-send-plane-fill text-sm'}></i>
               </button>
             </div>
           </div>

@@ -1424,6 +1424,15 @@ Avant, seuls le CSS du thème était injecté ; la structure des pages restait d
 #### F. Migration
 - `ALTER TABLE monassistantshop ADD COLUMN audio_url text, audio_duration integer`.
 
+### Phase 187 : Assistant marchand — ajout au catalogue depuis une photo ✅
+- **Objectif** : permettre au commerçant d'écrire dans le chatbot du dashboard « ajoute ce produit à ma boutique, prix 200 dhs » **en joignant la photo**, et que l'IA identifie l'article puis crée réellement la fiche (produit, service ou annonce).
+- **Livrables** :
+  - [x] **Pièces jointes photo dans le chat** (dock flottant + page `/dashboard/mon-assistant`) : bouton appareil photo, 3 photos max, aperçus supprimables, compression + base64 (l'IA voit toujours l'image) et hébergement pour la fiche.
+  - [x] **Détection d'intention** : photos jointes ou demande d'ajout (« ajoute / crée / publie » + « produit / service / annonce ») → parcours catalogue ; un article de blog reste exclu.
+  - [x] **Edge Function `zifek-catalog-create`** : analyse des photos (xAI / OpenAI / OpenRouter, fournisseur actif), rédaction du titre, de la description, du prix (prix explicite respecté, sinon estimation marché), stock, catégorie, tags, puis **insertion réelle** dans `product_items`, `nospartenairesservices` ou `annonce` (+ galerie `annonces_images`), journalisation IA et historique `monassistantshop`.
+  - [x] **Carte de résultat dans le chat** : lien direct vers Produits / Services / Marketplace.
+- **Fichiers clés** : `supabase/functions/zifek-catalog-create/index.ts`, `src/hooks/useAssistantAttachments.ts`, `src/lib/assistantChat.ts`, `src/components/feature/AssistantDock.tsx`, `src/pages/dashboard/apps/mon-assistant/{page.tsx,types.ts}`, `src/pages/dashboard/apps/mon-assistant/components/ChatMessage.tsx`
+
 ### Phase 186 : Finance projet côté client, export CSV GestionPro, modèle BI, MyLinks enrichi & paiements plateforme ✅
 - **Objectif** : voir la finance des projets depuis la fiche client, exporter le comparatif budget/facturé/encaissé, enregistrer un modèle BI réutilisable, fiabiliser la page MyLinks (images, modale, trafic), et donner au SuperAdmin le pilotage complet des paiements (activation, portée, commission, frais, transactions) tout en ramenant l'abonnement dans le dashboard.
 
