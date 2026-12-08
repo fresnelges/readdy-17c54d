@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { useAuth } from '@/hooks/useAuth';
 import ChatMessage from './components/ChatMessage';
+import AnnonceFromProductModal from './components/AnnonceFromProductModal';
 import ChatVoiceNote from '@/pages/client/dashboard/components/ChatVoiceNote';
 import VoiceInputButton from '@/components/feature/VoiceInputButton';
 import { useMerchantVoice } from '@/hooks/useMerchantVoice';
@@ -55,6 +56,7 @@ export default function MonAssistantPage() {
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [annonceOpen, setAnnonceOpen] = useState(false);
   const chatEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const photoInputRef = useRef<HTMLInputElement>(null);
@@ -153,7 +155,7 @@ export default function MonAssistantPage() {
           });
           setMessages((prev) => [
             ...prev,
-            { role: 'assistant', content: payload.reply, catalog: payload.catalog },
+            { role: 'assistant', content: payload.reply, catalog: payload.catalog, catalogs: payload.catalogs },
           ]);
           attachments.clear();
         } catch (err) {
@@ -251,6 +253,14 @@ export default function MonAssistantPage() {
           <span className="hidden sm:inline text-xs font-medium">Résumé hebdo</span>
         </button>
         <button
+          onClick={() => setAnnonceOpen(true)}
+          title="Créer une annonce depuis un produit déjà en catalogue"
+          className="flex items-center justify-center gap-1.5 w-9 sm:w-auto h-9 sm:px-3 rounded-full bg-accent-100 border border-accent-200 text-accent-800 hover:bg-accent-200/70 transition-colors cursor-pointer flex-shrink-0 whitespace-nowrap"
+        >
+          <i className="ri-megaphone-line text-base"></i>
+          <span className="hidden sm:inline text-xs font-medium">Annonce</span>
+        </button>
+        <button
           onClick={resetConversation}
           title="Nouvelle conversation"
           className="flex items-center justify-center gap-1.5 w-9 sm:w-auto h-9 sm:px-3 rounded-full bg-background-100 border border-background-200/70 text-foreground-600 hover:text-foreground-900 hover:bg-background-200/60 transition-colors cursor-pointer flex-shrink-0 whitespace-nowrap"
@@ -271,7 +281,7 @@ export default function MonAssistantPage() {
                 </div>
               </div>
             ) : (
-              <ChatMessage key={i} role={msg.role} content={msg.content} voice={merchantVoice} invoice={msg.invoice} catalog={msg.catalog} />
+              <ChatMessage key={i} role={msg.role} content={msg.content} voice={merchantVoice} invoice={msg.invoice} catalog={msg.catalog} catalogs={msg.catalogs} />
             )
           ))}
 
@@ -403,10 +413,22 @@ export default function MonAssistantPage() {
             </button>
           </div>
           <p className="hidden sm:block text-[11px] text-foreground-400 mt-1.5 text-center">
-            Joignez la photo d’un article : l’assistant l’identifie et crée la fiche (produit, service ou annonce).
+            Joignez la photo d’un article : l’assistant crée la fiche (produit, service ou annonce). Plusieurs articles sur une même photo donnent plusieurs fiches.
           </p>
         </div>
       </div>
+      {/* Annonce créée depuis un produit existant */}
+      <AnnonceFromProductModal
+        open={annonceOpen}
+        userId={user?.id || 0}
+        onClose={() => setAnnonceOpen(false)}
+        onCreated={(payload) => {
+          setMessages((prev) => [
+            ...prev,
+            { role: 'assistant', content: payload.reply, catalog: payload.catalog, catalogs: payload.catalogs },
+          ]);
+        }}
+      />
     </div>
   );
 }

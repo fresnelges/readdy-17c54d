@@ -9,7 +9,8 @@ type Row = Record<string, unknown>;
 
 const PER_CALL_TIMEOUT_MS = 46000;
 const MAX_IMAGES = 3;
-const MAX_OUTPUT_TOKENS = 900;
+const MAX_OUTPUT_TOKENS = 1600;
+const MAX_ITEMS = 6;
 
 interface Provider {
   id: string;
@@ -129,10 +130,14 @@ function buildProvider(config: Row): { provider: Provider | null; error: string 
 
 const SYSTEM_PROMPT =
   "Tu es l'assistant catalogue d'un commerçant sur Zifek. " +
-  "À partir des PHOTOS fournies et de sa demande écrite, tu prépares une fiche prête à publier. " +
+  "À partir des PHOTOS fournies et de sa demande écrite, tu prépares des fiches prêtes à publier. " +
   "Analyse réellement les images (forme, matière, couleurs, marque visible, type d'objet). " +
-  "Réponds UNIQUEMENT en FRANÇAIS, par un objet JSON valide sans texte autour, avec ces clés EXACTES : " +
-  '{"kind":"produit|service|annonce","title":"...","description":"...3 à 5 phrases...","details":"...conditions ou informations complémentaires...","price":0,"stock":0,"category":"...","tags":"mot1, mot2, mot3","duration_minutes":0,"ad_type":"produits|services"}';
+  "Réponds UNIQUEMENT en FRANÇAIS, par un objet JSON valide sans texte autour. " +
+  "Si la photo montre UN SEUL article, renvoie directement une fiche avec ces clés EXACTES : " +
+  '{"kind":"produit|service|annonce","title":"...","description":"...3 à 5 phrases...","details":"...conditions ou informations complémentaires...","price":0,"stock":0,"category":"...","tags":"mot1, mot2, mot3","duration_minutes":0,"ad_type":"produits|services"} ' +
+  "Si la photo montre PLUSIEURS articles distincts (lot, étal, collection, plusieurs objets séparés), " +
+  'renvoie {"items":[fiche1, fiche2, ...]} avec une fiche complète et autonome par article identifiable (maximum 6 articles). ' +
+  "Ne mets jamais le même article deux fois dans la liste.";
 
 interface CatalogDraft {
   kind: string;
@@ -171,6 +176,217 @@ function toDraft(row: Row): CatalogDraft {
   };
 }
 
+/** Extrait une ou plusieurs fiches de la réponse IA (objet seul ou {"items":[...]}). */
+function toDrafts(raw: string | null): CatalogDraft[] {
+  if (!raw) return [];
+  const row = parseJsonObject(raw);
+  if (!row) return [];
+  const rows: Row[] = Array.isArray(row.items) ? (row.items as Row[]) : [row];
+  const drafts = rows
+    .map((r) => toDraft(r))
+    .filter((d) => d.title.length > 0 && d.description.length > 0)
+    .slice(0, MAX_ITEMS);
+
+  const seen = new Set<string>();
+  return drafts.filter((d) => {
+    const key = `${d.title.toLowerCase()}|${d.price ?? ""}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+function firstMediaUrl(media: unknown): string {
+  if (Array.isArray(media)) {
+    for (const m of media) {
+      if (typeof m === "string" && m.trim()) return m.trim();
+      if (m && typeof m === "object") {
+        const u = str((m as Row).url).trim();
+        if (u) return u;
+      }
+    }
+  }
+  const s = str(media).trim();
+  if (s.startsWith("http")) return s.split("|")[0];
+  return "";
+}
+
+interface ShopContext {
+  userId: number;
+  currency: string;
+  city: string;
+  country: string;
+  phone: string;
+  ownerName: string;
+}
+
+interface CreatedCatalog {
+  kind: string;
+  id: number;
+  title: string;
+  link: string;
+  editLink: string;
+  price: number | null;
+  currency: string;
+  summary: string;
+}
+
+// deno-lint-ignore no-explicit-any
+type Db = { from: (t: string) => any };
+
+/** Enregistre une fiche et renvoie l'identifiant + les liens de consultation / édition. */
+async function insertCatalog(
+  supabase: Db,
+  draft: CatalogDraft,
+  mediaUrls: string[],
+  ctx: ShopContext,
+): Promise<{ created: CreatedCatalog | null; error: string | null }> {
+  const now = new Date();
+  const isoDate = (d: Date) => d.toISOString().slice(0, 10);
+
+  if (draft.kind === "service") {
+    const { data, error } = await supabase
+      .from("nospartenairesservices")
+      .insert({
+        titre: draft.title.slice(0, 160),
+        description: draft.description,
+        detailssup: draft.details || "",
+        product_image: mediaUrls.join("|"),
+        prix: draft.price ?? 0,
+        categorie_id: 0,
+        tags: draft.tags || null,
+        currency: ctx.currency,
+        status: "active",
+        owner: ctx.userId,
+        idcommerce: ctx.userId,
+        ville: ctx.city || null,
+        pays: ctx.country || null,
+        slug: `${slugify(draft.title)}-${Date.now().toString(36).slice(-4)}`,
+        duration_minutes: draft.durationMinutes,
+        media: mediaUrls.map((url) => ({ url, type: "image" })),
+      })
+      .select("id")
+      .maybeSingle();
+    if (error) return { created: null, error: `Le service n'a pas pu être enregistré : ${error.message}` };
+    const id = Number((data as Row | null)?.id || 0);
+    return {
+      error: null,
+      created: {
+        kind: "service",
+        id,
+        title: draft.title,
+        link: "/dashboard/services",
+        editLink: id ? `/dashboard/services/${id}/edit` : "/dashboard/services",
+        price: draft.price,
+        currency: ctx.currency,
+        summary: "Service",
+      },
+    };
+  }
+
+  if (draft.kind === "annonce") {
+    const end = new Date(now.getTime() + 60 * 24 * 60 * 60 * 1000);
+    const { data, error } = await supabase
+      .from("annonce")
+      .insert({
+        titre: draft.title.slice(0, 160),
+        type: draft.adType,
+        description: draft.description,
+        prix: draft.price != null ? String(draft.price) : "",
+        date_debut: isoDate(now),
+        date_fin: isoDate(end),
+        ville: ctx.city,
+        pays: ctx.country,
+        telephone: ctx.phone,
+        image: mediaUrls[0] || "",
+        video: "",
+        ip: "",
+        idcategorie: null,
+        idvendeur: ctx.userId,
+        owner: ctx.ownerName,
+        sp: "public",
+        publique: 1,
+        disponible: true,
+        is_boost: false,
+        is_vendor_featured: false,
+        visibilite: "public",
+        pourcentage: "",
+        click: "0",
+        created: now.toISOString(),
+      })
+      .select("id")
+      .maybeSingle();
+    if (error) return { created: null, error: `L'annonce n'a pas pu être enregistrée : ${error.message}` };
+    const id = Number((data as Row | null)?.id || 0);
+    if (id && mediaUrls.length > 0) {
+      await supabase
+        .from("annonces_images")
+        .insert(mediaUrls.map((image) => ({ idannonce: id, image })))
+        .then(() => undefined, () => undefined);
+    }
+    return {
+      error: null,
+      created: {
+        kind: "annonce",
+        id,
+        title: draft.title,
+        link: "/dashboard/marketplace",
+        editLink: "/dashboard/marketplace",
+        price: draft.price,
+        currency: ctx.currency,
+        summary: "Annonce",
+      },
+    };
+  }
+
+  const { data, error } = await supabase
+    .from("product_items")
+    .insert({
+      name: draft.title.slice(0, 160),
+      description: draft.description,
+      category_id: null,
+      status: "active",
+      currency: ctx.currency,
+      price: draft.price ?? 0,
+      stock: draft.stock ?? 5,
+      media: mediaUrls.map((url) => ({ url, type: "image" })),
+      owner: ctx.userId,
+      idcommerce: ctx.userId,
+      ville: ctx.city || null,
+      pays: ctx.country || null,
+    })
+    .select("id")
+    .maybeSingle();
+  if (error) return { created: null, error: `Le produit n'a pas pu être enregistré : ${error.message}` };
+  const id = Number((data as Row | null)?.id || 0);
+  return {
+    error: null,
+    created: {
+      kind: "product",
+      id,
+      title: draft.title,
+      link: "/dashboard/products",
+      editLink: id ? `/dashboard/products/${id}/edit` : "/dashboard/products",
+      price: draft.price,
+      currency: ctx.currency,
+      summary: "Produit",
+    },
+  };
+}
+
+function json(body: Row, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { ...corsHeaders, "Content-Type": "application/json" },
+  });
+}
+
+const KIND_LABEL: Record<string, string> = {
+  product: "Produit",
+  service: "Service",
+  annonce: "Annonce",
+};
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
 
@@ -187,24 +403,20 @@ Deno.serve(async (req: Request) => {
       .filter(Boolean)
       .slice(0, MAX_IMAGES);
     const requestedKind = str(payload?.kind).trim().toLowerCase();
+    const sourceProductId = parseInt(str(payload?.sourceProductId || "0"), 10);
+    const sourceProductName = str(payload?.sourceProductName).trim();
+    const allowMultiple = payload?.allowMultiple !== false;
 
-    if (!userId) {
-      return new Response(JSON.stringify({ error: "Utilisateur requis." }), {
-        status: 400,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
-    }
-    if (images.length === 0 && inlineImages.length === 0 && !message) {
-      return new Response(JSON.stringify({ error: "Ajoutez une photo ou décrivez ce que vous voulez publier." }), {
-        status: 400,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
+    if (!userId) return json({ error: "Utilisateur requis." }, 400);
+    if (images.length === 0 && inlineImages.length === 0 && !message && !sourceProductId) {
+      return json({ error: "Ajoutez une photo ou décrivez ce que vous voulez publier." }, 400);
     }
 
     const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
     const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
     const { createClient } = await import("jsr:@supabase/supabase-js@2");
     const supabase = createClient(supabaseUrl, serviceKey);
+    const db = supabase as unknown as Db;
 
     const { data: shopRow } = await supabase
       .from("users")
@@ -212,11 +424,101 @@ Deno.serve(async (req: Request) => {
       .eq("id", userId)
       .maybeSingle();
     const shop = (shopRow || {}) as Row;
-    const currency = str(shop.monaie).trim() || "MAD";
-    const city = str(shop.Ville).trim();
-    const country = str(shop.Pays).trim();
-    const phone = str(shop.telephone).trim();
+    const ctx: ShopContext = {
+      userId,
+      currency: str(shop.monaie).trim() || "MAD",
+      city: str(shop.Ville).trim(),
+      country: str(shop.Pays).trim(),
+      phone: str(shop.telephone).trim(),
+      ownerName: str(shop.nomcommerce || shop.name || shop.user_name || userId),
+    };
 
+    const saveHistory = async (question: string, reply: string) => {
+      try {
+        await supabase.from("monassistantshop").insert({
+          iduser: userId,
+          messageshop: question || "Ajout au catalogue",
+          reponseai: reply,
+          date: new Date().toISOString(),
+        });
+      } catch { /* historique optionnel */ }
+    };
+
+    // 1) ANNONCE DEPUIS UN PRODUIT EXISTANT (sans nouvelle photo)
+    const wantsAnnonce = requestedKind === "annonce" || /annonce|marketplace/i.test(message);
+    const hasPhoto = images.length > 0 || inlineImages.length > 0;
+    if (wantsAnnonce && !hasPhoto) {
+      let source: Row | null = null;
+      if (sourceProductId > 0) {
+        const { data } = await supabase
+          .from("product_items")
+          .select("id, name, description, price, currency, media, stock")
+          .eq("id", sourceProductId)
+          .maybeSingle();
+        source = (data || null) as Row | null;
+      }
+      if (!source) {
+        const wanted = (sourceProductName || message).toLowerCase();
+        const { data } = await supabase
+          .from("product_items")
+          .select("id, name, description, price, currency, media, stock")
+          .eq("owner", userId)
+          .order("created_at", { ascending: false })
+          .limit(200);
+        const candidates = ((data || []) as Row[]).filter((p) => str(p.name).trim().length >= 3);
+        let best: Row | null = null;
+        let bestScore = 0;
+        for (const p of candidates) {
+          const name = str(p.name).toLowerCase();
+          if (!wanted.includes(name)) continue;
+          const score = name.length;
+          if (score > bestScore) { best = p; bestScore = score; }
+        }
+        source = best;
+      }
+
+      if (!source) {
+        return json({
+          error: "Je n'ai pas trouvé ce produit dans votre catalogue. Ouvrez « Annonce depuis un produit » et sélectionnez-le dans la liste.",
+        });
+      }
+
+      const sourceName = str(source.name).trim();
+      const sourceDesc = str(source.description).trim();
+      const sourcePrice = Number(source.price);
+      const sourceCurrency = str(source.currency).trim() || ctx.currency;
+      const image = firstMediaUrl(source.media);
+      const draft: CatalogDraft = {
+        kind: "annonce",
+        title: sourceName.slice(0, 150),
+        description: sourceDesc || `${sourceName} disponible dès maintenant. Proposé par ${ctx.ownerName}.`,
+        details: "",
+        price: Number.isFinite(sourcePrice) ? sourcePrice : null,
+        stock: null,
+        category: "",
+        tags: "",
+        durationMinutes: null,
+        adType: "produits",
+      };
+
+      const { created, error } = await insertCatalog(db, draft, image ? [image] : [], ctx);
+      if (!created) return json({ error: error || "L'annonce n'a pas pu être créée." });
+
+      const reply = [
+        "## Annonce créée depuis votre produit",
+        `**${created.title}**`,
+        "",
+        created.price != null ? `• Prix : **${created.price.toFixed(2)} ${sourceCurrency}**` : "• Prix : à définir",
+        image ? "• Photo : reprise de la fiche produit" : "• Photo : aucune photo sur la fiche produit",
+        "",
+        "L'annonce est publiée dans votre espace Marketplace. Vous pouvez la modifier quand vous voulez.",
+      ].filter((l) => l !== "").join("\n");
+
+      await saveHistory(message || `Annonce depuis le produit « ${sourceName} »`, reply);
+      return json({ reply, catalog: created, catalogs: [created] });
+    }
+
+    // 2) ANALYSE IA (une fiche, ou plusieurs si la photo en montre plusieurs)
     const { data: configRow } = await supabase
       .from("zifek")
       .select("xai_api_key, openrouter_api_key, openai_api_key, ollama_api_key, ollama_endpoint, ollama_cloud_api_key, ollama_cloud_model, active_ai_provider")
@@ -224,11 +526,7 @@ Deno.serve(async (req: Request) => {
       .limit(1)
       .maybeSingle();
     const { provider, error: providerError } = buildProvider((configRow || {}) as Row);
-    if (!provider) {
-      return new Response(JSON.stringify({ error: providerError || "Aucune API IA utilisable." }), {
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
-    }
+    if (!provider) return json({ error: providerError || "Aucune API IA utilisable." });
 
     const productCats: string[] = [];
     try {
@@ -245,12 +543,15 @@ Deno.serve(async (req: Request) => {
     const userPrompt = [
       `Demande du commerçant : "${message || "Ajoute ce que tu vois sur la photo à mon catalogue."}"`,
       `Type souhaité : ${kindHint === "auto" ? "déduis-le de la demande (produit, service ou annonce)" : kindHint}`,
-      `Devise du commerce : ${currency}. Ville : ${city || "—"}.`,
+      `Devise du commerce : ${ctx.currency}. Ville : ${ctx.city || "—"}.`,
       productCats.length > 0 ? `Catégories produits du commerce : ${productCats.join(", ")}` : "",
       serviceCats.length > 0 ? `Catégories services du commerce : ${serviceCats.join(", ")}` : "",
       "RÈGLES IMPORTANTES :",
-      "- Si le commerçant donne un prix explicite (ex. « prix 200 dhs »), utilise EXACTEMENT ce prix.",
+      "- Si le commerçant donne un prix explicite (ex. « prix 200 dhs »), utilise EXACTEMENT ce prix pour chaque article visible.",
       "- Sinon estime un prix de vente réaliste du marché, en nombre entier, sans symbole.",
+      allowMultiple
+        ? "- Si la photo montre plusieurs articles distincts, renvoie une fiche par article identifié dans {\"items\":[...]}."
+        : "- Ne renvoie qu'une seule fiche, même si plusieurs objets apparaissent.",
       "- Le titre doit être vendeur et précis (max 70 caractères).",
       "- La description doit décrire ce que tu vois réellement et donner envie d'acheter.",
       "- Ne refuse jamais : si un détail est incertain, fais une estimation raisonnable.",
@@ -320,177 +621,71 @@ Deno.serve(async (req: Request) => {
       lastError = e instanceof Error ? e.message : "erreur fournisseur";
     }
 
-    const draftRow = aiText ? parseJsonObject(aiText) : null;
-    if (!draftRow || !str(draftRow.title) || !str(draftRow.description)) {
+    const drafts = toDrafts(aiText);
+    if (drafts.length === 0) {
       const detail = /abort|timeout|timed out/i.test(lastError)
         ? "L'IA met trop de temps à répondre. Réessayez dans un instant."
         : lastError
           ? `L'IA n'a pas réussi à analyser la demande (${lastError.slice(0, 140)}).`
           : "Je n'ai pas réussi à analyser la photo. Réessayez avec une image plus nette, ou précisez le nom du produit.";
-      return new Response(JSON.stringify({ error: detail }), {
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
+      return json({ error: detail });
     }
 
-    const draft = toDraft(draftRow);
-    if (requestedKind === "service") draft.kind = "service";
-    if (requestedKind === "annonce") draft.kind = "annonce";
-    if (requestedKind === "product") draft.kind = "product";
-
+    const limitedDrafts = allowMultiple ? drafts : drafts.slice(0, 1);
     const mediaUrls = images.length > 0 ? images : inlineImages.slice(0, 1);
-    const now = new Date();
-    const isoDate = (d: Date) => d.toISOString().slice(0, 10);
-    let createdId = 0;
-    let link = "/dashboard/products";
-    let kindLabel = "Produit";
 
-    if (draft.kind === "service") {
-      const { data, error } = await supabase
-        .from("nospartenairesservices")
-        .insert({
-          titre: draft.title.slice(0, 160),
-          description: draft.description,
-          detailssup: draft.details || "",
-          product_image: mediaUrls.join("|"),
-          prix: draft.price ?? 0,
-          categorie_id: 0,
-          tags: draft.tags || null,
-          currency,
-          status: "active",
-          owner: userId,
-          idcommerce: userId,
-          ville: city || null,
-          pays: country || null,
-          slug: `${slugify(draft.title)}-${Date.now().toString(36).slice(-4)}`,
-          duration_minutes: draft.durationMinutes,
-          media: mediaUrls.map((url) => ({ url, type: "image" })),
-        })
-        .select("id")
-        .maybeSingle();
-      if (error) {
-        console.error("[zifek-catalog-create] service insert", error.message);
-        return new Response(JSON.stringify({ error: `Le service n'a pas pu être enregistré : ${error.message}` }), {
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        });
-      }
-      createdId = Number((data as Row | null)?.id || 0);
-      link = "/dashboard/services";
-      kindLabel = "Service";
-    } else if (draft.kind === "annonce") {
-      const end = new Date(now.getTime() + 60 * 24 * 60 * 60 * 1000);
-      const { data, error } = await supabase
-        .from("annonce")
-        .insert({
-          titre: draft.title.slice(0, 160),
-          type: draft.adType,
-          description: draft.description,
-          prix: draft.price != null ? String(draft.price) : "",
-          date_debut: isoDate(now),
-          date_fin: isoDate(end),
-          ville: city,
-          pays: country,
-          telephone: phone,
-          image: mediaUrls[0] || "",
-          video: "",
-          ip: "",
-          idcategorie: null,
-          idvendeur: userId,
-          owner: str(shop.nomcommerce || shop.name || shop.user_name || userId),
-          sp: "public",
-          publique: 1,
-          disponible: true,
-          is_boost: false,
-          is_vendor_featured: false,
-          visibilite: "public",
-          pourcentage: "",
-          click: "0",
-          created: now.toISOString(),
-        })
-        .select("id")
-        .maybeSingle();
-      if (error) {
-        console.error("[zifek-catalog-create] annonce insert", error.message);
-        return new Response(JSON.stringify({ error: `L'annonce n'a pas pu être enregistrée : ${error.message}` }), {
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        });
-      }
-      createdId = Number((data as Row | null)?.id || 0);
-      if (createdId && mediaUrls.length > 0) {
-        await supabase
-          .from("annonces_images")
-          .insert(mediaUrls.map((image) => ({ idannonce: createdId, image })))
-          .then(() => undefined, () => undefined);
-      }
-      link = "/dashboard/marketplace";
-      kindLabel = "Annonce";
-    } else {
-      const { data, error } = await supabase
-        .from("product_items")
-        .insert({
-          name: draft.title.slice(0, 160),
-          description: draft.description,
-          category_id: null,
-          status: "active",
-          currency,
-          price: draft.price ?? 0,
-          stock: draft.stock ?? 5,
-          media: mediaUrls.map((url) => ({ url, type: "image" })),
-          owner: userId,
-          idcommerce: userId,
-          ville: city || null,
-          pays: country || null,
-        })
-        .select("id")
-        .maybeSingle();
-      if (error) {
-        console.error("[zifek-catalog-create] product insert", error.message);
-        return new Response(JSON.stringify({ error: `Le produit n'a pas pu être enregistré : ${error.message}` }), {
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        });
-      }
-      createdId = Number((data as Row | null)?.id || 0);
-      link = "/dashboard/products";
-      kindLabel = "Produit";
+    const created: CreatedCatalog[] = [];
+    const failures: string[] = [];
+    for (const draft of limitedDrafts) {
+      const forced = requestedKind === "service" ? "service" : requestedKind === "annonce" ? "annonce" : requestedKind === "product" ? "product" : "";
+      if (forced) draft.kind = forced;
+      const result = await insertCatalog(db, draft, mediaUrls, ctx);
+      if (result.created) created.push(result.created);
+      else if (result.error) failures.push(result.error);
     }
 
-    const priceLabel = draft.price != null ? `${draft.price.toFixed(2)} ${currency}` : "à définir";
-    const reply = [
-      `## ${kindLabel} ajouté à votre catalogue`,
-      `**${draft.title}**`,
-      "",
-      draft.description,
-      "",
-      `• Prix : **${priceLabel}**`,
-      draft.kind === "product" ? `• Stock : ${draft.stock ?? 5}` : "",
-      draft.category ? `• Catégorie suggérée : ${draft.category}` : "",
-      draft.tags ? `• Mots-clés : ${draft.tags}` : "",
-      mediaUrls.length > 0 ? `• Photos : ${mediaUrls.length}` : "",
-      "",
-      `Il est publié et visible dans votre espace : ${link}`,
-      "Vous pouvez ajuster le prix, la description ou les photos quand vous voulez.",
-    ].filter((l) => l !== "").join("\n");
+    if (created.length === 0) {
+      return json({ error: failures[0] || "Aucune fiche n'a pu être enregistrée." });
+    }
 
-    try {
-      await supabase.from("monassistantshop").insert({
-        iduser: userId,
-        messageshop: message || `Ajout de ${kindLabel.toLowerCase()} depuis une photo`,
-        reponseai: reply,
-        date: new Date().toISOString(),
-      });
-    } catch { /* historique optionnel */ }
-
-    return new Response(JSON.stringify({
-      reply,
-      catalog: { kind: draft.kind, id: createdId, title: draft.title, link },
-    }), {
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
+    const isBatch = created.length > 1;
+    const lines: string[] = [
+      isBatch
+        ? `## ${created.length} fiches ajoutées à votre catalogue`
+        : `## ${KIND_LABEL[created[0].kind] || "Fiche"} ajouté à votre catalogue`,
+      "",
+    ];
+    created.forEach((item, index) => {
+      const priceLabel = item.price != null ? `${item.price.toFixed(2)} ${item.currency}` : "à définir";
+      const draft = limitedDrafts[index];
+      lines.push(`${isBatch ? `${index + 1}. ` : ""}**${item.title}**`);
+      if (draft?.description) lines.push(draft.description);
+      lines.push(`• Prix : **${priceLabel}**`);
+      if (item.kind === "product" && draft) lines.push(`• Stock : ${draft.stock ?? 5}`);
+      if (draft?.category) lines.push(`• Catégorie suggérée : ${draft.category}`);
+      if (draft?.tags) lines.push(`• Mots-clés : ${draft.tags}`);
+      lines.push("");
     });
+    if (mediaUrls.length > 0) lines.push(`• Photos : ${mediaUrls.length}`);
+    if (isBatch && mediaUrls.length > 0) {
+      lines.push("La même photo est jointe à chaque fiche : vous pouvez la remplacer individuellement.");
+    }
+    lines.push(
+      isBatch
+        ? "Toutes les fiches sont publiées dans votre espace. Utilisez « Modifier cette fiche » pour ajuster chacune."
+        : `Publié et visible dans votre espace : ${created[0].link}`,
+    );
+    const reply = lines.filter((l, i, arr) => !(l === "" && arr[i - 1] === "")).join("\n");
+
+    await saveHistory(
+      message || `Ajout de ${created.length > 1 ? `${created.length} fiches` : "fiche"} depuis une photo`,
+      reply,
+    );
+
+    return json({ reply, catalog: created[0], catalogs: created });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Erreur inconnue";
     console.error("[zifek-catalog-create]", message);
-    return new Response(JSON.stringify({ error: message }), {
-      status: 500,
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
-    });
+    return json({ error: message }, 500);
   }
 });

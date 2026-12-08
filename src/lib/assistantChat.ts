@@ -19,6 +19,8 @@ export interface AssistantReply {
   article?: { id: number | null; title: string; slug: string; status: string };
   /** Fiche (produit, service ou annonce) créée par l'assistant. */
   catalog?: CatalogCreated;
+  /** Plusieurs fiches créées d'un coup (plusieurs articles sur une photo). */
+  catalogs?: CatalogCreated[];
 }
 
 /** Fiche créée depuis une photo ou un texte par l'assistant. */
@@ -27,6 +29,10 @@ export interface CatalogCreated {
   id: number;
   title: string;
   link: string;
+  /** Lien direct vers l'écran d'édition de la fiche. */
+  editLink?: string;
+  price?: number | null;
+  currency?: string;
 }
 
 export type CatalogKind = 'product' | 'service' | 'annonce';
@@ -140,13 +146,31 @@ export async function createCatalogItem(body: {
   images?: string[];
   inlineImages?: string[];
   kind?: CatalogKind | 'auto';
+  /** Produit existant à transformer en annonce (aucune nouvelle photo). */
+  sourceProductId?: number;
+  sourceProductName?: string;
+  /** Autorise plusieurs fiches quand la photo montre plusieurs articles. */
+  allowMultiple?: boolean;
 }): Promise<AssistantReply> {
   const { data, error } = await supabase.functions.invoke('zifek-catalog-create', { body });
   if (error) throw new Error(await extractError(error));
-  const payload = (data || null) as { reply?: string; error?: string; catalog?: CatalogCreated } | null;
+  const payload = (data || null) as
+    | { reply?: string; error?: string; catalog?: CatalogCreated; catalogs?: CatalogCreated[] }
+    | null;
   if (payload?.error) throw new Error(payload.error);
   if (!payload?.reply) throw new Error(payload?.error || "Réponse vide de l'assistant");
-  return { reply: String(payload.reply), catalog: payload.catalog };
+
+  const catalogs = Array.isArray(payload.catalogs)
+    ? payload.catalogs.filter((c) => c && typeof c === 'object')
+    : payload.catalog
+      ? [payload.catalog]
+      : [];
+
+  return {
+    reply: String(payload.reply),
+    catalog: catalogs[0],
+    catalogs: catalogs.length > 0 ? catalogs : undefined,
+  };
 }
 
 /** Historique enregistré (ordre chronologique), prêt à afficher. */
@@ -175,6 +199,67 @@ export async function loadAssistantHistory(userId: number, limit = 200): Promise
       if (answer) messages.push({ role: 'assistant', content: answer, date });
     }
     return messages;
+  } catch {
+    return [];
+  }
+}
+
+/** Écran d'édition d'une fiche créée par l'assistant. */
+export function catalogEditLink(kind: string, id: number, fallback?: string): string {
+  if (!id) return fallback || '/dashboard/products';
+  if (kind === 'service') return `/dashboard/services/${id}/edit`;
+  if (kind === 'annonce') return '/dashboard/marketplace';
+  return `/dashboard/products/${id}/edit`;
+}
+
+/** Produit du catalogue proposé pour créer une annonce sans nouvelle photo. */
+export interface AssistantProductOption {
+  id: number;
+  name: string;
+  price: number | null;
+  currency: string;
+  image: string;
+}
+
+function firstImage(media: unknown): string {
+  if (Array.isArray(media)) {
+    for (const m of media) {
+      if (typeof m === 'string' && m.trim()) return m.trim();
+      if (m && typeof m === 'object') {
+        const url = String((m as { url?: string }).url || '').trim();
+        if (url) return url;
+      }
+    }
+  }
+  return '';
+}
+
+/** Charge les produits du commerce pour créer une annonce à partir d'une fiche existante. */
+export async function listAssistantProducts(userId: number, limit = 120): Promise<AssistantProductOption[]> {
+  const uid = Number(userId);
+  if (!Number.isFinite(uid) || uid <= 0) return [];
+  const read = async (column: 'owner' | 'idcommerce') => {
+    const { data, error } = await supabase
+      .from('product_items')
+      .select('id, name, price, currency, media')
+      .eq(column, uid)
+      .order('created_at', { ascending: false })
+      .limit(limit);
+    if (error) throw error;
+    return (data || []) as Array<{ id: number; name: string; price: number | null; currency: string | null; media: unknown }>;
+  };
+  try {
+    let rows = await read('owner');
+    if (rows.length === 0) rows = await read('idcommerce');
+    return rows
+      .filter((r) => String(r.name || '').trim().length > 0)
+      .map((r) => ({
+        id: Number(r.id),
+        name: String(r.name).trim(),
+        price: r.price == null ? null : Number(r.price),
+        currency: String(r.currency || '').trim(),
+        image: firstImage(r.media),
+      }));
   } catch {
     return [];
   }

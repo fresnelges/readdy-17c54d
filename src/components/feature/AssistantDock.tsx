@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
 import ChatMessage from '@/pages/dashboard/apps/mon-assistant/components/ChatMessage';
+import AnnonceFromProductModal from '@/pages/dashboard/apps/mon-assistant/components/AnnonceFromProductModal';
 import ChatVoiceNote from '@/pages/client/dashboard/components/ChatVoiceNote';
 import type { AssistantDocument } from '@/pages/dashboard/apps/mon-assistant/types';
 import VoiceInputButton from '@/components/feature/VoiceInputButton';
@@ -27,6 +28,8 @@ interface DockMessage {
   audio?: { url: string; duration: number };
   /** Fiche ajoutée au catalogue par l'assistant. */
   catalog?: CatalogCreated;
+  /** Plusieurs fiches ajoutées d'un coup. */
+  catalogs?: CatalogCreated[];
 }
 
 const WELCOME =
@@ -106,6 +109,7 @@ export default function AssistantDock() {
   const [conversations, setConversations] = useState<DockConversation[]>([]);
   const attachments = useAssistantAttachments(user?.id);
   const photoInputRef = useRef<HTMLInputElement>(null);
+  const [annonceOpen, setAnnonceOpen] = useState(false);
   const [blogOpen, setBlogOpen] = useState(false);
   const [topic, setTopic] = useState('');
   const [publishing, setPublishing] = useState(false);
@@ -181,7 +185,7 @@ export default function AssistantDock() {
         });
         setMessages((prev) => [
           ...prev,
-          { role: 'assistant', content: payload.reply, catalog: payload.catalog },
+          { role: 'assistant', content: payload.reply, catalog: payload.catalog, catalogs: payload.catalogs },
         ]);
         attachments.clear();
       } else {
@@ -384,7 +388,7 @@ export default function AssistantDock() {
                   </div>
                 </div>
               ) : (
-                <ChatMessage key={i} role={m.role} content={m.content} lang="fr" voice={merchantVoice} invoice={m.invoice} catalog={m.catalog} />
+                <ChatMessage key={i} role={m.role} content={m.content} lang="fr" voice={merchantVoice} invoice={m.invoice} catalog={m.catalog} catalogs={m.catalogs} />
               )
             ))}
 
@@ -453,6 +457,15 @@ export default function AssistantDock() {
             >
               <i className="ri-camera-line text-primary-600"></i>
               Ajouter par photo
+            </button>
+            <button
+              type="button"
+              onClick={() => setAnnonceOpen(true)}
+              className="flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-background-100 text-[11px] font-medium text-foreground-700 hover:bg-background-200/70 transition-colors cursor-pointer whitespace-nowrap"
+              title="Créer une annonce depuis un produit déjà en catalogue"
+            >
+              <i className="ri-megaphone-line text-accent-600"></i>
+              Annonce depuis un produit
             </button>
             <Link
               to="/dashboard/content-studio/voice"
@@ -556,6 +569,19 @@ export default function AssistantDock() {
           </div>
         </div>
       )}
+
+      <AnnonceFromProductModal
+        open={annonceOpen}
+        userId={user.id}
+        onClose={() => setAnnonceOpen(false)}
+        onCreated={(payload) => {
+          setMessages((prev) => [
+            ...prev,
+            { role: 'assistant', content: payload.reply, catalog: payload.catalog, catalogs: payload.catalogs },
+          ]);
+          setView('chat');
+        }}
+      />
     </>
   );
 }

@@ -21,6 +21,8 @@ export interface Message {
   invoice?: AssistantDocument;
   /** Renseigné quand l'assistant vient d'ajouter une fiche au catalogue. */
   catalog?: CatalogCreated;
+  /** Plusieurs fiches créées d'un coup (plusieurs articles sur une photo). */
+  catalogs?: CatalogCreated[];
   /** Note vocale envoyée : le texte part à l'IA, l'audio reste réécoutable. */
   audio?: { url: string; duration: number };
 }
