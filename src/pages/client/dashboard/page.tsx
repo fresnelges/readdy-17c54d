@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams, useLocation } from 'react-router-dom';
 import { useAuth, isSuperAdmin } from '@/hooks/useAuth';
 import useIsDesktop from '@/hooks/useIsDesktop';
 import { useOutfitReminders } from '@/hooks/useOutfitReminders';
@@ -31,6 +31,7 @@ import MobileBottomNav from '@/components/feature/MobileBottomNav';
 import ClientAssistantDock from '@/components/feature/ClientAssistantDock';
 import FavoritesTab from './components/FavoritesTab';
 import CommunitySearchTab from './components/CommunitySearchTab';
+import ClientDocumentsTab from './components/ClientDocumentsTab';
 import ProfileLocationCard from './components/ProfileLocationCard';
 import AccountSettingsTab from './components/AccountSettingsTab';
 import CreditRemindersBanner from '@/components/feature/CreditRemindersBanner';
@@ -62,8 +63,14 @@ export default function ClientDashboardPage() {
   // Onglet d'arrivée pilotable par l'URL (ex. /mon-compte/missions, ?tab=orders).
   const { tab: routeTab } = useParams<{ tab?: string }>();
   const [searchParams] = useSearchParams();
-  const requestedTab = (routeTab || searchParams.get('tab') || '').trim();
-  const allowedTabs = ['overview', 'etudes', 'files', 'downloads', 'closet', 'outfits', 'planning', 'chat', 'messages', 'profile', 'settings', 'orders', 'payments', 'store', 'wallet', 'favorites', 'besoins', 'missions', 'revenues', 'partenaire', 'courses', 'packs', 'appstore', 'mes-applis', 'community'] as const;
+  const location = useLocation();
+  // Dernier segment d'URL (ex. /mon-compte/documents → « documents »). Permet
+  // aux routes statiques dédiées (documents) d'ouvrir le bon onglet DANS la coque.
+  const pathTab = location.pathname.startsWith('/mon-compte/')
+    ? location.pathname.split('/').filter(Boolean)[1] || ''
+    : '';
+  const requestedTab = (routeTab || searchParams.get('tab') || pathTab || '').trim();
+  const allowedTabs = ['overview', 'etudes', 'files', 'documents', 'downloads', 'closet', 'outfits', 'planning', 'chat', 'messages', 'profile', 'settings', 'orders', 'payments', 'store', 'wallet', 'favorites', 'besoins', 'missions', 'revenues', 'partenaire', 'courses', 'packs', 'appstore', 'mes-applis', 'community'] as const;
   type ClientTab = (typeof allowedTabs)[number];
   const initialTab: ClientTab = (allowedTabs as readonly string[]).includes(requestedTab)
     ? (requestedTab as ClientTab)
@@ -219,6 +226,8 @@ export default function ClientDashboardPage() {
             )}
 
             {activeTab === 'etudes' && <StudySpaceTab />}
+
+            {activeTab === 'documents' && <ClientDocumentsTab />}
 
             {activeTab === 'orders' && <OrdersTab user={user} />}
 

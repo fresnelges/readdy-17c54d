@@ -26,6 +26,7 @@ import {
   parseMediaList,
   isProductType,
   isServiceType,
+  annonceNatureMeta,
   isAnnonceUnavailable,
   type MarketplaceAnnonce,
   type MarketplaceSeller,
@@ -44,13 +45,8 @@ function priceLabel(prix: string | null, display: (amount: number, from?: string
 }
 
 function typeMeta(type: string | null | undefined): { label: string; icon: string; className: string } {
-  if (isProductType(type)) {
-    return { label: 'Produit', icon: 'ri-shopping-bag-3-line', className: 'bg-primary-100 text-primary-700' };
-  }
-  if (isServiceType(type)) {
-    return { label: 'Service', icon: 'ri-service-line', className: 'bg-secondary-100 text-secondary-900' };
-  }
-  return { label: (type || 'Annonce').trim(), icon: 'ri-megaphone-line', className: 'bg-accent-100 text-accent-900' };
+  // Nature réelle : Vente (produit), Location ou Service.
+  return annonceNatureMeta(type);
 }
 
 export default function DetailAnnoncePage() {

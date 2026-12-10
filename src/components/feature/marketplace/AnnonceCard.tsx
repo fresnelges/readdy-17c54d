@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom';
 import { resolveMediaUrl } from '@/lib/mediaUrl';
 import { useDisplayCurrency } from '@/hooks/useDisplayCurrency';
-import { contentDetailPath, isProductType, isServiceType, isAnnonceUnavailable, type MarketplaceAnnonce } from '@/lib/marketplaceCatalog';
+import { contentDetailPath, annonceNatureMeta, isAnnonceUnavailable, type MarketplaceAnnonce } from '@/lib/marketplaceCatalog';
 import VendorRatingBadge from '@/components/feature/marketplace/VendorRatingBadge';
 import type { VendorRating } from '@/lib/vendorReviews';
 
@@ -34,17 +34,8 @@ function priceLabel(prix: string | null, display: (amount: number, from?: string
 }
 
 function typeBadge(annonce: MarketplaceAnnonce): { label: string; icon: string; className: string } {
-  if (isProductType(annonce.type)) {
-    return { label: 'Produit', icon: 'ri-shopping-bag-3-line', className: 'bg-primary-100 text-primary-700' };
-  }
-  if (isServiceType(annonce.type)) {
-    return { label: 'Service', icon: 'ri-service-line', className: 'bg-secondary-100 text-secondary-900' };
-  }
-  return {
-    label: (annonce.type || 'Annonce').trim(),
-    icon: 'ri-megaphone-line',
-    className: 'bg-accent-100 text-accent-900',
-  };
+  // Nature réelle : Vente (produit), Location ou Service.
+  return annonceNatureMeta(annonce.type);
 }
 
 export default function AnnonceCard({ annonce, monaie, className = '', sellerName, sellerRating, reserveHref, categoryNames }: AnnonceCardProps) {

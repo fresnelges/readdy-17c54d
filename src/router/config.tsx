@@ -12,7 +12,6 @@ import ForgotPasswordPage from "../pages/auth/forgot-password/page";
 import ResetPasswordPage from "../pages/auth/reset-password/page";
 import ClientDashboardPage from "../pages/client/dashboard/page";
 import ClientScanPage from "../pages/client/scan/page";
-import ClientDocumentsPage from "../pages/client/documents/page";
 import ClientDocumentDetailPage from "../pages/client/documents/detail/page";
 import ClientMissionDetailPage from "../pages/client/dashboard/missions/detail/page";
 import ClientAppHost from "../pages/client/apps/ClientAppHost";
@@ -387,8 +386,10 @@ const routes: RouteObject[] = [
     element: <ClientAppHost />,
   },
   {
+    // Rendu DANS la coque de l'espace client (navbar + barre latérale visibles),
+    // afin que le menu de navigation ne disparaisse plus.
     path: "/mon-compte/documents",
-    element: <ClientDocumentsPage />,
+    element: <ClientDashboardPage />,
   },
   {
     path: "/mon-compte/documents/:id",

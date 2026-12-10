@@ -9,7 +9,7 @@ import { buildOpenApiDocument } from '@/lib/coreOpenApi';
 // correspond exactement à ce que le serveur exécute.
 // ─────────────────────────────────────────────────────────────
 
-export const DOC_VERSION = '1.3.0';
+export const DOC_VERSION = '1.6.0';
 
 export interface DocFile {
   name: string;
@@ -88,6 +88,9 @@ const SAMPLE_BY_NAME: Record<string, string | number | boolean> = {
   budget: 3000,
   kind: 'product',
   type: 'accommodation',
+  annonce_id: 100003,
+  annonce_type: 'service',
+  listing_type: 'service',
   entity_type: 'product',
   entity_id: '100004',
   shipping_code: 'standard',
@@ -138,7 +141,7 @@ export function toolDocsMarkdown(): string {
   add('## 1. Ce que contient ce document');
   add();
   add('Zifek Core expose une **passerelle unique** qui donne accès à toutes les ressources réelles de Zifek :');
-  add('produits, services, hébergements, restaurants, guides, transport, événements, panier, commandes, réservations, médias et disponibilités ZCalendar.');
+  add('produits, services, hébergements, restaurants, guides, transport, événements, annonces de la marketplace, panier, commandes, réservations, médias et disponibilités ZCalendar.');
   add();
   add('Rien n’est simulé : chaque outil appelle le module métier réellement responsable, et une opération n’est jamais déclarée réussie si le module n’a pas confirmé.');
   add();
@@ -267,7 +270,154 @@ export function toolDocsMarkdown(): string {
   add('| `429` | Limite de débit atteinte. |');
   add();
 
-  add('## 7. Catalogue par domaine');
+  add('## 7. Commande de produits — contrat détaillé de `confirm_order`');
+  add();
+  add('`confirm_order` est le **seul** outil qui crée une vraie commande, pour les produits **physiques et digitaux**.');
+  add('Aucun autre outil ne doit être présenté comme une commande : un ajout au panier reste un panier.');
+  add();
+  add('### 7.1 Parcours obligatoire');
+  add();
+  add('```');
+  add('get_cart / get_mixed_cart     →  état réel du panier');
+  add('create_order_preview          →  récapitulatif (0 commande créée)');
+  add('confirm_order                 →  order_headers + order_items');
+  add('create_payment_session        →  session de paiement sécurisée');
+  add('get_payment_status            →  statut réel du paiement');
+  add('```');
+  add();
+  add('### 7.2 Schéma d’entrée (JSON Schema réel)');
+  add();
+  add('```json');
+  add('{');
+  add('  "type": "object",');
+  add('  "properties": {');
+  add('    "recipient": {');
+  add('      "type": "object",');
+  add('      "properties": {');
+  add('        "name": { "type": "string", "description": "Nom complet du destinataire" },');
+  add('        "email": { "type": "string", "description": "E-mail de contact" },');
+  add('        "phone": { "type": "string", "description": "Téléphone (ex. +212600000000)" },');
+  add('        "country": { "type": "string", "description": "Pays" },');
+  add('        "city": { "type": "string", "description": "Ville" },');
+  add('        "address": { "type": "string", "description": "Adresse complète" },');
+  add('        "zip": { "type": "string", "description": "Code postal" }');
+  add('      }');
+  add('    },');
+  add('    "payment_provider": { "type": "string", "description": "Prestataire de paiement (zifek_wallet par défaut)" },');
+  add('    "idempotency_key": { "type": "string", "description": "Clé anti-doublon fournie par l’appelant" },');
+  add('    "confirmed": { "type": "boolean", "description": "Doit valoir true après accord explicite de l’utilisateur" }');
+  add('  },');
+  add('  "required": ["recipient", "confirmed"]');
+  add('}');
+  add('```');
+  add();
+  add('### 7.3 Champs attendus');
+  add();
+  add('| Champ | Type | Obligatoire | Rôle réel côté passerelle |');
+  add('| --- | --- | --- | --- |');
+  add('| `recipient` | object | **oui** | Coordonnées fusionnées dans `order_headers.recipient`. Toutes les sous-clés sont optionnelles : `name`, `email`, `phone`, `country`, `city`, `address`, `zip`. |');
+  add('| `recipient.name` | string | non | Repli automatique sur `guest_name` puis `fullname` s’il est absent. |');
+  add('| `recipient.email` | string | non | Adresse utilisée pour les notifications de commande. |');
+  add('| `recipient.phone` | string | non | Format international recommandé. |');
+  add('| `payment_provider` | string | non | Écrit dans `order_headers.payment_provider` ; `zifek_wallet` par défaut. |');
+  add('| `idempotency_key` | string | non | Empreinte `idem:<clé>` stockée dans `checkout_session_id` : rejouer la même clé renvoie la commande existante (`duplicate: true`) au lieu d’en créer une seconde. |');
+  add('| `confirmed` | boolean | **oui** | Garde d’exécution : sans `true`, la passerelle répond **409 `confirmation_required`** et n’écrit rien. |');
+  add();
+  add('### 7.4 Confirmation explicite (garde serveur)');
+  add();
+  add('`confirm_order` appartient aux `CONFIRM_TOOLS`. Le serveur refuse toute exécution si `params.confirmed !== true`.');
+  add('Le modèle doit donc :');
+  add();
+  add('1. présenter le récapitulatif (produits, quantités, total) ;');
+  add('2. attendre un accord explicite (« oui, je confirme ») ;');
+  add('3. rappeler l’outil avec `confirmed: true`.');
+  add();
+  add('### 7.5 Idempotence');
+  add();
+  add('- Un même `idempotency_key` ne crée **jamais** deux commandes.');
+  add('- En cas d’échec d’insertion des lignes, l’en-tête est **supprimé** : aucune commande vide ne subsiste.');
+  add('- Un second appel identique renvoie `duplicate: true` et la commande déjà enregistrée.');
+  add();
+  add('### 7.6 Réponse de succès');
+  add();
+  add('```json');
+  add('{');
+  add('  "ok": true,');
+  add('  "tool": "confirm_order",');
+  add('  "status": "pending_payment",');
+  add('  "data": [{');
+  add('    "order": { "id": 100012, "status": "pending_payment", "currency": "MAD", "subtotal": 700, "items": 2, "digital_items": 1 }');
+  add('  }]');
+  add('}');
+  add('```');
+  add();
+  add('Le champ `order.id` est la **preuve** de la commande. Sans lui, aucune commande n’a été créée.');
+  add();
+  add('### 7.7 Échecs à relayer tels quels');
+  add();
+  add('| Réponse | Signification |');
+  add('| --- | --- |');
+  add('| `409 confirmation_required` | `confirmed` absent ou différent de `true`. |');
+  add('| `ok:false` + « Le panier ne contient aucun produit a commander. » | Panier vide, ou composé uniquement de réservations. |');
+  add('| `ok:false` + « Montant de commande invalide (0) » | Total nul : commande refusée. |');
+  add('| `ok:false` + « Creation de la commande impossible. » | Écriture `order_headers` refusée. |');
+  add();
+  add('### 7.8 Règles anti-fausse-confirmation');
+  add();
+  add('- Une réponse **textuelle** du modèle ne prouve jamais une commande : seule la présence de `order.id` la prouve.');
+  add('- Un produit **digital** ne doit jamais être bloqué par un stock : il n’en a pas.');
+  add('- Un produit **physique** reste soumis au contrôle de stock (« Stock insuffisant »).');
+  add('- Ne jamais annoncer un paiement effectué : `confirm_order` crée une commande `pending_payment`, le règlement se fait via `create_payment_session`.');
+  add();
+  add('### 7.9 Annonces de la marketplace (commandables comme les produits)');
+  add();
+  add('Les annonces marketplace ne sont pas des `product_items` : elles vivent dans la table `annonce`.');
+  add('Elles sont malgré tout commandables depuis le panier de l’agent :');
+  add();
+  add('```');
+  add('search_zifek_resources (type=annonce, annonce_type=vente|location|service)');
+  add('  → add_annonce_to_cart (annonce_id, quantity)');
+  add('  → create_order_preview');
+  add('  → confirm_order (confirmed=true)');
+  add('  → create_payment_session');
+  add('```');
+  add();
+  add('| Règle | Comportement réel |');
+  add('| --- | --- |');
+  add('| Ajout au panier | `add_annonce_to_cart` écrit une ligne `item_kind = annonce` ; un second ajout cumule la quantité, jamais deux lignes. |');
+  add('| Annonce indisponible | Refus explicite (« Cette annonce n est plus disponible »). |');
+  add('| Prix absent ou nul | Refus explicite : aucun montant n’est inventé. |');
+  add('| Stock | Aucune notion de stock physique sur une annonce. |');
+  add('| Commande | `confirm_order` crée `order_items` avec `product_id = annonce:<id>` (pas de livraison digitale). |');
+  add('| Panier mixte | Produits du catalogue et annonces peuvent cohabiter dans la même commande. |');
+  add();
+  add('**Filtre « type d’annonce »** : `search_zifek_resources` accepte `annonce_type` = `vente`, `location` ou `service`.');
+  add('Les valeurs réelles en base (`produits`, `services`) et leurs variantes sont normalisées automatiquement.');
+  add();
+  add('### 7.10 Annonces réellement réservables (date/heure)');
+  add();
+  add('`search_zifek_resources` accepte `reservable=true` pour ne garder que les annonces de type **service** dont le vendeur expose une prestation active (`booking_services.statut = 1`).');
+  add();
+  add('| Paramètre | Effet réel |');
+  add('| --- | --- |');
+  add('| `reservable` | Filtre sur la réservabilité vérifiée en base. Sans calendrier réel, l’annonce est écartée (`reservable: false`) : aucune disponibilité n’est supposée. |');
+  add('| `date` | `YYYY-MM-DD` : un créneau d’ouverture du vendeur doit exister ce jour-là. |');
+  add('| `time` | `HH:MM` : le créneau doit être dans une plage d’ouverture et ne pas être déjà occupé par un rendez-vous confirmé. |');
+  add();
+  add('La réponse expose `reservable` et `booking_service_id` (prestation à utiliser pour ouvrir la réservation). Rien n’est inventé : sans prestation active, `reservable` vaut `false`.');
+  add();
+  add('### 7.11 Panier lié à un utilisateur, un chat ou une session');
+  add();
+  add('Le panier de l’agent est résolu dans cet ordre de priorité :');
+  add();
+  add('1. `user_id` du jeton d’agent (utilisateur authentifié) ;');
+  add('2. à défaut, `conversation_key` du jeton (chat AnythingLLM) ;');
+  add('3. à défaut, la session transmise par l’en-tête `x-zifek-session-id` (ou `x-session-id`).');
+  add();
+  add('Un index unique par identifiant garantit un seul panier actif : deux appels concurrents ne créent jamais deux paniers. Une commande issue d’un panier chat/session est enregistrée sans `customer_id` (commande invité) et ne peut pas être relue par `list_user_orders` ; l’idempotence reste assurée par `idempotency_key`.');
+  add();
+
+  add('## 8. Catalogue par domaine');
   add();
   AGENT_DOMAINS.forEach((d) => {
     const tools = AGENT_TOOLS.filter((t) => t.domain === d.key);
@@ -282,7 +432,7 @@ export function toolDocsMarkdown(): string {
     add();
   });
 
-  add('## 8. Détail de chaque outil');
+  add('## 9. Détail de chaque outil');
   add();
   AGENT_DOMAINS.forEach((d) => {
     const tools = AGENT_TOOLS.filter((t) => t.domain === d.key);
@@ -337,7 +487,7 @@ export function toolDocsMarkdown(): string {
     });
   });
 
-  add('## 9. Connexion dans AnythingLLM');
+  add('## 10. Connexion dans AnythingLLM');
   add();
   add('1. Dans Zifek : Socle central → Écosystème IA → **Jetons d’agent**. Émettre un jeton (scopes `read` + `write`, durée limitée) et le copier immédiatement.');
   add('2. Dans AnythingLLM : créer un **Custom Agent Skill** (ou un Agent Flow « HTTP Request »).');
@@ -390,13 +540,16 @@ export function toolDocsMarkdown(): string {
   add('(panier, réservations, médias privés) seraient alors attribuées au mauvais compte.');
   add();
 
-  add('## 10. Scénarios de référence');
+  add('## 11. Scénarios de référence');
   add();
   add('**Produits** — « Montre-moi des babouches artisanales à Fès avec leurs photos. »');
-  add('`search_products` → `get_zifek_resource_media` (galerie complète) → `check_product_stock` → `add_to_cart`.');
+  add('`search_products` → `get_zifek_resource_media` (galerie complète) → `check_product_stock` → `add_to_cart` → `create_order_preview` → `confirm_order` (`confirmed: true`) → `create_payment_session`.');
   add();
   add('**Services + ZCalendar** — « Un coiffeur disponible demain à Fès ? »');
   add('`search_services` → `get_zcalendar_available_slots` → `create_zcalendar_booking_preview` (jamais de réservation directe).');
+  add();
+  add('**Annonces marketplace** — « Un salon de beauté à Fès, avec photos, à réserver. »');
+  add('`search_zifek_resources` (`type=annonce`, `annonce_type=service`) → `add_annonce_to_cart` → `create_order_preview` → `confirm_order` (`confirmed: true`) → `create_payment_session`.');
   add();
   add('**Événements** — « Les événements de ce week-end, affiches et vidéos. »');
   add('`search_events` → `get_event_media` → `check_event_availability`.');
@@ -444,6 +597,52 @@ export function toolDocsBundle() {
       private_media: 'URLs signées temporaires, droits vérifiés côté serveur',
       storage_keys_exposed: false,
       gallery_pagination: { params: ['offset', 'limit'], fields: ['has_more', 'next_offset', 'image_count', 'video_count'] },
+    },
+    order_contract: {
+      tool: 'confirm_order',
+      method: 'POST',
+      endpoint: `${gatewayUrl()}?tool=confirm_order`,
+      creates: ['order_headers', 'order_items'],
+      workflow: ['get_cart', 'create_order_preview', 'confirm_order', 'create_payment_session', 'get_payment_status'],
+      requires_confirmation: true,
+      confirmation_param: 'confirmed',
+      confirmation_failure: '409 confirmation_required (aucune écriture)',
+      idempotency_param: 'idempotency_key',
+      idempotency_scope: 'order_headers.checkout_session_id = "idem:<idempotency_key>"',
+      digital_products: {
+        detected_by: 'product_items.product_type',
+        values: ['digital', 'formation', 'cours', 'ebook', 'abonnement', 'service_numerique'],
+        stock_check: 'ignoré (un produit digital n’a pas de stock)',
+        delivery: 'digital_product_access accordé immédiatement',
+      },
+      physical_products: { stock_check: 'obligatoire', failure: 'Stock insuffisant' },
+      marketplace_listings: {
+        table: 'annonce',
+        cart_tool: 'add_annonce_to_cart',
+        item_kind: 'annonce',
+        order_item_product_id: 'annonce:<id>',
+        stock_check: 'aucun (une annonce n’a pas de stock physique)',
+        unavailable_listing: 'refusée (« Cette annonce n est plus disponible »)',
+        missing_price: 'refusée : aucun montant n’est inventé',
+        type_filter_param: 'annonce_type (vente, location, service)',
+      },
+      fields: {
+        recipient: {
+          type: 'object',
+          required: true,
+          properties: ['name', 'email', 'phone', 'country', 'city', 'address', 'zip'],
+        },
+        payment_provider: { type: 'string', required: false, default: 'zifek_wallet' },
+        idempotency_key: { type: 'string', required: false },
+        confirmed: { type: 'boolean', required: true, note: 'true uniquement après accord explicite de l’utilisateur' },
+      },
+      proof_of_success: 'data[0].order.id',
+      forbidden: [
+        'Annoncer une commande confirmée sans order.id renvoyé',
+        'Présenter un ajout au panier comme une commande',
+        'Annoncer un paiement effectué (statut pending_payment)',
+        'Bloquer un produit digital pour cause de stock',
+      ],
     },
     counts: countByDomain(),
     total_tools: AGENT_TOOLS.length,
@@ -759,6 +958,9 @@ utilisateur : le serveur connaît déjà l'utilisateur grâce au jeton.
 8. Une réservation n'est confirmée que si la réponse contient une référence et un statut confirmé.
 9. Tu n'inventes jamais d'image, de vidéo, de galerie, de prix ni de disponibilité.
 10. Si le serveur renvoie \`ok: false\`, tu expliques le refus et tu proposes une alternative.
+11. Une commande n'est confirmée que si \`confirm_order\` renvoie \`order.id\` ; sinon tu dis honnêtement que la commande n'a pas été créée.
+12. Un produit digital n'a pas de stock : ne bloque jamais son achat pour cette raison.
+13. Avant \`confirm_order\`, tu présentes le récapitulatif et tu attends un accord explicite, puis tu renvoies l'appel avec \`confirmed: true\`.
 
 ## Présentation
 - Affiche l'image de couverture réelle quand elle existe.

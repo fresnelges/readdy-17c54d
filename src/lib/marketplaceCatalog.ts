@@ -131,12 +131,61 @@ export function normalizeValidation(value: unknown): VendorValidation {
   return (VENDOR_VALIDATIONS as string[]).includes(v) ? (v as VendorValidation) : 'en_attente';
 }
 
+export type AnnonceNature = 'vente' | 'location' | 'service' | 'autre';
+
+const NATURE_ALIASES: Record<AnnonceNature, string[]> = {
+  vente: ['produits', 'produit', 'vente', 'vente_produit', 'achat'],
+  location: ['location', 'location_produit', 'louer', 'location_immobiliere'],
+  service: ['services', 'service', 'prestation', 'prestations'],
+  autre: [],
+};
+
+/**
+ * Nature métier d'un contenu marketplace : vente, location ou service.
+ * La base stocke aujourd'hui « produits » / « services » ; on accepte les
+ * deux vocabulaires pour afficher systématiquement la nature réelle.
+ */
+export function annonceNature(type?: string | null): AnnonceNature {
+  const key = (type || '').trim().toLowerCase();
+  if (!key) return 'autre';
+  if (NATURE_ALIASES.service.includes(key)) return 'service';
+  if (NATURE_ALIASES.location.includes(key)) return 'location';
+  if (NATURE_ALIASES.vente.includes(key)) return 'vente';
+  return 'autre';
+}
+
+export interface AnnonceNatureMeta {
+  nature: AnnonceNature;
+  label: string;
+  icon: string;
+  className: string;
+}
+
+/** Libellé, icône et couleurs du badge de nature, cohérents sur tout le site. */
+export function annonceNatureMeta(type?: string | null): AnnonceNatureMeta {
+  switch (annonceNature(type)) {
+    case 'vente':
+      return { nature: 'vente', label: 'Vente', icon: 'ri-shopping-bag-3-line', className: 'bg-primary-100 text-primary-700' };
+    case 'location':
+      return { nature: 'location', label: 'Location', icon: 'ri-key-2-line', className: 'bg-accent-100 text-accent-900' };
+    case 'service':
+      return { nature: 'service', label: 'Service', icon: 'ri-service-line', className: 'bg-secondary-100 text-secondary-900' };
+    default:
+      return {
+        nature: 'autre',
+        label: (type || 'Annonce').trim() || 'Annonce',
+        icon: 'ri-megaphone-line',
+        className: 'bg-accent-100 text-accent-900',
+      };
+  }
+}
+
 export function isProductType(type?: string | null): boolean {
-  return (type || '').trim().toLowerCase() === ANNONCE_TYPE_PRODUITS;
+  return annonceNature(type) === 'vente';
 }
 
 export function isServiceType(type?: string | null): boolean {
-  return (type || '').trim().toLowerCase() === ANNONCE_TYPE_SERVICES;
+  return annonceNature(type) === 'service';
 }
 
 /** Une annonce « classique » = ni produit, ni service. */

@@ -23,12 +23,15 @@ import {
 } from '@/lib/coreAgentDocs';
 import {
   AGENT_CHANNELS,
+  AGENT_TOKEN_TTL_PRESETS,
   agentTokenMeta,
   buildAgentManifest,
   createAgentToken,
+  effectiveAgentTokenStatus,
   gatewayUrl,
   invokeAgentGateway,
   listAgentTokens,
+  renewAgentToken,
   revokeAgentToken,
   type AgentToken,
 } from '@/lib/coreAnythingLlm';
@@ -66,8 +69,9 @@ export default function AgentEcosystemTab({ org }: Props) {
   const [newToken, setNewToken] = useState<{ token: string; expiresAt: string | null } | null>(null);
   const [tokenLabel, setTokenLabel] = useState('AnythingLLM — agent Zifek');
   const [tokenChannel, setTokenChannel] = useState('anythingllm');
-  const [tokenTtl, setTokenTtl] = useState(720);
+  const [tokenTtl, setTokenTtl] = useState(0);
   const [tokenError, setTokenError] = useState('');
+  const [renewingId, setRenewingId] = useState<number | null>(null);
 
   const [testTool, setTestTool] = useState('search_all');
   const [testToken, setTestToken] = useState('');
@@ -166,6 +170,25 @@ export default function AgentEcosystemTab({ org }: Props) {
   const revoke = async (id: number) => {
     await revokeAgentToken(id);
     loadTokens();
+  };
+
+  const renew = async (token: AgentToken) => {
+    setTokenError('');
+    setRenewingId(token.id);
+    try {
+      const res = await renewAgentToken(
+        token,
+        { tenantId: org.tenant_id, organizationId: org.id, userId: user?.id ?? null },
+      );
+      if (!res.ok || !res.data) {
+        setTokenError(res.error || 'Renouvellement impossible.');
+        return;
+      }
+      setNewToken({ token: res.data.token, expiresAt: res.data.expiresAt });
+      await loadTokens();
+    } finally {
+      setRenewingId(null);
+    }
   };
 
   const runTest = async () => {
@@ -576,8 +599,12 @@ Réponse:
                 </select>
               </label>
               <label className="block">
-                <span className="block text-[11px] font-medium text-foreground-600 mb-1">Durée (minutes)</span>
-                <input type="number" min={15} className={INPUT} value={tokenTtl} onChange={(e) => setTokenTtl(Number(e.target.value) || 720)} />
+                <span className="block text-[11px] font-medium text-foreground-600 mb-1">Durée de validité</span>
+                <select className={INPUT} value={tokenTtl} onChange={(e) => setTokenTtl(Number(e.target.value))}>
+                  {AGENT_TOKEN_TTL_PRESETS.map((p) => (
+                    <option key={p.value} value={p.value}>{p.label}</option>
+                  ))}
+                </select>
               </label>
             </div>
             <button onClick={issueToken} className="mt-3 px-4 py-2 rounded-md bg-primary-500 text-background-50 text-xs font-semibold hover:bg-primary-600 transition-colors cursor-pointer whitespace-nowrap flex items-center gap-2">
@@ -596,11 +623,25 @@ Réponse:
                   </button>
                 </div>
                 <p className="text-[10px] text-accent-900 mt-1.5">
-                  Expire le {newToken.expiresAt ? new Date(newToken.expiresAt).toLocaleString('fr-FR') : '—'}
+                  {newToken.expiresAt
+                    ? `Expire le ${new Date(newToken.expiresAt).toLocaleString('fr-FR')}`
+                    : 'Sans expiration — révocable à tout moment depuis cette liste.'}
                 </p>
               </div>
             )}
           </div>
+
+          {tokens.some((t) => effectiveAgentTokenStatus(t) === 'expired') && (
+            <div className="p-3 rounded-md bg-red-50 border border-red-200 text-xs text-red-800 flex items-start gap-2">
+              <i className="ri-error-warning-line mt-0.5"></i>
+              <span>
+                Un jeton d’agent est expiré : la passerelle refuse alors toute action réelle (disponibilité,
+                devis, pré-réservation, réservation) avec le code <code className="bg-background-50 px-1 rounded">token_expired</code>.
+                Cliquez sur « Renouveler », puis remplacez le jeton dans la configuration AnythingLLM
+                (en-tête <code className="bg-background-50 px-1 rounded">x-zifek-agent-token</code>).
+              </span>
+            </div>
+          )}
 
           <div className="bg-background-50 border border-background-200/70 rounded-lg overflow-hidden">
             <div className="px-4 py-3 border-b border-background-200/60 flex items-center gap-2">
@@ -614,7 +655,8 @@ Réponse:
             ) : (
               <div className="divide-y divide-background-200/60 max-h-[380px] overflow-y-auto">
                 {tokens.map((t) => {
-                  const meta = agentTokenMeta(t.status);
+                  const status = effectiveAgentTokenStatus(t);
+                  const meta = agentTokenMeta(status);
                   return (
                     <div key={t.id} className="flex items-center gap-3 px-4 py-2.5">
                       <i className="ri-key-2-line text-foreground-400"></i>
@@ -622,11 +664,23 @@ Réponse:
                         <p className="text-xs font-semibold text-foreground-800 truncate">{t.label || `Jeton #${t.id}`}</p>
                         <p className="text-[11px] text-foreground-400 truncate">
                           {t.token_prefix || '—'}… · {t.channel || '—'}
-                          {t.expires_at ? ` · expire ${new Date(t.expires_at).toLocaleDateString('fr-FR')}` : ''}
+                          {t.expires_at
+                            ? ` · expire ${new Date(t.expires_at).toLocaleDateString('fr-FR')}`
+                            : ' · sans expiration'}
                         </p>
                       </div>
                       <span className={`text-[10px] px-2 py-0.5 rounded-full whitespace-nowrap ${meta.className}`}>{meta.label}</span>
-                      {t.status === 'active' && (
+                      {status !== 'revoked' && (
+                        <button
+                          onClick={() => renew(t)}
+                          disabled={renewingId === t.id}
+                          className="text-[11px] font-semibold text-primary-700 hover:underline cursor-pointer whitespace-nowrap disabled:opacity-50 flex items-center gap-1"
+                        >
+                          {renewingId === t.id && <i className="ri-loader-4-line animate-spin"></i>}
+                          Renouveler
+                        </button>
+                      )}
+                      {status === 'active' && (
                         <button onClick={() => revoke(t.id)} className="text-[11px] text-red-600 hover:underline cursor-pointer whitespace-nowrap">Révoquer</button>
                       )}
                     </div>

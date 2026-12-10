@@ -45,6 +45,38 @@ export interface CreatedAgentToken {
   expiresAt: string | null;
 }
 
+/** Durée maximale d'un jeton : 1 an (525 600 minutes). */
+export const AGENT_TOKEN_MAX_TTL_MINUTES = 60 * 24 * 365;
+
+/** Durées proposées dans l'interface d'émission. */
+export const AGENT_TOKEN_TTL_PRESETS = [
+  { value: 720, label: '12 heures' },
+  { value: 10080, label: '7 jours' },
+  { value: 43200, label: '30 jours' },
+  { value: AGENT_TOKEN_MAX_TTL_MINUTES, label: '1 an' },
+  { value: 0, label: 'Sans expiration' },
+];
+
+/**
+ * Calcule la date d'expiration d'un jeton.
+ * Une durée nulle ou négative produit un jeton sans expiration (agent autonome).
+ */
+export function agentTokenExpiry(ttlMinutes: number): string | null {
+  if (!Number.isFinite(ttlMinutes) || ttlMinutes <= 0) return null;
+  const ttl = Math.max(15, Math.min(Math.round(ttlMinutes), AGENT_TOKEN_MAX_TTL_MINUTES));
+  return new Date(Date.now() + ttl * 60000).toISOString();
+}
+
+/** Statut réel d'un jeton : un jeton « actif » dont la date est passée est expiré. */
+export function effectiveAgentTokenStatus(token: Pick<AgentToken, 'status' | 'expires_at'>): string {
+  const status = token.status || 'unknown';
+  if (status === 'active' && token.expires_at) {
+    const ms = new Date(token.expires_at).getTime();
+    if (Number.isFinite(ms) && ms <= Date.now()) return 'expired';
+  }
+  return status;
+}
+
 function randomToken(len = 40): string {
   const chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
   let out = '';
@@ -98,8 +130,7 @@ export async function createAgentToken(
   const secret = randomToken(40);
   const token = `zfa_${secret}`;
   const prefix = token.slice(0, 12);
-  const ttl = Math.max(15, Math.min(opts.ttlMinutes ?? 720, 60 * 24 * 30));
-  const expiresAt = new Date(Date.now() + ttl * 60000).toISOString();
+  const expiresAt = agentTokenExpiry(opts.ttlMinutes ?? 720);
   const scopes = opts.scopes && opts.scopes.length > 0 ? opts.scopes : ['read', 'write'];
 
   const { data, error } = await supabase
@@ -143,6 +174,34 @@ export async function revokeAgentToken(id: number): Promise<void> {
     .update({ status: 'revoked' })
     .eq('id', id);
   if (error) throw error;
+}
+
+/**
+ * Renouvelle un jeton existant : un nouveau jeton est émis avec les mêmes
+ * droits (libellé, canal, scopes, conversation), puis l'ancien est révoqué.
+ * Le nouveau jeton en clair n'est affiché qu'une seule fois.
+ */
+export async function renewAgentToken(
+  token: AgentToken,
+  actor: BookingActor,
+  opts?: { ttlMinutes?: number },
+): Promise<{ ok: boolean; data?: CreatedAgentToken; error?: string }> {
+  const res = await createAgentToken(actor, {
+    label: token.label || 'Jeton agent Zifek',
+    scopes: Array.isArray(token.scopes) && token.scopes.length > 0 ? token.scopes : ['read', 'write'],
+    channel: token.channel || 'anythingllm',
+    conversationKey: token.conversation_key || undefined,
+    // Par défaut un agent autonome reçoit un jeton sans expiration :
+    // il reste révocable à tout moment depuis cette même interface.
+    ttlMinutes: opts?.ttlMinutes ?? 0,
+  });
+  if (!res.ok) return res;
+  try {
+    await revokeAgentToken(token.id);
+  } catch {
+    /* la rotation reste valide même si l ancien jeton est déjà inactif */
+  }
+  return res;
 }
 
 /** Lie explicitement une conversation à un utilisateur (anti-usurpation). */
@@ -204,6 +263,8 @@ export interface AgentInvokeResult {
   count: number;
   data: unknown[];
   error?: string;
+  code?: string;
+  remediation?: string;
   confirmationRequired?: boolean;
 }
 
@@ -223,7 +284,23 @@ export async function invokeAgentGateway(
       headers: { 'x-zifek-agent-token': token },
     });
     if (error) {
-      return { ...base, error: error.message };
+      // La passerelle répond avec un code HTTP non-2xx : on relit le corps
+      // pour restituer le code machine exact (token_expired, scope_required…).
+      let detail: Record<string, unknown> | null = null;
+      const ctx = (error as unknown as { context?: Response }).context;
+      if (ctx && typeof ctx.json === 'function') {
+        try {
+          detail = (await ctx.json()) as Record<string, unknown>;
+        } catch {
+          detail = null;
+        }
+      }
+      return {
+        ...base,
+        code: detail && typeof detail.code === 'string' ? detail.code : undefined,
+        remediation: detail && typeof detail.remediation === 'string' ? detail.remediation : undefined,
+        error: detail && typeof detail.error === 'string' ? detail.error : error.message,
+      };
     }
     const payload = (data || {}) as Record<string, unknown>;
     return {
@@ -232,6 +309,7 @@ export async function invokeAgentGateway(
       count: Number(payload.count || 0),
       data: Array.isArray(payload.data) ? (payload.data as unknown[]) : payload.data ? [payload.data] : [],
       error: payload.error ? String(payload.error) : undefined,
+      code: typeof payload.code === 'string' ? payload.code : undefined,
       confirmationRequired: Boolean(payload.confirmation_required),
     };
   } catch (e) {

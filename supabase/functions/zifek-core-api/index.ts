@@ -559,6 +559,233 @@ async function searchProducts(admin, params) {
   return { rows: rows.slice(page.offset, page.offset + page.limit), total: rows.length, limit: page.limit, offset: page.offset };
 }
 
+/**
+ * Normalisation du « type d'annonce » marketplace.
+ *
+ * En base, `annonce.type` contient aujourd'hui « produits » et
+ * « services ». Un agent raisonne plutot en « vente », « location »
+ * ou « service ». On accepte donc les deux vocabulaires (et leurs
+ * variantes) et on les ramene a un ensemble de valeurs reelles.
+ */
+const ANNONCE_TYPE_ALIASES: Record<string, string[]> = {
+  vente: ['produits', 'produit', 'vente', 'vente_produit', 'achat'],
+  produits: ['produits', 'produit', 'vente', 'vente_produit', 'achat'],
+  produit: ['produits', 'produit', 'vente', 'vente_produit', 'achat'],
+  achat: ['produits', 'produit', 'vente', 'vente_produit', 'achat'],
+  location: ['location', 'location_produit', 'louer', 'location_immobiliere'],
+  louer: ['location', 'location_produit', 'louer', 'location_immobiliere'],
+  service: ['services', 'service', 'prestation', 'prestations'],
+  services: ['services', 'service', 'prestation', 'prestations'],
+  prestation: ['services', 'service', 'prestation', 'prestations'],
+};
+
+/** Renvoie les valeurs reelles de `annonce.type` correspondant au filtre demande. */
+function annonceTypeValues(raw: unknown): string[] {
+  const key = norm(raw).replace(/[^a-z_]/g, '');
+  if (!key) return [];
+  return ANNONCE_TYPE_ALIASES[key] || [key];
+}
+
+/**
+ * Annonces de la marketplace (table `annonce`).
+ *
+ * Les produits physiques et digitaux de la marketplace ne sont pas
+ * stockes dans `product_items` mais dans `annonce` : sans ce moteur,
+ * l agent IA renvoyait « aucun resultat » alors que des annonces
+ * publiees existent. Les annonces non disponibles sont exclues.
+ *
+ * Filtre « type d'annonce » : vente / location / service (ou la valeur
+ * reelle stockee). Il ne s applique qu aux annonces ; les autres types
+ * de ressources ne sont pas concernes.
+ */
+function coreHhmm(value) {
+  const m = /^(\d{1,2}):(\d{2})/.exec(str(value));
+  if (!m) return -1;
+  return Number(m[1]) * 60 + Number(m[2]);
+}
+
+/** Jours candidats (numéro 0-6 et nom anglais) pour une date YYYY-MM-DD. */
+function coreWeekdays(date) {
+  const d = new Date(`${date}T12:00:00Z`);
+  const dow = d.getUTCDay();
+  const names = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+  return [String(dow), names[dow]].filter(Boolean);
+}
+
+/**
+ * Réservabilité réelle d'annonces marketplace.
+ *
+ * Une annonce n'est réservable que si son vendeur expose une prestation
+ * active (`booking_services.statut = 1`). Une date fournie exige un
+ * créneau d'ouverture ce jour-là ; une heure fournie exige qu'aucun
+ * rendez-vous confirmé ne l'occupe. Aucune disponibilité n'est supposée.
+ */
+async function annotateCoreAnnonceReservability(admin, rows, date, time) {
+  if (rows.length === 0) return rows;
+
+  const sellerIds = [...new Set(
+    rows.map((r) => Number(r.idvendeur)).filter((n) => Number.isFinite(n) && n > 0),
+  )];
+  const serviceByOwner = new Map();
+
+  if (sellerIds.length > 0) {
+    const { data: services } = await admin
+      .from('booking_services')
+      .select('id, owner, duration')
+      .in('owner', sellerIds)
+      .eq('statut', 1);
+    ((services || [])).forEach((s) => {
+      const owner = Number(s.owner);
+      if (!Number.isFinite(owner)) return;
+      const list = serviceByOwner.get(owner) || [];
+      list.push({ id: Number(s.id), duration: s.duration == null ? null : Number(s.duration) });
+      serviceByOwner.set(owner, list);
+    });
+  }
+
+  const allServiceIds = [...serviceByOwner.values()].flat().map((s) => s.id);
+  const windowsByService = new Map();
+  const busyKeys = new Set();
+
+  if (date && allServiceIds.length > 0) {
+    const candidates = new Set(coreWeekdays(date).map((c) => c.toLowerCase()));
+    const { data: wins } = await admin
+      .from('booking_availabilities')
+      .select('service_id, day_of_week, start_time, end_time')
+      .in('service_id', allServiceIds);
+    ((wins || [])).forEach((w) => {
+      if (!candidates.has(str(w.day_of_week).toLowerCase())) return;
+      const list = windowsByService.get(Number(w.service_id)) || [];
+      list.push({ start: str(w.start_time).slice(0, 5), end: str(w.end_time).slice(0, 5) });
+      windowsByService.set(Number(w.service_id), list);
+    });
+
+    if (time) {
+      const { data: appts } = await admin
+        .from('booking_appointments')
+        .select('service_id, time, status')
+        .in('service_id', allServiceIds)
+        .eq('date', date);
+      ((appts || [])).forEach((a) => {
+        const status = str(a.status).toLowerCase();
+        if (['cancelled', 'canceled', 'refused', 'expired'].includes(status)) return;
+        if (str(a.time).slice(0, 5) !== time) return;
+        busyKeys.add(`${Number(a.service_id)}|${time}`);
+      });
+    }
+  }
+
+  const wantedTime = time ? coreHhmm(time) : null;
+
+  return rows.map((r) => {
+    const sellerId = Number(r.idvendeur);
+    const services = Number.isFinite(sellerId) ? serviceByOwner.get(sellerId) || [] : [];
+    if (services.length === 0) {
+      return { ...r, reservable: false, booking_service_id: null, booking_note: 'Aucune prestation reservable publiee par ce vendeur.' };
+    }
+    if (!date) {
+      return { ...r, reservable: true, booking_service_id: services[0].id, booking_note: null };
+    }
+    const openServices = services.filter((s) => (windowsByService.get(s.id) || []).length > 0);
+    if (openServices.length === 0) {
+      return { ...r, reservable: false, booking_service_id: null, booking_note: 'Ferme ce jour-la.' };
+    }
+    if (wantedTime == null) {
+      return { ...r, reservable: true, booking_service_id: openServices[0].id, booking_note: null };
+    }
+    const freeService = openServices.find((s) => {
+      const windows = windowsByService.get(s.id) || [];
+      const inWindow = windows.some((w) => {
+        const start = coreHhmm(w.start);
+        const end = coreHhmm(w.end);
+        return start >= 0 && end > start && wantedTime >= start && wantedTime < end;
+      });
+      return inWindow && !busyKeys.has(`${s.id}|${time}`);
+    });
+    return {
+      ...r,
+      reservable: Boolean(freeService),
+      booking_service_id: freeService ? freeService.id : null,
+      booking_note: freeService ? null : 'Creneau non disponible.',
+    };
+  });
+}
+
+async function searchAnnonces(admin, params) {
+  const query = pickString(params, ['query', 'q', 'search']);
+  const city = pickString(params, ['city', 'ville']);
+  const maxPrice = pickNumber(params, ['max_price', 'price_max', 'budget']);
+  const minPrice = pickNumber(params, ['min_price', 'price_min']);
+  const wantedTypes = annonceTypeValues(
+    pickString(params, ['annonce_type', 'type_annonce', 'listing_type', 'annonce_kind', 'categorie_annonce']),
+  );
+  const wantsReservable = ['1', 'true', 'yes', 'oui', 'vrai'].includes(
+    pickString(params, ['reservable', 'with_booking', 'bookable', 'booking_enabled']).toLowerCase(),
+  );
+  const bookingDate = pickString(params, ['date', 'booking_date']);
+  const bookingTime = pickString(params, ['time', 'booking_time']).slice(0, 5);
+  const page = pagination(params);
+
+  const { data, error } = await admin
+    .from('annonce')
+    .select('id, titre, type, description, prix, ville, pays, image, video, disponible, is_boost, idvendeur, created')
+    .order('id', { ascending: false })
+    .limit(300);
+  if (error) throw new Error(error.message);
+
+  const rows = (data || [])
+    .filter((r) => r.disponible !== false)
+    .map((r) => ({
+      id: Number(r.id),
+      name: String(r.titre || 'Annonce'),
+      title: String(r.titre || 'Annonce'),
+      description: r.description || null,
+      price: r.prix == null || r.prix === '' ? null : Number(r.prix),
+      prix: r.prix == null || r.prix === '' ? null : Number(r.prix),
+      currency: null,
+      stock: null,
+      city: r.ville || null,
+      ville: r.ville || null,
+      country: r.pays || null,
+      category: r.type ? String(r.type) : null,
+      listing_type: r.type ? String(r.type) : null,
+      image: r.image ? String(r.image) : null,
+      in_stock: r.disponible !== false,
+      idvendeur: r.idvendeur == null ? null : Number(r.idvendeur),
+      href: '/annonce/' + String(r.id),
+    }))
+    .filter((r) => {
+      if (wantedTypes.length > 0 && !wantedTypes.includes(norm(r.listing_type))) return false;
+      if (city && !contains(r.city, city)) return false;
+      if (query && !matchesQuery([r.name, r.description, r.city, r.category].join(' '), query)) return false;
+      if (maxPrice != null && (r.price == null || r.price > maxPrice)) return false;
+      if (minPrice != null && (r.price == null || r.price < minPrice)) return false;
+      return true;
+    });
+
+  const withReservability = wantsReservable
+    ? (await annotateCoreAnnonceReservability(
+      admin,
+      rows.filter((r) => norm(r.listing_type) === 'services'),
+      bookingDate,
+      bookingTime,
+    )).filter((r) => r.reservable === true)
+    : rows;
+
+  return {
+    rows: withReservability.slice(page.offset, page.offset + page.limit),
+    total: withReservability.length,
+    limit: page.limit,
+    offset: page.offset,
+    filters: {
+      annonce_type: wantedTypes.length > 0 ? wantedTypes : null,
+      reservable: wantsReservable ? true : null,
+      date: bookingDate || null,
+      time: bookingTime || null,
+    },
+  };
+}
+
 async function searchServices(admin, params) {
   const query = pickString(params, ['query', 'q']);
   const city = pickString(params, ['city', 'ville']);
@@ -801,6 +1028,7 @@ const DETAIL_PATH: Record<string, string> = {
   service: '/service/',
   accommodation: '/hebergement/',
   event: '/events/',
+  annonce: '/annonce/',
 };
 
 function normalizeResourceType(raw: unknown): string {
@@ -1420,6 +1648,31 @@ async function summaryMap(admin: any, type: string, ids: number[]): Promise<Map<
     return map;
   }
 
+  if (type === 'annonce') {
+    const { data } = await admin.from('annonce').select('id, image, video').in('id', ids);
+    const grouped = new Map<number, RawMedia[]>();
+    ((data || []) as Record<string, unknown>[]).forEach((row) => {
+      const raw: RawMedia[] = [];
+      if (row.image) collectRaw(row.image, 'image', raw);
+      if (row.video) collectRaw(row.video, 'video', raw);
+      grouped.set(Number(row.id), raw);
+    });
+    try {
+      const { data: extra } = await admin.from('annonces_images').select('idannonce, image').in('idannonce', ids);
+      ((extra || []) as Record<string, unknown>[]).forEach((row) => {
+        const url = asUrl(row.image);
+        if (!url) return;
+        const list = grouped.get(Number(row.idannonce)) || [];
+        list.push({ url, type: 'image', title: null, thumbnail: null, caption: null, sort: list.length });
+        grouped.set(Number(row.idannonce), list);
+      });
+    } catch { /* table de galerie optionnelle */ }
+    ids.forEach((id) => {
+      map.set(id, summaryOf(grouped.get(id) || [], null, 'annonce.image/video + annonces_images'));
+    });
+    return map;
+  }
+
   ids.forEach((id) => map.set(id, emptySummary()));
   return map;
 }
@@ -1470,6 +1723,9 @@ function resourceCard(type: string, row: Record<string, unknown>, origin: string
     zifek_url: href,
     service_source: row.service_source ? String(row.service_source) : null,
     availability_checked: false,
+    ...(row.reservable === true
+      ? { reservable: true, booking_service_id: row.booking_service_id == null ? null : Number(row.booking_service_id) }
+      : {}),
   };
 }
 
@@ -1477,7 +1733,7 @@ async function unifiedResourceSearch(admin: any, params: URLSearchParams, origin
   const rawTypes = str(params.get('type') || params.get('resource_type') || params.get('types'));
   const requested = rawTypes
     ? rawTypes.split(',').map((t) => normalizeResourceType(t)).filter(Boolean)
-    : ['product', 'service', 'accommodation', 'event', 'business', 'restaurant', 'guide', 'transport'];
+    : ['product', 'service', 'accommodation', 'event', 'business', 'restaurant', 'guide', 'transport', 'annonce'];
   const limit = clampLimit(num(params.get('limit')), 12, 50);
   const offset = Math.max(num(params.get('offset')) ?? 0, 0) || 0;
   // Le filtre « type » sert au routage : il ne doit pas etre transmis comme categorie.
@@ -1507,6 +1763,9 @@ async function unifiedResourceSearch(admin: any, params: URLSearchParams, origin
         result = { rows: r.rows, total: r.total, limit: r.limit, offset: r.offset };
       } else if (['restaurant', 'guide', 'transport', 'activity'].includes(type)) {
         const r = await searchResourceProfiles(admin, type, searchParams);
+        result = { rows: r.rows, total: r.total, limit: r.limit, offset: r.offset };
+      } else if (type === 'annonce') {
+        const r = await searchAnnonces(admin, searchParams);
         result = { rows: r.rows, total: r.total, limit: r.limit, offset: r.offset };
       }
     } catch {
@@ -1625,7 +1884,7 @@ function routeSegments(url) {
 }
 
 const PUBLIC_ROUTES = [
-  { path: '/api/v1/resources', query: '?route=resources', method: 'GET', description: 'Recherche unifiee de TOUTES les ressources avec medias reels', params: 'query, city, type (product,service,accommodation,event,business,restaurant,guide,transport), min_price, max_price, limit, offset' },
+  { path: '/api/v1/resources', query: '?route=resources', method: 'GET', description: 'Recherche unifiee de TOUTES les ressources avec medias reels', params: 'query, city, type (product,service,accommodation,event,business,restaurant,guide,transport,annonce), annonce_type (vente,location,service), min_price, max_price, limit, offset' },
   { path: '/api/v1/resources/{type}/{id}', query: '?route=resource&resource_type={type}&resource_id={id}', method: 'GET', description: 'Fiche complete d une ressource avec sa galerie media', params: 'resource_type (requis), resource_id (requis), limit, offset, include_images, include_videos, include_cover' },
   { path: '/api/v1/media/{type}/{id}', query: '?route=media&resource_type={type}&resource_id={id}', method: 'GET', description: 'Medias complets (images + videos) pagines d une ressource', params: 'resource_type (requis), resource_id (requis), include_images, include_videos, include_cover, kind (images|videos), page, limit, offset' },
   { path: '/api/v1/media/proxy', query: '?route=media-proxy&u={url}&exp={timestamp}&sig={signature}', method: 'GET', description: 'Livraison d un media via un lien signe et temporaire (produit par la passerelle authentifiee)', params: 'u (URL source), exp (expiration epoch), sig (signature HMAC)' },

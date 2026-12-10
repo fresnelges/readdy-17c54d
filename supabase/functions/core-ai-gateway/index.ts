@@ -64,6 +64,7 @@ interface AgentTokenRow {
   scopes: unknown;
   status: string | null;
   expires_at: string | null;
+  conversation_key?: string | null;
 }
 
 interface Ctx {
@@ -72,6 +73,10 @@ interface Ctx {
   organizationId: number | null;
   tenantId: number | null;
   userId: number | null;
+  /** Conversation (chat AnythingLLM) qui porte le panier quand aucun user_id n'est fourni. */
+  chatId?: string | null;
+  /** Session navigateur/agent qui porte le panier quand ni user_id ni chat_id ne sont fournis. */
+  sessionId?: string | null;
   origin?: string;
 }
 
@@ -80,6 +85,7 @@ const hasScope = (scopes: string[], needed: string): boolean => scopes.includes(
 
 const WRITE_TOOLS = new Set([
   'add_to_cart', 'add_multiple_to_cart', 'update_cart_item', 'remove_from_cart', 'clear_cart',
+  'add_annonce_to_cart', 'add_marketplace_to_cart',
   'add_mixed_items_to_cart', 'remove_mixed_cart_item', 'checkout_mixed_cart',
   'apply_coupon', 'create_order_preview', 'confirm_order',
   'create_booking_preview', 'hold_booking', 'create_booking', 'cancel_booking', 'update_booking',
@@ -1204,14 +1210,61 @@ async function tripCancel(admin: any, ctx: Ctx, ref: string) {
 
 /* Panier */
 
-async function ensureCart(admin: any, ctx: Ctx) {
-  if (!ctx.userId) return null;
-  const { data: existing } = await admin.from('core_carts').select('id, currency, coupon_code').eq('user_id', ctx.userId).maybeSingle();
-  if (existing) return existing as Record<string, unknown>;
+interface CartOwner {
+  userId: number | null;
+  chatId: string | null;
+  sessionId: string | null;
+}
+
+/** Priorité d'identité du panier : user_id, puis conversation (chat), puis session. */
+function cartOwnerOf(ctx: Ctx): CartOwner {
+  return {
+    userId: ctx.userId == null ? null : Number(ctx.userId),
+    chatId: str(ctx.chatId) || null,
+    sessionId: str(ctx.sessionId) || null,
+  };
+}
+
+function hasCartOwner(ctx: Ctx): boolean {
+  const owner = cartOwnerOf(ctx);
+  return owner.userId != null || Boolean(owner.chatId) || Boolean(owner.sessionId);
+}
+
+/**
+ * Panier de l'agent, rattaché à un user_id, à défaut à un chat_id, à
+ * défaut à un session_id. Un index unique par identifiant garantit un
+ * seul panier actif ; en cas de course, on relit la ligne existante.
+ */
+async function ensureCart(admin: any, ctx: Ctx): Promise<Record<string, unknown> | null> {
+  const owner = cartOwnerOf(ctx);
+  if (owner.userId == null && !owner.chatId && !owner.sessionId) return null;
+
+  const selectExisting = async () => {
+    let q = admin.from('core_carts').select('id, currency, coupon_code, user_id, chat_id, session_id');
+    if (owner.userId != null) q = q.eq('user_id', owner.userId);
+    else if (owner.chatId) q = q.eq('chat_id', owner.chatId);
+    else q = q.eq('session_id', owner.sessionId);
+    const { data } = await q.maybeSingle();
+    return (data || null) as Record<string, unknown> | null;
+  };
+
+  const existing = await selectExisting();
+  if (existing) return existing;
+
   const { data } = await admin.from('core_carts')
-    .insert({ tenant_id: ctx.tenantId, organization_id: ctx.organizationId, user_id: ctx.userId, currency: 'MAD' })
-    .select('id, currency, coupon_code').maybeSingle();
-  return (data || null) as Record<string, unknown> | null;
+    .insert({
+      tenant_id: ctx.tenantId,
+      organization_id: ctx.organizationId,
+      user_id: owner.userId,
+      chat_id: owner.chatId,
+      session_id: owner.sessionId,
+      currency: 'MAD',
+    })
+    .select('id, currency, coupon_code, user_id, chat_id, session_id')
+    .maybeSingle();
+  if (data) return data as Record<string, unknown>;
+  // Course concurrente : l'index unique a créé la ligne, on la relit.
+  return selectExisting();
 }
 
 async function cartView(admin: any, ctx: Ctx): Promise<CartViewResult> {
@@ -1235,7 +1288,7 @@ async function cartView(admin: any, ctx: Ctx): Promise<CartViewResult> {
     })),
     subtotal,
     total: subtotal,
-    reservations_pending: items.filter((i) => i.item_kind && i.item_kind !== 'product').length,
+    reservations_pending: items.filter((i) => i.item_kind && i.item_kind !== 'product' && i.item_kind !== 'annonce').length,
   };
 }
 
@@ -1245,12 +1298,17 @@ async function addProduct(admin: any, ctx: Ctx, params: Record<string, unknown>)
   const missing = (msg: string): CartViewResult => ({ ok: false, items: [], subtotal: 0, total: 0, currency: 'MAD', reservations_pending: 0, error: msg });
   if (!productId) return missing('Validation : product_id est requis.');
   const { data: product } = await admin.from('product_items')
-    .select('id, name, price, currency, stock, media, discount_enabled, discount_price, status, idcommerce, owner')
+    .select('id, name, price, currency, stock, media, discount_enabled, discount_price, status, idcommerce, owner, product_type')
     .eq('id', productId).maybeSingle();
   if (!product) return missing('Produit introuvable.');
   if (String(product.status || 'active') !== 'active') return missing('Produit non publie.');
   const price = product.discount_enabled && product.discount_price != null ? n0(product.discount_price) : n0(product.price);
-  if (product.stock != null && Number(product.stock) < quantity) {
+  // Un produit digital (formation, ebook, abonnement...) n a pas de stock
+  // physique : le controle de stock ne doit jamais bloquer son achat.
+  const isDigital = ['digital', 'formation', 'cours', 'ebook', 'abonnement', 'service_numerique'].includes(
+    String(product.product_type || '').toLowerCase(),
+  );
+  if (!isDigital && product.stock != null && Number(product.stock) < quantity) {
     return missing(`Stock insuffisant (${product.stock} disponible(s)).`);
   }
   const cart = await ensureCart(admin, ctx);
@@ -1275,8 +1333,61 @@ async function addProduct(admin: any, ctx: Ctx, params: Record<string, unknown>)
   return cartView(admin, ctx);
 }
 
+/**
+ * Ajout au panier d une annonce de la marketplace.
+ *
+ * Les annonces (produits de vente ET services proposes) ne vivent pas
+ * dans `product_items` mais dans `annonce`. Sans ce chemin dedie,
+ * l agent ne pouvait ni les ajouter au panier ni les commander. Le
+ * prix stocke est un texte : on le convertit ; une annonce sans prix
+ * exploitable est refusee (jamais interpretee comme gratuite). Une
+ * annonce indisponible est refusee. Aucune notion de stock physique.
+ */
+async function addAnnonce(admin: any, ctx: Ctx, params: Record<string, unknown>): Promise<CartViewResult> {
+  const annonceId = n0(params.annonce_id || params.listing_id || params.resource_id || params.product_id || params.id);
+  const quantity = Math.max(1, n0(params.quantity) || 1);
+  const missing = (msg: string): CartViewResult => ({ ok: false, items: [], subtotal: 0, total: 0, currency: 'MAD', reservations_pending: 0, error: msg });
+  if (!annonceId) return missing('Validation : annonce_id est requis.');
+  const { data: annonce } = await admin.from('annonce')
+    .select('id, titre, type, description, prix, ville, pays, image, disponible, idvendeur')
+    .eq('id', annonceId).maybeSingle();
+  if (!annonce) return missing('Annonce introuvable.');
+  if (annonce.disponible === false) return missing('Cette annonce n est plus disponible.');
+  const rawPrice = annonce.prix == null || annonce.prix === '' ? null : Number(annonce.prix);
+  if (rawPrice == null || !Number.isFinite(rawPrice) || rawPrice <= 0) {
+    return missing('Aucun prix exploitable sur cette annonce : elle ne peut pas etre commandee.');
+  }
+  const cart = await ensureCart(admin, ctx);
+  if (!cart) return missing('Panier indisponible.');
+  const cartId = Number(cart.id);
+
+  // Idempotence : une meme annonce n apparait qu une fois (quantite cumulee).
+  const { data: existing } = await admin.from('core_cart_items')
+    .select('id, quantity').eq('cart_id', cartId).eq('item_kind', 'annonce').eq('ref_id', annonceId).maybeSingle();
+  if (existing) {
+    await admin.from('core_cart_items')
+      .update({ quantity: n0(existing.quantity) + quantity, unit_price: rawPrice })
+      .eq('id', existing.id);
+  } else {
+    await admin.from('core_cart_items').insert({
+      cart_id: cartId,
+      product_id: null,
+      name: String(annonce.titre || `Annonce #${annonceId}`),
+      unit_price: rawPrice,
+      quantity,
+      currency: 'MAD',
+      merchant_id: annonce.idvendeur ?? null,
+      image_url: annonce.image ? String(annonce.image) : null,
+      item_kind: 'annonce',
+      ref_type: 'annonce',
+      ref_id: annonceId,
+      metadata: { listing_type: annonce.type ? String(annonce.type) : null, city: annonce.ville || null },
+    });
+  }
+  return cartView(admin, ctx);
+}
+
 async function addMixed(admin: any, ctx: Ctx, params: Record<string, unknown>): Promise<CartViewResult & { added: number; rejected: Record<string, unknown>[]; note?: string }> {
-  if (!ctx.userId) return { ok: false, items: [], subtotal: 0, total: 0, currency: 'MAD', reservations_pending: 0, added: 0, rejected: [], error: 'Authentification requise.' };
   const items = Array.isArray(params.items) ? (params.items as Record<string, unknown>[]).slice(0, 20) : [];
   if (items.length === 0) return { ok: false, items: [], subtotal: 0, total: 0, currency: 'MAD', reservations_pending: 0, added: 0, rejected: [], error: 'Validation : items est requis.' };
   const cart = await ensureCart(admin, ctx);
@@ -1290,6 +1401,11 @@ async function addMixed(admin: any, ctx: Ctx, params: Record<string, unknown>): 
     const kind = str(item.kind) || 'product';
     if (kind === 'product') {
       const res = await addProduct(admin, ctx, item);
+      if (res.ok) added += 1; else rejected.push({ item, error: res.error });
+      continue;
+    }
+    if (kind === 'annonce') {
+      const res = await addAnnonce(admin, ctx, item);
       if (res.ok) added += 1; else rejected.push({ item, error: res.error });
       continue;
     }
@@ -1354,14 +1470,14 @@ async function checkoutSummary(admin: any, ctx: Ctx) {
 }
 
 async function createPaymentSession(admin: any, ctx: Ctx, params: Record<string, unknown>) {
-  if (!ctx.userId) return { ok: false as const, error: 'Authentification requise.' };
+  if (!hasCartOwner(ctx)) return { ok: false as const, error: 'Aucun identifiant de panier (user, chat ou session).' };
   const summary = await checkoutSummary(admin, ctx);
   const amount = summary.total;
   if (!(amount > 0)) return { ok: false as const, error: 'Aucun montant a payer : le panier est vide.' };
   const sessionRef = randomRef('pay');
   const cart = await ensureCart(admin, ctx);
   const { data, error } = await admin.from('core_payment_sessions').insert({
-    tenant_id: ctx.tenantId, organization_id: ctx.organizationId, user_id: ctx.userId,
+    tenant_id: ctx.tenantId, organization_id: ctx.organizationId, user_id: ctx.userId ?? null,
     session_ref: sessionRef, purpose: str(params.purpose) || 'cart',
     cart_id: cart ? Number(cart.id) : null,
     trip_ref: str(params.trip_ref) || null,
@@ -1436,6 +1552,183 @@ async function searchServices(admin: any, params: Record<string, unknown>) {
   return data || [];
 }
 
+/* Types d annonce marketplace : l agent raisonne en vente / location /
+   service, la base stocke « produits » / « services ». On accepte les
+   deux vocabulaires et on ne filtre que les annonces. */
+const ANNONCE_TYPE_ALIASES: Record<string, string[]> = {
+  vente: ['produits', 'produit', 'vente', 'vente_produit', 'achat'],
+  produits: ['produits', 'produit', 'vente', 'vente_produit', 'achat'],
+  produit: ['produits', 'produit', 'vente', 'vente_produit', 'achat'],
+  achat: ['produits', 'produit', 'vente', 'vente_produit', 'achat'],
+  location: ['location', 'location_produit', 'louer', 'location_immobiliere'],
+  louer: ['location', 'location_produit', 'louer', 'location_immobiliere'],
+  service: ['services', 'service', 'prestation', 'prestations'],
+  services: ['services', 'service', 'prestation', 'prestations'],
+  prestation: ['services', 'service', 'prestation', 'prestations'],
+};
+
+function gwAnnonceTypes(raw: unknown): string[] {
+  const key = foldKey(raw);
+  if (!key) return [];
+  return ANNONCE_TYPE_ALIASES[key] || [key];
+}
+
+const GW_TRUTHY = new Set(['1', 'true', 'yes', 'oui', 'vrai']);
+
+function gwTruthy(value: unknown): boolean {
+  if (value === true) return true;
+  return GW_TRUTHY.has(str(value).toLowerCase());
+}
+
+/** Jours candidats pour une date : numéro (0-6) et nom anglais. */
+function gwWeekdays(date: string): string[] {
+  const d = new Date(`${date}T12:00:00Z`);
+  const dow = d.getUTCDay();
+  const names = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+  return [String(dow), names[dow]].filter(Boolean);
+}
+
+/**
+ * Réservabilité réelle d'annonces marketplace.
+ *
+ * Une annonce n'est réservable que si son vendeur expose une prestation
+ * active (`booking_services.statut = 1`). Une date fournie exige un
+ * créneau d'ouverture ce jour-là ; une heure fournie exige qu'aucun
+ * rendez-vous confirmé ne l'occupe déjà. Rien n'est supposé : en
+ * l'absence de calendrier réel, `reservable` vaut false.
+ */
+async function annotateAnnonceReservability(
+  admin: any,
+  rows: Record<string, unknown>[],
+  date: string,
+  time: string,
+): Promise<Record<string, unknown>[]> {
+  if (rows.length === 0) return rows;
+
+  const sellerIds = [...new Set(
+    rows.map((r) => Number(r.idvendeur)).filter((n) => Number.isFinite(n) && n > 0),
+  )];
+  const serviceByOwner = new Map<number, { id: number; duration: number | null }[]>();
+
+  if (sellerIds.length > 0) {
+    const { data: services } = await admin.from('booking_services')
+      .select('id, owner, duration').in('owner', sellerIds).eq('statut', 1);
+    ((services || []) as Record<string, unknown>[]).forEach((s) => {
+      const owner = Number(s.owner);
+      if (!Number.isFinite(owner)) return;
+      const list = serviceByOwner.get(owner) || [];
+      list.push({ id: Number(s.id), duration: s.duration == null ? null : Number(s.duration) });
+      serviceByOwner.set(owner, list);
+    });
+  }
+
+  const allServiceIds = [...serviceByOwner.values()].flat().map((s) => s.id);
+  const windowsByService = new Map<number, { start: string; end: string }[]>();
+  const busyKeys = new Set<string>();
+
+  if (date && allServiceIds.length > 0) {
+    const candidates = new Set(gwWeekdays(date).map((c) => c.toLowerCase()));
+    const { data: wins } = await admin.from('booking_availabilities')
+      .select('service_id, day_of_week, start_time, end_time').in('service_id', allServiceIds);
+    ((wins || []) as Record<string, unknown>[]).forEach((w) => {
+      const day = str(w.day_of_week).toLowerCase();
+      if (!candidates.has(day)) return;
+      const list = windowsByService.get(Number(w.service_id)) || [];
+      list.push({ start: str(w.start_time).slice(0, 5), end: str(w.end_time).slice(0, 5) });
+      windowsByService.set(Number(w.service_id), list);
+    });
+
+    if (time) {
+      const { data: appts } = await admin.from('booking_appointments')
+        .select('service_id, time, status').in('service_id', allServiceIds).eq('date', date);
+      ((appts || []) as Record<string, unknown>[]).forEach((a) => {
+        const status = str(a.status).toLowerCase();
+        if (['cancelled', 'canceled', 'refused', 'expired'].includes(status)) return;
+        if (str(a.time).slice(0, 5) !== time) return;
+        busyKeys.add(`${Number(a.service_id)}|${time}`);
+      });
+    }
+  }
+
+  const wantedTime = time ? hhmmToMinutes(time) : null;
+
+  return rows.map((r) => {
+    const sellerId = Number(r.idvendeur);
+    const services = Number.isFinite(sellerId) ? serviceByOwner.get(sellerId) || [] : [];
+    if (services.length === 0) {
+      return { ...r, reservable: false, booking_service_id: null, booking_note: 'Aucune prestation reservable publiee par ce vendeur.' };
+    }
+    if (!date) {
+      return { ...r, reservable: true, booking_service_id: services[0].id, booking_note: null };
+    }
+    const openServices = services.filter((s) => (windowsByService.get(s.id) || []).length > 0);
+    if (openServices.length === 0) {
+      return { ...r, reservable: false, booking_service_id: null, booking_note: 'Ferme ce jour-la.' };
+    }
+    if (wantedTime == null) {
+      return { ...r, reservable: true, booking_service_id: openServices[0].id, booking_note: null };
+    }
+    const freeService = openServices.find((s) => {
+      const windows = windowsByService.get(s.id) || [];
+      const inWindow = windows.some((w) => {
+        const start = hhmmToMinutes(w.start);
+        const end = hhmmToMinutes(w.end);
+        return start >= 0 && end > start && wantedTime >= start && wantedTime < end;
+      });
+      return inWindow && !busyKeys.has(`${s.id}|${time}`);
+    });
+    return {
+      ...r,
+      reservable: Boolean(freeService),
+      booking_service_id: freeService ? freeService.id : null,
+      booking_note: freeService ? null : 'Creneau non disponible.',
+    };
+  });
+}
+
+async function searchAnnonces(admin: any, params: Record<string, unknown>) {
+  const q = str(params.q || params.query || params.search);
+  const city = str(params.city || params.ville);
+  const wantedTypes = gwAnnonceTypes(params.annonce_type || params.type_annonce || params.listing_type || params.annonce_kind);
+  const wantsReservable = gwTruthy(params.reservable ?? params.with_booking ?? params.bookable ?? params.booking_enabled);
+  const bookingDate = str(params.date || params.booking_date);
+  const bookingTime = str(params.time || params.booking_time).slice(0, 5);
+
+  let query = admin.from('annonce')
+    .select('id, titre, type, description, prix, ville, pays, image, disponible, idvendeur')
+    .order('id', { ascending: false })
+    .limit(Math.min(n0(params.limit) || 20, 50));
+  if (q) query = query.or(`titre.ilike.%${q}%,description.ilike.%${q}%`);
+  if (city) query = query.ilike('ville', `%${city}%`);
+  const { data, error } = await query;
+  if (error) throw error;
+
+  const base = ((data || []) as Record<string, unknown>[])
+    .filter((r) => r.disponible !== false)
+    .filter((r) => wantedTypes.length === 0 || wantedTypes.includes(foldKey(r.type)))
+    .map((r) => ({
+      id: Number(r.id),
+      titre: r.titre ? String(r.titre) : null,
+      name: r.titre ? String(r.titre) : null,
+      type: r.type ? String(r.type) : null,
+      description: r.description ? String(r.description) : null,
+      prix: r.prix == null || r.prix === '' ? null : Number(r.prix),
+      price: r.prix == null || r.prix === '' ? null : Number(r.prix),
+      ville: r.ville ? String(r.ville) : null,
+      city: r.ville ? String(r.ville) : null,
+      image: r.image ? String(r.image) : null,
+      disponible: r.disponible !== false,
+      idvendeur: r.idvendeur == null ? null : Number(r.idvendeur),
+    }));
+
+  if (!wantsReservable) return base;
+
+  // Seules les annonces de type « service » portent une réservation.
+  const serviceRows = base.filter((r) => foldKey((r as Record<string, unknown>).type) === 'services');
+  const annotated = await annotateAnnonceReservability(admin, serviceRows, bookingDate, bookingTime);
+  return annotated.filter((r) => r.reservable === true);
+}
+
 async function searchAccommodations(admin: any, params: Record<string, unknown>) {
   const q = str(params.q || params.query);
   const city = str(params.city);
@@ -1503,7 +1796,7 @@ async function searchResources(admin: any, type: string, params: Record<string, 
 }
 
 async function searchAll(admin: any, params: Record<string, unknown>) {
-  const [businesses, products, services, accommodations, events, restaurants, guides] = await Promise.all([
+  const [businesses, products, services, accommodations, events, restaurants, guides, annonces] = await Promise.all([
     searchBusinesses(admin, { ...params, limit: 10 }).catch(() => []),
     searchProducts(admin, { ...params, limit: 10 }).catch(() => []),
     searchServices(admin, { ...params, limit: 10 }).catch(() => []),
@@ -1511,6 +1804,7 @@ async function searchAll(admin: any, params: Record<string, unknown>) {
     searchEvents(admin, { ...params, limit: 10 }).catch(() => []),
     searchResources(admin, 'restaurant', { ...params, limit: 10 }).catch(() => []),
     searchResources(admin, 'guide', { ...params, limit: 10 }).catch(() => []),
+    searchAnnonces(admin, { ...params, limit: 10 }).catch(() => []),
   ]);
   return [
     ...(businesses as Record<string, unknown>[]).map((r) => ({ type: 'business', ...r })),
@@ -1520,6 +1814,7 @@ async function searchAll(admin: any, params: Record<string, unknown>) {
     ...(events as Record<string, unknown>[]).map((r) => ({ type: 'event', ...r })),
     ...(restaurants as Record<string, unknown>[]).map((r) => ({ type: 'restaurant', ...r })),
     ...(guides as Record<string, unknown>[]).map((r) => ({ type: 'guide', ...r })),
+    ...(annonces as Record<string, unknown>[]).map((r) => ({ type: 'annonce', ...r })),
   ];
 }
 
@@ -2037,7 +2332,7 @@ async function searchZifekResources(admin: any, params: Record<string, unknown>,
   const rawType = str(params.resource_type || params.type || params.types);
   const types = rawType
     ? rawType.split(',').map((t) => mediaTypeOf(t)).filter(Boolean)
-    : ['product', 'service', 'accommodation', 'event', 'business', 'restaurant', 'guide', 'transport'];
+    : ['product', 'service', 'accommodation', 'event', 'business', 'restaurant', 'guide', 'transport', 'annonce'];
   const limit = Math.min(n0(params.limit) || 12, 50);
 
   const buckets: Record<string, Record<string, unknown>[]> = {};
@@ -2049,6 +2344,7 @@ async function searchZifekResources(admin: any, params: Record<string, unknown>,
       else if (type === 'event') buckets[type] = await searchEvents(admin, { ...params, limit });
       else if (type === 'business') buckets[type] = await searchBusinesses(admin, { ...params, limit });
       else if (['restaurant', 'guide', 'transport', 'activity'].includes(type)) buckets[type] = await searchResources(admin, type, { ...params, limit });
+      else if (type === 'annonce') buckets[type] = await searchAnnonces(admin, { ...params, limit });
     } catch { buckets[type] = []; }
   }
 
@@ -2071,6 +2367,9 @@ async function searchZifekResources(admin: any, params: Record<string, unknown>,
         media: summaries.get(id) || { cover: null, image_count: 0, video_count: 0, preview: [] },
         zifek_url: path ? origin + path + String(id) : null,
         availability_checked: false,
+        ...(row.reservable === true
+          ? { reservable: true, booking_service_id: row.booking_service_id ?? null }
+          : {}),
       });
     });
   }
@@ -2481,6 +2780,260 @@ async function privateMediaBundle(admin: any, ctx: Ctx, params: Record<string, u
   };
 }
 
+/* Commandes produits (physiques ET digitaux) */
+
+async function confirmOrder(admin: any, ctx: Ctx, params: Record<string, unknown>) {
+  if (!hasCartOwner(ctx)) return { ok: false as const, error: 'Aucun identifiant de panier (user, chat ou session) pour confirmer une commande.' };
+  const view = await cartView(admin, ctx);
+  // Produits du catalogue ET annonces marketplace sont commandables
+  // (un panier peut contenir les deux).
+  const productItems = view.items.filter((i) => {
+    const kind = String(i.kind || 'product');
+    return (kind === 'product' && i.product_id != null) || kind === 'annonce';
+  });
+  if (productItems.length === 0) {
+    return { ok: false as const, error: 'Le panier ne contient aucun produit ni annonce a commander.' };
+  }
+  const subtotal = round2(productItems.reduce((s, i) => s + n0(i.unit_price) * (n0(i.quantity) || 1), 0));
+  if (!(subtotal > 0)) return { ok: false as const, error: 'Montant de commande invalide (0) : impossible de confirmer.' };
+  const currency = String(productItems[0]?.currency || view.currency || 'MAD');
+  const recipientRaw = params.recipient && typeof params.recipient === 'object' ? (params.recipient as Record<string, unknown>) : {};
+  const recipient: Record<string, unknown> = {
+    name: str(recipientRaw.name || params.guest_name || params.fullname || params.name) || null,
+    email: str(recipientRaw.email || params.email) || null,
+    phone: str(recipientRaw.phone || params.phone) || null,
+    country: str(recipientRaw.country || params.country) || null,
+    city: str(recipientRaw.city || params.city) || null,
+    address: str(recipientRaw.address || params.address) || null,
+    zip: str(recipientRaw.zip || params.zip) || null,
+  };
+  const paymentProvider = str(params.payment_provider) || 'zifek_wallet';
+  const idempotencyKey = str(params.idempotency_key) || null;
+
+  // Idempotence : une commande deja creee pour cette cle n est pas dupliquee.
+  // Un panier chat/session n a pas de customer_id : la cle suffit alors a l idempotence.
+  if (idempotencyKey) {
+    let idemQuery = admin.from('order_headers')
+      .select('id, status, currency, subtotal_items')
+      .eq('checkout_session_id', `idem:${idempotencyKey}`);
+    if (ctx.userId != null) idemQuery = idemQuery.eq('customer_id', String(ctx.userId));
+    const { data: existing } = await idemQuery.maybeSingle();
+    if (existing) {
+      return { ok: true as const, duplicate: true, order: existing, note: 'Commande deja enregistree pour cette cle (idempotence).' };
+    }
+  }
+
+  // 1) En-tete de commande.
+  const { data: header, error: headerErr } = await admin.from('order_headers').insert({
+    customer_id: ctx.userId != null ? String(ctx.userId) : null,
+    status: 'pending_payment',
+    currency,
+    payment_provider: paymentProvider,
+    subtotal_items: subtotal,
+    shipping_total: 0,
+    tax_total: 0,
+    discount_price: 0,
+    recipient,
+    customer_notes: str(params.notes) || null,
+    checkout_session_id: idempotencyKey ? `idem:${idempotencyKey}` : null,
+  }).select('id, status, currency, subtotal_items').maybeSingle();
+  if (headerErr || !header) return { ok: false as const, error: headerErr?.message || 'Creation de la commande impossible.' };
+  const orderId = Number(header.id);
+
+  // 2) Lignes de commande + detection des produits digitaux.
+  const productIds = productItems
+    .filter((i) => String(i.kind || 'product') === 'product' && i.product_id != null)
+    .map((i) => Number(i.product_id))
+    .filter((n) => Number.isFinite(n));
+  const { data: products } = await admin.from('product_items')
+    .select('id, product_type').in('id', productIds.length > 0 ? productIds : [-1]);
+  const digitalSet = new Set(
+    ((products || []) as Record<string, unknown>[])
+      .filter((p) => ['digital', 'formation', 'cours', 'ebook', 'abonnement', 'service_numerique'].includes(String(p.product_type || '').toLowerCase()))
+      .map((p) => Number(p.id)),
+  );
+
+  const lines = productItems.map((i) => {
+    const unit = n0(i.unit_price);
+    const qty = n0(i.quantity) || 1;
+    const isAnnonce = String(i.kind || 'product') === 'annonce';
+    const refId = isAnnonce ? i.ref_id : i.product_id;
+    return {
+      order_id: orderId,
+      product_id: isAnnonce ? `annonce:${String(refId)}` : String(i.product_id),
+      product_name: String(i.name || (isAnnonce ? `Annonce #${refId}` : `Produit #${i.product_id}`)),
+      sku_id: i.variant_id != null ? String(i.variant_id) : null,
+      sku_label: null,
+      quantity: qty,
+      unit_price: unit,
+      final_price: unit,
+      subtotal: round2(unit * qty),
+    };
+  });
+  if (lines.length > 0) {
+    const { error: itemsErr } = await admin.from('order_items').insert(lines);
+    if (itemsErr) {
+      // Pas de commande vide derriere nous en cas d echec.
+      await admin.from('order_headers').delete().eq('id', orderId);
+      return { ok: false as const, error: itemsErr.message || 'Insertion des lignes impossible.' };
+    }
+  }
+
+  // 3) Acces aux produits digitaux (livraison immediate, best-effort).
+  // Sans user_id (panier chat/session), aucun acces ne peut etre rattache.
+  for (const i of (ctx.userId != null ? productItems : [])) {
+    if (String(i.kind || 'product') !== 'product' || i.product_id == null) continue;
+    const pid = Number(i.product_id);
+    if (!digitalSet.has(pid)) continue;
+    try {
+      await admin.from('digital_product_access').upsert(
+        { user_id: ctx.userId, product_id: pid, order_id: orderId, granted_at: new Date().toISOString() },
+        { onConflict: 'user_id,product_id' },
+      );
+    } catch { /* best-effort : l acces pourra etre regenere au paiement */ }
+  }
+
+  // 4) On vide les lignes produit du panier (les reservations restent gerees separement).
+  try {
+    for (const i of productItems) {
+      if (i.id != null) await admin.from('core_cart_items').delete().eq('id', Number(i.id));
+    }
+  } catch { /* le panier sera nettoye au paiement */ }
+
+  return {
+    ok: true as const,
+    order: { id: orderId, status: 'pending_payment', currency, subtotal, items: lines.length, digital_items: digitalSet.size },
+    note: 'Commande enregistree (statut pending_payment). Le reglement se finalise via une session de paiement ; les produits digitaux sont deja livres.',
+  };
+}
+
+/* ------------------------------------------------------------------
+   LECTURE / SUIVI DES COMMANDES (produits physiques ET digitaux)
+
+   Idempotent, cloisonne par client : une commande n est jamais lue ni
+   modifiee par un autre utilisateur. Les demandes d annulation / retour
+   sont tracees dans zifek_tickets et sur l en-tete, sans jamais changer
+   un montant ni inventer un paiement.
+------------------------------------------------------------------ */
+
+function recipientOf(order: Record<string, unknown>): Record<string, unknown> {
+  return (order.recipient && typeof order.recipient === 'object'
+    ? (order.recipient as Record<string, unknown>)
+    : {});
+}
+
+async function getOrderForUser(admin: any, userId: number | null, orderId: number) {
+  if (!userId) return { ok: false as const, error: 'Authentification requise.' };
+  if (!orderId) return { ok: false as const, error: 'Validation : order_id est requis.' };
+  const { data: header } = await admin.from('order_headers').select('*').eq('id', orderId).maybeSingle();
+  if (!header) return { ok: false as const, error: 'Commande introuvable.' };
+  if (String(header.customer_id ?? '') !== String(userId)) {
+    return { ok: false as const, error: 'Acces refuse : cette commande appartient a un autre client.' };
+  }
+  const { data: items, error: itemsErr } = await admin.from('order_items')
+    .select('id, order_id, product_id, product_name, sku_id, sku_label, quantity, unit_price, final_price, subtotal')
+    .eq('order_id', orderId).order('id', { ascending: true });
+  if (itemsErr) return { ok: false as const, error: itemsErr.message };
+  return { ok: true as const, order: { ...(header as Record<string, unknown>), items: items || [] } };
+}
+
+async function listUserOrders(admin: any, userId: number | null, params: Record<string, unknown>) {
+  if (!userId) return { ok: false as const, error: 'Authentification requise.' };
+  let query = admin.from('order_headers')
+    .select('id, status, currency, subtotal_items, shipping_total, tax_total, discount_price, payment_provider, checkout_session_id, tracking_number, recipient, customer_notes, created_at, updated_at')
+    .eq('customer_id', String(userId))
+    .order('created_at', { ascending: false })
+    .limit(Math.min(n0(params.limit) || 50, 100));
+  if (str(params.status)) query = query.eq('status', str(params.status));
+  const { data, error } = await query;
+  if (error) return { ok: false as const, error: error.message };
+  return { ok: true as const, orders: data || [] };
+}
+
+async function orderPreview(admin: any, ctx: Ctx, params: Record<string, unknown>) {
+  if (!hasCartOwner(ctx)) return { ok: false as const, error: 'Aucun identifiant de panier (user, chat ou session) pour preparer une commande.' };
+  const view = await cartView(admin, ctx);
+  const productItems = view.items.filter((i) => {
+    const kind = String(i.kind || 'product');
+    return (kind === 'product' && i.product_id != null) || kind === 'annonce';
+  });
+  if (productItems.length === 0) return { ok: false as const, error: 'Le panier ne contient aucun produit ni annonce a commander.' };
+  const subtotal = round2(productItems.reduce((s, i) => s + n0(i.unit_price) * (n0(i.quantity) || 1), 0));
+  const currency = String(productItems[0]?.currency || view.currency || 'MAD');
+  const recipientRaw = params.recipient && typeof params.recipient === 'object' ? (params.recipient as Record<string, unknown>) : {};
+  const recipient = {
+    name: str(recipientRaw.name || params.guest_name || params.fullname || params.name) || null,
+    email: str(recipientRaw.email || params.email) || null,
+    phone: str(recipientRaw.phone || params.phone) || null,
+    country: str(recipientRaw.country || params.country) || null,
+    city: str(recipientRaw.city || params.city) || null,
+    address: str(recipientRaw.address || params.address) || null,
+    zip: str(recipientRaw.zip || params.zip) || null,
+  };
+  return {
+    ok: true as const,
+    preview: {
+      preview_ready: subtotal > 0,
+      currency,
+      subtotal,
+      shipping_total: 0,
+      tax_total: 0,
+      discount_price: 0,
+      total: subtotal,
+      item_count: productItems.length,
+      items: productItems.map((i) => ({
+        product_id: i.product_id,
+        annonce_id: String(i.kind || 'product') === 'annonce' ? i.ref_id : null,
+        name: i.name, quantity: n0(i.quantity) || 1,
+        unit_price: n0(i.unit_price), subtotal: round2(n0(i.unit_price) * (n0(i.quantity) || 1)),
+      })),
+      recipient,
+      shipping_code: str(params.shipping_code) || 'pickup',
+      note: 'Apercu uniquement : aucune commande n est creee. Appelez confirm_order avec confirmed=true pour enregistrer la commande.',
+    },
+  };
+}
+
+async function requestOrderAction(
+  admin: any, userId: number | null, params: Record<string, unknown>, category: 'cancellation' | 'return',
+) {
+  const check = await getOrderForUser(admin, userId, n0(params.order_id));
+  if (!check.ok) return check;
+  const order = check.order as Record<string, unknown>;
+  const orderId = Number(order.id);
+  const status = String(order.status || '').toLowerCase();
+  if (category === 'cancellation' && ['cancelled', 'canceled', 'refunded', 'delivered'].includes(status)) {
+    return { ok: false as const, error: `Commande en statut « ${status} » : annulation impossible.` };
+  }
+  if (category === 'return' && !['delivered', 'shipped'].includes(status)) {
+    return { ok: false as const, error: `Commande en statut « ${status} » : un retour n est possible qu apres livraison.` };
+  }
+  const label = category === 'cancellation' ? 'Annulation' : 'Retour';
+  const recipient = recipientOf(order);
+  const { data, error } = await admin.from('zifek_tickets').insert({
+    user_id: userId,
+    user_name: str(params.guest_name) || str(recipient.name) || 'Client Zifek',
+    user_email: str(params.email) || str(recipient.email) || null,
+    subject: `${label} commande #${orderId}`,
+    category,
+    message: str(params.reason) || `Demande de ${label.toLowerCase()} commande #${orderId}`,
+    status: 'open',
+    priority: 'high',
+  }).select('id, status').maybeSingle();
+  if (error) return { ok: false as const, error: error.message };
+  try {
+    const note = `[${label} demande ${new Date().toISOString()}] ${str(params.reason) || ''}`.trim();
+    const existingNotes = str(order.admin_notes);
+    await admin.from('order_headers')
+      .update({ admin_notes: existingNotes ? `${existingNotes}\n${note}` : note, updated_at: new Date().toISOString() })
+      .eq('id', orderId);
+  } catch { /* trace best-effort : la demande reste enregistree dans zifek_tickets */ }
+  return {
+    ok: true as const,
+    request: { ticket_id: data?.id ?? null, status: data?.status || 'open', order_id: orderId, type: category, current_order_status: order.status },
+  };
+}
+
 /* Dispatch */
 
 async function dispatch(ctx: Ctx, tool: string, params: Record<string, unknown>): Promise<{ ok: boolean; data: unknown[]; error?: string; status?: string }> {
@@ -2869,6 +3422,8 @@ async function dispatch(ctx: Ctx, tool: string, params: Record<string, unknown>)
       case 'get_cart_total':
       case 'quote_mixed_cart': return ok([await checkoutSummary(admin, ctx)]);
       case 'add_to_cart': return ok([await addProduct(admin, ctx, params)]);
+      case 'add_annonce_to_cart':
+      case 'add_marketplace_to_cart': return ok([await addAnnonce(admin, ctx, params)]);
       case 'add_multiple_to_cart': {
         const items = Array.isArray(params.items) ? (params.items as Record<string, unknown>[]) : [];
         if (items.length === 0) return fail('Validation : items est requis.');
@@ -2914,6 +3469,51 @@ async function dispatch(ctx: Ctx, tool: string, params: Record<string, unknown>)
       case 'checkout_mixed_cart': {
         const session = await createPaymentSession(admin, ctx, params);
         return session.ok ? { ok: true, data: [session], status: 'pending_payment' } : fail(String(session.error || 'Paiement impossible.'));
+      }
+
+      case 'confirm_order': {
+        const res = await confirmOrder(admin, ctx, params);
+        return res.ok ? { ok: true, data: [res], status: 'pending_payment' } : fail(String(res.error || 'Commande impossible.'));
+      }
+      case 'create_order_preview': {
+        const res = await orderPreview(admin, ctx, params);
+        return res.ok ? ok([res.preview]) : fail(String(res.error || 'Apercu impossible.'));
+      }
+      case 'get_order_details': {
+        const res = await getOrderForUser(admin, ctx.userId, n0(params.order_id));
+        return res.ok ? ok([res.order]) : fail(String(res.error || 'Commande introuvable.'));
+      }
+      case 'list_user_orders': {
+        const res = await listUserOrders(admin, ctx.userId, params);
+        return res.ok ? ok(res.orders) : fail(String(res.error || 'Commandes introuvables.'));
+      }
+      case 'track_order': {
+        const res = await getOrderForUser(admin, ctx.userId, n0(params.order_id));
+        if (!res.ok) return fail(String(res.error || 'Commande introuvable.'));
+        const order = res.order as Record<string, unknown>;
+        const recipient = recipientOf(order);
+        return ok([{
+          order_id: order.id,
+          status: order.status,
+          tracking_number: order.tracking_number ?? null,
+          payment_provider: order.payment_provider ?? null,
+          recipient_city: recipient.city ?? null,
+          recipient_name: recipient.name ?? null,
+          created_at: order.created_at ?? null,
+          updated_at: order.updated_at ?? null,
+          items_count: Array.isArray(order.items) ? order.items.length : 0,
+          note: order.tracking_number
+            ? 'Numero de suivi disponible.'
+            : 'Aucun numero de suivi n est encore renseigne pour cette commande.',
+        }]);
+      }
+      case 'request_order_cancellation': {
+        const res = await requestOrderAction(admin, ctx.userId, params, 'cancellation');
+        return res.ok ? { ok: true, data: [res.request], status: 'pending' } : fail(String(res.error || 'Demande impossible.'));
+      }
+      case 'request_order_return': {
+        const res = await requestOrderAction(admin, ctx.userId, params, 'return');
+        return res.ok ? { ok: true, data: [res.request], status: 'pending' } : fail(String(res.error || 'Demande impossible.'));
       }
 
       case 'get_checkout_summary': return ok([await checkoutSummary(admin, ctx)]);
@@ -3680,17 +4280,70 @@ Deno.serve(async (req: Request): Promise<Response> => {
   const rawToken = str(req.headers.get('x-zifek-agent-token')) || str(req.headers.get('x-api-key'))
     || (authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '');
 
-  if (!rawToken) return json({ error: 'Jeton d agent manquant (header x-zifek-agent-token).' }, 401);
+  if (!rawToken) {
+    return json({
+      ok: false,
+      code: 'token_missing',
+      error: 'Jeton d agent manquant : ajoutez l en-tete « x-zifek-agent-token » avec un jeton emis par Zifek Core.',
+    }, 401);
+  }
 
   const { data: tokenRow, error: tokenErr } = await admin.from('core_ai_agent_tokens')
     .select('id, tenant_id, organization_id, user_id, scopes, status, expires_at')
     .eq('token_hash', lightHash(rawToken)).maybeSingle();
 
   const token = tokenRow as AgentTokenRow | null;
-  if (tokenErr || !token) return json({ error: 'Jeton d agent invalide.' }, 401);
-  if (token.status !== 'active') return json({ error: 'Jeton revoque.' }, 403);
-  if (token.expires_at && new Date(token.expires_at).getTime() < Date.now()) return json({ error: 'Jeton expire.' }, 403);
-  if (!token.user_id) return json({ error: 'Jeton non lie a un utilisateur : aucune action possible.' }, 403);
+  if (tokenErr || !token) {
+    return json({
+      ok: false,
+      code: 'token_invalid',
+      error: 'Jeton d agent invalide : il ne correspond a aucun jeton emis par Zifek Core.',
+      remediation: 'Generez un jeton dans Zifek Core → Socle → Agent IA → Jetons d agent.',
+    }, 401);
+  }
+  if (token.status === 'revoked') {
+    return json({
+      ok: false,
+      code: 'token_revoked',
+      error: 'Jeton d agent revoque : il n autorise plus aucune action.',
+      remediation: 'Generez un nouveau jeton dans Zifek Core → Socle → Agent IA → Jetons d agent.',
+    }, 403);
+  }
+  if (token.status !== 'active') {
+    return json({
+      ok: false,
+      code: 'token_inactive',
+      status: token.status,
+      error: `Jeton d agent inactif (statut « ${token.status || 'inconnu'} »).`,
+      remediation: 'Generez un nouveau jeton dans Zifek Core → Socle → Agent IA → Jetons d agent.',
+    }, 403);
+  }
+
+  const expiresAtMs = token.expires_at ? new Date(token.expires_at).getTime() : null;
+  if (expiresAtMs != null && Number.isFinite(expiresAtMs) && expiresAtMs <= Date.now()) {
+    // Le statut est aligne pour que l interface affiche la verite (jeton expire)
+    // et propose un renouvellement, au lieu d un « actif » trompeur.
+    await admin.from('core_ai_agent_tokens')
+      .update({ status: 'expired' })
+      .eq('id', token.id)
+      .eq('status', 'active');
+    return json({
+      ok: false,
+      code: 'token_expired',
+      expires_at: token.expires_at,
+      error: `Jeton d agent expire le ${token.expires_at} : aucune action ne peut etre executee.`,
+      remediation: 'Renouvelez le jeton dans Zifek Core → Socle → Agent IA → Jetons d agent, puis mettez a jour la configuration AnythingLLM.',
+    }, 403);
+  }
+
+  if (!token.user_id) {
+    return json({
+      ok: false,
+      code: 'token_unlinked',
+      error: 'Jeton non lie a un utilisateur : aucune action ne peut etre executee en son nom.',
+      remediation: 'Reverez le jeton depuis un compte utilisateur rattache a une organisation.',
+    }, 403);
+  }
 
   await admin.from('core_ai_agent_tokens').update({ last_used_at: new Date().toISOString() }).eq('id', token.id);
 
@@ -3715,6 +4368,13 @@ Deno.serve(async (req: Request): Promise<Response> => {
     organizationId: token.organization_id,
     tenantId: token.tenant_id,
     userId: token.user_id,
+    // Panier : identité user, sinon conversation (jeton), sinon session client.
+    chatId: str((token as AgentTokenRow).conversation_key) || null,
+    sessionId:
+      str(req.headers.get('x-zifek-session-id'))
+      || str(req.headers.get('x-session-id'))
+      || str(params.session_id)
+      || null,
     origin,
   };
 
@@ -3770,11 +4430,11 @@ Deno.serve(async (req: Request): Promise<Response> => {
     .eq('tool_key', tool).maybeSingle();
   if (!toolDef) {
     await logCall({ status: 'unknown_tool', authorized: false, count: 0, error: 'Outil inconnu', stage: 'validation' });
-    return json({ error: 'Outil inconnu.', tool }, 404);
+    return json({ ok: false, code: 'unknown_tool', error: 'Outil inconnu.', tool }, 404);
   }
   if (toolDef.is_active === false) {
     await logCall({ status: 'disabled', authorized: false, count: 0, error: 'Outil desactive', stage: 'validation' });
-    return json({ error: 'Outil desactive.' }, 403);
+    return json({ ok: false, code: 'tool_disabled', error: 'Outil desactive.' }, 403);
   }
 
   // ── Matrice d acces (core_agent_tool_grants) ──
@@ -3794,6 +4454,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
       await logCall({ status: 'blocked_by_matrix', authorized: false, count: 0, error: 'Outil bloque par la matrice d acces', stage: 'access_matrix' });
       return json({
         ok: false,
+        code: 'tool_blocked',
         tool,
         blocked: true,
         error: 'Outil bloque par la matrice d acces Zifek Core.',
@@ -3805,23 +4466,30 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
   if (!token.organization_id) {
     await logCall({ status: 'forbidden', authorized: false, count: 0, error: 'Isolation tenant', stage: 'tenant_isolation' });
-    return json({ error: 'Jeton sans organisation : isolation impossible.' }, 403);
+    return json({ ok: false, code: 'tenant_isolation', error: 'Jeton sans organisation : isolation impossible.' }, 403);
   }
 
   const scopes = scopesOf(token.scopes);
   const needed = WRITE_TOOLS.has(tool) ? 'write' : 'read';
   if (!hasScope(scopes, needed)) {
     await logCall({ status: 'forbidden', authorized: false, count: 0, error: `Scope ${needed} requis`, stage: 'authorization' });
-    return json({ error: `Autorisation refusee : scope « ${needed} » requis.` }, 403);
+    return json({
+      ok: false,
+      code: 'scope_required',
+      needed_scope: needed,
+      granted_scopes: scopes,
+      error: `Autorisation refusee : scope « ${needed} » requis pour l outil ${tool}.`,
+    }, 403);
   }
 
   if (CONFIRM_TOOLS.has(tool) && params.confirmed !== true) {
     await logCall({ status: 'confirmation_required', authorized: true, count: 0, stage: 'confirmation' });
     return json({
       ok: false,
+      code: 'confirmation_required',
       tool,
       confirmation_required: true,
-      error: 'Confirmation explicite de l utilisateur requise avant execution de cette action.',
+      error: 'Confirmation explicite de l utilisateur requise avant execution de cette action : renvoyez l appel avec params.confirmed = true apres accord.',
     }, 409);
   }
 
