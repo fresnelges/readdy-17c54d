@@ -243,7 +243,7 @@ function mediaHostAllowed(host: string): boolean {
 async function fetchAccommodations(admin) {
   const { data, error } = await admin
     .from('hebergement_properties')
-    .select('id, name, type, description, address, city, region, country, capacity, price, currency, cover_image, latitude, longitude, published, status')
+    .select('id, name, type, description, address, city, region, country, capacity, price, currency, cover_image, latitude, longitude, published, status, merchant_id')
     .eq('published', true)
     .order('id', { ascending: true })
     .limit(300);
@@ -251,6 +251,7 @@ async function fetchAccommodations(admin) {
   return (data || []).map((r) => ({
     id: Number(r.id),
     name: String(r.name || 'Hebergement'),
+    merchant_id: r.merchant_id == null ? null : Number(r.merchant_id),
     category: r.type == null ? null : String(r.type),
     description: r.description == null ? null : String(r.description),
     city: r.city == null ? null : String(r.city),
@@ -529,7 +530,7 @@ async function searchProducts(admin, params) {
 
   const { data, error } = await admin
     .from('product_items')
-    .select('id, name, description, price, currency, stock, media, ville, category_id, discount_enabled, discount_price')
+    .select('id, name, description, price, currency, stock, media, ville, category_id, discount_enabled, discount_price, owner, idcommerce')
     .eq('status', 'active')
     .order('id', { ascending: true })
     .limit(300);
@@ -541,6 +542,8 @@ async function searchProducts(admin, params) {
     return {
       id: Number(r.id),
       name: String(r.name),
+      owner: r.owner == null ? null : Number(r.owner),
+      idcommerce: r.idcommerce == null ? null : Number(r.idcommerce),
       description: r.description || null,
       price: Number.isFinite(price) ? price : null,
       currency: r.currency || null,
@@ -935,7 +938,7 @@ async function searchEvents(admin, params) {
 
   let request = admin
     .from('events')
-    .select('id, title, description, start_datetime, end_datetime, capacity, price, currency, location, status, registration_open, cover_image, images, videos')
+    .select('id, title, description, start_datetime, end_datetime, capacity, price, currency, location, status, registration_open, cover_image, images, videos, id_user')
     .order('start_datetime', { ascending: true })
     .limit(300);
   if (dateFrom && isDate(dateFrom)) request = request.gte('start_datetime', dateFrom);
@@ -1281,7 +1284,7 @@ async function productMediaSource(admin: any, id: number): Promise<MediaSource |
 async function accommodationMediaSource(admin: any, id: number): Promise<MediaSource | null> {
   const { data } = await admin
     .from('hebergement_properties')
-    .select('id, name, description, type, city, region, country, address, capacity, price, currency, cover_image, published, booking_mode, latitude, longitude')
+    .select('id, name, description, type, city, region, country, address, capacity, price, currency, cover_image, published, booking_mode, latitude, longitude, merchant_id')
     .eq('id', id)
     .maybeSingle();
   if (!data) return null;
@@ -1692,16 +1695,37 @@ async function withMedia(admin: any, type: string, result: ListResult): Promise<
 
 /* ── Recherche unifiee toutes ressources ── */
 
-function resourceCard(type: string, row: Record<string, unknown>, origin: string) {
+/**
+ * Identifiant du proprietaire d une ressource (utilisateur OU commerce).
+ * Sert a retrouver le site qui vend reellement la ressource.
+ */
+function cardOwnerId(row: Record<string, unknown>): number | null {
+  const candidates = [row.owner, row.idcommerce, row.idvendeur, row.merchant_id, row.id_user, row.owner_id];
+  for (const c of candidates) {
+    const n = Number(c);
+    if (Number.isFinite(n) && n > 0) return n;
+  }
+  return null;
+}
+
+function resourceCard(
+  type: string,
+  row: Record<string, unknown>,
+  origin: string,
+  sellerOrigins?: Map<number, string>,
+) {
   const id = Number(row.id);
   const media = (row.media && typeof row.media === 'object' ? row.media : emptySummary()) as ReturnType<typeof emptySummary>;
   const title = String(row.name || row.title || row.titre || type + ' ' + String(id));
   const price = num(row.price ?? row.prix);
   const path = DETAIL_PATH[type];
+  const ownerId = cardOwnerId(row);
+  const sellerOrigin = ownerId != null && sellerOrigins ? sellerOrigins.get(ownerId) || '' : '';
+  const base = sellerOrigin || origin;
   const explicit = row.href ? String(row.href) : null;
   const href = explicit
-    ? (/^https?:/i.test(explicit) ? explicit : origin + explicit)
-    : (path ? origin + path + String(id) : null);
+    ? (/^https?:/i.test(explicit) ? explicit : base + explicit)
+    : (path ? base + path + String(id) : null);
   return {
     resource_type: type,
     resource_id: Number.isFinite(id) ? id : null,
@@ -1721,6 +1745,7 @@ function resourceCard(type: string, row: Record<string, unknown>, origin: string
       source: media.source,
     },
     zifek_url: href,
+    seller_site: sellerOrigin || null,
     service_source: row.service_source ? String(row.service_source) : null,
     availability_checked: false,
     ...(row.reservable === true
@@ -1774,7 +1799,9 @@ async function unifiedResourceSearch(admin: any, params: URLSearchParams, origin
     if (!result) continue;
     perType[type] = result.total;
     const enriched = await withMedia(admin, type, result);
-    enriched.rows.forEach((row) => cards.push(resourceCard(type, row, origin)));
+    // Chaque lien pointe vers le site qui vend reellement la ressource.
+    const origins = await sellerOriginMap(admin, enriched.rows.map((row) => cardOwnerId(row)));
+    enriched.rows.forEach((row) => cards.push(resourceCard(type, row, origin, origins)));
   }
 
   const page = cards.slice(offset, offset + limit);
@@ -1800,6 +1827,12 @@ async function resourceDetail(admin: any, type: string, id: number, params: URLS
   const source = await loadMediaSource(admin, type, id, str(params.get('source') || params.get('service_source')));
   if (!source) return null;
 
+  const record = source.record || {};
+  const origins = await sellerOriginMap(admin, [cardOwnerId({ ...record, id })]);
+  const ownerId = cardOwnerId({ ...record, id });
+  const sellerOrigin = ownerId != null ? origins.get(ownerId) || '' : '';
+  const base = sellerOrigin || origin;
+
   const bundle = buildMediaBundle({
     type,
     id,
@@ -1807,13 +1840,12 @@ async function resourceDetail(admin: any, type: string, id: number, params: URLS
     raw: source.raw,
     cover: source.cover,
     source: source.source,
-    href: source.href ? origin + source.href : null,
+    href: source.href ? base + source.href : null,
     note: source.note,
     params,
   });
 
-  const record = source.record || {};
-  const card = resourceCard(type, { ...record, id, name: source.title, media: summaryOf(source.raw, source.cover, source.source) }, origin);
+  const card = resourceCard(type, { ...record, id, name: source.title, media: summaryOf(source.raw, source.cover, source.source) }, origin, origins);
 
   let extras: Record<string, unknown> = {};
   if (type === 'product') {
@@ -1856,6 +1888,97 @@ function publicOrigin(url) {
   if (!internal) return url.protocol + '//' + host;
   const configured = Deno.env.get('PUBLIC_APP_URL') || Deno.env.get('SITE_URL') || Deno.env.get('APP_URL') || '';
   return (configured || 'https://zifek.fr').replace(/\/+$/, '');
+}
+
+/* ------------------------------------------------------------------
+   SITE REEL DU VENDEUR
+
+   Une ressource n appartient pas a la plateforme : elle appartient au
+   site qui la vend. Un lien produit / service / annonce doit donc
+   pointer vers le domaine de ce vendeur :
+     - son domaine personnalise verifie (websitedomain) ;
+     - sinon son sous-domaine <user_name>.zifek.fr ;
+     - sinon l origine de la requete (repli inchange).
+   Aucun domaine n est invente : les deux sources sont lues en base.
+------------------------------------------------------------------ */
+
+const TENANT_BASE_DOMAIN = (Deno.env.get('TENANT_BASE_DOMAIN') || 'zifek.fr').replace(/^https?:\/\//, '').replace(/\/+$/, '');
+
+function cleanHost(value: unknown): string {
+  return str(value)
+    .toLowerCase()
+    .replace(/^https?:\/\//, '')
+    .replace(/\/.*$/, '')
+    .replace(/\s+/g, '');
+}
+
+/**
+ * Associe un identifiant de proprietaire (utilisateur ou commerce) a
+ * l origine de son site public. Les identifiants inconnus sont ignores.
+ */
+async function sellerOriginMap(admin: any, ownerIds: Array<number | null | undefined>): Promise<Map<number, string>> {
+  const map = new Map<number, string>();
+  const ids = [...new Set(ownerIds.map((v) => Number(v)).filter((n) => Number.isFinite(n) && n > 0))];
+  if (ids.length === 0) return map;
+
+  let sites: Record<string, unknown>[] = [];
+  try {
+    const byUser = await admin
+      .from('userwebsite')
+      .select('iduser, idcommerce, user_name, statut')
+      .in('iduser', ids);
+    sites = (byUser.data || []) as Record<string, unknown>[];
+    if (sites.length < ids.length) {
+      const byCommerce = await admin
+        .from('userwebsite')
+        .select('iduser, idcommerce, user_name, statut')
+        .in('idcommerce', ids);
+      const seen = new Set(sites.map((s) => `${s.iduser}-${s.idcommerce}`));
+      ((byCommerce.data || []) as Record<string, unknown>[]).forEach((s) => {
+        const key = `${s.iduser}-${s.idcommerce}`;
+        if (seen.has(key)) return;
+        seen.add(key);
+        sites.push(s);
+      });
+    }
+  } catch {
+    return map;
+  }
+  if (sites.length === 0) return map;
+
+  const userIds = [...new Set(sites.map((s) => Number(s.iduser)).filter((n) => Number.isFinite(n) && n > 0))];
+  const domainByUser = new Map<number, string>();
+  if (userIds.length > 0) {
+    try {
+      const { data: domains } = await admin
+        .from('websitedomain')
+        .select('user_id, domaine, verified, is_active, hostname_status')
+        .in('user_id', userIds);
+      ((domains || []) as Record<string, unknown>[]).forEach((d) => {
+        const uid = Number(d.user_id);
+        const host = cleanHost(d.domaine);
+        if (!uid || !host) return;
+        if (d.is_active === false) return;
+        const status = str(d.hostname_status).toLowerCase();
+        const ready = d.verified === true || ['active', 'verified', 'ready', 'valid'].includes(status);
+        if (!ready) return;
+        domainByUser.set(uid, host);
+      });
+    } catch { /* domaine personnalise optionnel */ }
+  }
+
+  sites.forEach((s) => {
+    const uid = Number(s.iduser);
+    const commerceId = Number(s.idcommerce);
+    const slug = str(s.user_name).toLowerCase().replace(/[^a-z0-9-]/g, '');
+    const custom = Number.isFinite(uid) ? domainByUser.get(uid) : '';
+    const origin = custom ? 'https://' + custom : (slug ? 'https://' + slug + '.' + TENANT_BASE_DOMAIN : '');
+    if (!origin) return;
+    if (Number.isFinite(uid) && uid > 0) map.set(uid, origin);
+    if (Number.isFinite(commerceId) && commerceId > 0) map.set(commerceId, origin);
+  });
+
+  return map;
 }
 
 function pathSegments(url) {
@@ -2110,6 +2233,9 @@ Deno.serve(async (req) => {
       if (id == null) return fail(422, 'resource_id_required', 'resource_id est requis.');
       const source = await loadMediaSource(admin, type, id, str(params.get('source') || params.get('service_source')));
       if (!source) return fail(404, 'resource_not_found', 'Aucune ressource ' + type + ' avec l identifiant ' + id + '.');
+      const mediaOrigins = await sellerOriginMap(admin, [cardOwnerId({ ...(source.record || {}), id })]);
+      const mediaOwner = cardOwnerId({ ...(source.record || {}), id });
+      const mediaBase = (mediaOwner != null ? mediaOrigins.get(mediaOwner) || '' : '') || origin;
       const bundle = buildMediaBundle({
         type,
         id,
@@ -2117,7 +2243,7 @@ Deno.serve(async (req) => {
         raw: source.raw,
         cover: source.cover,
         source: source.source,
-        href: source.href ? origin + source.href : null,
+        href: source.href ? mediaBase + source.href : null,
         note: source.note,
         params,
       });

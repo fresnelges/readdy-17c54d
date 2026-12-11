@@ -32,6 +32,7 @@ const NAV_ITEMS: NavItem[] = [
   { icon: 'ri-admin-line', label: 'Équipe plateforme', tkey: 'sa.team', path: '/superadmin/team', permission: 'team.read' },
   { icon: 'ri-history-line', label: "Journal d'activité", tkey: 'sa.activity', path: '/superadmin/activity', permission: 'activity.read' },
   { icon: 'ri-organization-chart', label: 'Zifek Core', tkey: 'sa.core', path: '/superadmin/core', permission: 'core.read' },
+  { icon: 'ri-stack-line', label: 'Socle central & agents IA', tkey: 'sa.socle', path: '/superadmin/socle', permission: 'core.read' },
   { icon: 'ri-palette-line', label: 'Theme Builder', tkey: 'sa.themes', path: '/superadmin/themes', permission: 'themes.read' },
   { icon: 'ri-book-open-line', label: 'Catégories de thèmes', tkey: 'sa.themeCategories', path: '/superadmin/themes/categories', permission: 'themes.read' },
   { icon: 'ri-apps-2-line', label: 'App Builder', tkey: 'sa.apps', path: '/superadmin/apps', permission: 'apps.read' },

@@ -2328,6 +2328,110 @@ async function gwMediaSummary(admin: any, type: string, ids: number[]) {
 
 /* ── Recherche unifiee toutes ressources ── */
 
+/* ------------------------------------------------------------------
+   SITE REEL DU VENDEUR
+
+   Un produit / service / annonce appartient au site qui le vend, pas a
+   la plateforme. Les liens renvoyes a l agent doivent donc utiliser :
+     - le domaine personnalise verifie du vendeur (websitedomain) ;
+     - sinon son sous-domaine <user_name>.zifek.fr ;
+     - sinon l origine de la requete (repli inchange).
+   Aucun domaine n est invente : les deux sources sont lues en base.
+------------------------------------------------------------------ */
+
+const GW_TENANT_BASE_DOMAIN = (Deno.env.get('TENANT_BASE_DOMAIN') || 'zifek.fr')
+  .replace(/^https?:\/\//, '')
+  .replace(/\/+$/, '');
+
+function gwCleanHost(value: unknown): string {
+  return str(value)
+    .toLowerCase()
+    .replace(/^https?:\/\//, '')
+    .replace(/\/.*$/, '')
+    .replace(/\s+/g, '');
+}
+
+/** Proprietaire d une ressource : utilisateur ou commerce. */
+function gwOwnerId(row: Record<string, unknown>): number | null {
+  const candidates = [row.owner, row.idcommerce, row.idvendeur, row.merchant_id, row.id_user, row.owner_id];
+  for (const c of candidates) {
+    const n = Number(c);
+    if (Number.isFinite(n) && n > 0) return n;
+  }
+  return null;
+}
+
+/** Table identifiant (utilisateur ou commerce) -> origine du site du vendeur. */
+async function gwSellerOrigins(admin: any, ownerIds: Array<number | null | undefined>): Promise<Map<number, string>> {
+  const map = new Map<number, string>();
+  const ids = [...new Set(ownerIds.map((v) => Number(v)).filter((n) => Number.isFinite(n) && n > 0))];
+  if (ids.length === 0) return map;
+
+  let sites: Record<string, unknown>[] = [];
+  try {
+    const byUser = await admin
+      .from('userwebsite')
+      .select('iduser, idcommerce, user_name, statut')
+      .in('iduser', ids);
+    sites = (byUser.data || []) as Record<string, unknown>[];
+    if (sites.length < ids.length) {
+      const byCommerce = await admin
+        .from('userwebsite')
+        .select('iduser, idcommerce, user_name, statut')
+        .in('idcommerce', ids);
+      const seen = new Set(sites.map((s) => `${s.iduser}-${s.idcommerce}`));
+      ((byCommerce.data || []) as Record<string, unknown>[]).forEach((s) => {
+        const key = `${s.iduser}-${s.idcommerce}`;
+        if (seen.has(key)) return;
+        seen.add(key);
+        sites.push(s);
+      });
+    }
+  } catch {
+    return map;
+  }
+  if (sites.length === 0) return map;
+
+  const userIds = [...new Set(sites.map((s) => Number(s.iduser)).filter((n) => Number.isFinite(n) && n > 0))];
+  const domainByUser = new Map<number, string>();
+  if (userIds.length > 0) {
+    try {
+      const { data: domains } = await admin.from('websitedomain')
+        .select('user_id, domaine, verified, is_active, hostname_status')
+        .in('user_id', userIds);
+      ((domains || []) as Record<string, unknown>[]).forEach((d) => {
+        const uid = Number(d.user_id);
+        const host = gwCleanHost(d.domaine);
+        if (!uid || !host || d.is_active === false) return;
+        const status = str(d.hostname_status).toLowerCase();
+        const ready = d.verified === true || ['active', 'verified', 'ready', 'valid'].includes(status);
+        if (!ready) return;
+        domainByUser.set(uid, host);
+      });
+    } catch { /* domaine personnalise optionnel */ }
+  }
+
+  sites.forEach((s) => {
+    const uid = Number(s.iduser);
+    const commerceId = Number(s.idcommerce);
+    const slug = str(s.user_name).toLowerCase().replace(/[^a-z0-9-]/g, '');
+    const custom = Number.isFinite(uid) ? domainByUser.get(uid) : '';
+    const siteOrigin = custom ? 'https://' + custom : (slug ? 'https://' + slug + '.' + GW_TENANT_BASE_DOMAIN : '');
+    if (!siteOrigin) return;
+    if (Number.isFinite(uid) && uid > 0) map.set(uid, siteOrigin);
+    if (Number.isFinite(commerceId) && commerceId > 0) map.set(commerceId, siteOrigin);
+  });
+
+  return map;
+}
+
+/** Origine du site pour un proprietaire unique (ou null s il n en a pas). */
+async function gwSellerOrigin(admin: any, ownerId: number | null): Promise<string | null> {
+  if (ownerId == null) return null;
+  const map = await gwSellerOrigins(admin, [ownerId]);
+  return map.get(ownerId) || null;
+}
+
 async function searchZifekResources(admin: any, params: Record<string, unknown>, origin: string) {
   const rawType = str(params.resource_type || params.type || params.types);
   const types = rawType
@@ -2352,10 +2456,16 @@ async function searchZifekResources(admin: any, params: Record<string, unknown>,
   for (const type of Object.keys(buckets)) {
     const rows = buckets[type] as Record<string, unknown>[];
     const ids = rows.map((r) => Number(r.id)).filter((n) => Number.isFinite(n));
-    const summaries = await gwMediaSummary(admin, type, ids);
+    const [summaries, origins] = await Promise.all([
+      gwMediaSummary(admin, type, ids),
+      gwSellerOrigins(admin, rows.map((r) => gwOwnerId(r))),
+    ]);
     rows.forEach((row) => {
       const id = Number(row.id);
       const path = MEDIA_DETAIL_PATH[type];
+      const ownerId = gwOwnerId(row);
+      const sellerOrigin = ownerId != null ? origins.get(ownerId) || '' : '';
+      const base = sellerOrigin || origin;
       out.push({
         resource_type: type,
         resource_id: id,
@@ -2365,7 +2475,8 @@ async function searchZifekResources(admin: any, params: Record<string, unknown>,
         price: num(row.price ?? row.prix),
         currency: row.currency ? String(row.currency) : null,
         media: summaries.get(id) || { cover: null, image_count: 0, video_count: 0, preview: [] },
-        zifek_url: path ? origin + path + String(id) : null,
+        zifek_url: path ? base + path + String(id) : null,
+        seller_site: sellerOrigin || null,
         availability_checked: false,
         ...(row.reservable === true
           ? { reservable: true, booking_service_id: row.booking_service_id ?? null }
@@ -3838,12 +3949,13 @@ async function dispatch(ctx: Ctx, tool: string, params: Record<string, unknown>)
         if (!id) return fail('Validation : resource_id est requis.');
         const source = await gwMediaSource(admin, type, id);
         if (!source) return fail('Ressource introuvable pour ce type et cet identifiant.');
+        const detailOrigin = (await gwSellerOrigin(admin, gwOwnerId(source.record || {}))) || ctx.origin || '';
         return ok([{
           resource_type: type,
           resource_id: id,
           title: source.title,
           details: source.record,
-          media: gwMediaBundle(source, type, id, { limit: Math.min(n0(params.limit) || 12, 50) }, ctx.origin || ''),
+          media: gwMediaBundle(source, type, id, { limit: Math.min(n0(params.limit) || 12, 50) }, detailOrigin),
           source: source.source,
         }]);
       }
@@ -3865,7 +3977,8 @@ async function dispatch(ctx: Ctx, tool: string, params: Record<string, unknown>)
         const scoped: Record<string, unknown> = { ...params };
         if (tool === 'get_zifek_resource_images') { scoped.kind = 'images'; scoped.include_videos = false; }
         if (tool === 'get_zifek_resource_videos') { scoped.kind = 'videos'; scoped.include_images = false; }
-        return ok([gwMediaBundle(source, type, id, scoped, ctx.origin || '')]);
+        const bundleOrigin = (await gwSellerOrigin(admin, gwOwnerId(source.record || {}))) || ctx.origin || '';
+        return ok([gwMediaBundle(source, type, id, scoped, bundleOrigin)]);
       }
       case 'get_zifek_private_media': {
         const res = await privateMediaBundle(admin, ctx, params);

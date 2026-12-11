@@ -29,7 +29,7 @@ const DEV_TILES: Tile[] = [
   { to: '/developpeur', label: 'Espace développeur', hint: 'Thèmes, gabarits et aperçus', icon: 'ri-code-s-slash-line', tone: 'bg-primary-100 text-primary-700' },
   { to: '/dashboard/themestore', label: 'Bibliothèque de thèmes', hint: 'Installer ou changer de design', icon: 'ri-palette-line', tone: 'bg-accent-100 text-accent-700' },
   { to: '/api', label: 'API & documentation', hint: 'Points d’entrée et clés', icon: 'ri-braces-line', tone: 'bg-secondary-100 text-secondary-800' },
-  { to: '/dashboard/socle', label: 'Socle & intégrations', hint: 'Modules, événements, webhooks', icon: 'ri-settings-5-line', tone: 'bg-background-200/70 text-foreground-700' },
+  { to: '/dashboard/settings?tab=integrations', label: 'Paramètres & intégrations', hint: 'Compte, paiements et connexions', icon: 'ri-settings-5-line', tone: 'bg-background-200/70 text-foreground-700' },
   { to: '/dashboard/media', label: 'Médias', hint: 'Images et fichiers du projet', icon: 'ri-image-2-line', tone: 'bg-primary-50 text-primary-700' },
   { to: '/dashboard/documents', label: 'Documents', hint: 'Word, Excel et présentations', icon: 'ri-file-text-line', tone: 'bg-accent-50 text-accent-700' },
 ];

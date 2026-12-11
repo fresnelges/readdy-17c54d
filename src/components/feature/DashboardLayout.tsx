@@ -93,7 +93,6 @@ const BASE_NAV_ITEMS: BaseNavItem[] = [
   { icon: 'ri-node-tree', label: 'Organigramme', path: '/dashboard/organigramme' },
   { icon: 'ri-user-settings-line', label: "Gestion d'utilisateurs", path: '/dashboard/users' },
   { icon: 'ri-history-line', label: "Journal d'activité", path: '/dashboard/journal' },
-  { icon: 'ri-stack-line', label: 'Socle central', path: '/dashboard/socle' },
   { icon: 'ri-image-line', label: 'Médias', tkey: 'dash.media', path: '/dashboard/media' },
   { icon: 'ri-file-text-line', label: 'Documents', tkey: 'dash.documents', path: '/dashboard/documents' },
   { icon: 'ri-database-2-line', label: 'Stockage', tkey: 'dash.storage', path: '/dashboard/storage' },
@@ -162,7 +161,7 @@ const NAV_GROUPS: { key: string; label: string; icon: string; paths: string[] }[
     key: 'systeme',
     label: 'Contenus & réglages',
     icon: 'ri-settings-3-line',
-    paths: ['/dashboard/media', '/dashboard/documents', '/dashboard/storage', '/dashboard/socle', '/dashboard/settings'],
+    paths: ['/dashboard/media', '/dashboard/documents', '/dashboard/storage', '/dashboard/settings'],
   },
 ];
 

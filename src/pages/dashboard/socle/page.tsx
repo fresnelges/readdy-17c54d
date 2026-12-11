@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { useAuth } from '@/hooks/useAuth';
+import { useAuth, isSuperAdmin } from '@/hooks/useAuth';
 import { getCommerceId } from '@/lib/ownership';
-import { getOrganizationByCommerce, type CoreOrganization } from '@/lib/zifekCore';
+import { getOrganizationByCommerce, listCoreOrganizations, type CoreOrganization } from '@/lib/zifekCore';
 import CategoriesTab from './components/CategoriesTab';
 import TagsTab from './components/TagsTab';
 import DocumentsTab from './components/DocumentsTab';
@@ -129,31 +129,58 @@ const TABS: { key: Tab; label: string; icon: string }[] = [
 
 export default function DashboardSoclePage() {
   const { user } = useAuth();
+  const admin = isSuperAdmin(user?.typecompte);
   const [searchParams] = useSearchParams();
   const requestedTab = searchParams.get('tab') as Tab | null;
   const [tab, setTab] = useState<Tab>(
     requestedTab && TABS.some((t) => t.key === requestedTab) ? requestedTab : 'dashboard',
   );
   const [org, setOrg] = useState<CoreOrganization | null>(null);
+  const [orgs, setOrgs] = useState<CoreOrganization[]>([]);
+  const [orgId, setOrgId] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
-  const commerceId = useMemo(() => getCommerceId(user), [user]);
+  const myCommerceId = useMemo(() => getCommerceId(user), [user]);
+
+  // En mode plateforme (superadmin), le socle observé est celui de
+  // l'organisation choisie dans le sélecteur. Pour un marchand, c'est
+  // simplement son propre commerce.
+  const commerceId = useMemo(() => {
+    if (!admin) return myCommerceId;
+    const selected = orgs.find((o) => o.id === orgId);
+    return selected ? (selected.legacy_user_id ?? selected.owner_user_id ?? null) : null;
+  }, [admin, myCommerceId, orgs, orgId]);
 
   const load = useCallback(async () => {
-    if (!commerceId) { setLoading(false); return; }
     setLoading(true);
     setError('');
     try {
-      setOrg(await getOrganizationByCommerce(commerceId));
+      if (admin) {
+        setOrgs(await listCoreOrganizations());
+      } else {
+        if (!myCommerceId) { setOrg(null); return; }
+        setOrg(await getOrganizationByCommerce(myCommerceId));
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Impossible de charger le socle central.');
     } finally {
       setLoading(false);
     }
-  }, [commerceId]);
+  }, [admin, myCommerceId]);
 
   useEffect(() => { load(); }, [load]);
+
+  // Sélection par défaut de la première organisation (mode plateforme).
+  useEffect(() => {
+    if (!admin) return;
+    setOrgId((prev) => (prev && orgs.some((o) => o.id === prev) ? prev : orgs[0]?.id ?? null));
+  }, [admin, orgs]);
+
+  useEffect(() => {
+    if (!admin) return;
+    setOrg(orgs.find((o) => o.id === orgId) ?? null);
+  }, [admin, orgs, orgId]);
 
   return (
     <div className="p-4 md:p-6">
@@ -167,14 +194,32 @@ export default function DashboardSoclePage() {
             Les briques communes réutilisées par tous vos modules : catégories, tags, documents, médias, calendrier et ressources réservables.
           </p>
         </div>
-        <button
-          onClick={load}
-          disabled={loading}
-          className="flex items-center gap-2 px-4 py-2.5 bg-background-100 text-foreground-700 rounded-full text-sm font-medium whitespace-nowrap cursor-pointer hover:bg-background-200/70 disabled:opacity-50 transition-colors"
-        >
-          <i className={`ri-refresh-line ${loading ? 'animate-spin' : ''}`}></i>
-          Actualiser
-        </button>
+        <div className="flex items-center gap-2 flex-wrap">
+          {admin && orgs.length > 0 && (
+            <label className="flex items-center gap-2 text-xs text-foreground-500">
+              Organisation
+              <select
+                value={orgId ?? ''}
+                onChange={(e) => setOrgId(Number(e.target.value))}
+                className="px-3 py-2 text-sm border border-background-200/70 rounded-lg bg-background-50 text-foreground-800 cursor-pointer max-w-[280px]"
+              >
+                {orgs.map((o) => (
+                  <option key={o.id} value={o.id}>
+                    {o.commercial_name || o.legal_name || `Organisation #${o.id}`}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <button
+            onClick={load}
+            disabled={loading}
+            className="flex items-center gap-2 px-4 py-2.5 bg-background-100 text-foreground-700 rounded-full text-sm font-medium whitespace-nowrap cursor-pointer hover:bg-background-200/70 disabled:opacity-50 transition-colors"
+          >
+            <i className={`ri-refresh-line ${loading ? 'animate-spin' : ''}`}></i>
+            Actualiser
+          </button>
+        </div>
       </div>
 
       {loading ? (
@@ -191,9 +236,13 @@ export default function DashboardSoclePage() {
           <div className="w-14 h-14 rounded-full bg-background-100 flex items-center justify-center mb-3">
             <i className="ri-building-2-line text-2xl text-foreground-400"></i>
           </div>
-          <p className="text-foreground-700 font-medium">Votre organisation n’est pas encore initialisée.</p>
+          <p className="text-foreground-700 font-medium">
+            {admin ? 'Aucune organisation à afficher.' : 'Votre organisation n’est pas encore initialisée.'}
+          </p>
           <p className="text-sm text-foreground-500 mt-1 max-w-md">
-            Le socle de votre entreprise est créé automatiquement à l’inscription. Contactez le support si le problème persiste.
+            {admin
+              ? 'Choisissez une organisation dans la liste : chaque socle est propre à un commerce.'
+              : 'Le socle de votre entreprise est créé automatiquement à l’inscription. Contactez le support si le problème persiste.'}
           </p>
           <button onClick={load} className="mt-4 px-4 py-2 rounded-full bg-primary-500 text-background-50 text-sm font-semibold hover:bg-primary-600 transition-colors cursor-pointer whitespace-nowrap">
             Réessayer

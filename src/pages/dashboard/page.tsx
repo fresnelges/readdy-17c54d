@@ -260,7 +260,7 @@ export default function DashboardPage() {
     { icon: 'ri-file-list-3-line', label: 'Commandes', link: '/dashboard/orders' },
     { icon: 'ri-calendar-check-line', label: 'Réservations', link: '/dashboard/apps/zcalendar' },
     { icon: 'ri-article-line', label: 'Blog', link: '/dashboard/blog' },
-    { icon: 'ri-robot-2-line', label: 'Recherches IA', link: '/dashboard/socle?tab=notifications', badge: stats.aiSearchUnread },
+    { icon: 'ri-robot-2-line', label: 'Recherches IA', link: '/dashboard/analytics', badge: stats.aiSearchUnread },
     { icon: 'ri-plug-line', label: 'Mes intégrations', link: '/dashboard/settings?tab=integrations' },
   ];
 

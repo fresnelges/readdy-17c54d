@@ -174,7 +174,7 @@ async function loadCoreDashboardData(orgId: number, commerceId: number | null, c
     const pendingPrivacy = (data || []).length;
     totals.openActions = pendingPrivacy;
     if (pendingPrivacy > 0) {
-      todos.push({ icon: 'ri-shield-user-line', label: `${pendingPrivacy} demande(s) de confidentialité`, detail: 'À traiter dans Confidentialité.', severity: 'warning', href: '/dashboard/socle' });
+      todos.push({ icon: 'ri-shield-user-line', label: `${pendingPrivacy} demande(s) de confidentialité`, detail: 'À traiter dans Confidentialité.', severity: 'warning', href: '/superadmin/socle' });
     }
   } catch { /* module absent */ }
 
@@ -186,7 +186,7 @@ async function loadCoreDashboardData(orgId: number, commerceId: number | null, c
       .eq('organization_id', orgId)
       .eq('status', 'open');
     if ((count ?? 0) > 0) {
-      todos.push({ icon: 'ri-flag-line', label: `${count} avis signalé(s)`, detail: 'À modérer dans la rubrique Avis.', severity: 'warning', href: '/dashboard/socle' });
+      todos.push({ icon: 'ri-flag-line', label: `${count} avis signalé(s)`, detail: 'À modérer dans la rubrique Avis.', severity: 'warning', href: '/superadmin/socle' });
     }
   } catch { /* module absent */ }
 
