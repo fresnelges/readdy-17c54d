@@ -31,6 +31,10 @@ interface Extra {
   confirm?: boolean;
   entity: string;
   returns: string;
+  /** Schéma d'entrée réel : « type|description » (comme dans coreAgentCatalog). */
+  input?: Record<string, string>;
+  required?: string[];
+  output?: JsonSchema;
 }
 
 const EXTRAS: Extra[] = [
@@ -80,22 +84,42 @@ const EXTRAS: Extra[] = [
 
   // Réservation unifiée
   { key: 'get_booking', label: 'Détail d’une réservation', desc: 'Renvoie une réservation de l’utilisateur authentifié.', domain: 'booking', path: '/bookings/{booking_id}', permission: 'booking.read', entity: 'booking', returns: 'Réservation' },
-  { key: 'get_booking_status', label: 'Statut d’une réservation', desc: 'Statut unifié d’une réservation.', domain: 'booking', path: '/bookings/{booking_id}/status', permission: 'booking.read', entity: 'booking', returns: 'Statut' },
+  { key: 'get_booking_status', label: 'Statut d’une réservation', desc: 'Statut unifié d’une réservation (draft, held, pending_confirmation, pending_payment, confirmed, failed, cancelled, expired).', domain: 'booking', path: '/bookings/{booking_id}/status', permission: 'booking.read', entity: 'booking', returns: 'Statut', input: { booking_id: 'string|Référence de la réservation' }, required: ['booking_id'] },
   { key: 'update_booking', label: 'Modifier une réservation', desc: 'Modifie une réservation avant confirmation.', domain: 'booking', method: 'PATCH', path: '/bookings/{booking_id}', permission: 'booking.write', risk: 'high', confirm: true, entity: 'booking', returns: 'Réservation mise à jour' },
   { key: 'cancel_booking', label: 'Annuler une réservation', desc: 'Annule une réservation autorisée.', domain: 'booking', method: 'POST', path: '/bookings/{booking_id}/cancel', permission: 'booking.write', risk: 'high', confirm: true, entity: 'booking', returns: 'Annulation' },
   { key: 'get_cancellation_policy', label: 'Politique d’annulation', desc: 'Conditions d’annulation applicables à la ressource.', domain: 'booking', path: '/bookings/{booking_id}/cancellation-policy', permission: 'booking.read', entity: 'policy', returns: 'Politique' },
 
   // Panier mixte
-  { key: 'add_mixed_items_to_cart', label: 'Panier mixte', desc: 'Ajoute produits, services et réservations en une seule opération. L’ajout au panier n’est jamais présenté comme une réservation confirmée.', domain: 'cart', method: 'POST', path: '/cart/mixed', permission: 'cart.write', risk: 'medium', entity: 'cart', returns: 'Panier + rejets' },
-  { key: 'get_mixed_cart', label: 'Consulter le panier mixte', desc: 'Panier unifié de l’utilisateur authentifié.', domain: 'cart', path: '/cart', permission: 'cart.read', entity: 'cart', returns: 'Panier' },
-  { key: 'quote_mixed_cart', label: 'Devis panier mixte', desc: 'Total réel du panier.', domain: 'cart', path: '/cart/quote', permission: 'cart.read', entity: 'cart', returns: 'Total' },
-  { key: 'remove_mixed_cart_item', label: 'Retirer une ligne mixte', desc: 'Retire une ligne et annule l’intention associée.', domain: 'cart', method: 'DELETE', path: '/cart/items/{item_id}', permission: 'cart.write', risk: 'medium', entity: 'cart', returns: 'Panier' },
+  { key: 'add_mixed_items_to_cart', label: 'Panier mixte', desc: 'Ajoute produits, services et réservations en une seule opération. L’ajout au panier n’est jamais présenté comme une réservation confirmée.', domain: 'cart', method: 'POST', path: '/cart/mixed', permission: 'cart.write', risk: 'medium', entity: 'cart', returns: 'Panier + rejets', input: { items: 'array|Liste d’éléments {kind, id, quantity, date, time} — kind : produit, annonce, service ou booking' }, required: ['items'] },
+  { key: 'get_mixed_cart', label: 'Consulter le panier mixte', desc: 'Panier unifié de l’utilisateur authentifié. Aucun paramètre : le panier est déduit de l’identité (utilisateur du jeton, conversation, ou session_id).', domain: 'cart', path: '/cart', permission: 'cart.read', entity: 'cart', returns: 'Panier', input: {} },
+  { key: 'quote_mixed_cart', label: 'Devis panier mixte', desc: 'Total réel du panier de l’identité courante.', domain: 'cart', path: '/cart/quote', permission: 'cart.read', entity: 'cart', returns: 'Total', input: { shipping_code: 'string|Mode de livraison (défaut pickup)' } },
+  { key: 'remove_mixed_cart_item', label: 'Retirer une ligne mixte', desc: 'Retire une ligne du panier et annule l’intention associée.', domain: 'cart', method: 'DELETE', path: '/cart/items/{item_id}', permission: 'cart.write', risk: 'medium', entity: 'cart', returns: 'Panier', input: { item_id: 'integer|Identifiant de la ligne du panier' }, required: ['item_id'] },
   { key: 'checkout_mixed_cart', label: 'Valider le panier', desc: 'Crée une session de paiement pour le panier après confirmation.', domain: 'cart', method: 'POST', path: '/cart/checkout', permission: 'cart.write', risk: 'high', confirm: true, entity: 'payment', returns: 'Session' },
 
   // Paiements
-  { key: 'get_checkout_summary', label: 'Récapitulatif de paiement', desc: 'Sous-total, total et lignes du panier.', domain: 'order', path: '/payments/summary', permission: 'payment.read', entity: 'payment', returns: 'Récapitulatif' },
-  { key: 'create_payment_session', label: 'Créer une session de paiement', desc: 'Crée une session sécurisée. Aucune donnée bancaire ne transite par l’agent.', domain: 'order', method: 'POST', path: '/payments/sessions', permission: 'payment.write', risk: 'high', confirm: true, entity: 'payment', returns: 'Session' },
-  { key: 'get_payment_status', label: 'Statut de paiement', desc: 'Statut réel d’une session de paiement.', domain: 'order', path: '/payments/sessions/{session_ref}', permission: 'payment.read', entity: 'payment', returns: 'Statut' },
+  { key: 'get_checkout_summary', label: 'Récapitulatif de paiement', desc: 'Sous-total, total et lignes du panier de l’identité courante. Aucun paramètre : le panier est déduit de l’identité (utilisateur du jeton, conversation, ou session_id).', domain: 'order', path: '/payments/summary', permission: 'payment.read', entity: 'payment', returns: 'Récapitulatif', input: {} },
+  {
+    key: 'create_payment_session',
+    label: 'Créer une session de paiement',
+    desc: 'Crée une session de paiement sécurisée à partir du panier de l’identité courante. Aucune donnée bancaire ne transite par l’agent. Exige params.confirmed = true, sinon la passerelle répond 409 confirmation_required sans créer de session.',
+    domain: 'order',
+    method: 'POST',
+    path: '/payments/sessions',
+    permission: 'payment.write',
+    risk: 'high',
+    confirm: true,
+    entity: 'payment',
+    returns: 'Session de paiement (objet : référence, montant, statut)',
+    input: {
+      purpose: 'string|Objet du paiement (cart, trip, booking, subscription)',
+      trip_ref: 'string|Référence du séjour quand purpose = trip',
+      provider: 'string|Prestataire de paiement demandé',
+      confirmed: 'boolean|Doit valoir true après accord explicite de l’utilisateur, sinon 409 confirmation_required',
+    },
+    required: ['confirmed'],
+    output: OBJECT,
+  },
+  { key: 'get_payment_status', label: 'Statut de paiement', desc: 'Statut réel d’une session de paiement.', domain: 'order', path: '/payments/sessions/{session_ref}', permission: 'payment.read', entity: 'payment', returns: 'Statut', input: { session_ref: 'string|Référence de la session de paiement' }, required: ['session_ref'] },
   { key: 'get_user_invoices', label: 'Mes factures', desc: 'Factures de l’utilisateur authentifié.', domain: 'order', path: '/payments/invoices', permission: 'finance.read', entity: 'invoice', returns: 'Factures' },
   { key: 'request_refund', label: 'Demander un remboursement', desc: 'Crée une demande de remboursement rattachée à une commande possédée.', domain: 'order', method: 'POST', path: '/payments/refunds', permission: 'payment.write', risk: 'high', confirm: true, entity: 'refund', returns: 'Demande' },
   { key: 'get_refund_status', label: 'Statut des remboursements', desc: 'Suivi des demandes de remboursement.', domain: 'order', path: '/payments/refunds', permission: 'payment.read', entity: 'refund', returns: 'Demandes' },
@@ -129,7 +153,25 @@ const EXTRAS: Extra[] = [
   { key: 'run_agent_self_test', label: 'Exécuter les tests du Core', desc: 'Exécute réellement les scénarios (recherches, calendriers, proximité, panier, favoris, réservations) et enregistre les résultats.', domain: 'backoffice', method: 'POST', path: '/tests/self-test', permission: 'test.write', risk: 'medium', entity: 'test', returns: 'Résultats par scénario' },
 ];
 
-const EMPTY_INPUT: JsonSchema = { type: 'object', properties: { q: { type: 'string', description: 'Mots-clés' }, limit: { type: 'integer', description: 'Limite' } } };
+const EMPTY_INPUT: JsonSchema = {
+  type: 'object',
+  description: 'Schéma générique : aucun paramètre spécifique n’est déclaré pour cet outil par le catalogue.',
+  properties: {
+    q: { type: 'string', description: 'Mots-clés (générique, optionnel)' },
+    limit: { type: 'integer', description: 'Limite (générique, optionnelle)' },
+  },
+  required: [],
+};
+
+/** Construit les propriétés JSON Schema depuis « type|description ». */
+function buildProps(input?: Record<string, string>): Record<string, JsonSchema> {
+  const props: Record<string, JsonSchema> = {};
+  Object.entries(input || {}).forEach(([k, v]) => {
+    const [type, description] = v.split('|');
+    props[k] = { type: type || 'string', description: description || k };
+  });
+  return props;
+}
 
 export const EXTRA_AGENT_TOOLS: AgentToolDef[] = EXTRAS.map((x) => ({
   key: x.key,
@@ -143,6 +185,8 @@ export const EXTRA_AGENT_TOOLS: AgentToolDef[] = EXTRAS.map((x) => ({
   requiresConfirmation: x.confirm ?? false,
   entityType: x.entity,
   returns: x.returns,
-  input: EMPTY_INPUT,
-  output: OBJECT,
+  input: x.input
+    ? { type: 'object', properties: buildProps(x.input), required: x.required || [] }
+    : EMPTY_INPUT,
+  output: x.output || OBJECT,
 }));
