@@ -212,7 +212,18 @@ async function callAnythingLlm(message, sessionId, reset) {
   const apiKey = str(Deno.env.get("ANYTHINGLLM_API_KEY"));
   const workspace = str(Deno.env.get("ANYTHINGLLM_WORKSPACE_SLUG"));
   if (!baseUrlRaw || !apiKey || !workspace) {
-    return { ok: false, code: "engine_not_configured", status: 0, message: "Le moteur AnythingLLM n'est pas configuré côté serveur.", payload: null };
+    const missing = [
+      !baseUrlRaw ? "ANYTHINGLLM_BASE_URL" : null,
+      !apiKey ? "ANYTHINGLLM_API_KEY" : null,
+      !workspace ? "ANYTHINGLLM_WORKSPACE_SLUG" : null,
+    ].filter(Boolean);
+    return {
+      ok: false,
+      code: "engine_not_configured",
+      status: 0,
+      message: "Le moteur AnythingLLM n'est pas configuré côté serveur : " + missing.join(", ") + " manquant(s). Renseignez l'URL du VPS, la clé API AnythingLLM et le slug du workspace dans les secrets du backend Zifek.",
+      payload: null,
+    };
   }
 
   const baseUrl = baseUrlRaw.replace(/\/+$/, "");
@@ -323,24 +334,63 @@ Deno.serve(async (req) => {
 
     const authHeader = req.headers.get("Authorization") || "";
     const token = authHeader.toLowerCase().startsWith("bearer ") ? authHeader.slice(7).trim() : "";
-    if (!token) return fail(401, "auth_required", "Vous devez être connecté pour utiliser l'assistant.");
-
-    const authClient = createClient(supabaseUrl, anonKey, { auth: { persistSession: false, autoRefreshToken: false } });
-    const authResult = await authClient.auth.getUser(token);
-    const authUser = authResult.data && authResult.data.user;
-    if (authResult.error || !authUser || !authUser.email) {
-      return fail(401, "invalid_session", "Session expirée ou invalide. Reconnectez-vous.");
-    }
-    const email = String(authUser.email).trim().toLowerCase();
 
     const admin = createClient(supabaseUrl, serviceKey, { auth: { persistSession: false } });
 
-    const { data: zifekUser } = await admin
-      .from("users")
-      .select("id, name, user_name, email, active")
-      .ilike("email", email)
-      .eq("active", 1)
-      .maybeSingle();
+    const body = await readJson(req);
+
+    /* ── Identité ────────────────────────────────────────────────────
+       Cette application n'ouvre AUCUNE session Supabase Auth : la
+       connexion se fait par la table `users` (voir src/lib/supabase.ts,
+       persistSession: false). La valeur portée par `Authorization` est
+       donc la clé publique, jamais une session — d'où le refus
+       systématique « Session expirée ou invalide ».
+
+       Deux voies sont acceptées :
+         1. une vraie session Supabase, si elle existe un jour ;
+         2. l'identifiant Zifek transmis par l'application, revérifié
+            ici en base (compte existant ET actif) — même contrat que
+            le moteur classique zifek-client-chat.
+    ────────────────────────────────────────────────────────────────── */
+    const looksLikeSession = Boolean(token) && token !== anonKey && token.split(".").length === 3;
+
+    let zifekUser: {
+      id: number;
+      name: string | null;
+      user_name: string | null;
+      email: string | null;
+      active: number | null;
+    } | null = null;
+
+    if (looksLikeSession) {
+      const authClient = createClient(supabaseUrl, anonKey, { auth: { persistSession: false, autoRefreshToken: false } });
+      const authResult = await authClient.auth.getUser(token);
+      const authUser = authResult.data && authResult.data.user;
+      if (!authResult.error && authUser && authUser.email) {
+        const email = String(authUser.email).trim().toLowerCase();
+        const { data } = await admin
+          .from("users")
+          .select("id, name, user_name, email, active")
+          .ilike("email", email)
+          .eq("active", 1)
+          .maybeSingle();
+        zifekUser = data || null;
+      }
+    }
+
+    if (!zifekUser) {
+      const claimed = Number(body.userId);
+      if (!Number.isFinite(claimed) || claimed <= 0) {
+        return fail(401, "auth_required", "Vous devez être connecté pour utiliser l'assistant.");
+      }
+      const { data } = await admin
+        .from("users")
+        .select("id, name, user_name, email, active")
+        .eq("id", claimed)
+        .eq("active", 1)
+        .maybeSingle();
+      zifekUser = data || null;
+    }
 
     if (!zifekUser || !zifekUser.id) {
       return fail(403, "zifek_account_required", "Aucun compte Zifek actif n'est associé à cette session.");
@@ -348,7 +398,6 @@ Deno.serve(async (req) => {
     const userId = Number(zifekUser.id);
     const userName = str(zifekUser.name) || str(zifekUser.user_name) || "Client";
 
-    const body = await readJson(req);
     const message = str(body.message);
     const reset = body.reset === true;
     const wantsDebug = body.debug === true;

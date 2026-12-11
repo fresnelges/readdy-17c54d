@@ -141,7 +141,9 @@ async function callLegacy(input: ChatEngineInput): Promise<ChatEngineReply> {
 }
 
 async function callAgent(input: ChatEngineInput): Promise<ChatEngineReply> {
-  const body: Record<string, unknown> = { message: input.message };
+  // L'application n'ouvre aucune session Backend : l'identité Zifek est
+  // transmise explicitement et revérifiée côté serveur (compte actif).
+  const body: Record<string, unknown> = { message: input.message, userId: input.userId };
   if (input.debug) body.debug = true;
   if (input.reset) body.reset = true;
 
