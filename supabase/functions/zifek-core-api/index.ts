@@ -12,7 +12,7 @@
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
-const API_VERSION = '1.4.0';
+const API_VERSION = '1.5.0';
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
@@ -1693,6 +1693,54 @@ async function withMedia(admin: any, type: string, result: ListResult): Promise<
   };
 }
 
+/**
+ * Enrichissement complet d une liste : medias reels + identite du vendeur
+ * (identifiant, nom, contact, site) + lien vers le site qui vend.
+ * Chaque requete de l API porte donc le produit ET son vendeur.
+ */
+async function withMediaAndSeller(admin: any, type: string, result: ListResult): Promise<ListResult> {
+  const withMediaResult = await withMedia(admin, type, result);
+  const rows = withMediaResult.rows || [];
+  if (rows.length === 0) return withMediaResult;
+
+  const ownerIds = rows.map((row) => cardOwnerId(row));
+  const [origins, profiles] = await Promise.all([
+    sellerOriginMap(admin, ownerIds),
+    sellerProfileMap(admin, ownerIds),
+  ]);
+
+  return {
+    ...withMediaResult,
+    rows: rows.map((row) => {
+      const ownerId = cardOwnerId(row);
+      const profile = ownerId != null ? profiles.get(ownerId) || null : null;
+      const sellerOrigin = ownerId != null ? origins.get(ownerId) || null : null;
+      // Un commerce est lui-meme son propre vendeur : on n invente rien,
+      // on reprend les champs reellement presents sur la fiche.
+      const fallback = type === 'business'
+        ? {
+          seller_id: Number(row.id),
+          name: row.name ? String(row.name) : null,
+          email: null,
+          phone: row.phone ? String(row.phone) : null,
+          city: row.city ? String(row.city) : null,
+          website_slug: row.slug ? String(row.slug) : null,
+          site_origin: sellerOrigin,
+          shop_url: sellerOrigin,
+        }
+        : null;
+      const seller = profile || fallback;
+      return {
+        ...row,
+        seller,
+        seller_id: ownerId != null ? ownerId : fallback ? Number(row.id) : null,
+        seller_name: seller ? seller.name : null,
+        seller_site: sellerOrigin,
+      };
+    }),
+  };
+}
+
 /* ── Recherche unifiee toutes ressources ── */
 
 /**
@@ -1713,6 +1761,7 @@ function resourceCard(
   row: Record<string, unknown>,
   origin: string,
   sellerOrigins?: Map<number, string>,
+  sellerProfiles?: Map<number, Record<string, unknown>>,
 ) {
   const id = Number(row.id);
   const media = (row.media && typeof row.media === 'object' ? row.media : emptySummary()) as ReturnType<typeof emptySummary>;
@@ -1721,6 +1770,7 @@ function resourceCard(
   const path = DETAIL_PATH[type];
   const ownerId = cardOwnerId(row);
   const sellerOrigin = ownerId != null && sellerOrigins ? sellerOrigins.get(ownerId) || '' : '';
+  const sellerProfile = ownerId != null && sellerProfiles ? sellerProfiles.get(ownerId) || null : null;
   const base = sellerOrigin || origin;
   const explicit = row.href ? String(row.href) : null;
   const href = explicit
@@ -1745,6 +1795,9 @@ function resourceCard(
       source: media.source,
     },
     zifek_url: href,
+    seller: sellerProfile,
+    seller_id: ownerId,
+    seller_name: sellerProfile ? sellerProfile.name : null,
     seller_site: sellerOrigin || null,
     service_source: row.service_source ? String(row.service_source) : null,
     availability_checked: false,
@@ -1799,9 +1852,14 @@ async function unifiedResourceSearch(admin: any, params: URLSearchParams, origin
     if (!result) continue;
     perType[type] = result.total;
     const enriched = await withMedia(admin, type, result);
-    // Chaque lien pointe vers le site qui vend reellement la ressource.
-    const origins = await sellerOriginMap(admin, enriched.rows.map((row) => cardOwnerId(row)));
-    enriched.rows.forEach((row) => cards.push(resourceCard(type, row, origin, origins)));
+    // Chaque lien pointe vers le site qui vend reellement la ressource, et
+    // chaque carte porte l identite de son vendeur.
+    const ownerIds = enriched.rows.map((row) => cardOwnerId(row));
+    const [origins, profiles] = await Promise.all([
+      sellerOriginMap(admin, ownerIds),
+      sellerProfileMap(admin, ownerIds),
+    ]);
+    enriched.rows.forEach((row) => cards.push(resourceCard(type, row, origin, origins, profiles)));
   }
 
   const page = cards.slice(offset, offset + limit);
@@ -1816,7 +1874,7 @@ async function unifiedResourceSearch(admin: any, params: URLSearchParams, origin
       types_requested: requested,
       source: 'zifek_core',
       availability_checked: false,
-      note: 'Les medias et prix sont ceux reellement stockes. La disponibilite n est jamais supposee : elle se verifie par ressource (route=resource&availability=1 pour les hebergements, route=zcalendar pour le calendrier).',
+      note: 'Chaque ressource renvoyee porte son vendeur (seller : identifiant, nom, contact, site) et ses medias reels. La disponibilite n est jamais supposee : elle se verifie par ressource (route=resource&availability=1 pour les hebergements, route=zcalendar pour le calendrier).',
     },
   };
 }
@@ -1828,8 +1886,11 @@ async function resourceDetail(admin: any, type: string, id: number, params: URLS
   if (!source) return null;
 
   const record = source.record || {};
-  const origins = await sellerOriginMap(admin, [cardOwnerId({ ...record, id })]);
   const ownerId = cardOwnerId({ ...record, id });
+  const [origins, profiles] = await Promise.all([
+    sellerOriginMap(admin, [ownerId]),
+    sellerProfileMap(admin, [ownerId]),
+  ]);
   const sellerOrigin = ownerId != null ? origins.get(ownerId) || '' : '';
   const base = sellerOrigin || origin;
 
@@ -1845,7 +1906,7 @@ async function resourceDetail(admin: any, type: string, id: number, params: URLS
     params,
   });
 
-  const card = resourceCard(type, { ...record, id, name: source.title, media: summaryOf(source.raw, source.cover, source.source) }, origin, origins);
+  const card = resourceCard(type, { ...record, id, name: source.title, media: summaryOf(source.raw, source.cover, source.source) }, origin, origins, profiles);
 
   let extras: Record<string, unknown> = {};
   if (type === 'product') {
@@ -1976,6 +2037,57 @@ async function sellerOriginMap(admin: any, ownerIds: Array<number | null | undef
     if (!origin) return;
     if (Number.isFinite(uid) && uid > 0) map.set(uid, origin);
     if (Number.isFinite(commerceId) && commerceId > 0) map.set(commerceId, origin);
+  });
+
+  return map;
+}
+
+/**
+ * Profil du vendeur (identifiant, nom, contact, site) pour chaque
+ * proprietaire de ressource. Sert a ce que CHAQUE requete porte
+ * l element qui identifie le produit ET son vendeur.
+ * Aucune valeur n est inventee : les colonnes absentes restent null.
+ */
+async function sellerProfileMap(admin, ownerIds) {
+  const map = new Map();
+  const ids = [...new Set(ownerIds.map((v) => Number(v)).filter((n) => Number.isFinite(n) && n > 0))];
+  if (ids.length === 0) return map;
+
+  const origins = await sellerOriginMap(admin, ids);
+
+  const usersById = new Map();
+  try {
+    const { data } = await admin.from('users').select('*').in('id', ids);
+    ((data || [])).forEach((u) => usersById.set(Number(u.id), u));
+  } catch { /* profil utilisateur optionnel */ }
+
+  const siteByOwner = new Map();
+  try {
+    const { data } = await admin.from('userwebsite').select('iduser, idcommerce, user_name').in('iduser', ids);
+    ((data || [])).forEach((s) => {
+      const uid = Number(s.iduser);
+      const cid = Number(s.idcommerce);
+      if (Number.isFinite(uid) && uid > 0) siteByOwner.set(uid, s);
+      if (Number.isFinite(cid) && cid > 0) siteByOwner.set(cid, s);
+    });
+  } catch { /* site vendeur optionnel */ }
+
+  ids.forEach((id) => {
+    const u = usersById.get(id) || {};
+    const site = siteByOwner.get(id) || null;
+    const origin = origins.get(id) || null;
+    const name = str(u.full_name) || str(u.name) || str(u.nom) || str(u.username) || str(u.user_name)
+      || (site ? str(site.user_name) : '') || null;
+    map.set(id, {
+      seller_id: id,
+      name,
+      email: str(u.email) || null,
+      phone: str(u.phone) || str(u.telephone) || str(u.tel) || str(u.whatsapp) || null,
+      city: str(u.ville) || str(u.city) || null,
+      website_slug: site ? (str(site.user_name) || null) : null,
+      site_origin: origin,
+      shop_url: origin,
+    });
   });
 
   return map;
@@ -2193,7 +2305,7 @@ Deno.serve(async (req) => {
       }
 
       const result = await searchAccommodations(admin, params);
-      const enriched = await withMedia(admin, 'accommodation', {
+      const enriched = await withMediaAndSeller(admin, 'accommodation', {
         rows: result.accommodations,
         total: result.meta.total,
         limit: result.meta.limit,
@@ -2251,25 +2363,25 @@ Deno.serve(async (req) => {
     }
 
     if (head === 'businesses' || (head === 'search' && segs[1] === 'businesses')) {
-      return envelope('businesses', await withMedia(admin, 'business', await searchBusinesses(admin, params)));
+      return envelope('businesses', await withMediaAndSeller(admin, 'business', await searchBusinesses(admin, params)));
     }
     if (head === 'products' || (head === 'search' && segs[1] === 'products')) {
-      return envelope('products', await withMedia(admin, 'product', await searchProducts(admin, params)));
+      return envelope('products', await withMediaAndSeller(admin, 'product', await searchProducts(admin, params)));
     }
     if (head === 'services' || (head === 'search' && segs[1] === 'services')) {
-      return envelope('services', await withMedia(admin, 'service', await searchServiceCatalog(admin, params)));
+      return envelope('services', await withMediaAndSeller(admin, 'service', await searchServiceCatalog(admin, params)));
     }
     if (head === 'restaurants' || (head === 'search' && segs[1] === 'restaurants')) {
-      return envelope('restaurants', await withMedia(admin, 'restaurant', await searchResourceProfiles(admin, 'restaurant', params)));
+      return envelope('restaurants', await withMediaAndSeller(admin, 'restaurant', await searchResourceProfiles(admin, 'restaurant', params)));
     }
     if (head === 'guides' || head === 'tour-guides' || (head === 'search' && (segs[1] === 'guides' || segs[1] === 'tour-guides'))) {
-      return envelope('guides', await withMedia(admin, 'guide', await searchResourceProfiles(admin, 'guide', params)));
+      return envelope('guides', await withMediaAndSeller(admin, 'guide', await searchResourceProfiles(admin, 'guide', params)));
     }
     if (head === 'transport' || (head === 'search' && segs[1] === 'transport')) {
-      return envelope('transport', await withMedia(admin, 'transport', await searchResourceProfiles(admin, 'transport', params)));
+      return envelope('transport', await withMediaAndSeller(admin, 'transport', await searchResourceProfiles(admin, 'transport', params)));
     }
     if (head === 'events' || (head === 'search' && segs[1] === 'events')) {
-      return envelope('events', await withMedia(admin, 'event', await searchEvents(admin, params)));
+      return envelope('events', await withMediaAndSeller(admin, 'event', await searchEvents(admin, params)));
     }
 
     if (head === 'nearby') {

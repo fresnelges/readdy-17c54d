@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { CoreOrganization } from '@/lib/zifekCore';
 import { supabase } from '@/lib/supabase';
-import { useAuth } from '@/hooks/useAuth';
+import { useAuth, isSuperAdmin } from '@/hooks/useAuth';
 import {
   AGENT_DOMAINS,
   AGENT_TOOLS,
@@ -28,9 +28,11 @@ import {
   buildAgentManifest,
   createAgentToken,
   effectiveAgentTokenStatus,
+  isPlatformAgentToken,
   gatewayUrl,
   invokeAgentGateway,
   listAgentTokens,
+  listAgentTokensAll,
   renewAgentToken,
   revokeAgentToken,
   type AgentToken,
@@ -66,6 +68,9 @@ export default function AgentEcosystemTab({ org }: Props) {
 
   const [tokens, setTokens] = useState<AgentToken[]>([]);
   const [tokensLoading, setTokensLoading] = useState(false);
+  const [tokenLoadError, setTokenLoadError] = useState('');
+  const [allOrgs, setAllOrgs] = useState(false);
+  const canManageTokens = isSuperAdmin(user?.typecompte);
   const [newToken, setNewToken] = useState<{ token: string; expiresAt: string | null } | null>(null);
   const [tokenLabel, setTokenLabel] = useState('AnythingLLM — agent Zifek');
   const [tokenChannel, setTokenChannel] = useState('anythingllm');
@@ -88,14 +93,18 @@ export default function AgentEcosystemTab({ org }: Props) {
 
   const loadTokens = useCallback(async () => {
     setTokensLoading(true);
+    setTokenLoadError('');
     try {
-      setTokens(await listAgentTokens(org.id));
-    } catch {
+      setTokens(allOrgs ? await listAgentTokensAll() : await listAgentTokens(org.id));
+    } catch (e) {
       setTokens([]);
+      setTokenLoadError(
+        e instanceof Error ? e.message : 'Lecture des jetons impossible : vérifiez vos droits.',
+      );
     } finally {
       setTokensLoading(false);
     }
-  }, [org.id]);
+  }, [org.id, allOrgs]);
 
   useEffect(() => { loadTokens(); }, [loadTokens]);
 
@@ -155,9 +164,13 @@ export default function AgentEcosystemTab({ org }: Props) {
 
   const issueToken = async () => {
     setTokenError('');
+    if (!canManageTokens) {
+      setTokenError('Seul un administrateur peut créer un jeton d’agent.');
+      return;
+    }
     const res = await createAgentToken(
       { tenantId: org.tenant_id, organizationId: org.id, userId: user?.id ?? null },
-      { label: tokenLabel, channel: tokenChannel, ttlMinutes: tokenTtl },
+      { label: tokenLabel, channel: tokenChannel, ttlMinutes: tokenTtl, platform: true },
     );
     if (!res.ok || !res.data) {
       setTokenError(res.error || 'Émission impossible.');
@@ -174,6 +187,10 @@ export default function AgentEcosystemTab({ org }: Props) {
 
   const renew = async (token: AgentToken) => {
     setTokenError('');
+    if (!canManageTokens) {
+      setTokenError('Seul un administrateur peut renouveler un jeton d’agent.');
+      return;
+    }
     setRenewingId(token.id);
     try {
       const res = await renewAgentToken(
@@ -586,7 +603,22 @@ Réponse:
       {view === 'tokens' && (
         <div className="space-y-3">
           <div className="bg-background-50 border border-background-200/70 rounded-lg p-4">
-            <h4 className="text-sm font-semibold text-foreground-900 mb-3">Émettre un jeton d’agent</h4>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <h4 className="text-sm font-semibold text-foreground-900">Émettre un jeton d’agent</h4>
+              <span className="text-[10px] px-2 py-1 rounded-full bg-secondary-100 text-secondary-900 font-semibold whitespace-nowrap">
+                Organisation : {org.commercial_name || org.legal_name || `#${org.id}`}
+              </span>
+            </div>
+            {!canManageTokens ? (
+              <div className="p-3 rounded-md bg-background-100 border border-background-200/70 text-xs text-foreground-600 flex items-start gap-2">
+                <i className="ri-lock-2-line mt-0.5"></i>
+                <span>
+                  Seul un administrateur de la plateforme peut créer, renouveler ou révoquer un jeton d’agent.
+                  Contactez l’administrateur pour obtenir un jeton actif.
+                </span>
+              </div>
+            ) : (
+              <>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <label className="block">
                 <span className="block text-[11px] font-medium text-foreground-600 mb-1">Libellé</span>
@@ -629,6 +661,8 @@ Réponse:
                 </p>
               </div>
             )}
+              </>
+            )}
           </div>
 
           {tokens.some((t) => effectiveAgentTokenStatus(t) === 'expired') && (
@@ -644,14 +678,48 @@ Réponse:
           )}
 
           <div className="bg-background-50 border border-background-200/70 rounded-lg overflow-hidden">
-            <div className="px-4 py-3 border-b border-background-200/60 flex items-center gap-2">
+            <div className="px-4 py-3 border-b border-background-200/60 flex flex-wrap items-center gap-2">
               <h4 className="text-sm font-semibold text-foreground-900">Jetons émis</h4>
+              {canManageTokens && (
+                <button
+                  onClick={() => setAllOrgs((v) => !v)}
+                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${allOrgs ? 'bg-primary-100 text-primary-900' : 'bg-background-100 text-foreground-600 hover:bg-background-200/70'}`}
+                >
+                  <i className={allOrgs ? 'ri-checkbox-circle-fill' : 'ri-checkbox-blank-circle-line'}></i>
+                  Toutes les organisations
+                </button>
+              )}
+              <button
+                onClick={loadTokens}
+                className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-background-100 text-foreground-600 text-[10px] font-semibold whitespace-nowrap cursor-pointer hover:bg-background-200/70 transition-colors"
+              >
+                <i className={tokensLoading ? 'ri-loader-4-line animate-spin' : 'ri-refresh-line'}></i>
+                Actualiser
+              </button>
               <span className="text-[11px] text-foreground-400 ml-auto">{tokens.length}</span>
             </div>
+            {tokenLoadError && (
+              <div className="mx-4 mt-3 p-2.5 rounded-md bg-red-50 border border-red-200 text-[11px] text-red-700 flex items-start gap-2">
+                <i className="ri-error-warning-line mt-0.5"></i>
+                <span>{tokenLoadError}</span>
+              </div>
+            )}
             {tokensLoading ? (
               <div className="flex items-center justify-center py-10"><i className="ri-loader-4-line animate-spin text-xl text-primary-500"></i></div>
             ) : tokens.length === 0 ? (
-              <p className="px-4 py-8 text-xs text-foreground-400 text-center">Aucun jeton émis pour le moment.</p>
+              <div className="px-4 py-8 text-center">
+                <p className="text-xs text-foreground-500">
+                  Aucun jeton pour {allOrgs ? 'aucune organisation' : (org.commercial_name || org.legal_name || `l’organisation #${org.id}`)}.
+                </p>
+                {canManageTokens && !allOrgs && (
+                  <button
+                    onClick={() => setAllOrgs(true)}
+                    className="mt-2 text-[11px] font-semibold text-primary-700 hover:underline cursor-pointer whitespace-nowrap"
+                  >
+                    Voir les jetons de toutes les organisations
+                  </button>
+                )}
+              </div>
             ) : (
               <div className="divide-y divide-background-200/60 max-h-[380px] overflow-y-auto">
                 {tokens.map((t) => {
@@ -663,6 +731,7 @@ Réponse:
                       <div className="min-w-0 flex-1">
                         <p className="text-xs font-semibold text-foreground-800 truncate">{t.label || `Jeton #${t.id}`}</p>
                         <p className="text-[11px] text-foreground-400 truncate">
+                          {allOrgs ? `Organisation #${t.organization_id ?? '—'} · ` : ''}
                           {t.token_prefix || '—'}… · {t.channel || '—'}
                           {t.expires_at
                             ? ` · expire ${new Date(t.expires_at).toLocaleDateString('fr-FR')}`
@@ -670,7 +739,12 @@ Réponse:
                         </p>
                       </div>
                       <span className={`text-[10px] px-2 py-0.5 rounded-full whitespace-nowrap ${meta.className}`}>{meta.label}</span>
-                      {status !== 'revoked' && (
+                      {isPlatformAgentToken(t) && (
+                        <span className="text-[10px] px-2 py-0.5 rounded-full whitespace-nowrap bg-accent-100 text-accent-900 font-semibold" title="Accès à tous les produits, services, annonces et réservations, quel que soit le vendeur">
+                          Tous les vendeurs
+                        </span>
+                      )}
+                      {status !== 'revoked' && canManageTokens && (
                         <button
                           onClick={() => renew(t)}
                           disabled={renewingId === t.id}
@@ -680,7 +754,7 @@ Réponse:
                           Renouveler
                         </button>
                       )}
-                      {status === 'active' && (
+                      {status === 'active' && canManageTokens && (
                         <button onClick={() => revoke(t.id)} className="text-[11px] text-red-600 hover:underline cursor-pointer whitespace-nowrap">Révoquer</button>
                       )}
                     </div>

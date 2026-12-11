@@ -73,6 +73,12 @@ interface Ctx {
   organizationId: number | null;
   tenantId: number | null;
   userId: number | null;
+  /**
+   * Jeton emis par l administrateur (scope « platform »). Il couvre TOUT
+   * le systeme Zifek : produits, services, annonces et reservations de
+   * n importe quel vendeur, sans filtrage par organisation.
+   */
+  globalAccess?: boolean;
   /** Conversation (chat AnythingLLM) qui porte le panier quand aucun user_id n'est fourni. */
   chatId?: string | null;
   /** Session navigateur/agent qui porte le panier quand ni user_id ni chat_id ne sont fournis. */
@@ -1795,7 +1801,7 @@ async function searchResources(admin: any, type: string, params: Record<string, 
   return data || [];
 }
 
-async function searchAll(admin: any, params: Record<string, unknown>) {
+async function searchAll(admin: any, params: Record<string, unknown>, origin = '') {
   const [businesses, products, services, accommodations, events, restaurants, guides, annonces] = await Promise.all([
     searchBusinesses(admin, { ...params, limit: 10 }).catch(() => []),
     searchProducts(admin, { ...params, limit: 10 }).catch(() => []),
@@ -1806,15 +1812,18 @@ async function searchAll(admin: any, params: Record<string, unknown>) {
     searchResources(admin, 'guide', { ...params, limit: 10 }).catch(() => []),
     searchAnnonces(admin, { ...params, limit: 10 }).catch(() => []),
   ]);
+
+  // Chaque resultat est enrichi (vendeur + images) avant d etre renvoye.
+  const attach = async (type: string, rows: unknown) => gwAttachVendor(admin, type, rows, origin);
   return [
-    ...(businesses as Record<string, unknown>[]).map((r) => ({ type: 'business', ...r })),
-    ...(products as Record<string, unknown>[]).map((r) => ({ type: 'product', ...r })),
-    ...(services as Record<string, unknown>[]).map((r) => ({ type: 'service', ...r })),
-    ...(accommodations as Record<string, unknown>[]).map((r) => ({ type: 'accommodation', ...r })),
-    ...(events as Record<string, unknown>[]).map((r) => ({ type: 'event', ...r })),
-    ...(restaurants as Record<string, unknown>[]).map((r) => ({ type: 'restaurant', ...r })),
-    ...(guides as Record<string, unknown>[]).map((r) => ({ type: 'guide', ...r })),
-    ...(annonces as Record<string, unknown>[]).map((r) => ({ type: 'annonce', ...r })),
+    ...(await attach('business', businesses)).map((r) => ({ type: 'business', ...r })),
+    ...(await attach('product', products)).map((r) => ({ type: 'product', ...r })),
+    ...(await attach('service', services)).map((r) => ({ type: 'service', ...r })),
+    ...(await attach('accommodation', accommodations)).map((r) => ({ type: 'accommodation', ...r })),
+    ...(await attach('event', events)).map((r) => ({ type: 'event', ...r })),
+    ...(await attach('restaurant', restaurants)).map((r) => ({ type: 'restaurant', ...r })),
+    ...(await attach('guide', guides)).map((r) => ({ type: 'guide', ...r })),
+    ...(await attach('annonce', annonces)).map((r) => ({ type: 'annonce', ...r })),
   ];
 }
 
@@ -2323,6 +2332,39 @@ async function gwMediaSummary(admin: any, type: string, ids: number[]) {
     return map;
   }
 
+  if (type === 'annonce') {
+    const { data } = await admin.from('annonce').select('id, image, video').in('id', ids);
+    const grouped = new Map<number, GwMediaItem[]>();
+    ((data || []) as Record<string, unknown>[]).forEach((row) => {
+      const raw: GwMediaItem[] = [];
+      if (row.image) collectMedia(row.image, 'image', raw);
+      if (row.video) collectMedia(row.video, 'video', raw);
+      grouped.set(Number(row.id), raw);
+    });
+    try {
+      const { data: extra } = await admin.from('annonces_images').select('idannonce, image').in('idannonce', ids);
+      ((extra || []) as Record<string, unknown>[]).forEach((row) => {
+        const url = mediaUrl(row.image);
+        if (!url) return;
+        const list = grouped.get(Number(row.idannonce)) || [];
+        list.push({ url, type: 'image', title: null, thumbnail: null, caption: null, sort: list.length });
+        grouped.set(Number(row.idannonce), list);
+      });
+    } catch { /* galerie optionnelle */ }
+    ids.forEach((id) => {
+      const raw = grouped.get(id) || [];
+      const imgs = raw.filter((m) => m.type === 'image');
+      map.set(id, {
+        cover: imgs[0]?.url || null,
+        image_count: imgs.length,
+        video_count: raw.filter((m) => m.type === 'video').length,
+        preview: imgs.slice(0, 3).map((m) => m.url),
+        source: 'annonce.image/video + annonces_images',
+      });
+    });
+    return map;
+  }
+
   return map;
 }
 
@@ -2432,6 +2474,109 @@ async function gwSellerOrigin(admin: any, ownerId: number | null): Promise<strin
   return map.get(ownerId) || null;
 }
 
+/* ------------------------------------------------------------------
+   IDENTITE DU VENDEUR
+
+   Chaque ressource renvoyee a l agent doit porter l identite de son
+   vendeur (identifiant, nom, contact, site) en plus de ses images.
+   Aucune valeur n est inventee : on lit `users` et `userwebsite`, et
+   ce qui est absent reste null.
+------------------------------------------------------------------ */
+
+async function gwVendorProfiles(admin: any, ownerIds: Array<number | null | undefined>): Promise<Map<number, Record<string, unknown>>> {
+  const map = new Map<number, Record<string, unknown>>();
+  const ids = [...new Set(ownerIds.map((v) => Number(v)).filter((n) => Number.isFinite(n) && n > 0))];
+  if (ids.length === 0) return map;
+
+  const origins = await gwSellerOrigins(admin, ids);
+
+  const usersById = new Map<number, Record<string, unknown>>();
+  try {
+    const { data } = await admin.from('users').select('*').in('id', ids);
+    ((data || []) as Record<string, unknown>[]).forEach((u) => usersById.set(Number(u.id), u));
+  } catch { /* profil utilisateur optionnel */ }
+
+  const siteByOwner = new Map<number, Record<string, unknown>>();
+  try {
+    const { data } = await admin.from('userwebsite').select('iduser, idcommerce, user_name').in('iduser', ids);
+    ((data || []) as Record<string, unknown>[]).forEach((s) => {
+      const uid = Number(s.iduser);
+      const cid = Number(s.idcommerce);
+      if (Number.isFinite(uid) && uid > 0) siteByOwner.set(uid, s);
+      if (Number.isFinite(cid) && cid > 0) siteByOwner.set(cid, s);
+    });
+  } catch { /* site vendeur optionnel */ }
+
+  ids.forEach((id) => {
+    const u = usersById.get(id) || {};
+    const site = siteByOwner.get(id) || null;
+    const origin = origins.get(id) || null;
+    const name = str(u.full_name) || str(u.name) || str(u.nom) || str(u.username) || str(u.user_name)
+      || (site ? str(site.user_name) : '') || null;
+    map.set(id, {
+      seller_id: id,
+      name,
+      email: str(u.email) || null,
+      phone: str(u.phone) || str(u.telephone) || str(u.tel) || str(u.whatsapp) || null,
+      city: str(u.ville) || str(u.city) || null,
+      website_slug: site ? (str(site.user_name) || null) : null,
+      site_origin: origin,
+      shop_url: origin,
+    });
+  });
+
+  return map;
+}
+
+/**
+ * Ajoute a chaque ligne : type et identifiant de la ressource, identite
+ * complete du vendeur, images (couverture + apercu) et lien vers le site
+ * du vendeur. Utilise par tous les outils de recherche.
+ */
+async function gwAttachVendor(
+  admin: any,
+  type: string,
+  rows: unknown,
+  origin: string,
+): Promise<Record<string, unknown>[]> {
+  const list = Array.isArray(rows) ? (rows as Record<string, unknown>[]) : [];
+  if (list.length === 0) return list;
+
+  const ids = list.map((r) => Number(r.id)).filter((n) => Number.isFinite(n));
+  const [media, vendors] = await Promise.all([
+    gwMediaSummary(admin, type, ids),
+    gwVendorProfiles(admin, list.map((r) => gwOwnerId(r))),
+  ]);
+  const path = MEDIA_DETAIL_PATH[type] || null;
+
+  return list.map((row) => {
+    const id = Number(row.id);
+    const ownerId = gwOwnerId(row);
+    const vendor = ownerId != null ? vendors.get(ownerId) || null : null;
+    const summary = (media.get(id) || { cover: null, image_count: 0, video_count: 0, preview: [] }) as Record<string, unknown>;
+    const sellerOrigin = vendor && vendor.site_origin ? String(vendor.site_origin) : '';
+    const base = sellerOrigin || origin || '';
+    const explicitHref = row.href ? String(row.href) : null;
+    const url = path
+      ? base + path + String(id)
+      : (explicitHref ? (/^https?:/i.test(explicitHref) ? explicitHref : base + explicitHref) : null);
+    return {
+      ...row,
+      resource_type: type,
+      resource_id: Number.isFinite(id) ? id : null,
+      cover_image: summary.cover ?? null,
+      images: Array.isArray(summary.preview) ? summary.preview : [],
+      image_count: n0(summary.image_count),
+      video_count: n0(summary.video_count),
+      seller: vendor,
+      seller_id: ownerId,
+      seller_name: vendor ? vendor.name : null,
+      seller_site: sellerOrigin || null,
+      zifek_url: url,
+    };
+  });
+}
+
 async function searchZifekResources(admin: any, params: Record<string, unknown>, origin: string) {
   const rawType = str(params.resource_type || params.type || params.types);
   const types = rawType
@@ -2455,28 +2600,33 @@ async function searchZifekResources(admin: any, params: Record<string, unknown>,
   const out: Record<string, unknown>[] = [];
   for (const type of Object.keys(buckets)) {
     const rows = buckets[type] as Record<string, unknown>[];
-    const ids = rows.map((r) => Number(r.id)).filter((n) => Number.isFinite(n));
-    const [summaries, origins] = await Promise.all([
-      gwMediaSummary(admin, type, ids),
-      gwSellerOrigins(admin, rows.map((r) => gwOwnerId(r))),
-    ]);
-    rows.forEach((row) => {
-      const id = Number(row.id);
-      const path = MEDIA_DETAIL_PATH[type];
-      const ownerId = gwOwnerId(row);
-      const sellerOrigin = ownerId != null ? origins.get(ownerId) || '' : '';
-      const base = sellerOrigin || origin;
+    // Chaque ressource porte son vendeur (identifiant, nom, contact, site)
+    // et ses images, quel que soit le vendeur concerne.
+    const enriched = await gwAttachVendor(admin, type, rows, origin);
+    enriched.forEach((row) => {
       out.push({
         resource_type: type,
-        resource_id: id,
-        title: String(row.name || row.title || row.titre || type + ' ' + String(id)),
-        description: row.description ? String(row.description) : null,
+        resource_id: row.resource_id,
+        title: String(row.name || row.title || row.titre || type + ' ' + String(row.resource_id)),
+        description: row.description ? String(row.description) : (row.detailssup ? String(row.detailssup) : null),
         city: row.city ? String(row.city) : (row.ville ? String(row.ville) : (row.location ? String(row.location) : null)),
         price: num(row.price ?? row.prix),
         currency: row.currency ? String(row.currency) : null,
-        media: summaries.get(id) || { cover: null, image_count: 0, video_count: 0, preview: [] },
-        zifek_url: path ? base + path + String(id) : null,
-        seller_site: sellerOrigin || null,
+        cover_image: row.cover_image ?? null,
+        images: row.images ?? [],
+        image_count: row.image_count ?? 0,
+        video_count: row.video_count ?? 0,
+        seller: row.seller ?? null,
+        seller_id: row.seller_id ?? null,
+        seller_name: row.seller_name ?? null,
+        media: {
+          cover: row.cover_image ?? null,
+          image_count: row.image_count ?? 0,
+          video_count: row.video_count ?? 0,
+          preview: row.images ?? [],
+        },
+        zifek_url: row.zifek_url ?? null,
+        seller_site: row.seller_site ?? null,
         availability_checked: false,
         ...(row.reservable === true
           ? { reservable: true, booking_service_id: row.booking_service_id ?? null }
@@ -2692,6 +2842,21 @@ async function privateMediaAccess(admin: any, ctx: Ctx, type: string, id: number
   const uid = ctx.userId == null ? null : Number(ctx.userId);
   const orgId = ctx.organizationId == null ? null : Number(ctx.organizationId);
   if (!uid) return denyAccess('Authentification requise : le jeton n est lie a aucun utilisateur.');
+
+  // Jeton administrateur : acces a toutes les ressources, tous vendeurs.
+  // La ressource doit exister, mais l appartenance n est pas exigee.
+  if (ctx.globalAccess) {
+    if (type === 'document') {
+      const { data } = await admin.from('documents')
+        .select('id, name, doc_type, visibility, category, entity_type, entity_id, file_id, owner, user_id, updated_at')
+        .eq('id', id).maybeSingle();
+      if (!data) return denyAccess('Document introuvable.');
+      return allowAccess('platform', data as Record<string, unknown>);
+    }
+    const source = await gwMediaSource(admin, type, id);
+    if (!source) return denyAccess('Ressource introuvable pour ce type et cet identifiant.');
+    return allowAccess('platform', source.record);
+  }
 
   if (type === 'product') {
     const { data } = await admin.from('product_items').select('id, name, owner, idcommerce, status').eq('id', id).maybeSingle();
@@ -3153,21 +3318,30 @@ async function dispatch(ctx: Ctx, tool: string, params: Record<string, unknown>)
   const fail = (error: string) => ({ ok: false as boolean, data: [] as unknown[], error });
 
   try {
+    const origin = ctx.origin || '';
+    // Enrichissement systematique : chaque ressource renvoyee porte son
+    // vendeur (identifiant, nom, contact, site) et ses images.
+    const withVendor = (type: string, rows: unknown) => gwAttachVendor(ctx.admin, type, rows, origin);
     switch (tool) {
-      case 'search_all': return ok(await searchAll(admin, params));
-      case 'search_businesses': return ok(await searchBusinesses(admin, params));
+      case 'search_all': return ok(await searchAll(admin, params, origin));
+      case 'search_businesses': return ok(await withVendor('business', await searchBusinesses(admin, params)));
       case 'search_products':
-      case 'search_local_products': return ok(await searchProducts(admin, params));
-      case 'search_services': return ok(await searchServices(admin, params));
-      case 'search_accommodations': return ok(await searchAccommodations(admin, params));
-      case 'search_events': return ok(await searchEvents(admin, params));
-      case 'search_restaurants': return ok(await searchResources(admin, 'restaurant', params));
+      case 'search_local_products': return ok(await withVendor('product', await searchProducts(admin, params)));
+      case 'search_services': return ok(await withVendor('service', await searchServices(admin, params)));
+      case 'search_accommodations': return ok(await withVendor('accommodation', await searchAccommodations(admin, params)));
+      case 'search_events': return ok(await withVendor('event', await searchEvents(admin, params)));
+      case 'search_restaurants': return ok(await withVendor('restaurant', await searchResources(admin, 'restaurant', params)));
       case 'search_tour_guides':
       case 'search_experiences':
-      case 'get_local_experiences': return ok(await searchResources(admin, 'guide', params));
-      case 'search_transport': return ok(await searchResources(admin, 'transport', params));
-      case 'search_artisans': return ok(await searchBusinesses(admin, { ...params, category: 'artisanat' }));
-      case 'search_tourist_attractions': return ok([...(await searchResources(admin, 'guide', params)), ...(await searchEvents(admin, params))]);
+      case 'get_local_experiences': return ok(await withVendor('guide', await searchResources(admin, 'guide', params)));
+      case 'search_transport': return ok(await withVendor('transport', await searchResources(admin, 'transport', params)));
+      case 'search_artisans': return ok(await withVendor('business', await searchBusinesses(admin, { ...params, category: 'artisanat' })));
+      case 'search_tourist_attractions': return ok([
+        ...(await withVendor('guide', await searchResources(admin, 'guide', params))),
+        ...(await withVendor('event', await searchEvents(admin, params))),
+      ]);
+      case 'search_annonces':
+      case 'search_marketplace': return ok(await withVendor('annonce', await searchAnnonces(admin, params)));
       case 'search_nearby':
       case 'get_nearby_places': return ok(await searchNearby(admin, params));
       case 'get_recommendations':
@@ -4481,6 +4655,9 @@ Deno.serve(async (req: Request): Promise<Response> => {
     organizationId: token.organization_id,
     tenantId: token.tenant_id,
     userId: token.user_id,
+    // Un jeton emis par l administrateur porte le scope « platform » :
+    // il agit sur tout le systeme Zifek, sans filtrage par vendeur.
+    globalAccess: scopesOf(token.scopes).includes('platform') || scopesOf(token.scopes).includes('*'),
     // Panier : identité user, sinon conversation (jeton), sinon session client.
     chatId: str((token as AgentTokenRow).conversation_key) || null,
     sessionId:
@@ -4577,7 +4754,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     }
   }
 
-  if (!token.organization_id) {
+  if (!token.organization_id && !ctx.globalAccess) {
     await logCall({ status: 'forbidden', authorized: false, count: 0, error: 'Isolation tenant', stage: 'tenant_isolation' });
     return json({ ok: false, code: 'tenant_isolation', error: 'Jeton sans organisation : isolation impossible.' }, 403);
   }
@@ -4620,6 +4797,11 @@ Deno.serve(async (req: Request): Promise<Response> => {
     count: result.data.length,
     data: result.data,
     status: result.status || 'success',
-    identity: { user_id: token.user_id, organization_id: token.organization_id },
+    identity: {
+      user_id: token.user_id,
+      organization_id: token.organization_id,
+      access_scope: ctx.globalAccess ? 'platform' : 'organization',
+      covers_all_sellers: Boolean(ctx.globalAccess),
+    },
   });
 });

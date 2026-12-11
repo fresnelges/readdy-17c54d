@@ -48,6 +48,20 @@ export interface CreatedAgentToken {
 /** Durée maximale d'un jeton : 1 an (525 600 minutes). */
 export const AGENT_TOKEN_MAX_TTL_MINUTES = 60 * 24 * 365;
 
+/**
+ * Portée « plateforme » : un jeton émis par l'administrateur couvre TOUT
+ * le système Zifek (produits, services, annonces, réservations) quel que
+ * soit le vendeur. Sans cette portée, un jeton reste limité à une seule
+ * organisation.
+ */
+export const AGENT_PLATFORM_SCOPE = 'platform';
+
+/** Vrai si le jeton agit à l'échelle de toute la plateforme. */
+export function isPlatformAgentToken(token: Pick<AgentToken, 'scopes'> | null | undefined): boolean {
+  const scopes = Array.isArray(token?.scopes) ? token?.scopes : [];
+  return scopes.includes(AGENT_PLATFORM_SCOPE) || scopes.includes('*');
+}
+
 /** Durées proposées dans l'interface d'émission. */
 export const AGENT_TOKEN_TTL_PRESETS = [
   { value: 720, label: '12 heures' },
@@ -122,6 +136,8 @@ export async function createAgentToken(
     channel?: string;
     conversationKey?: string;
     ttlMinutes?: number;
+    /** Jeton administrateur : accès à toutes les ressources, tous vendeurs. */
+    platform?: boolean;
   },
 ): Promise<{ ok: boolean; data?: CreatedAgentToken; error?: string }> {
   if (!actor.userId) return { ok: false, error: 'Authentification requise pour émettre un jeton d’agent.' };
@@ -131,7 +147,13 @@ export async function createAgentToken(
   const token = `zfa_${secret}`;
   const prefix = token.slice(0, 12);
   const expiresAt = agentTokenExpiry(opts.ttlMinutes ?? 720);
-  const scopes = opts.scopes && opts.scopes.length > 0 ? opts.scopes : ['read', 'write'];
+  const base = opts.scopes && opts.scopes.length > 0 ? opts.scopes : ['read', 'write'];
+  // Un jeton administrateur porte la portée plateforme : il n'est plus
+  // limité à un seul vendeur pour les produits, services, annonces et
+  // réservations. Les droits lecture/écriture restent explicites.
+  const scopes = opts.platform && !base.includes(AGENT_PLATFORM_SCOPE)
+    ? [...base, AGENT_PLATFORM_SCOPE]
+    : base;
 
   const { data, error } = await supabase
     .from('core_ai_agent_tokens')
@@ -168,6 +190,21 @@ export async function listAgentTokens(organizationId: number): Promise<AgentToke
   return (data || []) as AgentToken[];
 }
 
+/**
+ * Vue plateforme : tous les jetons, toutes organisations confondues.
+ * Réservée à l'administrateur, pour retrouver un jeton émis sur un autre
+ * commerce sans avoir à changer d'organisation.
+ */
+export async function listAgentTokensAll(limit = 200): Promise<AgentToken[]> {
+  const { data, error } = await supabase
+    .from('core_ai_agent_tokens')
+    .select('*')
+    .order('created_at', { ascending: false })
+    .limit(limit);
+  if (error) throw error;
+  return (data || []) as AgentToken[];
+}
+
 export async function revokeAgentToken(id: number): Promise<void> {
   const { error } = await supabase
     .from('core_ai_agent_tokens')
@@ -191,6 +228,8 @@ export async function renewAgentToken(
     scopes: Array.isArray(token.scopes) && token.scopes.length > 0 ? token.scopes : ['read', 'write'],
     channel: token.channel || 'anythingllm',
     conversationKey: token.conversation_key || undefined,
+    // La portée plateforme d'un jeton administrateur est conservée.
+    platform: isPlatformAgentToken(token),
     // Par défaut un agent autonome reçoit un jeton sans expiration :
     // il reste révocable à tout moment depuis cette même interface.
     ttlMinutes: opts?.ttlMinutes ?? 0,
