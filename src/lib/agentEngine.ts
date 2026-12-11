@@ -50,6 +50,13 @@ export interface ChatEngineInput {
   debug?: boolean;
   /** Vide le contexte de la session AnythingLLM de cette conversation. */
   reset?: boolean;
+  /**
+   * Discussion ouverte :
+   *   • un identifiant → on continue CETTE discussion ;
+   *   • `null` → on crée une nouvelle discussion ;
+   *   • absent → dernière discussion (compatibilité).
+   */
+  conversationId?: number | null;
 }
 
 export interface ChatEngineDiagnostics {
@@ -71,6 +78,10 @@ export interface ChatEngineReply {
   results: ChatSearchResult[];
   /** Moteur qui a réellement répondu. */
   engine: ChatEngineMode;
+  /** Discussion réellement utilisée (créée ou reprise). */
+  conversationId?: number | null;
+  /** Titre de la discussion (nommée automatiquement à la première question). */
+  conversationTitle?: string | null;
   /** Erreur du moteur agent, si une bascule manuelle a été demandée. */
   agentError?: string;
   /** Diagnostics (administrateurs uniquement). */
@@ -84,6 +95,8 @@ interface AgentResponse {
   resources?: ChatSearchResult[];
   error?: { code?: string; message?: string } | null;
   diagnostics?: ChatEngineDiagnostics;
+  conversation_id?: number | null;
+  conversation_title?: string | null;
 }
 
 interface LegacyResponse {
@@ -146,6 +159,8 @@ async function callAgent(input: ChatEngineInput): Promise<ChatEngineReply> {
   const body: Record<string, unknown> = { message: input.message, userId: input.userId };
   if (input.debug) body.debug = true;
   if (input.reset) body.reset = true;
+  // `null` = nouvelle discussion ; un identifiant = discussion existante.
+  if (input.conversationId !== undefined) body.conversationId = input.conversationId;
 
   const { data, error } = await supabase.functions.invoke('zifek-agent-chat', { body });
   if (error) throw new Error(await extractError(error));
@@ -159,6 +174,8 @@ async function callAgent(input: ChatEngineInput): Promise<ChatEngineReply> {
     results: (payload.resources || []) as ChatSearchResult[],
     engine: 'agent',
     diagnostics: payload.diagnostics,
+    conversationId: payload.conversation_id != null ? Number(payload.conversation_id) : null,
+    conversationTitle: payload.conversation_title ?? null,
   };
 }
 

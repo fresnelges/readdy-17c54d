@@ -3,7 +3,13 @@ import { useNavigate } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/useAuth';
 import { useBrand } from '@/hooks/useBrand';
-import { loadClientAiConversation } from '@/lib/coreClientChat';
+import {
+  loadClientAiConversation,
+  listClientAiConversations,
+  renameClientAiConversation,
+  deleteClientAiConversation,
+  type ClientAiConversationSummary,
+} from '@/lib/coreClientChat';
 import { sendChatMessage, getChatEngine, setChatEngine, type ChatEngineMode, type ChatEngineDiagnostics } from '@/lib/agentEngine';
 import { useCart } from '@/hooks/useCart';
 import { placeOrderFromCart, fetchClientOrders, type ClientOrderRow } from '@/lib/chatOrder';
@@ -48,6 +54,7 @@ import ChatLocationBadge from './ChatLocationBadge';
 import VoiceInputButton from '@/components/feature/VoiceInputButton';
 import SpeakButton from '@/components/feature/SpeakButton';
 import ChatVoiceNote from './ChatVoiceNote';
+import ChatConversationsPanel from './ChatConversationsPanel';
 import AiRichContent from '@/components/feature/AiRichContent';
 import type { VoiceResult } from '@/hooks/useVoiceDictation';
 import { uploadVoiceNote } from '@/lib/voiceStorage';
@@ -321,6 +328,11 @@ function extractDeliveryAddress(text: string): string {
   return '';
 }
 
+/** Message d'accueil de l'assistant (réutilisé pour chaque nouvelle discussion). */
+function greetingMessage(brandName: string): string {
+  return `Bonjour ! 👋 Je suis l'assistant IA ${brandName}. Je connais toute la plateforme : services, réservations, boutiques, produits... Dites-moi ce que vous cherchez (par exemple « je veux me coiffer à Fès ») et je trouverai précisément ce qu'il vous faut, puis je peux vous aider à réserver.`;
+}
+
 interface ClientChatTabProps {
   /** Incrémenté par la barre de navigation pour ouvrir le panier du chat. */
   openCartSignal?: number;
@@ -341,13 +353,16 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
   const navigate = useNavigate();
   const { items, count, subtotal, currency, addToCart, removeFromCart, updateQuantity, clearCart } = useCart();
   const [messages, setMessages] = useState<ChatMessage[]>([
-    {
-      role: 'assistant',
-      content: `Bonjour ! 👋 Je suis l'assistant IA ${brand.name}. Je connais toute la plateforme : services, réservations, boutiques, produits... Dites-moi ce que vous cherchez (par exemple « je veux me coiffer à Fès ») et je trouverai précisément ce qu'il vous faut, puis je peux vous aider à réserver.`,
-    },
+    { role: 'assistant', content: greetingMessage(brand.name) },
   ]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
+  // Discussions multiples : liste des discussions + discussion ouverte.
+  const [conversations, setConversations] = useState<ClientAiConversationSummary[]>([]);
+  const [conversationsLoading, setConversationsLoading] = useState(false);
+  const [conversationsOpen, setConversationsOpen] = useState(false);
+  // `null` = nouvelle discussion pas encore envoyée (le backend la crée au 1er message).
+  const [activeConversationId, setActiveConversationId] = useState<number | null>(null);
   // Suivi de la fin de réponse : sert au badge « nouvelle réponse » de la bulle.
   const prevLoadingRef = useRef(false);
   const [selected, setSelected] = useState<SearchResult | null>(null);
@@ -426,18 +441,78 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
     return () => document.removeEventListener('mousedown', onClick);
   }, [currencyOpen]);
 
-  // Recharge le fil persistant depuis le Core (le chat survit au rafraîchissement).
+  /** Recharge la liste des discussions du client. */
+  const refreshConversations = useCallback(async () => {
+    if (!user?.id) { setConversations([]); return; }
+    setConversationsLoading(true);
+    try {
+      setConversations(await listClientAiConversations(user.id));
+    } finally {
+      setConversationsLoading(false);
+    }
+  }, [user?.id]);
+
+  // Recharge la dernière discussion + la liste (le chat survit au rafraîchissement).
   useEffect(() => {
     if (!user?.id) return;
     let cancelled = false;
+    void refreshConversations();
     loadClientAiConversation(user.id).then((conv) => {
       if (cancelled) return;
-      if (conv.messages.length > 0) {
-        setMessages(conv.messages as ChatMessage[]);
-      }
+      if (conv.conversationId) setActiveConversationId(conv.conversationId);
+      setMessages(
+        conv.messages.length > 0
+          ? (conv.messages as ChatMessage[])
+          : [{ role: 'assistant', content: greetingMessage(brand.name) }],
+      );
     });
     return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id]);
+
+  /** Ouvre une discussion existante depuis la liste. */
+  const openConversation = useCallback(async (id: number) => {
+    if (!user?.id) return;
+    setActiveConversationId(id);
+    setSelected(null);
+    setMerchant(null);
+    setCheckoutOpen(false);
+    setCartOpen(false);
+    setPendingAction(null);
+    const conv = await loadClientAiConversation(user.id, id);
+    setMessages(
+      conv.messages.length > 0
+        ? (conv.messages as ChatMessage[])
+        : [{ role: 'assistant', content: greetingMessage(brand.name) }],
+    );
+  }, [user?.id, brand.name]);
+
+  /** Repart d'une discussion vierge : le fil réel est créé au premier message. */
+  const startNewConversation = useCallback(() => {
+    setActiveConversationId(null);
+    setSelected(null);
+    setMerchant(null);
+    setCheckoutOpen(false);
+    setCartOpen(false);
+    setPendingAction(null);
+    setMessages([{ role: 'assistant', content: greetingMessage(brand.name) }]);
+  }, [brand.name]);
+
+  /** Renomme une discussion (titre libre, 80 caractères max). */
+  const renameConversation = useCallback(async (id: number, title: string) => {
+    if (!user?.id) return;
+    const ok = await renameClientAiConversation(user.id, id, title);
+    if (ok) await refreshConversations();
+  }, [user?.id, refreshConversations]);
+
+  /** Supprime une discussion ; si c'était la discussion ouverte, on repart à zéro. */
+  const removeConversation = useCallback(async (id: number) => {
+    if (!user?.id) return;
+    const ok = await deleteClientAiConversation(user.id, id);
+    if (!ok) return;
+    if (activeConversationId === id) startNewConversation();
+    await refreshConversations();
+  }, [user?.id, activeConversationId, startNewConversation, refreshConversations]);
 
   const pushAssistant = useCallback((content: string) => {
     setMessages((prev) => [...prev, { role: 'assistant', content }]);
@@ -1084,8 +1159,16 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
         history: historyPayload,
         userCity: user["Ville"] || '',
         userCountry: user["Pays"] || '',
+        conversationId: activeConversationId,
         audio: voiceAudioUrl ? { url: voiceAudioUrl, duration: audio?.duration ?? 0, mime: audio?.mime ?? null } : undefined,
       });
+
+      // Le backend peut créer une nouvelle discussion : on la mémorise pour
+      // que les messages suivants restent dans le même fil.
+      if (engineReply.conversationId) {
+        setActiveConversationId((prev) => prev ?? engineReply.conversationId ?? null);
+      }
+      void refreshConversations();
 
       const reply = engineReply.reply || "Le moteur IA n'a renvoyé aucune réponse.";
       const results = engineReply.results as SearchResult[];
@@ -1163,7 +1246,7 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
       }]);
     }
     setLoading(false);
-  }, [input, loading, user, messages, items, subtotal, currency, chatCurrency, clearCart, pushAssistant, addProductToCart, resolveOrderTarget, startOrderWithTarget, handleTravelPack, engineMode, agentMode]);
+  }, [input, loading, user, messages, items, subtotal, currency, chatCurrency, clearCart, pushAssistant, addProductToCart, resolveOrderTarget, startOrderWithTarget, handleTravelPack, engineMode, agentMode, activeConversationId, refreshConversations]);
 
   // Confirmation finale : c'est ici (et seulement ici) que la commande du chat
   // IA est réellement créée, après validation du récapitulatif par le client.
@@ -1383,7 +1466,7 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
     <div className="flex flex-col h-full min-h-0">
       {/* Barre mince : localisation à gauche, sélecteur de devise à droite. */}
       <div className="flex items-center justify-between gap-2 px-1 pb-2 flex-shrink-0">
-        <div className="flex items-center gap-2 min-w-0">
+        <div className="flex items-center gap-2 min-w-0 flex-wrap">
           <ChatLocationBadge />
           <button
             type="button"
@@ -1403,6 +1486,48 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
           >
             <i className={engineMode === 'agent' ? 'ri-robot-2-line' : 'ri-robot-line'}></i>
             {engineMode === 'agent' ? 'Agent Zifek' : 'Moteur classique'}
+          </button>
+
+          {/* Discussions multiples : liste + nouvelle discussion. */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setConversationsOpen((v) => !v)}
+              aria-expanded={conversationsOpen}
+              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-full border text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                conversationsOpen
+                  ? 'border-primary-300 bg-primary-50 text-primary-700'
+                  : 'border-background-200/70 text-foreground-600 hover:bg-background-100'
+              }`}
+              title="Ouvrir la liste de mes discussions"
+            >
+              <i className="ri-chat-3-line"></i>
+              Discussions
+              <span className="text-[10px] px-1.5 rounded-full bg-background-100 text-foreground-500">
+                {conversations.length}
+              </span>
+            </button>
+            <ChatConversationsPanel
+              open={conversationsOpen}
+              loading={conversationsLoading}
+              conversations={conversations}
+              activeId={activeConversationId}
+              onClose={() => setConversationsOpen(false)}
+              onSelect={(id) => { void openConversation(id); }}
+              onCreate={startNewConversation}
+              onRename={(id, title) => { void renameConversation(id, title); }}
+              onDelete={(id) => { void removeConversation(id); }}
+            />
+          </div>
+
+          <button
+            type="button"
+            onClick={startNewConversation}
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-accent-500 text-background-50 dark:text-foreground-950 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap hover:bg-accent-600"
+            title="Démarrer une nouvelle discussion"
+          >
+            <i className="ri-add-line"></i>
+            Nouvelle discussion
           </button>
         </div>
         <div className="relative flex-shrink-0" ref={currencyRef}>

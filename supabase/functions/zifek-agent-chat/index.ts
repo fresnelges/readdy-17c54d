@@ -205,12 +205,34 @@ async function verifyRef(coreBase, ref) {
   };
 }
 
+/* ── Configuration du moteur (base sécurisée, puis secrets) ── */
+
+async function loadEngineConfig(admin) {
+  let row = null;
+  try {
+    const { data } = await admin
+      .from("core_ai_engine_config")
+      .select("base_url, api_key, workspace_slug")
+      .eq("engine", "anythingllm")
+      .maybeSingle();
+    row = data || null;
+  } catch {
+    row = null;
+  }
+  return {
+    baseUrl: str(row && row.base_url) || str(Deno.env.get("ANYTHINGLLM_BASE_URL")),
+    apiKey: str(row && row.api_key) || str(Deno.env.get("ANYTHINGLLM_API_KEY")),
+    workspaceSlug: str(row && row.workspace_slug) || str(Deno.env.get("ANYTHINGLLM_WORKSPACE_SLUG")),
+  };
+}
+
 /* ── Appel AnythingLLM ── */
 
-async function callAnythingLlm(message, sessionId, reset) {
-  const baseUrlRaw = str(Deno.env.get("ANYTHINGLLM_BASE_URL"));
-  const apiKey = str(Deno.env.get("ANYTHINGLLM_API_KEY"));
-  const workspace = str(Deno.env.get("ANYTHINGLLM_WORKSPACE_SLUG"));
+async function callAnythingLlm(message, sessionId, reset, engineConfig) {
+  const cfg = engineConfig || {};
+  const baseUrlRaw = str(cfg.baseUrl);
+  const apiKey = str(cfg.apiKey);
+  const workspace = str(cfg.workspaceSlug);
   if (!baseUrlRaw || !apiKey || !workspace) {
     const missing = [
       !baseUrlRaw ? "ANYTHINGLLM_BASE_URL" : null,
@@ -412,27 +434,32 @@ Deno.serve(async (req) => {
     if (message.length > MAX_MESSAGE_LEN) return fail(413, "message_too_long", "Le message dépasse " + MAX_MESSAGE_LEN + " caractères.");
     if (rateLimited(userId)) return fail(429, "rate_limited", "Trop de messages en peu de temps. Patientez une minute.");
 
-    /* Conversation Zifek (propriété vérifiée, historique préservé). */
-    let convId = null;
-    const { data: existingConv } = await admin
-      .from("core_conversations")
-      .select("id")
-      .eq("entity_type", "ai_client")
-      .eq("entity_id", String(userId))
-      .is("deleted_at", null)
-      .order("created_at", { ascending: true })
-      .limit(1)
-      .maybeSingle();
+    // Configuration du moteur (table sécurisée, repli sur les secrets).
+    // Chargée AVANT la création de la session AnythingLLM : le workspace
+    // configuré est ainsi utilisé dès le premier message.
+    const engineConfig = await loadEngineConfig(admin);
 
-    if (existingConv && existingConv.id) {
-      convId = Number(existingConv.id);
-    } else {
+    /* ── Discussions multiples ─────────────────────────────────────────
+       Chaque discussion est une ligne core_conversations de type
+       « ai_client » rattachée au compte. Le client peut en créer autant
+       qu'il veut :
+         • conversationId = <id>  → on ouvre CETTE discussion (propriété
+           vérifiée : elle doit appartenir à l'utilisateur) ;
+         • conversationId = null  → nouvelle discussion ;
+         • champ absent           → ancien comportement (dernière discussion).
+    ─────────────────────────────────────────────────────────────────── */
+    const rawConversationId = body.conversationId;
+    const wantsNewConversation = rawConversationId === null;
+    let convId = null;
+    let convSubject = "";
+
+    const createConversation = async () => {
       const nowIso = new Date().toISOString();
       const { data: created } = await admin
         .from("core_conversations")
         .insert({
           channel: "ai_chat",
-          subject: "Assistant IA Zifek",
+          subject: "Nouvelle discussion",
           entity_type: "ai_client",
           entity_id: String(userId),
           status: "open",
@@ -440,9 +467,51 @@ Deno.serve(async (req) => {
           last_message_at: nowIso,
           metadata: { client_user_id: userId, engine: "anythingllm" },
         })
-        .select("id")
+        .select("id, subject")
         .maybeSingle();
-      convId = created && created.id ? Number(created.id) : null;
+      return created && created.id ? { id: Number(created.id), subject: str(created.subject) } : null;
+    };
+
+    if (!wantsNewConversation && rawConversationId !== undefined && rawConversationId !== null && rawConversationId !== "") {
+      const claimed = Number(rawConversationId);
+      if (!Number.isFinite(claimed) || claimed <= 0) {
+        return fail(400, "invalid_conversation", "Identifiant de discussion invalide.");
+      }
+      const { data: owned } = await admin
+        .from("core_conversations")
+        .select("id, subject")
+        .eq("id", claimed)
+        .eq("entity_type", "ai_client")
+        .eq("entity_id", String(userId))
+        .is("deleted_at", null)
+        .maybeSingle();
+      if (!owned) {
+        return fail(404, "conversation_not_found", "Cette discussion n'existe pas ou ne vous appartient pas.");
+      }
+      convId = Number(owned.id);
+      convSubject = str(owned.subject);
+    } else if (wantsNewConversation) {
+      const created = await createConversation();
+      convId = created ? created.id : null;
+      convSubject = created ? created.subject : "";
+    } else {
+      const { data: existingConv } = await admin
+        .from("core_conversations")
+        .select("id, subject")
+        .eq("entity_type", "ai_client")
+        .eq("entity_id", String(userId))
+        .is("deleted_at", null)
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (existingConv && existingConv.id) {
+        convId = Number(existingConv.id);
+        convSubject = str(existingConv.subject);
+      } else {
+        const created = await createConversation();
+        convId = created ? created.id : null;
+        convSubject = created ? created.subject : "";
+      }
     }
     if (!convId) return fail(500, "conversation_unavailable", "Impossible d'ouvrir la conversation.");
 
@@ -465,13 +534,13 @@ Deno.serve(async (req) => {
       await admin.from("core_ai_conversations").insert({
         user_id: userId,
         channel: "anythingllm",
-        agent: str(Deno.env.get("ANYTHINGLLM_WORKSPACE_SLUG")) || "zifek-chat-web",
+        agent: str(engineConfig && engineConfig.workspaceSlug) || "zifek-chat-web",
         conversation_key: sessionId,
         metadata: { zifek_conversation_id: convId, created_via: "zifek-agent-chat" },
       });
     }
 
-    const llm = await callAnythingLlm(message, sessionId, reset);
+    const llm = await callAnythingLlm(message, sessionId, reset, engineConfig);
     const isAdmin = await isPlatformAdmin(admin, userId);
 
     if (!llm.ok) {
@@ -491,7 +560,7 @@ Deno.serve(async (req) => {
             engine_used: null,
             fallback_used: false,
             agent_invoked: false,
-            workspace: str(Deno.env.get("ANYTHINGLLM_WORKSPACE_SLUG")) || null,
+            workspace: str(engineConfig && engineConfig.workspaceSlug) || null,
             session_created: sessionCreated,
             conversation_id: convId,
             http_status: llm.status,
@@ -574,7 +643,15 @@ Deno.serve(async (req) => {
             is_internal: false,
           },
         ]);
-        await admin.from("core_conversations").update({ last_message_at: nowIso, updated_at: nowIso }).eq("id", convId);
+        // Titre automatique : la première question du client nomme la discussion.
+        const autoTitle = message.replace(/\s+/g, " ").trim().slice(0, 70);
+        const titlePatch = (!convSubject || convSubject === "Nouvelle discussion" || convSubject === "Assistant IA Zifek") && autoTitle
+          ? { subject: autoTitle }
+          : {};
+        await admin
+          .from("core_conversations")
+          .update({ last_message_at: nowIso, updated_at: nowIso, ...titlePatch })
+          .eq("id", convId);
         const meta = {
           ...((mapping && mapping.metadata) || {}),
           zifek_conversation_id: convId,
@@ -603,7 +680,7 @@ Deno.serve(async (req) => {
         engine_used: "anythingllm",
         fallback_used: false,
         agent_invoked: true,
-        workspace: str(Deno.env.get("ANYTHINGLLM_WORKSPACE_SLUG")) || null,
+        workspace: str(engineConfig && engineConfig.workspaceSlug) || null,
         session_created: sessionCreated,
         conversation_id: convId,
         http_status: llm.status,
@@ -623,6 +700,9 @@ Deno.serve(async (req) => {
       fallback_used: false,
       agent_invoked: true,
       conversation_id: convId,
+      conversation_title: (!convSubject || convSubject === "Nouvelle discussion" || convSubject === "Assistant IA Zifek")
+        ? message.replace(/\s+/g, " ").trim().slice(0, 70)
+        : convSubject,
       message: reply,
       reply: reply,
       resources: resources,

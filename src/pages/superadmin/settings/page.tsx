@@ -10,6 +10,7 @@ import SfuSettings from './components/SfuSettings';
 import WhisperSettings from './components/WhisperSettings';
 import TtsSettings from './components/TtsSettings';
 import OllamaCloudSettings from './components/OllamaCloudSettings';
+import AnythingLlmSettings from './components/AnythingLlmSettings';
 
 interface ApiKeys {
   xai: string;
@@ -700,6 +701,19 @@ export default function SuperAdminSettingsPage() {
           activating={activating === 'ollama_cloud'}
           onActivate={() => activateProvider('ollama_cloud', AI_PROVIDER_LABELS.ollama_cloud)}
         />
+      </div>
+
+      {/* Moteur AnythingLLM (VPS) — chat de /mon-compte/chat */}
+      <div className="mt-8 max-w-3xl">
+        <h3 className="text-base font-semibold text-foreground-950 mb-3 flex items-center gap-2">
+          <i className="ri-brain-line text-foreground-500"></i>
+          Moteur AnythingLLM (VPS)
+        </h3>
+        <p className="text-xs text-foreground-500 mb-4">
+          Connexion au moteur AnythingLLM auto-hébergé qui répond dans le chat de l&apos;espace client. Testez la clé
+          et choisissez le workspace qui contient la compétence <span className="font-mono">zifek-core</span>.
+        </p>
+        <AnythingLlmSettings />
       </div>
 
       {/* Dictée vocale (Whisper) */}
