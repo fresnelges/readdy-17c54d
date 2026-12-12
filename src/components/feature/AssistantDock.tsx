@@ -282,7 +282,7 @@ export default function AssistantDock() {
         <button
           type="button"
           onClick={() => { setUnread(false); setOpen(true); }}
-          className="fixed bottom-20 lg:bottom-6 right-4 lg:right-6 z-40 w-14 h-14 rounded-full bg-primary-500 text-background-50 flex items-center justify-center shadow-lg hover:bg-primary-600 transition-colors cursor-pointer"
+          className="fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] right-4 lg:bottom-6 lg:right-6 z-40 w-14 h-14 rounded-full bg-primary-500 text-background-50 flex items-center justify-center shadow-lg hover:bg-primary-600 transition-colors cursor-pointer"
           title={unread ? 'Nouvelle réponse de l’assistant' : 'Ouvrir mon assistant'}
           aria-label={unread ? 'Nouvelle réponse de l’assistant' : 'Ouvrir mon assistant'}
         >
@@ -300,9 +300,9 @@ export default function AssistantDock() {
 
       {/* Panneau */}
       {open && (
-        <div className="fixed inset-x-0 bottom-0 sm:inset-auto sm:bottom-6 sm:right-6 z-40 w-full sm:w-[400px] h-[85dvh] sm:h-[560px] bg-background-50 border border-background-200/70 rounded-t-2xl sm:rounded-2xl flex flex-col overflow-hidden shadow-xl">
+        <div className="fixed inset-x-0 bottom-0 sm:inset-auto sm:bottom-6 sm:right-6 z-40 w-full max-w-full sm:w-[400px] h-[86dvh] max-h-[calc(100dvh-3rem)] sm:h-[560px] sm:max-h-[calc(100vh-3rem)] bg-background-50 border border-background-200/70 rounded-t-2xl sm:rounded-2xl flex flex-col overflow-hidden shadow-xl" style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}>
           {/* En-tête */}
-          <div className="flex items-center gap-2.5 px-3.5 py-2.5 border-b border-background-200/70 flex-shrink-0">
+          <div className="flex items-center gap-2 px-3 sm:px-3.5 py-2.5 border-b border-background-200/70 flex-shrink-0">
             <div className="relative flex-shrink-0">
               <div className="w-9 h-9 rounded-full bg-primary-100 text-primary-700 flex items-center justify-center">
                 <i className="ri-robot-2-line text-base"></i>
@@ -328,7 +328,7 @@ export default function AssistantDock() {
             </button>
             <Link
               to="/dashboard/mon-assistant"
-              className="w-8 h-8 flex items-center justify-center rounded-full text-foreground-500 hover:bg-background-100 transition-colors cursor-pointer"
+              className="hidden sm:flex w-8 h-8 items-center justify-center rounded-full text-foreground-500 hover:bg-background-100 transition-colors cursor-pointer"
               title="Ouvrir en plein écran"
             >
               <i className="ri-expand-diagonal-line text-sm"></i>
@@ -344,7 +344,7 @@ export default function AssistantDock() {
           </div>
 
           {/* Messages */}
-          <div className="flex-1 min-h-0 overflow-y-auto px-3 py-3 space-y-3">
+          <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-3 py-3 space-y-3">
             {view === 'history' ? (
               <div className="space-y-2">
                 <button
@@ -429,7 +429,7 @@ export default function AssistantDock() {
           </div>
 
           {/* Actions rapides */}
-          <div className="px-3 pt-2 flex flex-wrap gap-1.5 flex-shrink-0 border-t border-background-200/70">
+          <div className="px-2 sm:px-3 pt-2 flex flex-nowrap sm:flex-wrap gap-1.5 flex-shrink-0 border-t border-background-200/70 overflow-x-auto">
             <button
               type="button"
               onClick={weekly}

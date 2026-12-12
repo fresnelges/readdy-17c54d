@@ -8,6 +8,7 @@ import CloudflareSettings from './components/CloudflareSettings';
 import OneSignalSettings from './components/OneSignalSettings';
 import SfuSettings from './components/SfuSettings';
 import WhisperSettings from './components/WhisperSettings';
+import AudioModelsSettings from './components/AudioModelsSettings';
 import TtsSettings from './components/TtsSettings';
 import OllamaCloudSettings from './components/OllamaCloudSettings';
 import AnythingLlmSettings from './components/AnythingLlmSettings';
@@ -726,6 +727,18 @@ export default function SuperAdminSettingsPage() {
           Saisie vocale (speech-to-text) dans l&apos;espace client, alimentée par votre serveur Whisper.
         </p>
         <WhisperSettings />
+      </div>
+
+      {/* Second moteur audio + modèle vocal utilisé partout dans les chats */}
+      <div className="mt-8 max-w-3xl">
+        <h3 className="text-base font-semibold text-foreground-950 mb-3 flex items-center gap-2">
+          <i className="ri-equalizer-2-line text-foreground-500"></i>
+          Modèles audio (second moteur &amp; voix des chats)
+        </h3>
+        <p className="text-xs text-foreground-500 mb-4">
+          Ajoutez un second moteur de dictée en secours et choisissez le modèle vocal utilisé dans tous les chats.
+        </p>
+        <AudioModelsSettings />
       </div>
 
       {/* Synthèse vocale (Text-to-Speech Kokoro) */}

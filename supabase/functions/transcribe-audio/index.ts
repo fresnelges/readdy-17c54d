@@ -83,25 +83,88 @@ interface VoiceConfig {
   endpoint: string;
   model: string;
   language: string;
+  /** Second moteur audio (style Whisper) utilisé en secours du premier. */
+  altEnabled: boolean;
+  altLabel: string;
+  altEndpoint: string;
+  altModel: string;
 }
 
+/** Lecture de la configuration vocale globale (SuperAdmin → Paramètres). */
 // deno-lint-ignore no-explicit-any
 async function loadConfig(sb: any): Promise<VoiceConfig> {
   const { data } = await sb
     .from("zifek")
-    .select("whisper_enabled, whisper_api_url, whisper_model, whisper_language")
+    .select("whisper_enabled, whisper_api_url, whisper_model, whisper_language, audio_stt_alt_enabled, audio_stt_alt_label, audio_stt_alt_api_url, audio_stt_alt_model")
     .order("id", { ascending: true })
     .limit(1)
     .maybeSingle();
   const url = data?.whisper_api_url ? String(data.whisper_api_url).trim() : "";
   const model = data?.whisper_model ? String(data.whisper_model).trim() : "";
   const language = data?.whisper_language ? String(data.whisper_language).trim() : "";
+  const altEndpoint = data?.audio_stt_alt_api_url ? String(data.audio_stt_alt_api_url).trim() : "";
+  const altModel = data?.audio_stt_alt_model ? String(data.audio_stt_alt_model).trim() : "";
   return {
     enabled: data?.whisper_enabled === true,
     endpoint: url || DEFAULT_ENDPOINT,
     model: model || DEFAULT_MODEL,
     language: language || "auto",
+    altEnabled: data?.audio_stt_alt_enabled === true && Boolean(altEndpoint),
+    altLabel: data?.audio_stt_alt_label ? String(data.audio_stt_alt_label).trim() : "",
+    altEndpoint,
+    altModel: altModel || DEFAULT_MODEL,
   };
+}
+
+interface TranscriptionAttempt {
+  ok: boolean;
+  status: number;
+  text: string;
+  aborted?: boolean;
+}
+
+/**
+ * Envoie un enregistrement à UN moteur de transcription.
+ * Chaque tentative reconstruit son formulaire : un corps HTTP ne peut être lu
+ * qu'une seule fois, le second moteur doit donc repartir du fichier.
+ */
+async function requestTranscription(params: {
+  endpoint: string;
+  apiKey: string;
+  model: string;
+  lang: string;
+  file: Blob;
+}): Promise<TranscriptionAttempt> {
+  const out = new FormData();
+  const rawName = (params.file as File).name || "audio.webm";
+  out.append("file", params.file, rawName);
+  out.append("model", params.model);
+  if (params.lang && params.lang !== "auto") {
+    out.append("language", params.lang === "darija" ? "ar" : params.lang);
+  }
+
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 60_000);
+  try {
+    const resp = await fetch(params.endpoint, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${params.apiKey}` },
+      body: out,
+      signal: controller.signal,
+    });
+    if (!resp.ok) {
+      const detail = await resp.text().catch(() => "");
+      console.error("[transcribe-audio] provider error", resp.status, detail.slice(0, 200));
+      return { ok: false, status: resp.status, text: "" };
+    }
+    const parsed = await readJson(resp);
+    return { ok: true, status: resp.status, text: String(parsed?.text || "").trim() };
+  } catch (err) {
+    const aborted = err instanceof Error && err.name === "AbortError";
+    return { ok: false, status: aborted ? 504 : 502, text: "", aborted };
+  } finally {
+    clearTimeout(timeoutId);
+  }
 }
 
 // deno-lint-ignore no-explicit-any
@@ -152,60 +215,60 @@ async function handleTranscription(req: Request, sb: any): Promise<Response> {
   }
 
   const lang = (languageOverride || cfg.language || "auto").toLowerCase();
-  const out = new FormData();
-  const rawName = (file as File).name || "audio.webm";
-  out.append("file", file, rawName);
-  out.append("model", cfg.model);
-  if (lang && lang !== "auto") {
-    const code = lang === "darija" ? "ar" : lang;
-    out.append("language", code);
+
+  // 1er moteur (Whisper principal).
+  let attempt = await requestTranscription({
+    endpoint: cfg.endpoint,
+    apiKey,
+    model: cfg.model,
+    lang,
+    file,
+  });
+  let engine = "primary";
+
+  // 2e moteur (modèle audio alternatif) : ne reprend la main que si le premier
+  // échoue (indisponible, saturation, mauvais modèle). Aucune coupure pour
+  // l'utilisateur, aucun doublon : la dictée reste une seule action.
+  if (!attempt.ok && cfg.altEnabled && cfg.altEndpoint) {
+    const altKey = Deno.env.get("WHISPER_ALT_API_KEY") || apiKey;
+    const retry = await requestTranscription({
+      endpoint: cfg.altEndpoint,
+      apiKey: altKey,
+      model: cfg.altModel,
+      lang,
+      file,
+    });
+    if (retry.ok) {
+      attempt = retry;
+      engine = "alt";
+    }
   }
 
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 60_000);
-  try {
-    const resp = await fetch(cfg.endpoint, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${apiKey}` },
-      body: out,
-      signal: controller.signal,
-    });
-    if (!resp.ok) {
-      const detail = await resp.text().catch(() => "");
-      console.error("[transcribe-audio] Whisper error", resp.status, detail.slice(0, 300));
-      return json(
-        { error: "provider_error", message: "Le service de transcription est momentanément indisponible." },
-        502,
-      );
-    }
-    const parsed = await readJson(resp);
-    const text = String(parsed?.text || "").trim();
-    // Statistiques d'usage (best-effort) : nombre de messages dictés plutôt que tapés.
-    try {
-      await sb.from("whisper_usage_events").insert({
-        user_id: userId,
-        language: lang || "auto",
-        char_count: text.length,
-      });
-    } catch {
-      /* best-effort : le suivi ne doit jamais bloquer la transcription */
-    }
-    return json({ text });
-  } catch (err) {
-    const aborted = err instanceof Error && err.name === "AbortError";
-    console.error("[transcribe-audio] request failed:", aborted ? "timeout" : "network");
+  if (!attempt.ok) {
+    const aborted = attempt.aborted === true;
     return json(
       {
-        error: aborted ? "timeout" : "network_error",
+        error: aborted ? "timeout" : "provider_error",
         message: aborted
           ? "Le traitement a dépassé le délai. Réessayez."
-          : "Connexion au service de transcription interrompue.",
+          : "Le service de transcription est momentanément indisponible.",
       },
       aborted ? 504 : 502,
     );
-  } finally {
-    clearTimeout(timeoutId);
   }
+
+  const text = attempt.text;
+  // Statistiques d'usage (best-effort) : nombre de messages dictés plutôt que tapés.
+  try {
+    await sb.from("whisper_usage_events").insert({
+      user_id: userId,
+      language: lang || "auto",
+      char_count: text.length,
+    });
+  } catch {
+    /* best-effort : le suivi ne doit jamais bloquer la transcription */
+  }
+  return json({ text, engine });
 }
 
 /**
@@ -311,7 +374,76 @@ Deno.serve(async (req: Request) => {
     if (action === "admin_config") {
       if (!(await isSuperAdmin(sb, userId))) return json({ error: "forbidden" }, 403);
       const cfg = await loadConfig(sb);
-      return json({ enabled: cfg.enabled, apiUrl: cfg.endpoint, model: cfg.model, language: cfg.language });
+      const { data: row } = await sb
+        .from("zifek")
+        .select("tts_enabled, audio_tts_provider, audio_tts_model")
+        .order("id", { ascending: true })
+        .limit(1)
+        .maybeSingle();
+      return json({
+        enabled: cfg.enabled,
+        apiUrl: cfg.endpoint,
+        model: cfg.model,
+        language: cfg.language,
+        altEnabled: cfg.altEnabled,
+        altLabel: cfg.altLabel,
+        altApiUrl: cfg.altEndpoint,
+        altModel: cfg.altModel,
+        ttsEnabled: row?.tts_enabled !== false,
+        ttsProvider: row?.audio_tts_provider ? String(row.audio_tts_provider) : "kokoro",
+        ttsModel: row?.audio_tts_model ? String(row.audio_tts_model) : "",
+      });
+    }
+
+    // ── Deuxième moteur audio (modèle alternatif, style Whisper) ──
+    // Enregistré comme secours du premier : la dictée bascule dessus si le
+    // moteur principal ne répond pas.
+    if (action === "save_alt_config") {
+      if (!(await isSuperAdmin(sb, userId))) return json({ error: "forbidden" }, 403);
+      const enabled = body?.enabled === true;
+      const label = String(body?.label || "").trim() || null;
+      const altApiUrl = String(body?.apiUrl || "").trim() || null;
+      const altModel = String(body?.model || "").trim() || null;
+      if (enabled && !altApiUrl) {
+        return json({ error: "missing_url", message: "Une URL est nécessaire pour activer le second moteur." }, 422);
+      }
+      const { data: existing } = await sb
+        .from("zifek")
+        .select("id")
+        .order("id", { ascending: true })
+        .limit(1)
+        .maybeSingle();
+      const patch = {
+        audio_stt_alt_enabled: enabled,
+        audio_stt_alt_label: label,
+        audio_stt_alt_api_url: altApiUrl,
+        audio_stt_alt_model: altModel,
+      };
+      const { error } = existing?.id
+        ? await sb.from("zifek").update(patch).eq("id", existing.id)
+        : await sb.from("zifek").insert(patch);
+      if (error) throw error;
+      return json({ ok: true });
+    }
+
+    // ── Modèle audio de synthèse (TTS) utilisé partout dans les chats ──
+    if (action === "save_tts_engine") {
+      if (!(await isSuperAdmin(sb, userId))) return json({ error: "forbidden" }, 403);
+      const provider = String(body?.provider || "kokoro").trim() || "kokoro";
+      const model = String(body?.model || "").trim() || null;
+      const enabled = body?.enabled !== false;
+      const { data: existing } = await sb
+        .from("zifek")
+        .select("id")
+        .order("id", { ascending: true })
+        .limit(1)
+        .maybeSingle();
+      const patch = { tts_enabled: enabled, audio_tts_provider: provider, audio_tts_model: model };
+      const { error } = existing?.id
+        ? await sb.from("zifek").update(patch).eq("id", existing.id)
+        : await sb.from("zifek").insert(patch);
+      if (error) throw error;
+      return json({ ok: true, provider, model, enabled });
     }
 
     if (action === "save_config") {
@@ -352,6 +484,36 @@ Deno.serve(async (req: Request) => {
     }
 
     if (action === "test_connection") {
+      const engine = String(body?.engine || "primary");
+      if (engine === "alt") {
+        const cfg = await loadConfig(sb);
+        if (!cfg.altEndpoint) {
+          return json({ ok: false, stage: "config", message: "Aucune URL n'est enregistrée pour le second moteur." });
+        }
+        const altKey = Deno.env.get("WHISPER_ALT_API_KEY") || Deno.env.get("WHISPER_API_KEY") || "";
+        if (!altKey) {
+          return json({ ok: false, stage: "key", message: "Aucune clé n'est disponible côté serveur (WHISPER_ALT_API_KEY)." });
+        }
+        const started = Date.now();
+        const result = await requestTranscription({
+          endpoint: cfg.altEndpoint,
+          apiKey: altKey,
+          model: cfg.altModel,
+          lang: "auto",
+          file: new Blob([buildSilentWav()], { type: "audio/wav" }),
+        });
+        const latencyMs = Date.now() - started;
+        return json({
+          ok: result.ok,
+          stage: result.ok ? "ok" : "http",
+          status: result.status,
+          latencyMs,
+          model: cfg.altModel,
+          message: result.ok
+            ? "Connexion réussie : le second moteur audio répond correctement."
+            : `Le second moteur a répondu ${result.status}. Vérifiez l'URL et le modèle.`,
+        });
+      }
       return await handleTestConnection(sb, userId);
     }
 

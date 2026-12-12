@@ -1050,7 +1050,7 @@ export default function DashboardLayout() {
         />
       )}
 
-      <aside className={`fixed top-0 left-0 z-50 h-[100dvh] w-72 max-w-[85vw] bg-background-50 border-r border-background-200/70 transition-transform duration-200 lg:w-64 lg:max-w-none ${mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'} ${sidebarCollapsed ? 'lg:-translate-x-full' : 'lg:translate-x-0'}`}>
+      <aside className={`fixed top-0 left-0 z-50 h-[100dvh] w-[280px] max-w-[86vw] bg-background-50 border-r border-background-200/70 transition-transform duration-200 lg:w-64 lg:max-w-none ${mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'} ${sidebarCollapsed ? 'lg:-translate-x-full' : 'lg:translate-x-0'}`}>
         <div className="flex flex-col h-full">
           {/* Logo - fixed at top */}
           <div className="flex-shrink-0 px-5 pt-4 pb-2">
@@ -1112,7 +1112,7 @@ export default function DashboardLayout() {
           </div>
 
           {/* Navigation - scrollable */}
-          <nav className="sidebar-scroll flex-1 overflow-y-auto px-3 pb-4 overscroll-contain" style={{ scrollbarWidth: 'thin', scrollbarColor: 'oklch(var(--foreground-200) / 0.5) transparent' }}>
+          <nav className="sidebar-scroll flex-1 overflow-y-auto overflow-x-hidden px-3 pb-4 overscroll-contain" style={{ scrollbarWidth: 'thin', scrollbarColor: 'oklch(var(--foreground-200) / 0.5) transparent' }}>
             <div className="space-y-0.5">
               {navQuery ? (
                 <>
@@ -1260,9 +1260,9 @@ export default function DashboardLayout() {
         </div>
       </aside>
 
-      <div className={`flex-1 min-w-0 pb-16 lg:pb-0 transition-[margin] duration-200 ${sidebarCollapsed ? 'lg:ml-0' : 'lg:ml-64'}`}>
+      <div className={`flex-1 min-w-0 pb-[calc(4.25rem+env(safe-area-inset-bottom))] lg:pb-0 transition-[margin] duration-200 ${sidebarCollapsed ? 'lg:ml-0' : 'lg:ml-64'}`}>
         <header className="sticky top-0 z-30 bg-background-50/95 backdrop-blur-md border-b border-background-200/70">
-          <div className="flex items-center justify-between gap-2 h-14 md:h-16 px-3 sm:px-4 md:px-6 max-w-full min-w-0">
+          <div className="flex items-center justify-between gap-1.5 sm:gap-2 h-14 md:h-16 px-2 sm:px-4 md:px-6 max-w-full min-w-0">
             <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1 lg:flex-none">
               <button
                 onClick={toggleSidebar}

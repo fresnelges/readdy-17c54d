@@ -159,6 +159,7 @@ import SuperAdminApps from "../pages/superadmin/apps/page";
 import AppBuilderPage from "../pages/superadmin/apps/builder/page";
 import SuperAdminLogs from "../pages/superadmin/logs/page";
 import SuperAdminSettings from "../pages/superadmin/settings/page";
+import SuperAdminMobileApi from "../pages/superadmin/mobile-api/page";
 import SuperAdminPwaPage from "../pages/superadmin/pwa/page";
 import SuperAdminTeamPage from "../pages/superadmin/team/page";
 import SuperAdminActivityPage from "../pages/superadmin/activity/page";
@@ -864,6 +865,7 @@ const routes: RouteObject[] = [
       { path: "socle", element: <DashboardSoclePage /> },
       { path: "database", element: <SuperAdminDatabase /> },
       { path: "settings", element: <SuperAdminSettings /> },
+      { path: "mobile-api", element: <SuperAdminMobileApi /> },
       { path: "pwa", element: <SuperAdminPwaPage /> },
       { path: "team", element: <SuperAdminTeamPage /> },
       { path: "blog", element: <SuperAdminBlogPage /> },

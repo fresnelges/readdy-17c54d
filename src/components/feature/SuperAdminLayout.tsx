@@ -64,6 +64,7 @@ const NAV_ITEMS: NavItem[] = [
   { icon: 'ri-exchange-dollar-line', label: 'Taux de change', tkey: 'sa.rates', path: '/superadmin/rates', permission: 'rates.manage' },
   { icon: 'ri-smartphone-line', label: 'Application PWA', tkey: 'sa.pwa', path: '/superadmin/pwa', permission: 'pwa.read' },
   { icon: 'ri-shield-keyhole-line', label: 'Paramètres IA', tkey: 'sa.settings', path: '/superadmin/settings', permission: 'settings.read' },
+  { icon: 'ri-smartphone-line', label: 'API mobile Zifek', tkey: 'sa.mobileApi', path: '/superadmin/mobile-api', permission: null },
 ];
 
 export default function SuperAdminLayout() {

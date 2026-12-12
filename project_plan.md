@@ -3725,3 +3725,136 @@ Avant, seuls le CSS du thème était injecté ; la structure des pages restait d
 - **Fonction serveur** `anythingllm-admin` (actions `get` / `test` / `save`, réservée aux comptes `typecompte` 0-1 ou à l'équipe plateforme). `zifek-agent-chat` lit désormais la configuration depuis cette table (repli secrets) au lieu des seules variables d'environnement.
 - **Discussions multiples** dans `/mon-compte/chat` : panneau « Discussions » (liste, titre, date, renommer, supprimer) + bouton **« Nouvelle discussion »**. Le backend accepte `conversationId` (discussion existante, propriété vérifiée), `null` (nouvelle discussion) ou absent (compatibilité) et nomme automatiquement la discussion à partir de la première question.
 - **Fichiers** : `supabase/functions/anythingllm-admin/index.ts` (nouvelle, déployée), `supabase/functions/zifek-agent-chat/index.ts` (redéployée), `src/pages/superadmin/settings/components/AnythingLlmSettings.tsx`, `src/pages/superadmin/settings/page.tsx`, `src/lib/coreClientChat.ts`, `src/lib/agentEngine.ts`, `src/pages/client/dashboard/components/ChatConversationsPanel.tsx`, `src/pages/client/dashboard/components/ClientChatTab.tsx`.
+
+### Phase 188 : Application mobile — compte Zifek unique & passerelle API distante ✅
+- **Objectif** : préparer la structure permettant à une application mobile (iOS / Android / autre client distant) d'utiliser **le même système de comptes que le site** : une inscription depuis le téléphone crée un vrai compte Zifek (client ou commerçant), avec le même historique, le même solde et le même parrainage.
+- **Décision d'architecture** : pas de nouvelle base, pas de comptes parallèles. L'application parle à une **passerelle serveur** qui réutilise la table `users` et le format de mot de passe existant (bcrypt `$2…`, anciens hachages MD5 migrés automatiquement à la première connexion réussie).
+
+#### A. Sessions distantes sécurisées ✅
+- Nouvelle table `zifek_mobile_sessions` : `token_hash` (SHA-256, UNIQUE), `user_id`, `device_name`, `platform`, `app_version`, `ip`, `user_agent`, `created_at`, `last_used_at`, `expires_at`, `revoked_at` + index (`user_id`, `expires_at`).
+- **RLS activée + FORCÉE, aucune politique** → inaccessible au navigateur (clé publique) ; seule la fonction serveur (clé de service) y accède.
+- Le jeton clair (`zfm_…`) n'est renvoyé **qu'une seule fois** ; il est stocké haché, valable 30 jours, révocable immédiatement.
+
+#### B. Passerelle `zifek-mobile-api` (Edge Function, `verify_jwt=false`) ✅
+- `GET /health` (état + liste des routes) · `POST /auth/register` (rôle `client` ou `commerce`) · `POST /auth/login` (email **ou** nom d'utilisateur) · `POST /auth/logout`.
+- `GET /me` · `PATCH /me` (liste blanche de champs) · `GET /me/summary` (solde, commandes, réservations, rendez-vous) · `GET /me/orders` (commandes `commande` + lignes `details_commande`) · `GET /me/reservations` (`hebergement_reservations` + `booking_appointments`) · `GET /catalog/products`.
+- **Réutilise les règles du site** : normalisation/validation du nom d'utilisateur (sous-domaines réservés inclus), unicité e-mail/pseudo insensible à la casse, hash bcrypt coût 10, code de parrainage personnel (`username` + chiffres) et rattachement d'un code saisi (`parrainage_codes`).
+- **Compte commerce** : type de compte fourni (défaut 3), thème par défaut de la table `zifek` appliqué via `sitewebthemeactuelle`.
+- Réponses toujours normalisées (`success`, `data`, `error.code`), CORS ouvert, erreurs explicites (`invalid_credentials`, `email_taken`, `token_expired`…).
+- **Limites assumées** : aucune commande ni paiement n'est créé depuis le mobile dans cette vague ; l'abonnement/plan par défaut et le provisioning Core d'un compte commerce restent effectués côté site.
+
+#### C. Surface SuperAdmin ✅
+- Nouvelle page `/superadmin/mobile-api` (+ entrée de nav « API mobile Zifek ») : adresse de la passerelle (copiable/masquable), bouton **« Tester la passerelle »** (appel réel de `/health`, version + nombre de routes), tableau des routes (méthode, jeton requis), exemples `curl` prêts à copier (inscription / connexion / profil), garanties de sécurité et prochaines étapes.
+
+#### D. Fichiers clés
+- `supabase/functions/zifek-mobile-api/index.ts` (nouvelle, déployée)
+- `src/pages/superadmin/mobile-api/page.tsx`, `src/router/config.tsx`, `src/components/feature/SuperAdminLayout.tsx`
+
+#### E. Migration
+- `CREATE TABLE zifek_mobile_sessions (...)` + 2 index + `ENABLE/FORCE ROW LEVEL SECURITY` (aucune politique).
+
+### Phase 189 : Application mobile — navigation et applications dictées par le backend ✅
+- **Objectif** : que l'application mobile n'invente **rien**. Elle récupère le compte (dont `typecompte`), le type de menu auquel ce type de compte donne accès, et les applications réellement disponibles — c'est le backend qui décide qui voit quoi. Quand l'utilisateur a accès aux applications de l'AppStore, il retrouve la même expérience qu'en ligne et peut échanger ses données.
+
+#### A. Catalogue de navigation piloté par le backend ✅
+- Nouvelle table `zifek_navigation_items` : `item_key`, `label`, `description`, `icon`, `route`, `group_key`, `group_label`, `kind` (`page` | `app`), `app_slug`, `app_source` (`appstore` | `client`), `audience`, `sort_order`, `active`.
+- Nouvelle table `zifek_navigation_access` : `typecompte_id` + `item_key` + `allowed` (UNIQUE), ce qui permet d'ouvrir ou de couper un lien pour un type précis sans toucher au reste.
+- **Alimentation initiale** : 82 entrées reprenant les menus réels du site (espace client, espace marchand, créateur, association, développeur) + les 5 applications personnelles ; 505 règles d'accès réparties sur les types de compte existants (client 6, boutique 3, restauration 2, marketplaces 13/14/15, vendeur 9, revendeur 47, créateur 79, association 80, développeur 8).
+- **RLS** activée et forcée sur les deux tables : lecture publique (catalogue non sensible), **aucune politique d'écriture** → seul le serveur écrit.
+
+#### B. Passerelle `zifek-mobile-api` v1.1.0 ✅
+- `GET /me` renvoie désormais un bloc **`account`** : `typecompte`, libellé, `capacites`, `page`, `parent_id`, `entry_path` (accueil réel du type de compte) et `capabilities` (produits / services / restauration / marketplace).
+- `GET /me/navigation` : menus **déjà filtrés** par type de compte, regroupés par section, avec les entrées d'applications AppStore retirées si l'application n'est pas installée.
+- `GET /me/apps` : applications accessibles — applications AppStore **installées** (`appvendeur` + accès vendeur `appvendeur_acces`, enrichies depuis `appstore`) et applications personnelles autorisées.
+- `GET /apps/{slug}` : définition et **contenu publié identique au site** (instantané `app_versions` sinon `app_pages` + `app_blocks`), avec la liste des collections de données.
+- `GET|POST /apps/{slug}/data`, `PATCH|DELETE /apps/{slug}/data/{id}` : échange de données applicatives.
+- **Accès vérifié à chaque requête** : navigation autorisée **ou** application réellement installée — jamais un identifiant fourni par le téléphone.
+
+#### C. Données applicatives isolées par compte ✅
+- Nouvelle table `zifek_app_user_data` (`user_id`, `app_slug`, `collection`, `record_key`, `payload` jsonb) : chaque utilisateur retrouve **ses** données depuis le mobile comme depuis le site, sans jamais voir celles d'un autre compte.
+- **RLS activée et forcée sans aucune politique** → lecture uniquement via la passerelle, qui filtre sur le `user_id` du jeton.
+- Les tables `app_tables` / `app_table_rows` du constructeur restent **hors de portée** du mobile (elles sont globales à la définition d'app et réservées au SuperAdmin) : aucun risque de fuite entre marchands.
+
+#### D. Surface SuperAdmin ✅
+- Nouvelle carte **« Menus accordés par type de compte »** sur `/superadmin/mobile-api` : sélection d'un type de compte, compteur d'accès et liste des menus autorisés par section, avec badge `app` pour les applications.
+- Routes `/me/navigation`, `/me/apps`, `/apps/{slug}`, `/apps/{slug}/data` documentées dans le tableau des routes.
+
+#### E. Fichiers clés
+- `supabase/functions/zifek-mobile-api/index.ts` (redéployée, v1.1.0)
+- `src/pages/superadmin/mobile-api/components/NavigationAccessPanel.tsx`, `src/pages/superadmin/mobile-api/page.tsx`
+
+#### F. Migration
+- `CREATE TABLE zifek_navigation_items` / `zifek_navigation_access` (+ index, `ENABLE/FORCE ROW LEVEL SECURITY`, politiques `SELECT`) et alimentation initiale.
+- `CREATE TABLE zifek_app_user_data` (+ index, `ENABLE/FORCE ROW LEVEL SECURITY`, aucune politique).
+
+### Phase 190 : Menus éditables, AppStore mobile, droits métier complets & commande avec stock ✅
+- **Objectif** : rendre l'application mobile **réellement pilotable et opérationnelle** : les menus se modifient en un clic depuis le SuperAdmin, les applications s'installent depuis le téléphone, et un professionnel retrouve sur mobile les mêmes pouvoirs que dans son dashboard (produits, services, rendez-vous), avec un panier et une commande soumis aux **mêmes contrôles de stock** que le site.
+
+#### A. Menus modifiables (SuperAdmin & backend) ✅
+- Edge Function `zifek-nav-admin` (service role, réservée au superadmin `typecompte 0|1`) : `list`, `toggle_access`, `toggle_item`, `update_item`, `create_item`, `delete_item`.
+- Carte **« Menus de l'application mobile »** refondue : deux modes **Accès par type** / **Catalogue**, interrupteur par lien et par type de compte (un clic), **« Tout activer / Tout couper »** par section, recherche, édition (libellé, route, icône, section, ordre), création et suppression de liens, indicateur de révision.
+- Le catalogue restant en base, il est modifiable **aussi directement dans le Backend** (ou depuis cette conversation) : l'application le relit à chaque ouverture.
+- **Révision** exposée par `GET /me/navigation` (`data.revision` + `meta.revision`) : l'application compare et ne recharge que si le catalogue a changé.
+
+#### B. AppStore depuis le téléphone ✅
+- `GET /me/apps/store` : catalogue des applications publiées avec l'état installé de chacune.
+- `POST /me/apps/{slug}/install` : installe (ou réactive) l'application dans `appvendeur` du commerce (`status = 1`, `afficher_menu = 1`).
+- `POST /me/apps/{slug}/uninstall` : désinstalle (`status = 0`) sans supprimer l'historique.
+- Un compte client ne peut rien installer (403) : seuls les comptes professionnels disposent d'un commerce.
+
+#### C. Droits métier complets (produits, services, rendez-vous) ✅
+- `GET|POST /me/products`, `PATCH|DELETE /me/products/{id}` : catalogue privé du commerce, vérification stricte de **propriété** (`idcommerce`), champs en liste blanche, stock borné, et **mouvement de stock tracé** (`mouvementstock`) quand le stock change.
+- `GET|POST /me/services`, `PATCH|DELETE /me/services/{id}` : services du commerce (propriété via `owner` / `idvendeur`).
+- `GET /me/appointments`, `PATCH|DELETE /me/appointments/{id}` : rendez-vous **reçus par le commerce**, résolus via ses propres services — même règle que le tableau de bord.
+- **Droits dictés par le type de compte** : un compte client est refusé ; un type de compte sans capacité « produits » / « services » est refusé sur le domaine correspondant (si le type n'exprime aucune capacité, on reste permissif pour ne pas bloquer un commerce standard).
+
+#### D. Panier & commande mobile avec contrôle de stock ✅
+- `POST /me/orders/quote` : devis panier — **prix, remises et stock revérifiés côté serveur**, rien n'est créé.
+- `POST /me/orders` : vérifie le stock, **décrément conditionnel** (`UPDATE … WHERE stock = valeur_lue`), puis crée la commande (`commande`) et ses lignes (`details_commande`). En cas de conflit ou d'échec, le stock est **restauré**.
+- Regroupement par vendeur (une commande par commerce), prix figés côté serveur, devise du produit prioritaire.
+- **Limite assumée** : le paiement mobile (FeexPay) et la notification push du marchand restent à brancher ; la commission/attribution employé n'est pas encore reproduite côté mobile.
+
+#### E. Fichiers clés
+- `supabase/functions/zifek-nav-admin/index.ts` (nouvelle, déployée)
+- `supabase/functions/zifek-mobile-api/index.ts` (redéployée, v1.2.0)
+- `src/pages/superadmin/mobile-api/components/NavigationAccessPanel.tsx` (refondue, éditable)
+- `src/pages/superadmin/mobile-api/page.tsx` (routes documentées)
+
+#### F. Migration
+- Aucune nouvelle table : réutilise `zifek_navigation_items`, `zifek_navigation_access`, `appvendeur`, `appstore`, `product_items`, `services`, `booking_appointments`, `commande`, `details_commande`, `mouvementstock`.
+
+### Phase 191 : Photos mobiles des fiches, push de commande, second moteur audio & responsive téléphone ✅
+- **Objectif** : compléter l'application mobile (photos, alerte de commande), étendre le pilotage audio du SuperAdmin (second moteur + modèle vocal des chats) et corriger les défauts d'affichage constatés sur téléphone dans le dashboard et le chat.
+
+#### A. Photos depuis le téléphone (produits & services) ✅
+- Nouvelle route `POST /me/uploads` : reçoit une photo en `base64` / data URL, l'écrit dans **le même stockage média que le site** (SeaweedFS, bucket `product-media`, dossier `users/{id}/{products|services}`) et renvoie **l'URL publique définitive**.
+- `POST /me/products` et `PATCH /me/products/{id}` acceptent désormais des entrées `media` contenant directement une photo (`data:…`) : elle est téléversée puis remplacée par son URL (aucun fichier binaire stocké dans la fiche).
+- `POST /me/services` et `PATCH /me/services/{id}` acceptent `product_image` en data URL → téléversement automatique.
+- Limite 8 Mo par photo, formats JPEG/PNG/WebP/GIF, refus explicite sinon (`413`). Aucune clé de stockage n'est transmise au téléphone.
+
+#### B. Notification push du marchand à chaque commande mobile ✅
+- À la création de chaque commande (une par vendeur), la passerelle :
+  1. insère une **notification** dans sa cloche (`notifications`, type `order`, `publication_id` = commande) ;
+  2. appelle la fonction **`send-push`** (`action: notify`) → Web Push + OneSignal, donc une vraie notification système même application fermée.
+- Tout est **best-effort** : une alerte qui échoue ne fait jamais échouer la commande.
+
+#### C. SuperAdmin — second moteur audio & modèle vocal des chats ✅
+- Nouvelle carte **« Modèles audio (second moteur & voix des chats) »** juste après la dictée vocale :
+  1. **Second moteur de transcription** (style Whisper) : nom, URL, modèle, activation, test de connexion. Il est utilisé **en secours automatique** par `transcribe-audio` quand le premier ne répond pas — l'utilisateur ne voit aucune différence.
+  2. **Modèle audio des chats (TTS)** : choix du moteur (Kokoro / serveur vocal local / compatible OpenAI) + modèle/voix, et bouton **« Activer ce modèle partout »** qui enregistre le choix, réactive la lecture et vide le cache vocal du site (effet immédiat dans tous les chats).
+- `transcribe-audio` expose `save_alt_config`, `save_tts_engine`, `admin_config` enrichi et `test_connection?engine=alt`. La clé du second moteur se déclare en secret `WHISPER_ALT_API_KEY` (repli sur la clé principale).
+
+#### D. Correctifs d'affichage téléphone ✅
+- **Barre de navigation du bas** (`MobileBottomNav`) : grille à parts égales (`minmax(0,1fr)`), libellés tronqués, badge plafonné, encoche/barre gestuelle respectée → plus aucun dépassement quel que soit le nombre d'entrées (liens + QR + Plus).
+- **Menu latéral du dashboard** : largeur bornée (`280px` / `86vw`), navigation sans débordement horizontal, contenu principal décalé au-dessus de la barre du bas (`calc(4.25rem + safe-area)`).
+- **Chatbot assistant** : panneau plein largeur sur téléphone (`max-w-full`), hauteur bornée à l'écran, bouton « plein écran » masqué sur mobile, actions rapides en défilement horizontal, zone de messages sans débordement.
+
+#### E. Fichiers clés
+- `supabase/functions/zifek-mobile-api/index.ts` (redéployée : uploads + push)
+- `supabase/functions/transcribe-audio/index.ts` (redéployée : second moteur + TTS)
+- `src/pages/superadmin/settings/components/AudioModelsSettings.tsx` (nouvelle), `src/pages/superadmin/settings/page.tsx`
+- `src/components/feature/MobileBottomNav.tsx`, `src/components/feature/DashboardLayout.tsx`, `src/components/feature/AssistantDock.tsx`
+
+#### F. Migration
+- `ALTER TABLE zifek ADD COLUMN audio_stt_alt_enabled boolean NOT NULL DEFAULT false, audio_stt_alt_label text, audio_stt_alt_api_url text, audio_stt_alt_model text, audio_tts_provider text, audio_tts_model text` (non destructif).
+- Aucune nouvelle table : réutilise `notifications`, `push_subscriptions`, `send-push`, `whisper_usage_events`, le stockage SeaweedFS existant.
