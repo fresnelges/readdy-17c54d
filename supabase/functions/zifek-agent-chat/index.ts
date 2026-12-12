@@ -176,12 +176,34 @@ async function verifyRef(coreBase, ref) {
   }[ref.type];
   const href = str(row.zifek_url) || (path ? appOrigin() + path + String(realId) : null);
 
+  /* Vendeur : chaque carte porte l'identite de la boutique qui vend la
+     ressource. Sans elle, le panier ne savait pas a quel marchand
+     rattacher la commande (et le client voyait une fiche sans vendeur). */
+  const seller = row.seller && typeof row.seller === "object" ? row.seller : null;
+  const sellerId = num(seller && seller.seller_id != null ? seller.seller_id : (seller ? seller.id : null));
+  const boutique = sellerId
+    ? {
+      id: Number(sellerId),
+      name: str(seller && seller.name) || str(row.seller_name) || "Boutique",
+      user_name: str(seller && seller.website_slug) || str(row.seller_name) || "",
+      telephone: str(seller && seller.phone) || undefined,
+      ville: str(seller && seller.city) || str(row.city) || undefined,
+      image: undefined,
+      url: str(seller && (seller.site_origin || seller.shop_url)) || str(row.seller_site) || appOrigin(),
+      currency: str(row.currency) || null,
+      marketplace: null,
+    }
+    : null;
+
   return {
     card: {
       type: CARD_TYPE[ref.type] || "service",
       resource_type: ref.type,
       id: Number(realId),
       name: title,
+      boutique: boutique,
+      seller_id: sellerId,
+      seller_name: boutique ? boutique.name : null,
       description: str(row.description) || undefined,
       price: priceAvailable ? rawPrice : undefined,
       price_available: priceAvailable,

@@ -100,14 +100,31 @@ const SUGGESTIONS = [
 function actionLabel(type: string): string {
   if (type === 'service_réservation') return 'Réserver';
   if (type === 'produit') return 'Commander';
+  if (type === 'annonce') return "Voir l'annonce";
   if (type === 'service') return 'Voir le service';
   if (type === 'hebergement') return 'Voir la fiche';
   if (type === 'evenement') return 'Voir l\'événement';
   return 'Ouvrir la boutique';
 }
 
+/** Un contenu du chat peut être acheté : produit, service ou annonce. */
+function isPurchasable(r: SearchResult): boolean {
+  return r.type === 'produit' || r.type === 'service' || r.type === 'annonce';
+}
+
+/** Chemin interne d'un lien fourni par le backend (origine du vendeur retirée). */
+function internalPath(href: string): string {
+  try {
+    const u = new URL(href);
+    return u.pathname + u.search;
+  } catch {
+    return href;
+  }
+}
+
 function resultIcon(type: string): string {
   if (type === 'produit') return 'ri-shopping-bag-3-line';
+  if (type === 'annonce') return 'ri-megaphone-line';
   if (type === 'service_réservation') return 'ri-calendar-check-line';
   if (type === 'boutique') return 'ri-store-2-line';
   if (type === 'hebergement') return 'ri-hotel-line';
@@ -197,6 +214,27 @@ function isOrderTrackRequest(text: string): boolean {
 const ADD_TO_CART_RE = /(ajoute|ajouter|rajoute|rajouter|mets|mettre|met|enregistre|garde)[\s\S]{0,60}?(dans|au|aux|à|a)?\s*(mon|le|la|ma|mes)?\s*(panier|cart)/i;
 function isAddToCartRequest(text: string): boolean {
   return ADD_TO_CART_RE.test(text);
+}
+
+/**
+ * Retrouve l'offre visée par « mets ça dans mon panier » :
+ *   • le contenu explicitement nommé (« le service X ») ;
+ *   • sinon le DERNIER contenu achetable affiché par l'assistant (le « cela »).
+ * Ainsi l'ajout au panier fonctionne aussi en mode agent, sans dépendre du
+ * moteur (qui ne peut pas écrire dans le panier du site).
+ */
+function resolveCartTarget(text: string, messages: ChatMessage[]): SearchResult | null {
+  const referenced = findReferencedResult(text, messages);
+  if (referenced && isPurchasable(referenced) && !isOutOfStock(referenced)) return referenced;
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const msg = messages[i];
+    if (msg.role !== 'assistant' || !msg.results || msg.results.length === 0) continue;
+    for (let j = msg.results.length - 1; j >= 0; j -= 1) {
+      const candidate = msg.results[j];
+      if (isPurchasable(candidate) && !isOutOfStock(candidate)) return candidate;
+    }
+  }
+  return null;
 }
 
 /**
@@ -1081,6 +1119,28 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
       return;
     }
 
+    // ── « Mets ça dans mon panier » : ajout RÉEL, y compris en mode agent. ──
+    // On résout le contenu visé dans la conversation (produit, service ou
+    // annonce) et on l'ajoute au panier du site. Le panier appartient au
+    // site : le moteur ne peut pas y écrire, il ne doit donc plus s'en
+    // charger (ce qui produisait « annonce introuvable »).
+    if (isAddToCartRequest(text) && !isShowCartRequest(text)) {
+      const target = resolveCartTarget(text, messages);
+      if (target) {
+        const added = await addProductToCart(target);
+        if (added) {
+          const shop = target.boutique?.name ? ` de ${target.boutique.name}` : '';
+          pushAssistant(`🛒 « ${target.name} »${shop} a bien été ajouté à votre panier. Ouvrez « Mon panier » ci-dessus pour le vérifier, puis dites-moi « passe ma commande » quand vous êtes prêt.`);
+        } else {
+          pushAssistant(`Je n'ai pas pu ajouter « ${target.name} » au panier (commerce fermé ou rupture de stock).`);
+        }
+        setLoading(false);
+        return;
+      }
+      // Aucun contenu en mémoire : on laisse le moteur chercher, puis
+      // l'ajout se fera sur le résultat le plus pertinent (plus bas).
+    }
+
     // ── Affichage du panier à la demande (« affiche mon panier »). ──
     // On montre le contenu du panier déjà constitué, sans quitter le chat.
     if (!isAddToCartRequest(text) && isShowCartRequest(text)) {
@@ -1102,7 +1162,7 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
     // ── Demande de passage de commande : tout se passe DANS le chat. ──
     // On prend les articles du panier, on crée la commande (Circuit du Core)
     // et on confirme dans le fil. Aucune redirection hors du chat.
-    if (!agentMode && isOrderRequest(text)) {
+    if (isOrderRequest(text)) {
       if (items.length === 0) {
         // Panier vide : le message désigne peut-être une offre précise
         // (« passe la commande du service Assurance maladie d'informaplus »).
@@ -1191,7 +1251,7 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
       // 🛒 Commande directe désignant une offre précise
       // (« commande-moi le service Assurance maladie d'informaplus ») :
       // on l'ajoute réellement au panier puis on demande confirmation.
-      if (!agentMode && isDirectOrderRequest(text)) {
+      if (isDirectOrderRequest(text)) {
         const target = resolveOrderTarget(text, results);
         if (target) {
           await startOrderWithTarget(target, results);
@@ -1206,16 +1266,16 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
         return;
       }
 
-      // 🛒 Si le client demande explicitement de mettre un produit au panier,
+      // 🛒 Si le client demande explicitement de mettre un contenu au panier,
       // on l'ajoute RÉELLEMENT (au lieu de laisser l'IA prétendre l'avoir fait).
-      const inStockProducts = productResults.filter((r) => !isOutOfStock(r));
-      if (!agentMode && isAddToCartRequest(text) && inStockProducts.length > 0) {
+      const inStockProducts = results.filter((r) => isPurchasable(r) && !isOutOfStock(r));
+      if (isAddToCartRequest(text) && inStockProducts.length > 0) {
         const target = inStockProducts[0];
         const added = await addProductToCart(target);
         if (added) {
           const shop = target.boutique?.name ? ` de ${target.boutique.name}` : '';
           const extra = inStockProducts.length > 1
-            ? ` (${inStockProducts.length} produits correspondaient, j'ai pris le plus pertinent)`
+            ? ` (${inStockProducts.length} contenus correspondaient, j'ai pris le plus pertinent)`
             : '';
           setMessages((prev) => [...prev, {
             role: 'assistant',
@@ -1241,8 +1301,8 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
       setMessages((prev) => [...prev, {
         role: 'assistant',
         content: detail
-          ? `⚠️ Le moteur AnythingLLM n'a pas pu répondre : ${detail}\n\nAucune réponse n'a été inventée. Vous pouvez réessayer, ou activer « Moteur classique » dans la barre du haut pour revenir temporairement à l'ancien moteur.`
-          : "⚠️ Le moteur AnythingLLM n'a pas pu répondre. Aucune réponse n'a été inventée. Réessayez, ou activez « Moteur classique » dans la barre du haut.",
+          ? `⚠️ L'assistant Zifek n'a pas pu répondre : ${detail}\n\nAucune réponse n'a été inventée. Vous pouvez réessayer, ou activer « Moteur classique » dans la barre du haut pour revenir temporairement à l'ancien moteur.`
+          : "⚠️ L'assistant Zifek n'a pas pu répondre. Aucune réponse n'a été inventée. Réessayez, ou activez « Moteur classique » dans la barre du haut.",
       }]);
     }
     setLoading(false);
@@ -1373,8 +1433,10 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
     // la fiche générique du commerce. Exception : un hébergement s'affiche dans
     // le modal de détail (comme un produit), sans quitter le chat.
     const direct = (r as { href?: string }).href;
-    const isStay = r.type === 'hebergement' || r.type === 'hébergement';
-    if (direct && !isStay) { navigate(direct); return; }
+    // Les contenus achetables/réservables s'ouvrent dans le MODAL de détail
+    // (même comportement que hors agent) : on ne quitte plus la conversation.
+    const opensInModal = isPurchasable(r) || r.type === 'hebergement' || r.type === 'hébergement';
+    if (direct && !opensInModal) { navigate(internalPath(direct)); return; }
     if (r.type === 'produit') {
       trackAiChatEvent({
         clientUserId: user?.id ?? null,
@@ -1436,8 +1498,9 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
 
   const handleAction = (r: SearchResult) => {
     const direct = (r as { href?: string }).href;
-    if (direct) { navigate(direct); return; }
+    if (direct) { navigate(internalPath(direct)); return; }
     if (r.type === 'service_réservation') navigate(`/booking/${r.id}`);
+    else if (r.type === 'annonce') navigate(`/annonce/${r.id}`);
     else if (r.type === 'produit') void addProductToCart(r);
     else if (r.boutique) setMerchant(r.boutique); // service → fiche boutique DANS le modal
     else navigate(`/service/${r.id}`);
@@ -1485,7 +1548,7 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
               : 'Moteur classique actif. Cliquez pour réactiver le moteur agent AnythingLLM.'}
           >
             <i className={engineMode === 'agent' ? 'ri-robot-2-line' : 'ri-robot-line'}></i>
-            {engineMode === 'agent' ? 'Agent Zifek' : 'Moteur classique'}
+            {engineMode === 'agent' ? 'Zifek Assistant' : 'Moteur classique'}
           </button>
 
           {/* Discussions multiples : liste + nouvelle discussion. */}
@@ -1727,7 +1790,7 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
                           }`}
                         >
                           <i className={msg.engine === 'agent' ? 'ri-robot-2-line' : 'ri-robot-line'}></i>
-                          {msg.engine === 'agent' ? 'Répondu par AnythingLLM' : 'Répondu par le moteur classique'}
+                          {msg.engine === 'agent' ? 'Zifek Assistant' : 'Zifek Assistant · moteur classique'}
                         </span>
                       ) : <span />}
                       <div className="flex items-center gap-2">
@@ -1909,7 +1972,7 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
                         </div>
                       </div>
                       <div className="mt-2 flex flex-wrap items-center gap-2">
-                        {!agentMode && result.type === 'service_réservation' && (
+                        {result.type === 'service_réservation' && (
                           <button
                             type="button"
                             onClick={(e) => {
@@ -1923,18 +1986,19 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
                             Voir les disponibilités
                           </button>
                         )}
-                        {!agentMode && result.type === 'service' && (
+                        {isPurchasable(result) && (
                           <button
                             type="button"
                             onClick={async (e) => {
                               e.stopPropagation();
-                              await startOrderWithTarget(result, [result]);
+                              const ok = await addProductToCart(result);
+                              if (ok) pushAssistant(`🛒 « ${result.name} » a été ajouté à votre panier. Dites-moi « passe ma commande » quand vous êtes prêt.`);
                             }}
                             className="inline-flex items-center gap-1.5 text-[10px] font-semibold text-accent-700 bg-accent-50 px-2 py-1 rounded-full hover:bg-accent-100 transition-colors cursor-pointer whitespace-nowrap"
-                            title="Ajouter ce service au panier puis confirmer la commande"
+                            title="Ajouter au panier"
                           >
                             <i className="ri-shopping-cart-2-line text-xs"></i>
-                            Commander
+                            Ajouter au panier
                           </button>
                         )}
                         <button
@@ -2361,25 +2425,31 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
                     </button>
                   )}
                 </div>
-              ) : agentMode ? (
+              ) : selected.type === 'annonce' ? (
                 <div className="space-y-2">
-                  <p className="text-xs text-foreground-500 leading-relaxed bg-background-100 rounded-lg px-3 py-2">
-                    Mode agent : consultation uniquement. Aucune réservation, commande ou paiement n'est possible ici.
-                    Un tarif ou une disponibilité n'est affiché comme vérifié que si l'agent l'a réellement contrôlé.
-                  </p>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const ok = await addProductToCart(selected);
+                      if (ok) pushAssistant(`🛒 « ${selected.name} » a été ajouté à votre panier. Dites-moi « passe ma commande » quand vous êtes prêt.`);
+                      setSelected(null);
+                    }}
+                    className="w-full py-3 bg-primary-500 text-background-50 rounded-full text-sm font-bold hover:bg-primary-600 transition-colors cursor-pointer flex items-center justify-center gap-2 whitespace-nowrap"
+                  >
+                    <i className="ri-shopping-cart-2-line"></i>
+                    Ajouter au panier
+                  </button>
                   <button
                     type="button"
                     onClick={() => {
                       const href = (selected as { href?: string }).href;
                       setSelected(null);
-                      if (href) { navigate(href); return; }
-                      if (selected.boutique) { setMerchant(selected.boutique); return; }
-                      handleNotWhatISearch(selected);
+                      navigate(href ? internalPath(href) : `/annonce/${selected.id}`);
                     }}
-                    className="w-full py-3 bg-primary-500 text-background-50 rounded-full text-sm font-bold hover:bg-primary-600 transition-colors cursor-pointer flex items-center justify-center gap-2 whitespace-nowrap"
+                    className="w-full py-3 bg-background-100 border border-background-200/70 text-foreground-700 rounded-full text-sm font-medium hover:bg-background-200/70 transition-colors cursor-pointer flex items-center justify-center gap-2 whitespace-nowrap"
                   >
                     <i className="ri-external-link-line"></i>
-                    {selected.href ? 'Ouvrir la fiche Zifek' : (selected.boutique ? 'Voir la boutique' : 'Voir sur Zifek')}
+                    Voir l&apos;annonce complète
                   </button>
                 </div>
               ) : selected.type === 'service_réservation' ? (
