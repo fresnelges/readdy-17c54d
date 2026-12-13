@@ -18,12 +18,26 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import bcrypt from 'https://esm.sh/bcryptjs@2.4.3';
 import md5 from 'https://esm.sh/blueimp-md5@2.19.0';
 
-const API_VERSION = '1.2.0';
+const API_VERSION = '1.4.0';
 const SESSION_DAYS = 30;
 const ROUTES = [
   { method: 'GET', path: '/health', auth: false, desc: 'État de la passerelle et liste des routes.' },
   { method: 'POST', path: '/auth/register', auth: false, desc: 'Crée un compte Zifek réel (client ou commerce) et ouvre une session.' },
   { method: 'POST', path: '/auth/login', auth: false, desc: 'Connexion avec email ou nom d’utilisateur + mot de passe.' },
+  { method: 'GET', path: '/reference/signup', auth: false, desc: 'Tout le formulaire d’inscription : types de compte, pays et villes du pays par défaut.' },
+  { method: 'GET', path: '/reference/typecomptes', auth: false, desc: 'Types de compte réellement proposés à l’inscription (table typecompte).' },
+  { method: 'GET', path: '/reference/pays', auth: false, desc: 'Pays disponibles à l’inscription (table pays).' },
+  { method: 'GET', path: '/reference/villes', auth: false, desc: 'Villes d’un pays (table ville) : ?pays=Maroc, ?pays_id=1 ou ?codepays=212.' },
+  { method: 'GET', path: '/reference/categories', auth: false, desc: 'Catégories produits du backend (table product_categories), à plat et en arbre.' },
+  { method: 'GET', path: '/reference/products', auth: false, desc: 'Formulaire de fiche produit : catégories, types, statuts et devise par défaut.' },
+  { method: 'GET', path: '/chat/threads', auth: true, desc: 'Historique des discussions du compte avec l’assistant IA Zifek (titre, aperçu, nombre de messages).' },
+  { method: 'POST', path: '/chat/threads', auth: true, desc: 'Ouvre une nouvelle discussion vide et renvoie son identifiant.' },
+  { method: 'GET', path: '/chat/threads/{id}', auth: true, desc: 'Messages d’une discussion (rôle user / assistant, texte et fiches jointes).' },
+  { method: 'GET', path: '/chat/threads/{id}/messages', auth: true, desc: 'Même chose, chemin explicite utilisé après l’ouverture d’un fil.' },
+  { method: 'POST', path: '/chat/threads/{id}/messages', auth: true, desc: 'Envoie un message : l’assistant IA répond et les deux messages sont enregistrés côté serveur.' },
+  { method: 'PATCH', path: '/chat/threads/{id}', auth: true, desc: 'Renomme une discussion (title ou subject) ou marque les messages comme lus (?read=1).' },
+  { method: 'DELETE', path: '/chat/threads/{id}', auth: true, desc: 'Retire une discussion de l’historique du compte (suppression logique, sans perte pour les autres).' },
+  { method: 'POST', path: '/chat/messages', auth: true, desc: 'Envoi direct d’un message avec thread_id (ou sans identifiant pour démarrer une discussion).' },
   { method: 'POST', path: '/auth/logout', auth: true, desc: 'Révoque le jeton courant.' },
   { method: 'GET', path: '/me', auth: true, desc: 'Profil Zifek complet (sans mot de passe).' },
   { method: 'PATCH', path: '/me', auth: true, desc: 'Met à jour les champs de profil autorisés.' },
@@ -31,6 +45,9 @@ const ROUTES = [
   { method: 'GET', path: '/me/orders', auth: true, desc: 'Historique des commandes avec leurs lignes.' },
   { method: 'GET', path: '/me/reservations', auth: true, desc: 'Réservations d’hébergement et rendez-vous.' },
   { method: 'GET', path: '/catalog/products', auth: false, desc: 'Produits publiés (recherche + ville + limite).' },
+  { method: 'GET', path: '/catalog/search', auth: false, desc: 'Recherche unifiée produits / services / annonces : cartes prêtes pour l’agent.' },
+  { method: 'GET', path: '/catalog/item', auth: false, desc: 'Fiche détaillée pour la modal : ?type=product|service|annonce&id=…' },
+  { method: 'GET', path: '/catalog/products/{id}', auth: false, desc: 'Détail complet d’un produit (galerie, vendeur, variantes, catégorie).' },
   { method: 'GET', path: '/me/navigation', auth: true, desc: 'Type de compte et menus autorisés (dictés par le backend).' },
   { method: 'GET', path: '/me/apps', auth: true, desc: 'Applications accessibles au compte (AppStore installées + apps personnelles).' },
   { method: 'GET', path: '/apps/{slug}', auth: true, desc: 'Définition et contenu publié d’une application (même rendu que le site).' },
@@ -478,6 +495,210 @@ async function attachReferral(admin, userId, rawCode) {
   }
 }
 
+/* ── Données de référence du formulaire d’inscription ───────────
+ *
+ * Aucune liste n’est écrite en dur dans l’application : les types de
+ * compte, les pays et les villes sont lus ici, dans les MÊMES tables
+ * que le site web (typecompte, pays, ville). L’application affiche donc
+ * exactement les valeurs que le serveur acceptera à l’inscription.
+ */
+
+async function proposableAccountTypes(admin) {
+  const { data, error } = await admin
+    .from('typecompte')
+    .select('id, nom, capacites, page, ordre, statustypecompte, actif, parent_id')
+    .order('ordre', { ascending: true });
+  if (error) return { error: error.message };
+  const types = ((data || []))
+    .filter((row) => Number(row.statustypecompte ?? 0) === 0 && row.actif !== false && row.parent_id == null)
+    .map((row) => ({
+      id: Number(row.id),
+      nom: String(row.nom || ''),
+      capacites: row.capacites ?? null,
+      page: row.page ?? null,
+    }));
+  return { types };
+}
+
+function paysView(row) {
+  return {
+    id: Number(row.id),
+    nom: row.nom_pays ?? null,
+    codepays: row.codepays == null ? null : Number(row.codepays),
+    iso2: row.iso2 ?? null,
+    iso3: row.iso3 ?? null,
+    monnaie: row.currency_code ?? null,
+  };
+}
+
+/** Villes dédoublonnées (même nom) et triées comme sur le site web. */
+function uniqueCities(rows) {
+  const seen = new Set();
+  const out = [];
+  ((rows || [])).forEach((row) => {
+    const nom = String(row.nom_ville || '').trim();
+    if (!nom) return;
+    const key = nom.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push({
+      id: Number(row.id),
+      nom,
+      codepays: row.id_pays == null ? null : Number(row.id_pays),
+    });
+  });
+  return out.sort((a, b) => a.nom.localeCompare(b.nom, 'fr'));
+}
+
+async function activeCountries(admin) {
+  const { data, error } = await admin
+    .from('pays')
+    .select('id, nom_pays, codepays, iso2, iso3, currency_code, is_active')
+    .order('nom_pays', { ascending: true });
+  if (error) return { error: error.message };
+  const pays = ((data || []))
+    .filter((row) => Number(row.is_active ?? 1) !== 0)
+    .map(paysView);
+  return { pays };
+}
+
+async function citiesOfCountry(admin, codepays) {
+  if (codepays == null) return { villes: [] };
+  const { data, error } = await admin
+    .from('ville')
+    .select('id, nom_ville, id_pays')
+    .eq('id_pays', Number(codepays))
+    .order('nom_ville', { ascending: true });
+  if (error) return { error: error.message };
+  return { villes: uniqueCities(data) };
+}
+
+/** Retrouve un pays par id, indicatif ou nom — puis sa forme canonique. */
+async function resolveCountry(admin, body) {
+  const paysId = num(body.pays_id);
+  const codepays = num(body.codepays);
+  const label = str(body.pays) || str(body.country);
+  if (paysId == null && codepays == null && !label) return { pays: null, nom: '' };
+
+  const base = admin
+    .from('pays')
+    .select('id, nom_pays, codepays, iso2, iso3, currency_code, is_active')
+    .limit(1);
+  let res;
+  if (paysId != null && paysId > 0) res = await base.eq('id', paysId);
+  else if (codepays != null) res = await base.eq('codepays', codepays);
+  else res = await base.ilike('nom_pays', label);
+
+  const row = ((res && res.data) || [])[0] || null;
+  if (!row) {
+    return {
+      pays: null,
+      nom: '',
+      error: 'Pays inconnu. Utilisez GET /reference/pays et envoyez « pays » (nom), « pays_id » ou « codepays ».',
+    };
+  }
+  if (Number(row.is_active ?? 1) === 0) {
+    return { pays: null, nom: '', error: 'Ce pays n’est pas ouvert à l’inscription.' };
+  }
+  return { pays: paysView(row), nom: String(row.nom_pays || label).trim() };
+}
+
+/** Vérifie que la ville appartient bien au pays choisi. */
+async function resolveCity(admin, body, country) {
+  const villeId = num(body.ville_id);
+  const label = str(body.ville) || str(body.city);
+  if (villeId == null && !label) return { ville: '' };
+  if (!country) {
+    return { ville: '', error: 'Choisissez d’abord le pays : une ville est toujours rattachée à un pays.' };
+  }
+
+  const base = admin
+    .from('ville')
+    .select('id, nom_ville, id_pays')
+    .eq('id_pays', Number(country.codepays))
+    .limit(1);
+  const res = villeId != null && villeId > 0 ? await base.eq('id', villeId) : await base.ilike('nom_ville', label);
+  const row = ((res && res.data) || [])[0] || null;
+  if (!row) {
+    return {
+      ville: '',
+      error: `Aucune ville « ${label || villeId} » pour ${country.nom}. Utilisez GET /reference/villes?codepays=${country.codepays}.`,
+    };
+  }
+  return { ville: String(row.nom_ville || label).trim() };
+}
+
+function referenceMeta(extra) {
+  return {
+    version: API_VERSION,
+    source: 'typecompte + pays + ville',
+    rule: 'Les listes du formulaire viennent du backend : la même valeur affichée est celle acceptée à l’inscription.',
+    ...(extra || {}),
+  };
+}
+
+async function handleReferenceTypeComptes(admin) {
+  const result = await proposableAccountTypes(admin);
+  if (result.error) return fail(500, 'reference_unavailable', 'Types de compte indisponibles : ' + result.error);
+  return json({
+    success: true,
+    data: { types: result.types, default_typecompte: 3 },
+    meta: referenceMeta({ total: result.types.length }),
+  });
+}
+
+async function handleReferencePays(admin) {
+  const result = await activeCountries(admin);
+  if (result.error) return fail(500, 'reference_unavailable', 'Pays indisponibles : ' + result.error);
+  const defaultPays = result.pays.find((p) => p.id === 1) || result.pays[0] || null;
+  return json({
+    success: true,
+    data: { pays: result.pays, default_pays: defaultPays },
+    meta: referenceMeta({ total: result.pays.length }),
+  });
+}
+
+async function handleReferenceVilles(admin, url) {
+  const resolved = await resolveCountry(admin, { pays: url.searchParams.get('pays'), pays_id: url.searchParams.get('pays_id'), codepays: url.searchParams.get('codepays') });
+  if (resolved.error) return fail(422, 'missing_country', resolved.error);
+  const cities = await citiesOfCountry(admin, resolved.pays.codepays);
+  if (cities.error) return fail(500, 'reference_unavailable', 'Villes indisponibles : ' + cities.error);
+  return json({
+    success: true,
+    data: { pays: resolved.pays, villes: cities.villes },
+    meta: referenceMeta({ total: cities.villes.length }),
+  });
+}
+
+async function handleReferenceSignup(admin, url) {
+  const [typesResult, paysResult] = await Promise.all([proposableAccountTypes(admin), activeCountries(admin)]);
+  if (typesResult.error) return fail(500, 'reference_unavailable', 'Types de compte indisponibles : ' + typesResult.error);
+  if (paysResult.error) return fail(500, 'reference_unavailable', 'Pays indisponibles : ' + paysResult.error);
+
+  const wanted = str(url.searchParams.get('pays_id'));
+  const fallback = paysResult.pays.find((p) => p.id === 1) || paysResult.pays[0] || null;
+  const chosen = wanted ? paysResult.pays.find((p) => String(p.id) === wanted) || fallback : fallback;
+  const cities = await citiesOfCountry(admin, chosen ? chosen.codepays : null);
+
+  return json({
+    success: true,
+    data: {
+      roles: [
+        { valeur: 'client', libelle: 'Client', typecompte: CLIENT_TYPE_COMPTE },
+        { valeur: 'commerce', libelle: 'Commerce / professionnel', typecompte: 3 },
+      ],
+      types: typesResult.types,
+      pays: paysResult.pays,
+      default_pays: chosen,
+      villes: cities.villes || [],
+      villes_endpoint: '/reference/villes?codepays=' + (chosen ? chosen.codepays : '{codepays}'),
+      required_fields: ['role', 'user_name', 'email', 'password'],
+      optional_fields: ['name', 'telephone', 'nomcommerce', 'typecompte', 'pays', 'pays_id', 'codepays', 'ville', 'ville_id', 'monnaie', 'langue', 'code_parrainage'],
+    },
+    meta: referenceMeta({ types: typesResult.types.length, pays: paysResult.pays.length, villes: (cities.villes || []).length }),
+  });
+}
+
 /* ── Inscription ───────────────────────────────────────────────── */
 
 async function handleRegister(req, admin) {
@@ -504,8 +725,15 @@ async function handleRegister(req, admin) {
   const name = str(body.name) || userName;
   const telephone = str(body.telephone) || str(body.phone);
   const nomcommerce = str(body.nomcommerce) || str(body.company) || (isCommerce ? name : '');
-  const pays = str(body.pays) || str(body.country) || '';
-  const ville = str(body.ville) || str(body.city) || '';
+
+  // Pays et ville : mêmes tables que le site. Une valeur inconnue est
+  // refusée pour ne jamais créer un compte avec une localisation inventée.
+  const country = await resolveCountry(admin, body);
+  if (country.error) return fail(422, 'invalid_pays', country.error);
+  const city = await resolveCity(admin, body, country.pays);
+  if (city.error) return fail(422, 'invalid_ville', city.error);
+  const pays = country.nom || '';
+  const ville = city.ville || '';
 
   const { data: existingEmail } = await admin.from('users').select('id').eq('email', email).limit(1);
   if ((existingEmail || []).length > 0) return fail(409, 'email_taken', 'Cet e-mail est déjà utilisé.');
@@ -515,9 +743,24 @@ async function handleRegister(req, admin) {
 
   const passwordHash = bcrypt.hashSync(password, 10);
 
-  // Type de compte : client = 6 (comme le site), commerce = type fourni sinon 3.
+  // Type de compte : client = 6 (comme le site), commerce = type fourni,
+  // contrôlé contre la table `typecompte` (aucun identifiant inventé).
   const requestedType = num(body.typecompte);
-  const typecompte = isCommerce ? (requestedType != null && requestedType > 0 ? requestedType : 3) : 6;
+  let typecompte = CLIENT_TYPE_COMPTE;
+  let typeName = 'Client';
+  if (isCommerce) {
+    const offered = await proposableAccountTypes(admin);
+    const list = offered.types || [];
+    const wanted = requestedType != null && requestedType > 0 ? requestedType : 3;
+    const match = list.find((t) => t.id === wanted);
+    if (!match) {
+      return fail(422, 'invalid_typecompte', 'Ce type de compte n’est pas proposé à l’inscription.', {
+        allowed_typecomptes: list.map((t) => ({ id: t.id, nom: t.nom })),
+      });
+    }
+    typecompte = match.id;
+    typeName = match.nom || str(body.type) || 'Boutique';
+  }
 
   let defaultThemeId = 1;
   let defaultThemeName = 'Business Moderne';
@@ -542,11 +785,11 @@ async function handleRegister(req, admin) {
     name,
     nomcommerce,
     telephone,
-    type: isCommerce ? (str(body.type) || 'Boutique') : 'Client',
+    type: typeName,
     typecompte,
     Pays: pays,
     Ville: ville,
-    monaie: str(body.monnaie) || 'MAD',
+    monaie: str(body.monnaie) || (country.pays && country.pays.monnaie) || 'MAD',
     langue: str(body.langue) || 'fr',
     active: 1,
     package: 0,
@@ -1234,10 +1477,17 @@ async function handleMyProducts(req, admin, url, rawId) {
     if (status) request = request.eq('status', status);
     const { data, error } = await request;
     if (error) return fail(500, 'products_unavailable', 'Lecture du catalogue impossible : ' + error.message);
+    const catCache = new Map();
+    const products = [];
+    for (const row of ((data || []))) {
+      // eslint-disable-next-line no-await-in-loop
+      const categoryLabel = await categoryNameOf(admin, row.category_id, catCache);
+      products.push({ ...productView(row), category_name: categoryLabel });
+    }
     return json({
       success: true,
-      data: { products: ((data || [])).map(productView) },
-      meta: { version: API_VERSION, source: 'product_items', scope: 'commerce' },
+      data: { products: products },
+      meta: { version: API_VERSION, source: 'product_items + product_categories', scope: 'commerce' },
     });
   }
 
@@ -1246,6 +1496,9 @@ async function handleMyProducts(req, admin, url, rawId) {
   if (!rawId && req.method === 'POST') {
     const name = str(body.name);
     if (!name) return fail(422, 'missing_name', 'Le nom du produit est obligatoire.');
+    if (!(await categoryIsKnown(admin, body.category_id))) {
+      return fail(422, 'invalid_category', 'Cette catégorie n’existe pas dans le backend.', { reference_endpoint: '/reference/categories' });
+    }
     const payload = {
       name,
       description: str(body.description) || null,
@@ -1303,6 +1556,11 @@ async function handleMyProducts(req, admin, url, rawId) {
   }
 
   if (req.method === 'PATCH' || req.method === 'PUT') {
+    if (body.category_id !== undefined && body.category_id !== null && body.category_id !== '') {
+      if (!(await categoryIsKnown(admin, body.category_id))) {
+        return fail(422, 'invalid_category', 'Cette catégorie n’existe pas dans le backend.', { reference_endpoint: '/reference/categories' });
+      }
+    }
     const patch = {};
     PRODUCT_FIELDS.forEach((field) => {
       if (body[field] === undefined) return;
@@ -2376,6 +2634,895 @@ async function handleProducts(admin, url) {
   });
 }
 
+/* ── Catégories produits : référentiel du formulaire mobile ──────
+ *
+ * La fiche produit du téléphone ne doit coder AUCUNE catégorie en dur :
+ * elle affiche les lignes de `product_categories` (les mêmes que le
+ * dashboard), et le serveur refuse un category_id inventé.
+ */
+
+const PRODUCT_STATUSES = [
+  { valeur: 'active', libelle: 'Publié' },
+  { valeur: 'draft', libelle: 'Brouillon' },
+  { valeur: 'inactive', libelle: 'Masqué' },
+];
+
+const PRODUCT_TYPES = [
+  { valeur: 'physical', libelle: 'Produit physique' },
+  { valeur: 'digital', libelle: 'Produit numérique' },
+];
+
+function categoryView(row) {
+  return {
+    id: Number(row.id),
+    nom: row.name ?? null,
+    parent_id: row.parent_id == null ? null : Number(row.parent_id),
+    ordre: Number(row.sort_order ?? 0),
+  };
+}
+
+function buildCategoryTree(flat) {
+  const nodes = new Map();
+  flat.forEach((item) => nodes.set(item.id, { ...item, children: [] }));
+  const roots = [];
+  nodes.forEach((node) => {
+    const parent = node.parent_id != null && node.parent_id > 0 ? nodes.get(node.parent_id) : null;
+    if (parent) parent.children.push(node);
+    else roots.push(node);
+  });
+  return roots;
+}
+
+async function catalogCategories(admin) {
+  const { data, error } = await admin
+    .from('product_categories')
+    .select('id, name, parent_id, sort_order')
+    .order('sort_order', { ascending: true })
+    .order('name', { ascending: true });
+  if (error) return { error: error.message };
+  const flat = ((data || [])).map(categoryView);
+  return { flat, tree: buildCategoryTree(flat) };
+}
+
+async function productCountsByCategory(admin) {
+  const { data } = await admin.from('product_items').select('category_id').eq('status', 'active').limit(5000);
+  const counts = new Map();
+  ((data || [])).forEach((row) => {
+    const id = row.category_id == null ? null : Number(row.category_id);
+    if (id == null || !Number.isFinite(id)) return;
+    counts.set(id, (counts.get(id) || 0) + 1);
+  });
+  return counts;
+}
+
+/** Aucune catégorie n’est acceptée si elle ne vient pas du backend. */
+async function categoryIsKnown(admin, rawId) {
+  const id = num(rawId);
+  if (id == null || id <= 0) return true;
+  const { data } = await admin.from('product_categories').select('id').eq('id', id).maybeSingle();
+  return Boolean(data);
+}
+
+async function decoratedCategories(admin) {
+  const [cats, counts] = await Promise.all([catalogCategories(admin), productCountsByCategory(admin)]);
+  if (cats.error) return { error: cats.error };
+  const byId = new Map(cats.flat.map((item) => [item.id, item]));
+  const categories = cats.flat.map((item) => ({
+    ...item,
+    parent_nom: item.parent_id != null && byId.get(item.parent_id) ? byId.get(item.parent_id).nom : null,
+    produits: counts.get(item.id) || 0,
+  }));
+  return { categories, tree: buildCategoryTree(categories) };
+}
+
+async function handleReferenceCategories(admin) {
+  const result = await decoratedCategories(admin);
+  if (result.error) return fail(500, 'reference_unavailable', 'Catégories indisponibles : ' + result.error);
+  return json({
+    success: true,
+    data: {
+      categories: result.categories,
+      tree: result.tree,
+      default_category_id: result.categories.length > 0 ? result.categories[0].id : null,
+    },
+    meta: {
+      version: API_VERSION,
+      source: 'product_categories + product_items',
+      total: result.categories.length,
+      rule: 'La fiche produit mobile affiche cette liste : le serveur refuse tout category_id absent de la table.',
+    },
+  });
+}
+
+async function handleReferenceProducts(admin) {
+  const result = await decoratedCategories(admin);
+  if (result.error) return fail(500, 'reference_unavailable', 'Catégories indisponibles : ' + result.error);
+  return json({
+    success: true,
+    data: {
+      categories: result.categories,
+      tree: result.tree,
+      product_types: PRODUCT_TYPES,
+      statuses: PRODUCT_STATUSES,
+      pricing_modes: [
+        { valeur: 0, libelle: 'Prix unique pour toutes les variantes' },
+        { valeur: 1, libelle: 'Prix différent par variante' },
+      ],
+      default_currency: 'MAD',
+      required_fields: ['name', 'price'],
+      optional_fields: ['description', 'stock', 'status', 'category_id', 'ville', 'pays', 'currency', 'discount_enabled', 'discount_price', 'pricing_mode', 'product_type', 'media'],
+    },
+    meta: {
+      version: API_VERSION,
+      source: 'product_categories + product_items',
+      total_categories: result.categories.length,
+      rule: 'Un seul appel suffit pour construire le formulaire produit : catégories réelles, types, statuts et devise par défaut.',
+    },
+  });
+}
+
+/* ── Fiches détaillées : la modal de l’agent mobile ─────────────
+ *
+ * L’agent ne renvoie qu’une carte légère (type + id). Au clic,
+ * l’application demande CETTE fiche : elle contient déjà tout ce qu’il
+ * faut pour dessiner la modal (image, prix, sections, vendeur, actions),
+ * dans un ordre stable. Rien n’est donc codé en dur dans l’application,
+ * et une modification côté backend se voit immédiatement.
+ */
+
+const DETAIL_SCHEMA = 'zifek.discovery.detail.v1';
+
+function stripHtml(html) {
+  return String(html || '')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|li|h[1-6]|tr)>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/&amp;/gi, '&')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function priceLabel(amount, currency) {
+  if (amount == null) return null;
+  const value = Number(amount);
+  if (!Number.isFinite(value)) return null;
+  const formatted = value.toLocaleString('fr-FR', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+  const cur = String(currency || '').toUpperCase();
+  return cur ? `${formatted} ${cur}` : formatted;
+}
+
+function detailSection(label, value) {
+  const text = value == null ? '' : String(value).trim();
+  if (!text) return null;
+  return { label: label, value: text };
+}
+
+function withoutEmpty(list) {
+  return (list || []).filter(Boolean);
+}
+
+async function sellerCard(admin, sellerId) {
+  const id = num(sellerId);
+  if (id == null || id <= 0) return null;
+  const { data } = await admin.from('users').select('*').eq('id', id).maybeSingle();
+  if (!data) return null;
+  return {
+    id: Number(data.id),
+    nom: data.nomcommerce || data.name || null,
+    user_name: data.user_name ?? null,
+    image: data.image ?? null,
+    ville: data.Ville ?? null,
+    pays: data.Pays ?? null,
+    telephone: data.telephone ?? null,
+    whatsapp: data.whatsapp ?? data.telephone ?? null,
+    monnaie: data.monaie ?? 'MAD',
+    description: stripHtml(data.description) || null,
+  };
+}
+
+async function categoryNameOf(admin, categoryId, cache) {
+  const id = num(categoryId);
+  if (id == null || id <= 0) return null;
+  if (cache.has(id)) return cache.get(id);
+  const { data } = await admin.from('product_categories').select('name').eq('id', id).maybeSingle();
+  const name = data && data.name ? String(data.name) : null;
+  cache.set(id, name);
+  return name;
+}
+
+async function productModal(admin, id) {
+  const { data: row, error } = await admin.from('product_items').select('*').eq('id', id).maybeSingle();
+  if (error) return { fail: fail(500, 'product_unavailable', 'Lecture du produit impossible : ' + error.message) };
+  if (!row) return { fail: fail(404, 'product_not_found', 'Ce produit n’existe plus.') };
+
+  const catCache = new Map();
+  const [cat, seller, variants, skus] = await Promise.all([
+    categoryNameOf(admin, row.category_id, catCache),
+    sellerCard(admin, row.idcommerce ?? row.owner),
+    admin.from('product_variants').select('id, name, options, sort_order').eq('product_id', id).order('sort_order', { ascending: true }),
+    admin.from('product_skus').select('id, label, options, price, stock').eq('product_id', id),
+  ]);
+
+  const media = Array.isArray(row.media) ? row.media : [];
+  const gallery = media.map((entry) => (entry && typeof entry.url === 'string' ? entry.url : null)).filter(Boolean);
+  const sale = row.discount_enabled === true && row.discount_price != null ? Number(row.discount_price) : null;
+  const price = sale != null ? sale : (row.price == null ? null : Number(row.price));
+  const before = sale != null && row.price != null ? Number(row.price) : null;
+  const stock = row.stock == null ? null : Number(row.stock);
+  const currency = row.currency || (seller && seller.monnaie) || 'MAD';
+
+  return {
+    payload: {
+      type: 'product',
+      id: Number(row.id),
+      title: row.name ?? null,
+      subtitle: cat || (row.product_type === 'digital' ? 'Produit numérique' : 'Produit'),
+      image: gallery[0] || null,
+      gallery,
+      price,
+      price_before_discount: before,
+      price_label: priceLabel(price, currency),
+      price_before_label: priceLabel(before, currency),
+      currency,
+      badge: stock == null ? null : stock > 0 ? 'En stock' : 'Rupture de stock',
+      available: stock == null ? true : stock > 0,
+      location: { ville: row.ville ?? null, pays: row.pays ?? null },
+      description: stripHtml(row.description),
+      description_html: row.description ?? null,
+      sections: withoutEmpty([
+        detailSection('Catégorie', cat),
+        detailSection('Sous-catégorie', row.subcategory),
+        detailSection('Type', row.product_type === 'digital' ? 'Produit numérique' : 'Produit physique'),
+        detailSection('Disponibilité', stock == null ? 'Disponible' : stock > 0 ? `${stock} en stock` : 'Rupture de stock'),
+        detailSection('Référence', row.sku),
+        detailSection('Code-barres', row.barcode),
+        detailSection('Ville', row.ville),
+        detailSection('Pays', row.pays),
+      ]),
+      variants: ((variants && variants.data) || []).map((variant) => ({
+        id: Number(variant.id),
+        nom: variant.name ?? null,
+        options: variant.options ?? [],
+      })),
+      skus: ((skus && skus.data) || []).map((sku) => ({
+        id: Number(sku.id),
+        libelle: sku.label ?? null,
+        options: sku.options ?? [],
+        prix: sku.price == null ? null : Number(sku.price),
+        prix_label: priceLabel(sku.price, currency),
+        stock: sku.stock == null ? null : Number(sku.stock),
+      })),
+      seller,
+      actions: withoutEmpty([
+        stock != null && stock <= 0 ? null : { key: 'add_to_cart', label: 'Ajouter au panier', kind: 'cart', product_id: Number(row.id) },
+        seller && seller.telephone ? { key: 'call', label: 'Appeler la boutique', kind: 'tel', value: seller.telephone } : null,
+        seller && seller.whatsapp
+          ? { key: 'whatsapp', label: 'WhatsApp', kind: 'link', value: 'https://wa.me/' + String(seller.whatsapp).replace(/[^0-9]/g, '') }
+          : null,
+      ]),
+      raw: {
+        status: row.status ?? null,
+        category_id: row.category_id ?? null,
+        stock,
+        price: row.price == null ? null : Number(row.price),
+        discount_price: row.discount_price == null ? null : Number(row.discount_price),
+        created_at: row.created_at ?? null,
+        updated_at: row.updated_at ?? null,
+      },
+      source: 'product_items',
+    },
+  };
+}
+
+async function serviceModal(admin, id) {
+  const { data: row, error } = await admin.from('services').select('*').eq('id', id).maybeSingle();
+  if (error) return { fail: fail(500, 'service_unavailable', 'Lecture du service impossible : ' + error.message) };
+  if (!row) return { fail: fail(404, 'service_not_found', 'Ce service n’existe plus.') };
+
+  const seller = await sellerCard(admin, row.owner ?? row.idvendeur);
+  const currency = (seller && seller.monnaie) || 'MAD';
+  const price = row.prix == null ? null : Number(row.prix);
+  const gallery = withoutEmpty([row.product_image, row.video]);
+
+  return {
+    payload: {
+      type: 'service',
+      id: Number(row.id),
+      title: row.titre ?? null,
+      subtitle: row.typeservice || 'Service',
+      image: row.product_image || null,
+      gallery,
+      price,
+      price_before_discount: null,
+      price_label: priceLabel(price, currency),
+      price_before_label: null,
+      currency,
+      badge: 'Service',
+      available: true,
+      location: { ville: row.ville ?? null, pays: row.pays ?? null },
+      description: stripHtml(row.description || row.detailssup || row.contenu),
+      description_html: row.detailssup || row.description || null,
+      sections: withoutEmpty([
+        detailSection('Type', row.typeservice),
+        detailSection('Catégorie', row.categorie_id),
+        detailSection('Ville', row.ville),
+        detailSection('Pays', row.pays),
+        detailSection('Vues', row.vue),
+      ]),
+      variants: [],
+      skus: [],
+      seller,
+      actions: withoutEmpty([
+        { key: 'book', label: 'Prendre rendez-vous', kind: 'route', value: 'booking', service_id: Number(row.id) },
+        seller && seller.telephone ? { key: 'call', label: 'Appeler', kind: 'tel', value: seller.telephone } : null,
+        seller && seller.whatsapp
+          ? { key: 'whatsapp', label: 'WhatsApp', kind: 'link', value: 'https://wa.me/' + String(seller.whatsapp).replace(/[^0-9]/g, '') }
+          : null,
+      ]),
+      raw: { categorie_id: row.categorie_id ?? null, owner: row.owner ?? null, idvendeur: row.idvendeur ?? null },
+      source: 'services',
+    },
+  };
+}
+
+async function annonceModal(admin, id) {
+  const { data: row, error } = await admin.from('annonce').select('*').eq('id', id).maybeSingle();
+  if (error) return { fail: fail(500, 'annonce_unavailable', 'Lecture de l’annonce impossible : ' + error.message) };
+  if (!row) return { fail: fail(404, 'annonce_not_found', 'Cette annonce n’existe plus.') };
+
+  const seller = await sellerCard(admin, row.idvendeur);
+  const currency = (seller && seller.monnaie) || 'MAD';
+  const parsedPrice = row.prix == null || String(row.prix).trim() === '' ? null : Number(String(row.prix).replace(/[^0-9.,-]/g, '').replace(',', '.'));
+  const price = parsedPrice != null && Number.isFinite(parsedPrice) ? parsedPrice : null;
+  const gallery = withoutEmpty([row.image, row.video]);
+  const period = row.date_debut && row.date_fin ? `${row.date_debut} → ${row.date_fin}` : row.date_debut || row.date_fin || null;
+
+  return {
+    payload: {
+      type: 'annonce',
+      id: Number(row.id),
+      title: row.titre ?? null,
+      subtitle: row.type || 'Annonce',
+      image: row.image || null,
+      gallery,
+      price,
+      price_before_discount: null,
+      price_label: priceLabel(price, currency),
+      price_before_label: null,
+      currency,
+      badge: row.is_boost === true ? 'Mise en avant' : 'Annonce',
+      available: row.disponible !== false,
+      location: { ville: row.ville ?? null, pays: row.pays ?? null },
+      description: stripHtml(row.description),
+      description_html: row.description ?? null,
+      sections: withoutEmpty([
+        detailSection('Type', row.type),
+        detailSection('Période', period),
+        detailSection('Ville', row.ville),
+        detailSection('Pays', row.pays),
+        detailSection('Téléphone', row.telephone),
+        detailSection('Disponibilité', row.disponible === false ? 'Indisponible' : 'Disponible'),
+      ]),
+      variants: [],
+      skus: [],
+      seller,
+      actions: withoutEmpty([
+        row.telephone ? { key: 'call', label: 'Appeler', kind: 'tel', value: row.telephone } : null,
+        row.telephone
+          ? { key: 'whatsapp', label: 'WhatsApp', kind: 'link', value: 'https://wa.me/' + String(row.telephone).replace(/[^0-9]/g, '') }
+          : null,
+        { key: 'share', label: 'Partager', kind: 'share', value: 'annonce/' + Number(row.id) },
+      ]),
+      raw: { categorie_id: row.idcategorie ?? null, created: row.created ?? null, publique: Number(row.publique ?? 1) },
+      source: 'annonce',
+    },
+  };
+}
+
+const MODAL_TYPES = {
+  product: 'product',
+  produit: 'product',
+  produits: 'product',
+  service: 'service',
+  services: 'service',
+  annonce: 'annonce',
+  annonces: 'annonce',
+};
+
+async function handleCatalogItem(admin, url, forcedType, forcedId) {
+  const rawType = forcedType || str(url.searchParams.get('type') || url.searchParams.get('resource_type'));
+  const kind = MODAL_TYPES[rawType.toLowerCase()];
+  if (!kind) return fail(422, 'invalid_type', 'type doit valoir product, service ou annonce.');
+
+  const id = num(forcedId != null && forcedId !== '' ? forcedId : (url.searchParams.get('id') || url.searchParams.get('resource_id')));
+  if (id == null || id <= 0) return fail(422, 'invalid_id', 'Identifiant manquant : ?id=123.');
+
+  let result;
+  if (kind === 'product') result = await productModal(admin, id);
+  else if (kind === 'service') result = await serviceModal(admin, id);
+  else result = await annonceModal(admin, id);
+  if (result.fail) return result.fail;
+
+  return json({
+    success: true,
+    data: result.payload,
+    meta: {
+      version: API_VERSION,
+      source: result.payload.source,
+      schema: DETAIL_SCHEMA,
+      structure: {
+        card: ['type', 'id', 'title', 'subtitle', 'image', 'price_label', 'badge', 'location'],
+        modal: ['image + gallery', 'title', 'subtitle', 'badge', 'price_label (+ price_before_label)', 'location', 'sections[]', 'description', 'seller', 'actions[]'],
+        sections: 'Liste { label, value } déjà prête à afficher, sans logique métier côté application.',
+        actions: 'kind = cart | tel | link | route | share : l’application choisit seulement l’icône et le geste.',
+        rule: 'La carte ne porte que type + id : la modal recharge cette fiche pour rester à jour (prix, stock, vendeur).',
+      },
+    },
+  });
+}
+
+async function handleCatalogSearch(admin, url) {
+  const rawType = str(url.searchParams.get('type')) || 'all';
+  const normalized = MODAL_TYPES[rawType.toLowerCase()] || (rawType.toLowerCase() === 'all' ? 'all' : null);
+  if (!normalized) return fail(422, 'invalid_type', 'type doit valoir all, product, service ou annonce.');
+
+  const query = str(url.searchParams.get('q') || url.searchParams.get('query'));
+  const limit = Math.min(Math.max(num(url.searchParams.get('limit')) ?? 10, 1), 20);
+  const want = (key) => normalized === 'all' || normalized === key;
+  const items = [];
+  const errors = [];
+
+  if (want('product')) {
+    let request = admin
+      .from('product_items')
+      .select('id, name, description, price, currency, stock, media, discount_enabled, discount_price, ville, pays')
+      .eq('status', 'active')
+      .order('id', { ascending: false })
+      .limit(limit);
+    if (query) request = request.ilike('name', '%' + query + '%');
+    const { data, error } = await request;
+    if (error) errors.push('produits : ' + error.message);
+    ((data || [])).forEach((row) => {
+      const media = Array.isArray(row.media) ? row.media : [];
+      const cover = media.length > 0 && media[0] && typeof media[0].url === 'string' ? media[0].url : null;
+      const sale = row.discount_enabled === true && row.discount_price != null ? Number(row.discount_price) : null;
+      const price = sale != null ? sale : (row.price == null ? null : Number(row.price));
+      const stock = row.stock == null ? null : Number(row.stock);
+      items.push({
+        type: 'product',
+        id: Number(row.id),
+        title: row.name ?? null,
+        subtitle: stripHtml(row.description).slice(0, 120) || null,
+        image: cover,
+        price,
+        price_label: priceLabel(price, row.currency || 'MAD'),
+        currency: row.currency ?? null,
+        badge: stock == null ? null : stock > 0 ? 'En stock' : 'Rupture de stock',
+        location: { ville: row.ville ?? null, pays: row.pays ?? null },
+        detail_endpoint: '/catalog/item?type=product&id=' + Number(row.id),
+      });
+    });
+  }
+
+  if (want('service')) {
+    let request = admin
+      .from('services')
+      .select('id, titre, description, prix, product_image, ville, pays, typeservice')
+      .order('id', { ascending: false })
+      .limit(limit);
+    if (query) request = request.ilike('titre', '%' + query + '%');
+    const { data, error } = await request;
+    if (error) errors.push('services : ' + error.message);
+    ((data || [])).forEach((row) => {
+      const price = row.prix == null ? null : Number(row.prix);
+      items.push({
+        type: 'service',
+        id: Number(row.id),
+        title: row.titre ?? null,
+        subtitle: stripHtml(row.description).slice(0, 120) || row.typeservice || null,
+        image: row.product_image || null,
+        price,
+        price_label: priceLabel(price, null),
+        currency: null,
+        badge: row.typeservice || 'Service',
+        location: { ville: row.ville ?? null, pays: row.pays ?? null },
+        detail_endpoint: '/catalog/item?type=service&id=' + Number(row.id),
+      });
+    });
+  }
+
+  if (want('annonce')) {
+    let request = admin
+      .from('annonce')
+      .select('id, titre, description, prix, image, ville, pays, type, is_boost')
+      .order('id', { ascending: false })
+      .limit(limit);
+    if (query) request = request.ilike('titre', '%' + query + '%');
+    const { data, error } = await request;
+    if (error) errors.push('annonces : ' + error.message);
+    ((data || [])).forEach((row) => {
+      const parsed = row.prix == null || String(row.prix).trim() === ''
+        ? null
+        : Number(String(row.prix).replace(/[^0-9.,-]/g, '').replace(',', '.'));
+      const price = parsed != null && Number.isFinite(parsed) ? parsed : null;
+      items.push({
+        type: 'annonce',
+        id: Number(row.id),
+        title: row.titre ?? null,
+        subtitle: stripHtml(row.description).slice(0, 120) || null,
+        image: row.image || null,
+        price,
+        price_label: priceLabel(price, null),
+        currency: null,
+        badge: row.is_boost === true ? 'Mise en avant' : (row.type || 'Annonce'),
+        location: { ville: row.ville ?? null, pays: row.pays ?? null },
+        detail_endpoint: '/catalog/item?type=annonce&id=' + Number(row.id),
+      });
+    });
+  }
+
+  return json({
+    success: true,
+    data: { query, type: normalized, items, total: items.length },
+    meta: {
+      version: API_VERSION,
+      source: 'product_items + services + annonce',
+      schema: DETAIL_SCHEMA,
+      ...(errors.length > 0 ? { errors: errors } : {}),
+      rule: 'Chaque carte ne contient qu’un type et un identifiant : ouvrez detail_endpoint pour la fiche complète de la modal.',
+    },
+  });
+}
+
+/* ── Assistant IA : discussions du compte ───────────────────────
+ *
+ * Les mêmes tables que le chat du site web :
+ *   • core_conversations        → un fil (entity_type « ai_client »)
+ *   • core_conversation_messages → les messages du fil
+ * Le moteur (AnythingLLM) reste côté serveur : l'application n'envoie
+ * qu'un texte et ne détient aucune clé.
+ */
+
+const CHAT_CHANNEL = 'ai_chat';
+const CHAT_ENTITY = 'ai_client';
+const CHAT_DEFAULT_TITLE = 'Nouvelle discussion';
+const CHAT_MAX_MESSAGE = 4000;
+const CHAT_THREAD_FIELDS = 'id, subject, status, unread_count, last_message_at, created_at, updated_at';
+
+function chatRole(authorType) {
+  const value = String(authorType || '').toLowerCase();
+  return ['ai', 'assistant', 'agent', 'bot'].includes(value) ? 'assistant' : 'user';
+}
+
+function chatMessageView(row) {
+  const cards = Array.isArray(row.attachments) ? row.attachments : [];
+  const text = row.body == null ? '' : String(row.body);
+  return {
+    id: Number(row.id),
+    conversation_id: row.conversation_id == null ? null : Number(row.conversation_id),
+    role: chatRole(row.author_type),
+    author_type: row.author_type ?? null,
+    author_name: row.author_name ?? null,
+    content: text,
+    body: text,
+    text,
+    cards,
+    attachments: cards,
+    created_at: row.created_at ?? null,
+  };
+}
+
+function chatThreadView(row) {
+  const title = str(row.subject) || CHAT_DEFAULT_TITLE;
+  return {
+    id: Number(row.id),
+    thread_id: Number(row.id),
+    title,
+    subject: title,
+    status: row.status ?? null,
+    unread: Number(row.unread_count ?? 0),
+    unread_count: Number(row.unread_count ?? 0),
+    created_at: row.created_at ?? null,
+    updated_at: row.updated_at ?? null,
+    last_message_at: row.last_message_at ?? row.updated_at ?? row.created_at ?? null,
+    message_count: 0,
+    preview: null,
+    last_message: null,
+  };
+}
+
+async function chatThreadRows(admin, userId, limit) {
+  const { data, error } = await admin
+    .from('core_conversations')
+    .select(CHAT_THREAD_FIELDS)
+    .eq('entity_type', CHAT_ENTITY)
+    .eq('entity_id', String(userId))
+    .is('deleted_at', null)
+    .order('last_message_at', { ascending: false, nullsFirst: false })
+    .limit(limit);
+  if (error) return { error: error.message };
+  return { rows: data || [] };
+}
+
+async function chatThreadOwned(admin, userId, rawId) {
+  const id = num(rawId);
+  if (id == null || id <= 0) return null;
+  const { data } = await admin
+    .from('core_conversations')
+    .select(CHAT_THREAD_FIELDS)
+    .eq('id', id)
+    .eq('entity_type', CHAT_ENTITY)
+    .eq('entity_id', String(userId))
+    .is('deleted_at', null)
+    .maybeSingle();
+  return data || null;
+}
+
+async function createChatThread(admin, userId, title) {
+  const nowIso = new Date().toISOString();
+  const { data, error } = await admin
+    .from('core_conversations')
+    .insert({
+      channel: CHAT_CHANNEL,
+      subject: str(title) || CHAT_DEFAULT_TITLE,
+      entity_type: CHAT_ENTITY,
+      entity_id: String(userId),
+      status: 'open',
+      unread_count: 0,
+      last_message_at: nowIso,
+      metadata: { client_user_id: Number(userId), engine: 'anythingllm', created_via: 'zifek-mobile-api' },
+    })
+    .select(CHAT_THREAD_FIELDS)
+    .maybeSingle();
+  if (error || !data) return null;
+  return data;
+}
+
+/** Derniers messages d'un fil, du plus ancien au plus récent. */
+async function chatMessagesOf(admin, conversationId, limit) {
+  const { data, error } = await admin
+    .from('core_conversation_messages')
+    .select('id, conversation_id, author_type, author_name, body, attachments, created_at')
+    .eq('conversation_id', Number(conversationId))
+    .order('created_at', { ascending: false })
+    .limit(limit);
+  if (error) return { error: error.message };
+  return { messages: ((data || [])).reverse().map(chatMessageView) };
+}
+
+/** Ajoute l'aperçu et le nombre de messages à chaque fil. */
+async function decorateChatThreads(admin, rows) {
+  const threads = (rows || []).map(chatThreadView);
+  if (threads.length === 0) return threads;
+  const ids = threads.map((thread) => thread.id);
+  const { data } = await admin
+    .from('core_conversation_messages')
+    .select('id, conversation_id, author_type, author_name, body, attachments, created_at')
+    .in('conversation_id', ids)
+    .order('created_at', { ascending: false })
+    .limit(1000);
+
+  const stats = new Map();
+  ((data || [])).forEach((row) => {
+    const key = Number(row.conversation_id);
+    const entry = stats.get(key) || { count: 0, last: null };
+    entry.count += 1;
+    if (!entry.last) entry.last = row;
+    stats.set(key, entry);
+  });
+
+  return threads.map((thread) => {
+    const entry = stats.get(thread.id);
+    const last = entry && entry.last ? chatMessageView(entry.last) : null;
+    return {
+      ...thread,
+      message_count: entry ? entry.count : 0,
+      last_message: last,
+      preview: last ? String(last.content || '').replace(/\s+/g, ' ').trim().slice(0, 140) : null,
+    };
+  });
+}
+
+function chatThreadPayload(thread, messages) {
+  const last = messages.length > 0 ? messages[messages.length - 1] : null;
+  return {
+    ...chatThreadView(thread),
+    message_count: messages.length,
+    last_message: last,
+    preview: last ? String(last.content || '').replace(/\s+/g, ' ').trim().slice(0, 140) : null,
+  };
+}
+
+async function handleChatThreads(req, admin, url) {
+  const auth = await authenticate(req, admin);
+  if (auth.error) return auth.error;
+  const userId = Number(auth.user.id);
+
+  if (req.method === 'POST') {
+    const body = (await req.json().catch(() => undefined)) || {};
+    const created = await createChatThread(admin, userId, str(body.title) || str(body.subject));
+    if (!created) return fail(500, 'thread_unavailable', 'Création de la discussion impossible.');
+    return json({ success: true, data: { thread: chatThreadView(created) } }, 201);
+  }
+
+  const limit = Math.min(Math.max(num(url.searchParams.get('limit')) ?? 30, 1), 60);
+  const result = await chatThreadRows(admin, userId, limit);
+  if (result.error) return fail(500, 'threads_unavailable', 'Historique indisponible : ' + result.error);
+  const threads = await decorateChatThreads(admin, result.rows);
+
+  return json({
+    success: true,
+    data: { threads, conversations: threads, total: threads.length },
+    meta: {
+      version: API_VERSION,
+      source: 'core_conversations + core_conversation_messages',
+      scope: 'compte',
+      rule: 'Un fil n’est visible que par le compte qui l’a ouvert : l’identifiant du compte n’est jamais lu depuis la requête.',
+    },
+  });
+}
+
+async function handleChatThread(req, admin, url, rawId) {
+  const auth = await authenticate(req, admin);
+  if (auth.error) return auth.error;
+  const userId = Number(auth.user.id);
+  const thread = await chatThreadOwned(admin, userId, rawId);
+  if (!thread) return fail(404, 'thread_not_found', 'Cette discussion n’existe pas ou ne vous appartient pas.');
+
+  if (req.method === 'DELETE') {
+    const nowIso = new Date().toISOString();
+    const { error } = await admin
+      .from('core_conversations')
+      .update({ deleted_at: nowIso, deleted_by: userId })
+      .eq('id', Number(thread.id));
+    if (error) return fail(500, 'thread_delete_failed', 'Suppression impossible : ' + error.message);
+    return json({ success: true, data: { deleted: true, id: Number(thread.id) } });
+  }
+
+  if (req.method === 'PATCH' || req.method === 'PUT') {
+    const body = (await req.json().catch(() => undefined)) || {};
+    const patch = {};
+    const title = str(body.title) || str(body.subject);
+    if (title) patch.subject = title.slice(0, 120);
+    if (body.read === true || str(url.searchParams.get('read')) === '1') patch.unread_count = 0;
+    if (Object.keys(patch).length === 0) {
+      return fail(422, 'nothing_to_update', 'Fournissez title / subject, ou read=true pour marquer la discussion comme lue.');
+    }
+    patch.updated_at = new Date().toISOString();
+    const { data, error } = await admin
+      .from('core_conversations')
+      .update(patch)
+      .eq('id', Number(thread.id))
+      .select(CHAT_THREAD_FIELDS);
+    if (error || !data || data.length === 0) {
+      return fail(500, 'thread_update_failed', 'Mise à jour impossible : ' + ((error && error.message) || 'erreur inconnue'));
+    }
+    return json({ success: true, data: { thread: chatThreadView(data[0]) } });
+  }
+
+  const limit = Math.min(Math.max(num(url.searchParams.get('limit')) ?? 100, 1), 200);
+  const result = await chatMessagesOf(admin, thread.id, limit);
+  if (result.error) return fail(500, 'messages_unavailable', 'Messages indisponibles : ' + result.error);
+
+  return json({
+    success: true,
+    data: {
+      thread: chatThreadPayload(thread, result.messages),
+      messages: result.messages,
+      conversation_id: Number(thread.id),
+    },
+    meta: {
+      version: API_VERSION,
+      source: 'core_conversation_messages',
+      rule: 'role = user | assistant ; le texte est dans content (et body pour compatibilité).',
+    },
+  });
+}
+
+/** Relaie le message au moteur IA du site (zifek-agent-chat). */
+async function askAssistant(userId, message, threadId) {
+  const base = str(Deno.env.get('SUPABASE_URL')).replace(/\/+$/, '');
+  const key = str(Deno.env.get('SUPABASE_SERVICE_ROLE_KEY'));
+  if (!base || !key) return { error: 'Le backend Zifek n’est pas configuré.' };
+
+  let response = null;
+  try {
+    response = await fetch(base + '/functions/v1/zifek-agent-chat', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer ' + key,
+        apikey: key,
+      },
+      body: JSON.stringify({ userId: Number(userId), message, conversationId: Number(threadId) }),
+    });
+  } catch {
+    return { error: 'L’assistant IA est momentanément injoignable. Réessayez dans un instant.' };
+  }
+
+  const payload = await response.json().catch(() => null);
+  if (!response.ok || !payload || payload.ok !== true) {
+    const info = (payload && (payload.error || payload)) || {};
+    const code = str(info.code) || 'assistant_error';
+    const text = str(info.message) || 'L’assistant IA n’a pas pu répondre.';
+    return { error: text, code, status: response.status };
+  }
+
+  return {
+    reply: str(payload.message) || str(payload.reply),
+    cards: Array.isArray(payload.resources) ? payload.resources : [],
+    conversationId: num(payload.conversation_id),
+    title: str(payload.conversation_title),
+  };
+}
+
+async function handleChatSend(req, admin, rawThreadId) {
+  const auth = await authenticate(req, admin);
+  if (auth.error) return auth.error;
+  const user = auth.user;
+  const userId = Number(user.id);
+  const body = (await req.json().catch(() => undefined)) || {};
+
+  const message = str(body.message) || str(body.content) || str(body.text);
+  if (!message) return fail(422, 'missing_message', 'Le message est vide.');
+  if (message.length > CHAT_MAX_MESSAGE) {
+    return fail(413, 'message_too_long', `Le message dépasse ${CHAT_MAX_MESSAGE} caractères.`);
+  }
+
+  const claimed = str(rawThreadId)
+    || str(body.thread_id)
+    || str(body.threadId)
+    || str(body.conversation_id)
+    || str(body.conversationId);
+
+  let thread = null;
+  if (claimed) {
+    thread = await chatThreadOwned(admin, userId, claimed);
+    if (!thread) return fail(404, 'thread_not_found', 'Cette discussion n’existe pas ou ne vous appartient pas.');
+  } else {
+    thread = await createChatThread(admin, userId, str(body.title) || CHAT_DEFAULT_TITLE);
+    if (!thread) return fail(500, 'thread_unavailable', 'Ouverture de la discussion impossible.');
+  }
+
+  const answer = await askAssistant(userId, message, thread.id);
+  if (answer.error) {
+    const status = [400, 413, 422, 429].includes(Number(answer.status)) ? Number(answer.status) : 502;
+    return fail(status, answer.code || 'assistant_error', answer.error, {
+      thread_id: Number(thread.id),
+      hint: 'Le fil reste ouvert : le message peut être renvoyé une fois l’assistant disponible.',
+    });
+  }
+
+  const conversationId = answer.conversationId && answer.conversationId > 0 ? answer.conversationId : Number(thread.id);
+  const refreshed = await chatThreadOwned(admin, userId, conversationId);
+  const result = await chatMessagesOf(admin, conversationId, 200);
+  const messages = result.messages || [];
+  const finalThread = refreshed || thread;
+
+  return json({
+    success: true,
+    data: {
+      thread: chatThreadPayload(finalThread, messages),
+      thread_id: conversationId,
+      conversation_id: conversationId,
+      message: answer.reply,
+      reply: { role: 'assistant', content: answer.reply, cards: answer.cards },
+      cards: answer.cards,
+      messages,
+    },
+    meta: {
+      version: API_VERSION,
+      source: 'core_conversations + core_conversation_messages + zifek-agent-chat',
+      engine: 'anythingllm',
+      rule: 'La réponse vient du moteur IA du site ; le message du client et la réponse sont enregistrés côté serveur, pas dans l’application.',
+    },
+  }, 201);
+}
+
 /* ── Routage ───────────────────────────────────────────────────── */
 
 function routeFrom(url) {
@@ -2420,12 +3567,66 @@ Deno.serve(async (req) => {
     if (route === 'auth/login' && req.method === 'POST') return await handleLogin(req, admin);
     if (route === 'auth/logout' && req.method === 'POST') return await handleLogout(req, admin);
 
+    if (route === 'reference/signup' && req.method === 'GET') return await handleReferenceSignup(admin, url);
+    if (route === 'reference/typecomptes' && req.method === 'GET') return await handleReferenceTypeComptes(admin);
+    if (route === 'reference/pays' && req.method === 'GET') return await handleReferencePays(admin);
+    if (route === 'reference/villes' && req.method === 'GET') return await handleReferenceVilles(admin, url);
+    if (route === 'reference/categories' && req.method === 'GET') return await handleReferenceCategories(admin);
+    if (route === 'reference/products' && req.method === 'GET') return await handleReferenceProducts(admin);
+
     if (route === 'me' && req.method === 'GET') return await handleMe(req, admin);
     if (route === 'me' && (req.method === 'PATCH' || req.method === 'PUT')) return await handleUpdateMe(req, admin);
     if (route === 'me/summary' && req.method === 'GET') return await handleSummary(req, admin);
     if (route === 'me/orders' && req.method === 'GET') return await handleOrders(req, admin, url);
     if (route === 'me/reservations' && req.method === 'GET') return await handleReservations(req, admin, url);
     if (route === 'catalog/products' && req.method === 'GET') return await handleProducts(admin, url);
+    if (route === 'catalog/search' && req.method === 'GET') return await handleCatalogSearch(admin, url);
+    if (route === 'catalog/item' && req.method === 'GET') return await handleCatalogItem(admin, url);
+    if (route.startsWith('catalog/products/') && req.method === 'GET') {
+      return await handleCatalogItem(admin, url, 'product', route.split('/')[2] || '');
+    }
+    if (route.startsWith('catalog/services/') && req.method === 'GET') {
+      return await handleCatalogItem(admin, url, 'service', route.split('/')[2] || '');
+    }
+    if (route.startsWith('catalog/annonces/') && req.method === 'GET') {
+      return await handleCatalogItem(admin, url, 'annonce', route.split('/')[2] || '');
+    }
+
+    if (route === 'chat/threads' && (req.method === 'GET' || req.method === 'POST')) {
+      return await handleChatThreads(req, admin, url);
+    }
+    if (route.startsWith('chat/threads/')) {
+      const parts = route.split('/').filter(Boolean).map((segment) => decodeURIComponent(segment));
+      const threadId = parts[2] || '';
+      const action = parts[3] || '';
+      if (threadId && (action === 'messages' || action === '')) {
+        if (req.method === 'GET') return await handleChatThread(req, admin, url, threadId);
+        if (req.method === 'POST' && action === 'messages') return await handleChatSend(req, admin, threadId);
+      }
+      if (threadId && action === 'read' && req.method === 'POST') {
+        const authRead = await authenticate(req, admin);
+        if (authRead.error) return authRead.error;
+        const owned = await chatThreadOwned(admin, Number(authRead.user.id), threadId);
+        if (!owned) return fail(404, 'thread_not_found', 'Cette discussion n’existe pas ou ne vous appartient pas.');
+        await admin.from('core_conversations').update({ unread_count: 0 }).eq('id', Number(owned.id));
+        return json({ success: true, data: { thread_id: Number(owned.id), unread: 0 } });
+      }
+      if (threadId && action === '') {
+        if (req.method === 'PATCH' || req.method === 'PUT' || req.method === 'DELETE') {
+          return await handleChatThread(req, admin, url, threadId);
+        }
+      }
+      return fail(405, 'method_not_allowed', 'Discussions : GET/POST sur /chat/threads, GET sur /chat/threads/{id}, POST sur /chat/threads/{id}/messages, PATCH/DELETE sur /chat/threads/{id}.');
+    }
+
+    if (route === 'chat/messages') {
+      if (req.method === 'POST') return await handleChatSend(req, admin, '');
+      if (req.method === 'GET') {
+        const wanted = str(url.searchParams.get('thread_id') || url.searchParams.get('conversation_id'));
+        if (!wanted) return fail(422, 'missing_thread', 'Indiquez ?thread_id=… ou utilisez GET /chat/threads.');
+        return await handleChatThread(req, admin, url, wanted);
+      }
+    }
 
     if (route === 'me/navigation' && req.method === 'GET') return await handleNavigation(req, admin);
     if (route === 'me/apps' && req.method === 'GET') return await handleApps(req, admin);

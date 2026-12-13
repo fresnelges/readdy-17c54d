@@ -29,8 +29,14 @@ const ENDPOINTS: Endpoint[] = [
     path: '/auth/register',
     auth: false,
     desc: 'Crée un vrai compte Zifek (client ou commerce) puis ouvre une session.',
-    payload: '{\n  "role": "client",\n  "user_name": "ahmed",\n  "email": "ahmed@exemple.com",\n  "password": "motdepasse",\n  "name": "Ahmed B.",\n  "telephone": "+212600000000",\n  "ville": "Fès",\n  "code_parrainage": "ahmed12"\n}',
+    payload: '{\n  "role": "commerce",\n  "typecompte": 3,\n  "user_name": "ahmed",\n  "email": "ahmed@exemple.com",\n  "password": "motdepasse",\n  "name": "Ahmed B.",\n  "nomcommerce": "Ahmed Store",\n  "telephone": "+212600000000",\n  "pays": "Maroc",\n  "ville": "Fès",\n  "code_parrainage": "ahmed12"\n}',
   },
+  { method: 'GET', path: '/reference/signup', auth: false, desc: 'Tout le formulaire d’inscription : types de compte, pays et villes du pays par défaut.' },
+  { method: 'GET', path: '/reference/typecomptes', auth: false, desc: 'Types de compte réellement proposés à l’inscription (table typecompte).' },
+  { method: 'GET', path: '/reference/pays', auth: false, desc: 'Pays ouverts à l’inscription, avec indicatif et devise (table pays).' },
+  { method: 'GET', path: '/reference/villes', auth: false, desc: 'Villes d’un pays : ?pays=Maroc, ?pays_id=1 ou ?codepays=212 (table ville).' },
+  { method: 'GET', path: '/reference/categories', auth: false, desc: 'Catégories produits du backend, à plat et en arbre (table product_categories).' },
+  { method: 'GET', path: '/reference/products', auth: false, desc: 'Formulaire de fiche produit : catégories, types, statuts et devise par défaut.' },
   {
     method: 'POST',
     path: '/auth/login',
@@ -45,6 +51,17 @@ const ENDPOINTS: Endpoint[] = [
   { method: 'GET', path: '/me/orders', auth: true, desc: 'Historique des commandes avec leurs lignes détaillées.' },
   { method: 'GET', path: '/me/reservations', auth: true, desc: 'Réservations d’hébergement et rendez-vous du compte.' },
   { method: 'GET', path: '/catalog/products', auth: false, desc: 'Produits publiés, avec recherche, ville et pagination.' },
+  { method: 'GET', path: '/catalog/products/{id}', auth: false, desc: 'Détail complet d’un produit : galerie, catégorie, vendeur, variantes.' },
+  { method: 'GET', path: '/catalog/search', auth: false, desc: 'Recherche unifiée produits / services / annonces : cartes pour l’agent.' },
+  { method: 'GET', path: '/catalog/item', auth: false, desc: 'Fiche de la modal : ?type=product|service|annonce&id=…' },
+  { method: 'GET', path: '/chat/threads', auth: true, desc: 'Historique des discussions du compte avec l’assistant IA (titre, aperçu, nombre de messages).' },
+  { method: 'POST', path: '/chat/threads', auth: true, desc: 'Ouvre une nouvelle discussion vide et renvoie son identifiant.' },
+  { method: 'GET', path: '/chat/threads/{id}', auth: true, desc: 'Messages d’une discussion : rôle user / assistant, texte et fiches jointes.' },
+  { method: 'GET', path: '/chat/threads/{id}/messages', auth: true, desc: 'Même lecture, chemin explicite après ouverture d’un fil.' },
+  { method: 'POST', path: '/chat/threads/{id}/messages', auth: true, desc: 'Envoie un message : l’assistant répond et les deux messages sont enregistrés côté serveur.' },
+  { method: 'PATCH', path: '/chat/threads/{id}', auth: true, desc: 'Renomme une discussion (title) ou la marque comme lue (read=true).' },
+  { method: 'DELETE', path: '/chat/threads/{id}', auth: true, desc: 'Retire une discussion de l’historique du compte (suppression logique).' },
+  { method: 'POST', path: '/chat/messages', auth: true, desc: 'Envoi direct avec thread_id, ou sans identifiant pour démarrer une discussion.' },
   { method: 'GET', path: '/me/navigation', auth: true, desc: 'Type de compte, capacités et menus autorisés — calculés par le backend.' },
   { method: 'GET', path: '/me/apps', auth: true, desc: 'Applications accessibles : AppStore installées et applications personnelles.' },
   { method: 'GET', path: '/apps/{slug}', auth: true, desc: 'Définition et contenu publié d’une application (même rendu que sur le site).' },
@@ -169,7 +186,7 @@ export default function MobileApiPage() {
   };
 
   const curlExample = {
-    register: `curl -X POST "${API_BASE}?route=auth/register" \\\n  -H "Content-Type: application/json" \\\n  -H "x-zifek-app: android" \\\n  -d '{\n    "role": "client",\n    "user_name": "ahmed",\n    "email": "ahmed@exemple.com",\n    "password": "motdepasse",\n    "name": "Ahmed B.",\n    "telephone": "+212600000000",\n    "ville": "Fès"\n  }'`,
+    register: `curl -X POST "${API_BASE}?route=auth/register" \\\n  -H "Content-Type: application/json" \\\n  -H "x-zifek-app: android" \\\n  -d '{\n    "role": "commerce",\n    "typecompte": 3,\n    "user_name": "ahmed",\n    "email": "ahmed@exemple.com",\n    "password": "motdepasse",\n    "name": "Ahmed B.",\n    "nomcommerce": "Ahmed Store",\n    "telephone": "+212600000000",\n    "pays": "Maroc",\n    "ville": "Fès"\n  }'`,
     login: `curl -X POST "${API_BASE}?route=auth/login" \\\n  -H "Content-Type: application/json" \\\n  -d '{\n    "identifier": "ahmed",\n    "password": "motdepasse"\n  }'`,
     me: `curl "${API_BASE}?route=me" \\\n  -H "Authorization: Bearer zfm_votre_jeton"`,
   } as const;
@@ -367,6 +384,187 @@ export default function MobileApiPage() {
           </div>
         </div>
 
+        {/* Agent : carte → modal */}
+        <div className="bg-background-50 border border-background-200/70 rounded-lg p-5 md:p-6 mb-6">
+          <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 mb-5">
+            <div>
+              <h2 className="text-base font-semibold font-heading text-foreground-950">Agent mobile : carte puis modal</h2>
+              <p className="text-xs text-foreground-500 mt-1 max-w-2xl">
+                L’agent ne fabrique aucune fiche : il propose des cartes (type + identifiant). Au clic, la modal
+                recharge la fiche réelle du backend — le prix, le stock et le vendeur restent donc toujours à jour.
+              </p>
+            </div>
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-secondary-100 text-secondary-900 text-[11px] font-semibold self-start whitespace-nowrap">
+              <i className="ri-layout-masonry-line"></i>
+              zifek.discovery.detail.v1
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+            <div className="rounded-lg border border-background-200/70 bg-background-100 p-4">
+              <div className="flex items-center gap-2 mb-2">
+                <div className="w-7 h-7 rounded-md bg-primary-100 text-primary-900 flex items-center justify-center shrink-0">
+                  <i className="ri-search-line"></i>
+                </div>
+                <h3 className="text-sm font-semibold text-foreground-950">1 · L’agent propose</h3>
+              </div>
+              <p className="text-xs text-foreground-600 leading-relaxed mb-3">
+                Une recherche renvoie des cartes légères, mélangeant produits, services et annonces.
+              </p>
+              <pre className="rounded-md bg-foreground-950 text-background-100 p-3 text-[11px] leading-relaxed font-mono overflow-x-auto whitespace-pre">
+{`GET ?route=catalog/search
+     &q=caftan&type=all&limit=8`}
+              </pre>
+            </div>
+
+            <div className="rounded-lg border border-background-200/70 bg-background-100 p-4">
+              <div className="flex items-center gap-2 mb-2">
+                <div className="w-7 h-7 rounded-md bg-accent-100 text-accent-900 flex items-center justify-center shrink-0">
+                  <i className="ri-window-line"></i>
+                </div>
+                <h3 className="text-sm font-semibold text-foreground-950">2 · La modal recharge</h3>
+              </div>
+              <p className="text-xs text-foreground-600 leading-relaxed mb-3">
+                Chaque carte porte son <code className="font-mono text-foreground-900">detail_endpoint</code>. La fiche
+                complète est demandée à l’ouverture.
+              </p>
+              <pre className="rounded-md bg-foreground-950 text-background-100 p-3 text-[11px] leading-relaxed font-mono overflow-x-auto whitespace-pre">
+{`GET ?route=catalog/item
+     &type=product&id=100042`}
+              </pre>
+            </div>
+
+            <div className="rounded-lg border border-background-200/70 bg-background-100 p-4">
+              <div className="flex items-center gap-2 mb-2">
+                <div className="w-7 h-7 rounded-md bg-secondary-100 text-secondary-900 flex items-center justify-center shrink-0">
+                  <i className="ri-list-check-2"></i>
+                </div>
+                <h3 className="text-sm font-semibold text-foreground-950">3 · L’app dessine</h3>
+              </div>
+              <p className="text-xs text-foreground-600 leading-relaxed mb-3">
+                La fiche contient déjà les lignes à afficher : l’application n’invente aucun libellé.
+              </p>
+              <pre className="rounded-md bg-foreground-950 text-background-100 p-3 text-[11px] leading-relaxed font-mono overflow-x-auto whitespace-pre">
+{`title, subtitle, image,
+price_label, badge, location,
+sections[], seller, actions[]`}
+              </pre>
+            </div>
+          </div>
+
+          <div className="mt-4 grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div className="rounded-md bg-background-100 border border-background-200/70 px-4 py-3">
+              <p className="text-[11px] uppercase tracking-wide text-foreground-500 mb-1.5">sections · {`{ label, value }`}</p>
+              <p className="text-xs text-foreground-700 leading-relaxed">
+                Catégorie, type, disponibilité, référence, ville, période de l’annonce… Les lignes vides sont retirées
+                côté serveur, donc l’écran reste propre sans filtre à écrire.
+              </p>
+            </div>
+            <div className="rounded-md bg-background-100 border border-background-200/70 px-4 py-3">
+              <p className="text-[11px] uppercase tracking-wide text-foreground-500 mb-1.5">actions · cart / tel / link / route / share</p>
+              <p className="text-xs text-foreground-700 leading-relaxed">
+                Un produit en rupture ne propose pas « Ajouter au panier » : le bouton vient du serveur, pas d’une
+                condition recopiée dans l’application.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* Assistant IA : discussions */}
+        <div className="bg-background-50 border border-background-200/70 rounded-lg p-5 md:p-6 mb-6">
+          <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 mb-4">
+            <div>
+              <h2 className="text-base font-semibold font-heading text-foreground-950">Assistant IA : discussions du compte</h2>
+              <p className="text-xs text-foreground-500 mt-1 max-w-2xl">
+                L’écran « Nouvelle discussion / Historique des chats » de l’application s’appuie sur ces routes. Les
+                fils sont les mêmes que le chat du site web : un fil n’est visible que par le compte qui l’a ouvert.
+              </p>
+            </div>
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-primary-100 text-primary-900 text-[11px] font-semibold self-start whitespace-nowrap">
+              <i className="ri-chat-3-line"></i>
+              9 routes · jeton requis
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+            <div className="rounded-lg border border-background-200/70 bg-background-100 p-4">
+              <div className="flex items-center gap-2 mb-2">
+                <div className="w-7 h-7 rounded-md bg-secondary-100 text-secondary-900 flex items-center justify-center shrink-0">
+                  <i className="ri-history-line"></i>
+                </div>
+                <h3 className="text-sm font-semibold text-foreground-950">1 · Historique</h3>
+              </div>
+              <p className="text-xs text-foreground-600 leading-relaxed mb-3">
+                Liste des fils, du plus récent au plus ancien, avec aperçu et nombre de messages.
+              </p>
+              <pre className="rounded-md bg-foreground-950 text-background-100 p-3 text-[11px] leading-relaxed font-mono overflow-x-auto whitespace-pre">
+{`GET ?route=chat/threads
+Authorization: Bearer zfm_…
+
+→ data.threads[] : id, title,
+  preview, message_count,
+  last_message_at`}
+              </pre>
+            </div>
+
+            <div className="rounded-lg border border-background-200/70 bg-background-100 p-4">
+              <div className="flex items-center gap-2 mb-2">
+                <div className="w-7 h-7 rounded-md bg-accent-100 text-accent-900 flex items-center justify-center shrink-0">
+                  <i className="ri-add-line"></i>
+                </div>
+                <h3 className="text-sm font-semibold text-foreground-950">2 · Nouvelle discussion</h3>
+              </div>
+              <p className="text-xs text-foreground-600 leading-relaxed mb-3">
+                Le fil est créé côté serveur. Envoyer un message sans identifiant en crée un automatiquement.
+              </p>
+              <pre className="rounded-md bg-foreground-950 text-background-100 p-3 text-[11px] leading-relaxed font-mono overflow-x-auto whitespace-pre">
+{`POST ?route=chat/threads
+{ "title": "Nouvelle discussion" }
+
+POST ?route=chat/messages
+{ "message": "qui es-tu ?" }`}
+              </pre>
+            </div>
+
+            <div className="rounded-lg border border-background-200/70 bg-background-100 p-4">
+              <div className="flex items-center gap-2 mb-2">
+                <div className="w-7 h-7 rounded-md bg-primary-100 text-primary-900 flex items-center justify-center shrink-0">
+                  <i className="ri-send-plane-line"></i>
+                </div>
+                <h3 className="text-sm font-semibold text-foreground-950">3 · Conversation</h3>
+              </div>
+              <p className="text-xs text-foreground-600 leading-relaxed mb-3">
+                Un message envoyé déclenche la réponse de l’assistant ; les deux sont enregistrés et renvoyés ensemble.
+              </p>
+              <pre className="rounded-md bg-foreground-950 text-background-100 p-3 text-[11px] leading-relaxed font-mono overflow-x-auto whitespace-pre">
+{`POST ?route=chat/threads/12/messages
+{ "message": "qui es-tu ?" }
+
+→ data.reply.content
+  data.messages[] : role, content`}
+              </pre>
+            </div>
+          </div>
+
+          <div className="mt-4 grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div className="rounded-md bg-background-100 border border-background-200/70 px-4 py-3">
+              <p className="text-[11px] uppercase tracking-wide text-foreground-500 mb-1.5">role · user / assistant</p>
+              <p className="text-xs text-foreground-700 leading-relaxed">
+                Le texte est dans <code className="font-mono text-foreground-900">content</code> (et{' '}
+                <code className="font-mono text-foreground-900">body</code> pour compatibilité). Les fiches citées par
+                l’assistant arrivent dans <code className="font-mono text-foreground-900">cards</code>.
+              </p>
+            </div>
+            <div className="rounded-md bg-background-100 border border-background-200/70 px-4 py-3">
+              <p className="text-[11px] uppercase tracking-wide text-foreground-500 mb-1.5">Moteur côté serveur</p>
+              <p className="text-xs text-foreground-700 leading-relaxed">
+                L’application n’envoie qu’un texte : aucune clé de moteur IA n’est installée sur le téléphone. Si
+                l’assistant est indisponible, la route renvoie 502 et le fil reste ouvert pour réessayer.
+              </p>
+            </div>
+          </div>
+        </div>
+
         {/* Exemples */}
         <div className="bg-background-50 border border-background-200/70 rounded-lg p-5 md:p-6 mb-6">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4">
@@ -405,10 +603,18 @@ export default function MobileApiPage() {
             </pre>
           </div>
           {activeExample === 'register' && (
-            <p className="text-xs text-foreground-500 mt-3">
+            <p className="text-xs text-foreground-500 mt-3 leading-relaxed">
+              Les listes du formulaire (pays, villes, types de compte) sont servies par{' '}
+              <code className="font-mono text-foreground-900">GET /reference/signup</code> : l’application n’en code aucune en dur.
+              Le serveur refuse ensuite un pays, une ville ou un{' '}
+              <code className="font-mono text-foreground-900">typecompte</code> qui ne vient pas de ces tables
+              (<code className="font-mono text-foreground-900">invalid_pays</code>,{' '}
+              <code className="font-mono text-foreground-900">invalid_ville</code>,{' '}
+              <code className="font-mono text-foreground-900">invalid_typecompte</code>).
               Remplacez <code className="font-mono text-foreground-900">role</code> par{' '}
-              <code className="font-mono text-foreground-900">commerce</code> et ajoutez{' '}
-              <code className="font-mono text-foreground-900">nomcommerce</code> pour créer une boutique.
+              <code className="font-mono text-foreground-900">client</code> pour un compte client : seul{' '}
+              <code className="font-mono text-foreground-900">nomcommerce</code> et{' '}
+              <code className="font-mono text-foreground-900">typecompte</code> deviennent alors inutiles.
             </p>
           )}
           {activeExample === 'me' && (
