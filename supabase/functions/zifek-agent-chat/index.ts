@@ -334,6 +334,111 @@ function readAgentText(payload) {
   return { text: "", field: null };
 }
 
+/* ── Diffusion progressive (SSE) de la réponse du moteur ──
+   Même moteur, même workspace, même session AnythingLLM : seul le
+transport change. On relaie les fragments de texte au fur et à mesure
+plutôt que d'attendre la réponse complète. */
+async function streamAnythingLlm(message, sessionId, reset, engineConfig, onDelta) {
+  const cfg = engineConfig || {};
+  const baseUrlRaw = str(cfg.baseUrl);
+  const apiKey = str(cfg.apiKey);
+  const workspace = str(cfg.workspaceSlug);
+  if (!baseUrlRaw || !apiKey || !workspace) {
+    const missing = [
+      !baseUrlRaw ? "ANYTHINGLLM_BASE_URL" : null,
+      !apiKey ? "ANYTHINGLLM_API_KEY" : null,
+      !workspace ? "ANYTHINGLLM_WORKSPACE_SLUG" : null,
+    ].filter(Boolean);
+    return {
+      ok: false,
+      code: "engine_not_configured",
+      message: "Le moteur AnythingLLM n'est pas configuré côté serveur : " + missing.join(", ") + " manquant(s). Renseignez l'URL du VPS, la clé API AnythingLLM et le slug du workspace dans les secrets du backend Zifek.",
+    };
+  }
+
+  const baseUrl = baseUrlRaw.replace(/\/+$/, "");
+  const prefixEnv = Deno.env.get("ANYTHINGLLM_AGENT_PREFIX");
+  const prefix = prefixEnv === undefined ? "@agent " : (prefixEnv === "off" ? "" : prefixEnv);
+  const outbound = message.toLowerCase().startsWith("@agent") ? message : prefix + message;
+
+  const url = baseUrl + "/api/v1/workspace/" + encodeURIComponent(workspace) + "/stream-chat";
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 120000);
+
+  try {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", accept: "text/event-stream", Authorization: "Bearer " + apiKey },
+      body: JSON.stringify({ message: outbound, mode: "chat", sessionId: sessionId, reset: reset === true }),
+      signal: controller.signal,
+    });
+
+    if (!res.ok || !res.body) {
+      let detail = "";
+      try {
+        detail = await res.text();
+      } catch {
+        detail = "";
+      }
+      return {
+        ok: false,
+        code: res.status === 401 || res.status === 403 ? "engine_auth_failed" : "engine_error",
+        message: "Le moteur IA a refusé la requête (" + res.status + ")" + (detail ? " : " + detail.slice(0, 200) : "") + ".",
+      };
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let full = "";
+
+    while (true) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      buffer += decoder.decode(chunk.value, { stream: true });
+
+      let index = buffer.indexOf("\n");
+      while (index >= 0) {
+        const line = buffer.slice(0, index).trim();
+        buffer = buffer.slice(index + 1);
+        index = buffer.indexOf("\n");
+
+        if (!line || line.startsWith(":") || !line.startsWith("data:")) continue;
+        const raw = line.slice(5).trim();
+        if (!raw || raw === "[DONE]") continue;
+
+        let parsed = null;
+        try {
+          parsed = JSON.parse(raw);
+        } catch {
+          continue;
+        }
+        if (!parsed || typeof parsed !== "object") continue;
+
+        // Ne JAMAIS trimmer un fragment : les espaces portent le texte.
+        const piece = typeof parsed.textResponse === "string"
+          ? parsed.textResponse
+          : (typeof parsed.text === "string" ? parsed.text : (parsed.data && typeof parsed.data.textResponse === "string" ? parsed.data.textResponse : ""));
+        if (piece) {
+          full += piece;
+          if (typeof onDelta === "function") onDelta(piece);
+        }
+      }
+    }
+
+    return { ok: true, code: null, message: null, text: cleanText(full) };
+  } catch (e) {
+    const aborted = e instanceof Error && (e.name === "AbortError" || /abort/i.test(e.message));
+    return {
+      ok: false,
+      code: aborted ? "engine_timeout" : "engine_unreachable",
+      message: aborted ? "Le moteur IA n'a pas répondu dans le délai de 120 secondes." : "Le moteur IA est injoignable depuis le serveur Zifek.",
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function sourcesSummary(payload) {
   const list = (payload && (payload.sources || (payload.data && payload.data.sources))) || [];
   if (!Array.isArray(list)) return [];
@@ -559,6 +664,151 @@ Deno.serve(async (req) => {
         agent: str(engineConfig && engineConfig.workspaceSlug) || "zifek-chat-web",
         conversation_key: sessionId,
         metadata: { zifek_conversation_id: convId, created_via: "zifek-agent-chat" },
+      });
+    }
+
+    /* ── Mode flux (SSE) ────────────────────────────────────────────────
+       Activé uniquement quand le client l'exige (body.stream = true).
+       Le comportement JSON existant reste inchangé pour le site web.
+       Événements : start · delta · card · done · error
+    ─────────────────────────────────────────────────────────────────── */
+    if (body.stream === true) {
+      const encoder = new TextEncoder();
+      const titleForThread = (!convSubject || convSubject === "Nouvelle discussion" || convSubject === "Assistant IA Zifek")
+        ? message.replace(/\s+/g, " ").trim().slice(0, 70)
+        : convSubject;
+
+      const sse = new ReadableStream({
+        async start(controller) {
+          let closed = false;
+          const send = (event, data) => {
+            if (closed) return;
+            try {
+              controller.enqueue(encoder.encode("event: " + event + "\ndata: " + JSON.stringify(data) + "\n\n"));
+            } catch {
+              closed = true;
+            }
+          };
+          const finish = () => {
+            if (closed) return;
+            closed = true;
+            try {
+              controller.close();
+            } catch {
+              /* flux déjà fermé */
+            }
+          };
+
+          send("start", { conversation_id: convId, thread_id: convId, conversation_title: titleForThread });
+
+          const streamed = await streamAnythingLlm(message, sessionId, reset, engineConfig, (chunk) => {
+            send("delta", { text: chunk });
+          });
+
+          if (!streamed.ok) {
+            send("error", { code: streamed.code || "engine_error", message: streamed.message, thread_id: convId });
+            finish();
+            return;
+          }
+
+          const reply = streamed.text;
+          if (!reply) {
+            send("error", {
+              code: "empty_agent_response",
+              message: "Le moteur IA n'a renvoyé aucun texte exploitable. Vérifiez le contrat de réponse de votre instance AnythingLLM.",
+              thread_id: convId,
+            });
+            finish();
+            return;
+          }
+
+          /* Cartes = fiches citées par l'agent, relues dans Zifek Core. */
+          const refs = extractRefs(reply);
+          const resources = [];
+          if (refs.length > 0) {
+            const coreBase = supabaseUrl.replace(/\/+$/, "") + "/functions/v1/zifek-core-api";
+            const verified = await Promise.all(refs.map((ref) => verifyRef(coreBase, ref)));
+            verified.forEach((v) => {
+              if (v.card) resources.push(v.card);
+            });
+          }
+
+          /* Persistance du fil : mêmes tables que le chat du site. */
+          const nowIso = new Date().toISOString();
+          try {
+            await admin.from("core_conversation_messages").insert([
+              {
+                conversation_id: convId,
+                direction: "inbound",
+                channel: "ai_chat",
+                author_type: "customer",
+                author_user_id: userId,
+                author_name: userName,
+                body: message.slice(0, 4000),
+                attachments: [],
+                is_internal: false,
+              },
+              {
+                conversation_id: convId,
+                direction: "outbound",
+                channel: "ai_chat",
+                author_type: "ai",
+                author_user_id: null,
+                author_name: "Assistant IA Zifek",
+                body: reply.slice(0, 8000),
+                attachments: resources.slice(0, MAX_CARDS),
+                is_internal: false,
+              },
+            ]);
+            const titlePatch = (!convSubject || convSubject === "Nouvelle discussion" || convSubject === "Assistant IA Zifek")
+              ? { subject: titleForThread }
+              : {};
+            await admin
+              .from("core_conversations")
+              .update({ last_message_at: nowIso, updated_at: nowIso, ...titlePatch })
+              .eq("id", convId);
+            const metaPatch = {
+              ...((mapping && mapping.metadata) || {}),
+              zifek_conversation_id: convId,
+              last_engine: "anythingllm",
+              updated_at: nowIso,
+            };
+            await admin
+              .from("core_ai_conversations")
+              .update({ metadata: metaPatch })
+              .eq("user_id", userId)
+              .eq("channel", "anythingllm")
+              .eq("conversation_key", sessionId);
+          } catch (e) {
+            console.error("[zifek-agent-chat] stream persist", e instanceof Error ? e.message : "unknown");
+          }
+
+          resources.slice(0, MAX_CARDS).forEach((card) => send("card", card));
+          send("done", {
+            thread_id: convId,
+            conversation_id: convId,
+            conversation_title: titleForThread,
+            message: reply,
+            reply: reply,
+            resources: resources,
+            media: {
+              image_count: resources.reduce((s, r) => s + (r.image_count || 0), 0),
+              video_count: resources.reduce((s, r) => s + (r.video_count || 0), 0),
+            },
+          });
+          finish();
+        },
+      });
+
+      return new Response(sse, {
+        status: 200,
+        headers: {
+          ...CORS_HEADERS,
+          "Content-Type": "text/event-stream; charset=utf-8",
+          "Cache-Control": "no-cache, no-transform",
+          Connection: "keep-alive",
+          "X-Accel-Buffering": "no",
+        },
       });
     }
 

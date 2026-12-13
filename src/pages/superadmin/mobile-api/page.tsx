@@ -58,10 +58,11 @@ const ENDPOINTS: Endpoint[] = [
   { method: 'POST', path: '/chat/threads', auth: true, desc: 'Ouvre une nouvelle discussion vide et renvoie son identifiant.' },
   { method: 'GET', path: '/chat/threads/{id}', auth: true, desc: 'Messages d’une discussion : rôle user / assistant, texte et fiches jointes.' },
   { method: 'GET', path: '/chat/threads/{id}/messages', auth: true, desc: 'Même lecture, chemin explicite après ouverture d’un fil.' },
-  { method: 'POST', path: '/chat/threads/{id}/messages', auth: true, desc: 'Envoie un message : l’assistant répond et les deux messages sont enregistrés côté serveur.' },
+  { method: 'POST', path: '/chat/threads/{id}/messages', auth: true, desc: 'Envoie un message : l’assistant répond (JSON complet) et les deux messages sont enregistrés.' },
+  { method: 'POST', path: '/chat/threads/{id}/messages?stream=1', auth: true, desc: 'Même envoi en flux SSE : start, delta (texte progressif), card, done, error.' },
   { method: 'PATCH', path: '/chat/threads/{id}', auth: true, desc: 'Renomme une discussion (title) ou la marque comme lue (read=true).' },
   { method: 'DELETE', path: '/chat/threads/{id}', auth: true, desc: 'Retire une discussion de l’historique du compte (suppression logique).' },
-  { method: 'POST', path: '/chat/messages', auth: true, desc: 'Envoi direct avec thread_id, ou sans identifiant pour démarrer une discussion.' },
+  { method: 'POST', path: '/chat/messages', auth: true, desc: 'Envoi direct avec thread_id, ou sans identifiant pour démarrer une discussion. Accepte ?stream=1.' },
   { method: 'GET', path: '/me/navigation', auth: true, desc: 'Type de compte, capacités et menus autorisés — calculés par le backend.' },
   { method: 'GET', path: '/me/apps', auth: true, desc: 'Applications accessibles : AppStore installées et applications personnelles.' },
   { method: 'GET', path: '/apps/{slug}', auth: true, desc: 'Définition et contenu publié d’une application (même rendu que sur le site).' },
@@ -482,7 +483,7 @@ sections[], seller, actions[]`}
             </div>
             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-primary-100 text-primary-900 text-[11px] font-semibold self-start whitespace-nowrap">
               <i className="ri-chat-3-line"></i>
-              9 routes · jeton requis
+              10 routes · jeton requis
             </span>
           </div>
 
@@ -562,6 +563,54 @@ POST ?route=chat/messages
                 l’assistant est indisponible, la route renvoie 502 et le fil reste ouvert pour réessayer.
               </p>
             </div>
+          </div>
+
+          {/* Flux en direct */}
+          <div className="mt-4 rounded-lg border border-background-200/70 bg-background-100 p-4 md:p-5">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-3">
+              <div className="flex items-center gap-2">
+                <div className="w-7 h-7 rounded-md bg-primary-100 text-primary-900 flex items-center justify-center shrink-0">
+                  <i className="ri-flow-chart"></i>
+                </div>
+                <h3 className="text-sm font-semibold text-foreground-950">Flux en direct (SSE)</h3>
+              </div>
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-secondary-100 text-secondary-900 text-[11px] font-semibold self-start whitespace-nowrap">
+                text/event-stream
+              </span>
+            </div>
+            <p className="text-xs text-foreground-600 leading-relaxed mb-3">
+              La même route d’envoi renvoie un flux quand on ajoute{' '}
+              <code className="font-mono text-foreground-900">?stream=1</code> (ou l’en-tête{' '}
+              <code className="font-mono text-foreground-900">Accept: text/event-stream</code>). Sans cela, elle
+              continue de renvoyer le JSON complet, donc rien ne casse dans l’application existante.
+            </p>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <pre className="rounded-md bg-foreground-950 text-background-100 p-3 text-[11px] leading-relaxed font-mono overflow-x-auto whitespace-pre">
+{`POST ?route=chat/threads/12/messages?stream=1
+Authorization: Bearer zfm_…
+{ "message": "qui es-tu ?" }
+
+event: start
+data: {"thread_id":12}
+
+event: delta
+data: {"text":"Je suis "}`}
+              </pre>
+              <div className="rounded-md bg-background-50 border border-background-200/70 px-4 py-3">
+                <p className="text-[11px] uppercase tracking-wide text-foreground-500 mb-1.5">Événements</p>
+                <ul className="space-y-1.5 text-xs text-foreground-700 leading-relaxed">
+                  <li><code className="font-mono text-foreground-900">start</code> · identifiant du fil</li>
+                  <li><code className="font-mono text-foreground-900">delta</code> · fragment de texte à ajouter</li>
+                  <li><code className="font-mono text-foreground-900">card</code> · fiche produit / service</li>
+                  <li><code className="font-mono text-foreground-900">done</code> · message complet et fiches</li>
+                  <li><code className="font-mono text-foreground-900">error</code> · code et message d’erreur</li>
+                </ul>
+              </div>
+            </div>
+            <p className="text-[11px] text-foreground-500 mt-3 leading-relaxed">
+              Les deux messages (client et assistant) sont enregistrés pendant le flux : un client qui recharge
+              l’historique retrouve la conversation, même s’il a fermé l’écran en cours de réponse.
+            </p>
           </div>
         </div>
 

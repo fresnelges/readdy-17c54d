@@ -18,7 +18,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import bcrypt from 'https://esm.sh/bcryptjs@2.4.3';
 import md5 from 'https://esm.sh/blueimp-md5@2.19.0';
 
-const API_VERSION = '1.4.0';
+const API_VERSION = '1.5.0';
 const SESSION_DAYS = 30;
 const ROUTES = [
   { method: 'GET', path: '/health', auth: false, desc: 'État de la passerelle et liste des routes.' },
@@ -34,10 +34,11 @@ const ROUTES = [
   { method: 'POST', path: '/chat/threads', auth: true, desc: 'Ouvre une nouvelle discussion vide et renvoie son identifiant.' },
   { method: 'GET', path: '/chat/threads/{id}', auth: true, desc: 'Messages d’une discussion (rôle user / assistant, texte et fiches jointes).' },
   { method: 'GET', path: '/chat/threads/{id}/messages', auth: true, desc: 'Même chose, chemin explicite utilisé après l’ouverture d’un fil.' },
-  { method: 'POST', path: '/chat/threads/{id}/messages', auth: true, desc: 'Envoie un message : l’assistant IA répond et les deux messages sont enregistrés côté serveur.' },
+  { method: 'POST', path: '/chat/threads/{id}/messages', auth: true, desc: 'Envoie un message. Réponse JSON par défaut ; flux SSE (text/event-stream) si ?stream=1 ou Accept: text/event-stream.' },
+  { method: 'POST', path: '/chat/threads/{id}/messages?stream=1', auth: true, desc: 'Même route en flux SSE : événements start, delta (texte au fur et à mesure), card, done, error.' },
   { method: 'PATCH', path: '/chat/threads/{id}', auth: true, desc: 'Renomme une discussion (title ou subject) ou marque les messages comme lus (?read=1).' },
   { method: 'DELETE', path: '/chat/threads/{id}', auth: true, desc: 'Retire une discussion de l’historique du compte (suppression logique, sans perte pour les autres).' },
-  { method: 'POST', path: '/chat/messages', auth: true, desc: 'Envoi direct d’un message avec thread_id (ou sans identifiant pour démarrer une discussion).' },
+  { method: 'POST', path: '/chat/messages', auth: true, desc: 'Envoi direct d’un message avec thread_id (ou sans identifiant pour démarrer une discussion). Accepte aussi ?stream=1.' },
   { method: 'POST', path: '/auth/logout', auth: true, desc: 'Révoque le jeton courant.' },
   { method: 'GET', path: '/me', auth: true, desc: 'Profil Zifek complet (sans mot de passe).' },
   { method: 'PATCH', path: '/me', auth: true, desc: 'Met à jour les champs de profil autorisés.' },
@@ -3460,7 +3461,140 @@ async function askAssistant(userId, message, threadId) {
   };
 }
 
-async function handleChatSend(req, admin, rawThreadId) {
+/* ── Flux SSE de l'assistant ─────────────────────────────────────
+ *
+ * La dernière route POST accepte deux transports :
+ *   • JSON complet (comportement historique, inchangé) ;
+ *   • text/event-stream : la réponse arrive au fur et à mesure.
+ * Le moteur (AnythingLLM) reste côté serveur ; l'application n'envoie
+ * toujours qu'un texte et ne détient aucune clé.
+ */
+
+function sseHeaders() {
+  return {
+    ...CORS_HEADERS,
+    'Content-Type': 'text/event-stream; charset=utf-8',
+    'Cache-Control': 'no-cache, no-transform',
+    Connection: 'keep-alive',
+    'X-Accel-Buffering': 'no',
+  };
+}
+
+/** Le client demande-t-il un flux ? (?stream=1, body.stream ou Accept). */
+function wantsChatStream(req, body, url) {
+  if (body && body.stream === true) return true;
+  const flag = str(url.searchParams.get('stream')).toLowerCase();
+  if (['1', 'true', 'yes', 'on'].includes(flag)) return true;
+  return str(req.headers.get('accept')).toLowerCase().includes('text/event-stream');
+}
+
+/**
+ * Relaie le flux du moteur vers l'application.
+ * Les événements produits sont : start, delta, card, done, error.
+ */
+async function streamChatReply(user, thread, message) {
+  const base = str(Deno.env.get('SUPABASE_URL')).replace(/\/+$/, '');
+  const key = str(Deno.env.get('SUPABASE_SERVICE_ROLE_KEY'));
+  const threadId = Number(thread.id);
+  const encoder = new TextEncoder();
+
+  const stream = new ReadableStream({
+    async start(controller) {
+      let closed = false;
+      const send = (event, data) => {
+        if (closed) return;
+        try {
+          controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
+        } catch {
+          closed = true;
+        }
+      };
+      const finish = () => {
+        if (closed) return;
+        closed = true;
+        try {
+          controller.close();
+        } catch {
+          /* flux déjà fermé */
+        }
+      };
+
+      send('start', { thread_id: threadId, conversation_id: threadId, created_at: new Date().toISOString() });
+
+      if (!base || !key) {
+        send('error', { code: 'backend_not_configured', message: 'Le backend Zifek n’est pas configuré.', thread_id: threadId });
+        finish();
+        return;
+      }
+
+      let upstream = null;
+      try {
+        upstream = await fetch(`${base}/functions/v1/zifek-agent-chat`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'text/event-stream',
+            Authorization: `Bearer ${key}`,
+            apikey: key,
+          },
+          body: JSON.stringify({ userId: Number(user.id), message, conversationId: threadId, stream: true }),
+        });
+      } catch {
+        send('error', {
+          code: 'assistant_unreachable',
+          message: 'L’assistant IA est momentanément injoignable. Réessayez dans un instant.',
+          thread_id: threadId,
+        });
+        finish();
+        return;
+      }
+
+      if (!upstream.ok || !upstream.body) {
+        let detail = '';
+        try {
+          detail = await upstream.text();
+        } catch {
+          detail = '';
+        }
+        let parsed = null;
+        try {
+          parsed = JSON.parse(detail);
+        } catch {
+          parsed = null;
+        }
+        const info = (parsed && parsed.error) || {};
+        send('error', {
+          code: str(info.code) || 'assistant_error',
+          message: str(info.message) || 'L’assistant IA n’a pas pu répondre.',
+          status: upstream.status,
+          thread_id: threadId,
+        });
+        finish();
+        return;
+      }
+
+      const reader = upstream.body.getReader();
+      try {
+        for (;;) {
+          const chunk = await reader.read();
+          if (chunk.done) break;
+          if (chunk.value) controller.enqueue(chunk.value);
+        }
+      } catch {
+        send('error', {
+          code: 'stream_interrupted',
+          message: 'La réponse de l’assistant a été interrompue. Réessayez.',
+          thread_id: threadId,
+        });
+      }
+      finish();
+    },
+  });
+
+  return new Response(stream, { status: 200, headers: sseHeaders() });
+}
+
+async function handleChatSend(req, admin, rawThreadId, url) {
   const auth = await authenticate(req, admin);
   if (auth.error) return auth.error;
   const user = auth.user;
@@ -3486,6 +3620,11 @@ async function handleChatSend(req, admin, rawThreadId) {
   } else {
     thread = await createChatThread(admin, userId, str(body.title) || CHAT_DEFAULT_TITLE);
     if (!thread) return fail(500, 'thread_unavailable', 'Ouverture de la discussion impossible.');
+  }
+
+  // Transport SSE : la réponse est diffusée au fur et à mesure.
+  if (wantsChatStream(req, body, url)) {
+    return await streamChatReply(user, thread, message);
   }
 
   const answer = await askAssistant(userId, message, thread.id);
@@ -3601,7 +3740,7 @@ Deno.serve(async (req) => {
       const action = parts[3] || '';
       if (threadId && (action === 'messages' || action === '')) {
         if (req.method === 'GET') return await handleChatThread(req, admin, url, threadId);
-        if (req.method === 'POST' && action === 'messages') return await handleChatSend(req, admin, threadId);
+        if (req.method === 'POST' && action === 'messages') return await handleChatSend(req, admin, threadId, url);
       }
       if (threadId && action === 'read' && req.method === 'POST') {
         const authRead = await authenticate(req, admin);
@@ -3620,7 +3759,7 @@ Deno.serve(async (req) => {
     }
 
     if (route === 'chat/messages') {
-      if (req.method === 'POST') return await handleChatSend(req, admin, '');
+      if (req.method === 'POST') return await handleChatSend(req, admin, '', url);
       if (req.method === 'GET') {
         const wanted = str(url.searchParams.get('thread_id') || url.searchParams.get('conversation_id'));
         if (!wanted) return fail(422, 'missing_thread', 'Indiquez ?thread_id=… ou utilisez GET /chat/threads.');
