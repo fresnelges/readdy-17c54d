@@ -18,7 +18,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import bcrypt from 'https://esm.sh/bcryptjs@2.4.3';
 import md5 from 'https://esm.sh/blueimp-md5@2.19.0';
 
-const API_VERSION = '1.5.0';
+const API_VERSION = '2.0.0';
 const SESSION_DAYS = 30;
 const ROUTES = [
   { method: 'GET', path: '/health', auth: false, desc: 'État de la passerelle et liste des routes.' },
@@ -39,6 +39,20 @@ const ROUTES = [
   { method: 'PATCH', path: '/chat/threads/{id}', auth: true, desc: 'Renomme une discussion (title ou subject) ou marque les messages comme lus (?read=1).' },
   { method: 'DELETE', path: '/chat/threads/{id}', auth: true, desc: 'Retire une discussion de l’historique du compte (suppression logique, sans perte pour les autres).' },
   { method: 'POST', path: '/chat/messages', auth: true, desc: 'Envoi direct d’un message avec thread_id (ou sans identifiant pour démarrer une discussion). Accepte aussi ?stream=1.' },
+  { method: 'POST', path: '/chat/tts', auth: true, desc: 'Lecture audio d’un message de l’assistant. Corps : {message_id}. Renvoie une URL audio HTTPS.' },
+  { method: 'POST', path: '/chat/feedback', auth: true, desc: 'Vote sur un message de l’assistant. Corps : {message_id, rating: up|down}. Un seul vote modifiable par compte.' },
+  { method: 'GET', path: '/catalog/seller', auth: false, desc: 'Page publique d’un vendeur : identité, contacts, catégories réellement utilisées. ?id=…' },
+  { method: 'GET', path: '/catalog/seller/items', auth: false, desc: 'Offres publiées d’un vendeur, filtrables par type et catégorie, avec pagination. ?seller_id=…&category_id=…&type=…&cursor=…' },
+  { method: 'GET', path: '/cart', auth: true, desc: 'Panier courant du compte : lignes, quantités, prix, devise, totaux, blocages et compteur.' },
+  { method: 'POST', path: '/cart/items', auth: true, desc: 'Ajouter une offre achetable au panier. Corps : {type, id, quantity, variant_id?}.' },
+  { method: 'PATCH', path: '/cart/items/{line_id}', auth: true, desc: 'Modifier la quantité d’une ligne du panier.' },
+  { method: 'DELETE', path: '/cart/items/{line_id}', auth: true, desc: 'Retirer une ligne du panier.' },
+  { method: 'POST', path: '/cart/checkout', auth: true, desc: 'Valider le panier avec le parcours du site : stock revérifié, commandes créées, étape de paiement renvoyée.' },
+  { method: 'GET', path: '/me/orders/{id}', auth: true, desc: 'Détail privé d’une commande du compte, avec ses lignes.' },
+  { method: 'GET', path: '/catalog/availability', auth: false, desc: 'Disponibilités réelles d’un logement ou d’une offre réservable. ?type=…&id=…&from=…&to=…' },
+  { method: 'POST', path: '/reservations/quote', auth: false, desc: 'Devis récapitulatif d’une réservation (nuits ou créneau, personnes) sans rien créer.' },
+  { method: 'POST', path: '/reservations', auth: true, desc: 'Confirme une réservation après validation du client. Prix et disponibilité revérifiés, Idempotency-Key acceptée.' },
+  { method: 'GET', path: '/me/reservations/{id}', auth: true, desc: 'Détail privé d’une réservation (logement ou rendez-vous) du compte.' },
   { method: 'POST', path: '/auth/logout', auth: true, desc: 'Révoque le jeton courant.' },
   { method: 'GET', path: '/me', auth: true, desc: 'Profil Zifek complet (sans mot de passe).' },
   { method: 'PATCH', path: '/me', auth: true, desc: 'Met à jour les champs de profil autorisés.' },
@@ -47,7 +61,7 @@ const ROUTES = [
   { method: 'GET', path: '/me/reservations', auth: true, desc: 'Réservations d’hébergement et rendez-vous.' },
   { method: 'GET', path: '/catalog/products', auth: false, desc: 'Produits publiés (recherche + ville + limite).' },
   { method: 'GET', path: '/catalog/search', auth: false, desc: 'Recherche unifiée produits / services / annonces : cartes prêtes pour l’agent.' },
-  { method: 'GET', path: '/catalog/item', auth: false, desc: 'Fiche détaillée pour la modal : ?type=product|service|annonce&id=…' },
+  { method: 'GET', path: '/catalog/item', auth: false, desc: 'Fiche détaillée pour la modal : ?type=produit|service|annonce|logement|offre|evenement&id=… (alias product / hebergement / booking).' },
   { method: 'GET', path: '/catalog/products/{id}', auth: false, desc: 'Détail complet d’un produit (galerie, vendeur, variantes, catégorie).' },
   { method: 'GET', path: '/me/navigation', auth: true, desc: 'Type de compte et menus autorisés (dictés par le backend).' },
   { method: 'GET', path: '/me/apps', auth: true, desc: 'Applications accessibles au compte (AppStore installées + apps personnelles).' },
@@ -77,7 +91,8 @@ const ROUTES = [
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'content-type, authorization, x-zifek-app, x-zifek-version',
+  'Access-Control-Allow-Headers': 'content-type, authorization, x-zifek-app, x-zifek-version, idempotency-key, x-idempotency-key',
+  'Access-Control-Expose-Headers': 'content-type, idempotency-key',
   'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
   'Cache-Control': 'no-store',
 };
@@ -2081,8 +2096,27 @@ async function handleCreateOrder(req, admin) {
 
   const parsed = await buildOrderLines(admin, body.items);
   if (parsed.error) return fail(422, 'invalid_cart', parsed.error);
-  const lines = parsed.lines;
 
+  const result = await createOrdersFromLines(admin, user, parsed.lines, body);
+  if (result.fail) return result.fail;
+  return json({
+    success: true,
+    data: { orders: result.orders, total: result.total },
+    meta: {
+      version: API_VERSION,
+      source: 'commande + details_commande + product_items',
+      rule: 'Stock décrémenté de façon conditionnelle : aucune vente au-delà du stock disponible.',
+    },
+  }, 201);
+}
+
+/**
+ * Crée les commandes réelles à partir de lignes déjà validées.
+ * Utilisée par POST /me/orders ET par POST /cart/checkout : un seul
+ * chemin d’écriture, donc les mêmes contrôles de stock et la même
+ * notification au marchand.
+ */
+async function createOrdersFromLines(admin, user, lines, body) {
   const buyerName = str(body.name) || user.name || user.nomcommerce || 'Client';
   const buyerEmail = str(body.email) || str(user.email);
   const buyerPhone = str(body.phone) || str(user.telephone);
@@ -2106,7 +2140,7 @@ async function handleCreateOrder(req, admin) {
       for (const entry of decremented) {
         await admin.from('product_items').update({ stock: entry.stock }).eq('id', entry.id);
       }
-      return fail(409, 'stock_conflict', `Le stock de ${line.name} a changé entre-temps. Actualisez le panier.`);
+      return { fail: fail(409, 'stock_conflict', `Le stock de ${line.name} a changé entre-temps. Actualisez le panier.`) };
     }
     decremented.push({ id: line.product_id, stock: line.stock });
   }
@@ -2215,20 +2249,12 @@ async function handleCreateOrder(req, admin) {
       });
     }
 
-    return json({
-      success: true,
-      data: { orders, total: orders.reduce((sum, order) => sum + order.total, 0) },
-      meta: {
-        version: API_VERSION,
-        source: 'commande + details_commande + product_items',
-        rule: 'Stock décrémenté de façon conditionnelle : aucune vente au-delà du stock disponible.',
-      },
-    }, 201);
+    return { fail: null, orders, total: orders.reduce((sum, order) => sum + order.total, 0) };
   } catch (error) {
     for (const entry of decremented) {
       await admin.from('product_items').update({ stock: entry.stock }).eq('id', entry.id);
     }
-    return fail(500, 'order_failed', 'Commande impossible : ' + (error instanceof Error ? error.message : 'erreur inconnue'));
+    return { fail: fail(500, 'order_failed', 'Commande impossible : ' + (error instanceof Error ? error.message : 'erreur inconnue')) };
   }
 }
 
@@ -2850,6 +2876,7 @@ async function productModal(admin, id) {
 
   const media = Array.isArray(row.media) ? row.media : [];
   const gallery = media.map((entry) => (entry && typeof entry.url === 'string' ? entry.url : null)).filter(Boolean);
+  const photos = photoList(gallery);
   const sale = row.discount_enabled === true && row.discount_price != null ? Number(row.discount_price) : null;
   const price = sale != null ? sale : (row.price == null ? null : Number(row.price));
   const before = sale != null && row.price != null ? Number(row.price) : null;
@@ -2858,12 +2885,16 @@ async function productModal(admin, id) {
 
   return {
     payload: {
-      type: 'product',
+      type: 'produit',
+      resource_type: 'product',
+      legacy_type: 'product',
       id: Number(row.id),
       title: row.name ?? null,
       subtitle: cat || (row.product_type === 'digital' ? 'Produit numérique' : 'Produit'),
       image: gallery[0] || null,
       gallery,
+      photos,
+      photo_count: photos.length,
       price,
       price_before_discount: before,
       price_label: priceLabel(price, currency),
@@ -2928,15 +2959,19 @@ async function serviceModal(admin, id) {
   const currency = (seller && seller.monnaie) || 'MAD';
   const price = row.prix == null ? null : Number(row.prix);
   const gallery = withoutEmpty([row.product_image, row.video]);
+  const photos = photoList([row.product_image]);
 
   return {
     payload: {
       type: 'service',
+      resource_type: 'service',
       id: Number(row.id),
       title: row.titre ?? null,
       subtitle: row.typeservice || 'Service',
       image: row.product_image || null,
       gallery,
+      photos,
+      photo_count: photos.length,
       price,
       price_before_discount: null,
       price_label: priceLabel(price, currency),
@@ -2979,17 +3014,27 @@ async function annonceModal(admin, id) {
   const currency = (seller && seller.monnaie) || 'MAD';
   const parsedPrice = row.prix == null || String(row.prix).trim() === '' ? null : Number(String(row.prix).replace(/[^0-9.,-]/g, '').replace(',', '.'));
   const price = parsedPrice != null && Number.isFinite(parsedPrice) ? parsedPrice : null;
-  const gallery = withoutEmpty([row.image, row.video]);
+  const { data: extraPhotos } = await admin
+    .from('annonces_images')
+    .select('image')
+    .eq('idannonce', id)
+    .order('id', { ascending: true });
+  const photos = photoList([row.image, ...((extraPhotos || []).map((entry) => entry.image))]);
+  const gallery = photos.map((photo) => photo.url);
   const period = row.date_debut && row.date_fin ? `${row.date_debut} → ${row.date_fin}` : row.date_debut || row.date_fin || null;
 
   return {
     payload: {
       type: 'annonce',
+      resource_type: 'annonce',
       id: Number(row.id),
       title: row.titre ?? null,
       subtitle: row.type || 'Annonce',
-      image: row.image || null,
+      image: gallery[0] || null,
       gallery,
+      photos,
+      photo_count: photos.length,
+      videos: withoutEmpty([row.video]),
       price,
       price_before_discount: null,
       price_label: priceLabel(price, currency),
@@ -3032,12 +3077,29 @@ const MODAL_TYPES = {
   services: 'service',
   annonce: 'annonce',
   annonces: 'annonce',
+  logement: 'logement',
+  logements: 'logement',
+  hebergement: 'logement',
+  hebergements: 'logement',
+  accommodation: 'logement',
+  offre: 'offre',
+  offres: 'offre',
+  booking: 'offre',
+  reservable: 'offre',
+  evenement: 'evenement',
+  evenements: 'evenement',
+  event: 'evenement',
+  events: 'evenement',
 };
 
 async function handleCatalogItem(admin, url, forcedType, forcedId) {
   const rawType = forcedType || str(url.searchParams.get('type') || url.searchParams.get('resource_type'));
   const kind = MODAL_TYPES[rawType.toLowerCase()];
-  if (!kind) return fail(422, 'invalid_type', 'type doit valoir product, service ou annonce.');
+  if (!kind) {
+    return fail(422, 'invalid_type', 'type doit valoir produit, service, annonce, logement, offre ou evenement.', {
+      allowed_types: ['produit', 'service', 'annonce', 'logement', 'offre', 'evenement'],
+    });
+  }
 
   const id = num(forcedId != null && forcedId !== '' ? forcedId : (url.searchParams.get('id') || url.searchParams.get('resource_id')));
   if (id == null || id <= 0) return fail(422, 'invalid_id', 'Identifiant manquant : ?id=123.');
@@ -3045,6 +3107,9 @@ async function handleCatalogItem(admin, url, forcedType, forcedId) {
   let result;
   if (kind === 'product') result = await productModal(admin, id);
   else if (kind === 'service') result = await serviceModal(admin, id);
+  else if (kind === 'logement') result = await logementModal(admin, id);
+  else if (kind === 'offre') result = await offreModal(admin, id);
+  else if (kind === 'evenement') result = await evenementModal(admin, id);
   else result = await annonceModal(admin, id);
   if (result.fail) return result.fail;
 
@@ -3056,10 +3121,11 @@ async function handleCatalogItem(admin, url, forcedType, forcedId) {
       source: result.payload.source,
       schema: DETAIL_SCHEMA,
       structure: {
-        card: ['type', 'id', 'title', 'subtitle', 'image', 'price_label', 'badge', 'location'],
-        modal: ['image + gallery', 'title', 'subtitle', 'badge', 'price_label (+ price_before_label)', 'location', 'sections[]', 'description', 'seller', 'actions[]'],
+        types: ['produit', 'service', 'annonce', 'logement', 'offre', 'evenement'],
+        card: ['type', 'id', 'title', 'subtitle', 'thumbnail_url', 'price_label', 'badge', 'seller', 'detail_endpoint'],
+        modal: ['image + gallery + photos', 'title', 'subtitle', 'badge', 'price_label (+ price_before_label)', 'location', 'sections[]', 'description', 'seller', 'variants', 'availability', 'actions[]'],
         sections: 'Liste { label, value } déjà prête à afficher, sans logique métier côté application.',
-        actions: 'kind = cart | tel | link | route | share : l’application choisit seulement l’icône et le geste.',
+        actions: 'kind = cart | reserve | tel | link | route | share : l’application choisit seulement l’icône et le geste.',
         rule: 'La carte ne porte que type + id : la modal recharge cette fiche pour rester à jour (prix, stock, vendeur).',
       },
     },
@@ -3094,17 +3160,19 @@ async function handleCatalogSearch(admin, url) {
       const price = sale != null ? sale : (row.price == null ? null : Number(row.price));
       const stock = row.stock == null ? null : Number(row.stock);
       items.push({
-        type: 'product',
+        type: 'produit',
         id: Number(row.id),
         title: row.name ?? null,
         subtitle: stripHtml(row.description).slice(0, 120) || null,
         image: cover,
+        thumbnail_url: cover,
         price,
         price_label: priceLabel(price, row.currency || 'MAD'),
         currency: row.currency ?? null,
         badge: stock == null ? null : stock > 0 ? 'En stock' : 'Rupture de stock',
         location: { ville: row.ville ?? null, pays: row.pays ?? null },
-        detail_endpoint: '/catalog/item?type=product&id=' + Number(row.id),
+        detail_endpoint: { route: 'catalog/item', type: 'produit', id: Number(row.id) },
+        endpoint: '/catalog/item?type=produit&id=' + Number(row.id),
       });
     });
   }
@@ -3131,7 +3199,8 @@ async function handleCatalogSearch(admin, url) {
         currency: null,
         badge: row.typeservice || 'Service',
         location: { ville: row.ville ?? null, pays: row.pays ?? null },
-        detail_endpoint: '/catalog/item?type=service&id=' + Number(row.id),
+        detail_endpoint: { route: 'catalog/item', type: 'service', id: Number(row.id) },
+        endpoint: '/catalog/item?type=service&id=' + Number(row.id),
       });
     });
   }
@@ -3161,7 +3230,8 @@ async function handleCatalogSearch(admin, url) {
         currency: null,
         badge: row.is_boost === true ? 'Mise en avant' : (row.type || 'Annonce'),
         location: { ville: row.ville ?? null, pays: row.pays ?? null },
-        detail_endpoint: '/catalog/item?type=annonce&id=' + Number(row.id),
+        detail_endpoint: { route: 'catalog/item', type: 'annonce', id: Number(row.id) },
+        endpoint: '/catalog/item?type=annonce&id=' + Number(row.id),
       });
     });
   }
@@ -3199,8 +3269,8 @@ function chatRole(authorType) {
   return ['ai', 'assistant', 'agent', 'bot'].includes(value) ? 'assistant' : 'user';
 }
 
-function chatMessageView(row) {
-  const cards = Array.isArray(row.attachments) ? row.attachments : [];
+function chatMessageView(row, feedbackRating) {
+  const cards = cardsFromStored(row.attachments);
   const text = row.body == null ? '' : String(row.body);
   return {
     id: Number(row.id),
@@ -3213,6 +3283,8 @@ function chatMessageView(row) {
     text,
     cards,
     attachments: cards,
+    feedback: feedbackRating ? { rating: feedbackRating } : null,
+    feedback_rating: feedbackRating || null,
     created_at: row.created_at ?? null,
   };
 }
@@ -3283,8 +3355,9 @@ async function createChatThread(admin, userId, title) {
   return data;
 }
 
-/** Derniers messages d'un fil, du plus ancien au plus récent. */
-async function chatMessagesOf(admin, conversationId, limit) {
+/** Derniers messages d'un fil, du plus ancien au plus récent.
+ *  Le vote du compte (up/down) est joint pour restaurer l’état des boutons. */
+async function chatMessagesOf(admin, conversationId, limit, userId) {
   const { data, error } = await admin
     .from('core_conversation_messages')
     .select('id, conversation_id, author_type, author_name, body, attachments, created_at')
@@ -3292,7 +3365,26 @@ async function chatMessagesOf(admin, conversationId, limit) {
     .order('created_at', { ascending: false })
     .limit(limit);
   if (error) return { error: error.message };
-  return { messages: ((data || [])).reverse().map(chatMessageView) };
+  const rows = ((data || [])).reverse();
+
+  const ratings = new Map();
+  if (userId) {
+    const ids = rows.map((row) => Number(row.id)).filter((id) => Number.isFinite(id));
+    if (ids.length > 0) {
+      try {
+        const { data: votes } = await admin
+          .from('zifek_mobile_message_feedback')
+          .select('message_id, rating')
+          .eq('user_id', Number(userId))
+          .in('message_id', ids);
+        ((votes || [])).forEach((vote) => ratings.set(Number(vote.message_id), vote.rating));
+      } catch {
+        /* votes indisponibles : l’historique reste lisible */
+      }
+    }
+  }
+
+  return { messages: rows.map((row) => chatMessageView(row, ratings.get(Number(row.id)))) };
 }
 
 /** Ajoute l'aperçu et le nombre de messages à chaque fil. */
@@ -3406,7 +3498,7 @@ async function handleChatThread(req, admin, url, rawId) {
   }
 
   const limit = Math.min(Math.max(num(url.searchParams.get('limit')) ?? 100, 1), 200);
-  const result = await chatMessagesOf(admin, thread.id, limit);
+  const result = await chatMessagesOf(admin, thread.id, limit, userId);
   if (result.error) return fail(500, 'messages_unavailable', 'Messages indisponibles : ' + result.error);
 
   return json({
@@ -3574,12 +3666,66 @@ async function streamChatReply(user, thread, message) {
       }
 
       const reader = upstream.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+
+      /* Les événements sont relus un par un : start, delta et error sont
+         relayés à l’identique ; card et done reçoivent le format mobile
+         (type + id + detail_endpoint + vendeur). */
+      const passThrough = (block) => {
+        if (closed) return;
+        try {
+          controller.enqueue(encoder.encode(block + '\n\n'));
+        } catch {
+          closed = true;
+        }
+      };
+
+      const flushBlock = (block) => {
+        if (!block.trim()) return;
+        const lines = block.split('\n');
+        let eventName = 'message';
+        const dataLines = [];
+        lines.forEach((line) => {
+          if (line.startsWith('event:')) eventName = line.slice(6).trim();
+          else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
+        });
+        const rawData = dataLines.join('\n');
+        let payload = null;
+        try {
+          payload = rawData ? JSON.parse(rawData) : null;
+        } catch {
+          payload = null;
+        }
+
+        if (eventName === 'card') {
+          const card = cardFromStored(payload);
+          if (card) send('card', card);
+          return;
+        }
+        if (eventName === 'done' && payload && typeof payload === 'object') {
+          const cards = cardsFromStored(payload.resources);
+          send('done', { ...payload, cards, resources: cards });
+          return;
+        }
+        passThrough(block);
+      };
+
       try {
         for (;;) {
           const chunk = await reader.read();
           if (chunk.done) break;
-          if (chunk.value) controller.enqueue(chunk.value);
+          buffer += decoder.decode(chunk.value, { stream: true });
+          let index = buffer.indexOf('\n\n');
+          while (index >= 0) {
+            const block = buffer.slice(0, index);
+            buffer = buffer.slice(index + 2);
+            flushBlock(block);
+            index = buffer.indexOf('\n\n');
+          }
         }
+        buffer += decoder.decode();
+        if (buffer.trim()) flushBlock(buffer);
       } catch {
         send('error', {
           code: 'stream_interrupted',
@@ -3638,9 +3784,10 @@ async function handleChatSend(req, admin, rawThreadId, url) {
 
   const conversationId = answer.conversationId && answer.conversationId > 0 ? answer.conversationId : Number(thread.id);
   const refreshed = await chatThreadOwned(admin, userId, conversationId);
-  const result = await chatMessagesOf(admin, conversationId, 200);
+  const result = await chatMessagesOf(admin, conversationId, 200, userId);
   const messages = result.messages || [];
   const finalThread = refreshed || thread;
+  const mobileCards = (answer.cards || []).map(cardFromStored).filter(Boolean);
 
   return json({
     success: true,
@@ -3649,8 +3796,8 @@ async function handleChatSend(req, admin, rawThreadId, url) {
       thread_id: conversationId,
       conversation_id: conversationId,
       message: answer.reply,
-      reply: { role: 'assistant', content: answer.reply, cards: answer.cards },
-      cards: answer.cards,
+      reply: { role: 'assistant', content: answer.reply, cards: mobileCards },
+      cards: mobileCards,
       messages,
     },
     meta: {
@@ -3660,6 +3807,1616 @@ async function handleChatSend(req, admin, rawThreadId, url) {
       rule: 'La réponse vient du moteur IA du site ; le message du client et la réponse sont enregistrés côté serveur, pas dans l’application.',
     },
   }, 201);
+}
+
+/* ── Cartes unifiées de l’application ────────────────────────────
+ *
+ * Une carte ne porte que : type + id + ce qu’il faut pour l’afficher.
+ * La modal recharge ensuite /catalog/item pour rester à jour.
+ * Types exposés à Flutter : produit · service · annonce · logement ·
+ * offre (réservable) · evenement.
+ */
+
+const CARD_TYPES = ['produit', 'service', 'annonce', 'logement', 'offre', 'evenement'];
+
+const CARD_TYPE_LABEL = {
+  produit: 'Produit',
+  service: 'Service',
+  annonce: 'Annonce',
+  logement: 'Logement',
+  offre: 'Offre réservable',
+  evenement: 'Événement',
+};
+
+function mobileTypeOf(raw) {
+  const value = String(raw || '').trim().toLowerCase();
+  if (['product', 'produit', 'produits'].includes(value)) return 'produit';
+  if (['service', 'services', 'prestation'].includes(value)) return 'service';
+  if (['annonce', 'annonces', 'ad'].includes(value)) return 'annonce';
+  if (['logement', 'logements', 'hebergement', 'hebergements', 'accommodation'].includes(value)) return 'logement';
+  if (['offre', 'offres', 'booking', 'reservable', 'reservation'].includes(value)) return 'offre';
+  if (['event', 'evenement', 'evenements', 'events'].includes(value)) return 'evenement';
+  return null;
+}
+
+function isoDate(value) {
+  const text = String(value || '').trim();
+  if (!text) return null;
+  const d = new Date(text.length <= 10 ? text + 'T00:00:00Z' : text);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString().slice(0, 10);
+}
+
+function daysBetween(fromIso, toIso) {
+  if (!fromIso || !toIso) return null;
+  const a = new Date(fromIso + 'T00:00:00Z').getTime();
+  const b = new Date(toIso + 'T00:00:00Z').getTime();
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return null;
+  return Math.round((b - a) / 86400000);
+}
+
+function todayIso() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function sellerFromEngineCard(raw) {
+  const boutique = raw && raw.boutique && typeof raw.boutique === 'object' ? raw.boutique : null;
+  const id = num(raw && (raw.seller_id != null ? raw.seller_id : (boutique && boutique.id)));
+  const name = str(raw && raw.seller_name) || str(boutique && boutique.name) || null;
+  if (id == null && !name) return null;
+  return { id: id == null ? null : Number(id), name };
+}
+
+/** Carte déjà enregistrée par le moteur (attachments) → carte mobile. */
+function cardFromStored(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const type = mobileTypeOf(raw.type) || mobileTypeOf(raw.resource_type);
+  const id = num(raw.id);
+  if (!type || id == null || id <= 0) return null;
+  const media = Array.isArray(raw.media) ? raw.media : [];
+  const gallery = media
+    .map((entry) => str(entry && typeof entry === 'object' ? entry.url : entry))
+    .filter(Boolean);
+  const image = str(raw.image) || gallery[0] || null;
+  const price = num(raw.price);
+  const currency = str(raw.currency) || null;
+  const seller = sellerFromEngineCard(raw);
+  return {
+    type,
+    id: Number(id),
+    title: str(raw.name) || str(raw.title) || null,
+    subtitle: str(raw.category) || null,
+    thumbnail_url: image,
+    image_count: gallery.length || (image ? 1 : 0),
+    price,
+    price_label: priceLabel(price, currency),
+    price_unit: str(raw.price_unit) || null,
+    currency,
+    badge: CARD_TYPE_LABEL[type] || null,
+    available: raw.price_available !== false,
+    seller,
+    seller_id: seller ? seller.id : null,
+    seller_name: seller ? seller.name : null,
+    detail_endpoint: { route: 'catalog/item', type, id: Number(id) },
+    endpoint: '/catalog/item?type=' + type + '&id=' + Number(id),
+  };
+}
+
+function cardsFromStored(raw) {
+  if (!Array.isArray(raw)) return [];
+  return raw.map(cardFromStored).filter(Boolean);
+}
+
+function cardFromCover(type, id, title, subtitle, image, price, currency, badge, seller) {
+  return {
+    type,
+    id: Number(id),
+    title: title || null,
+    subtitle: subtitle || null,
+    thumbnail_url: image || null,
+    image_count: image ? 1 : 0,
+    price: price == null ? null : Number(price),
+    price_label: priceLabel(price, currency),
+    price_unit: null,
+    currency: currency || null,
+    badge: badge || CARD_TYPE_LABEL[type] || null,
+    available: true,
+    seller: seller || null,
+    seller_id: seller ? seller.id : null,
+    seller_name: seller ? seller.name : null,
+    detail_endpoint: { route: 'catalog/item', type, id: Number(id) },
+    endpoint: '/catalog/item?type=' + type + '&id=' + Number(id),
+  };
+}
+
+/* ── Photos : toutes les images publiques d’une fiche ──────────── */
+
+function photoList(urls) {
+  const seen = new Set();
+  const photos = [];
+  (urls || []).forEach((entry) => {
+    const url = str(entry && typeof entry === 'object' ? entry.url : entry);
+    if (!url || seen.has(url)) return;
+    seen.add(url);
+    photos.push({ url, alt: str(entry && typeof entry === 'object' ? entry.alt : '') || null });
+  });
+  return photos;
+}
+
+function firstUrl(photos) {
+  return photos.length > 0 ? photos[0].url : null;
+}
+
+/* ── Fiche logement ───────────────────────────────────────────── */
+
+async function logementPhotos(admin, property) {
+  const { data: media } = await admin
+    .from('hebergement_media')
+    .select('url, type, caption, sort_order, is_cover')
+    .eq('property_id', Number(property.id))
+    .order('sort_order', { ascending: true })
+    .order('id', { ascending: true });
+  const rows = (media || []).filter((row) => !str(row.type) || str(row.type).toLowerCase() === 'image');
+  const entries = rows.map((row) => ({ url: str(row.url), alt: str(row.caption) || null }));
+  if (str(property.cover_image)) entries.unshift({ url: str(property.cover_image), alt: str(property.name) || null });
+  return photoList(entries);
+}
+
+async function logementModal(admin, id) {
+  const { data: row, error } = await admin.from('hebergement_properties').select('*').eq('id', id).maybeSingle();
+  if (error) return { fail: fail(500, 'logement_unavailable', 'Lecture du logement impossible : ' + error.message) };
+  if (!row) return { fail: fail(404, 'logement_not_found', 'Ce logement n’existe plus.') };
+
+  const [photos, seller, unitsRes, resaRes] = await Promise.all([
+    logementPhotos(admin, row),
+    sellerCard(admin, row.merchant_id != null ? row.merchant_id : row.owner_id),
+    admin.from('hebergement_units').select('id, name, type, capacity, beds, bathrooms, price, status, published').eq('property_id', Number(row.id)),
+    admin
+      .from('hebergement_reservations')
+      .select('check_in, check_out, status')
+      .eq('property_id', Number(row.id))
+      .gte('check_out', todayIso())
+      .limit(200),
+  ]);
+
+  const currency = str(row.currency) || (seller && seller.monnaie) || 'MAD';
+  const rawPrice = num(row.price);
+  const price = rawPrice != null && rawPrice > 0 ? rawPrice : null;
+  const published = row.published !== false && str(row.status) !== 'inactive';
+  const today = todayIso();
+  const booked = (resaRes && resaRes.data ? resaRes.data : [])
+    .filter((resa) => String(resa.status || '').toLowerCase() !== 'cancelled')
+    .map((resa) => ({ from: isoDate(resa.check_in), to: isoDate(resa.check_out) }))
+    .filter((range) => range.from && range.to && range.to >= today);
+
+  return {
+    payload: {
+      type: 'logement',
+      resource_type: 'hebergement',
+      id: Number(row.id),
+      title: row.name ?? null,
+      subtitle: str(row.type) || 'Logement',
+      image: firstUrl(photos),
+      gallery: photos.map((photo) => photo.url),
+      photos,
+      photo_count: photos.length,
+      price,
+      price_before_discount: null,
+      price_label: priceLabel(price, currency),
+      price_before_label: null,
+      price_note: price == null ? 'Tarif à confirmer avec le vendeur' : null,
+      currency,
+      badge: published ? 'Disponible à la réservation' : 'Non publié',
+      available: published,
+      location: { ville: row.city ?? null, pays: row.country ?? null, region: row.region ?? null, adresse: row.address ?? null },
+      description: stripHtml(row.description),
+      description_html: row.description ?? null,
+      sections: withoutEmpty([
+        detailSection('Type', row.type),
+        detailSection('Capacité', row.capacity == null ? null : row.capacity + ' personne(s)'),
+        detailSection('Chambres', row.bed_count),
+        detailSection('Salles de bain', row.bathroom_count),
+        detailSection('Ville', row.city),
+        detailSection('Région', row.region),
+        detailSection('Pays', row.country),
+        detailSection('Adresse', row.address),
+        detailSection('Mode de réservation', row.booking_mode),
+      ]),
+      capacity: row.capacity == null ? null : Number(row.capacity),
+      variants: ((unitsRes && unitsRes.data) || []).map((unit) => ({
+        id: Number(unit.id),
+        nom: unit.name ?? null,
+        options: [str(unit.type), unit.capacity == null ? null : unit.capacity + ' pers.'].filter(Boolean),
+        prix: unit.price == null ? null : Number(unit.price),
+      })),
+      skus: [],
+      availability: {
+        checked: false,
+        endpoint: '/catalog/availability?type=logement&id=' + Number(row.id),
+        booked_ranges: booked,
+      },
+      seller,
+      actions: withoutEmpty([
+        published
+          ? { key: 'reserve', label: 'Réserver ce logement', kind: 'reserve', type: 'logement', id: Number(row.id), requires: ['from', 'to', 'guests'] }
+          : null,
+        seller && seller.telephone ? { key: 'call', label: 'Appeler', kind: 'tel', value: seller.telephone } : null,
+        seller && seller.whatsapp
+          ? { key: 'whatsapp', label: 'WhatsApp', kind: 'link', value: 'https://wa.me/' + String(seller.whatsapp).replace(/[^0-9]/g, '') }
+          : null,
+        { key: 'share', label: 'Partager', kind: 'share', value: 'hebergement/' + Number(row.id) },
+      ]),
+      raw: { status: row.status ?? null, booking_mode: row.booking_mode ?? null, merchant_id: row.merchant_id ?? null },
+      source: 'hebergement_properties + hebergement_media',
+    },
+  };
+}
+
+/* ── Fiche offre réservable (rendez-vous / prestation) ────────── */
+
+async function offreModal(admin, id) {
+  const { data: row, error } = await admin.from('booking_services').select('*').eq('id', id).maybeSingle();
+  if (error) return { fail: fail(500, 'offre_unavailable', 'Lecture de l’offre impossible : ' + error.message) };
+  if (!row) return { fail: fail(404, 'offre_not_found', 'Cette offre n’existe plus.') };
+
+  const seller = await sellerCard(admin, row.owner);
+  const currency = str(row.currency) || (seller && seller.monnaie) || 'MAD';
+  const rawPrice = num(row.price);
+  const price = rawPrice != null && rawPrice > 0 ? rawPrice : null;
+  const photos = photoList([row.image]);
+  const active = Number(row.statut ?? 1) !== 0;
+
+  return {
+    payload: {
+      type: 'offre',
+      resource_type: 'offre_reservable',
+      id: Number(row.id),
+      title: row.service_name ?? null,
+      subtitle: str(row.booking_kind) === 'service' ? 'Rendez-vous' : (str(row.location) || 'Offre réservable'),
+      image: firstUrl(photos),
+      gallery: photos.map((photo) => photo.url),
+      photos,
+      photo_count: photos.length,
+      price,
+      price_before_discount: null,
+      price_label: priceLabel(price, currency),
+      price_before_label: null,
+      price_note: price == null ? 'Tarif à confirmer avec le vendeur' : null,
+      currency,
+      badge: active ? 'Réservable' : 'Indisponible',
+      available: active,
+      location: { ville: seller ? seller.ville : null, pays: seller ? seller.pays : null, lieu: row.location ?? null },
+      description: stripHtml(row.description),
+      description_html: row.description ?? null,
+      sections: withoutEmpty([
+        detailSection('Durée', row.duration == null ? null : row.duration + ' minutes'),
+        detailSection('Lieu', row.location),
+        detailSection('Type', row.booking_kind),
+        detailSection('Lien de réservation', row.calendly_link),
+      ]),
+      variants: [],
+      skus: [],
+      availability: {
+        checked: false,
+        endpoint: '/catalog/availability?type=offre&id=' + Number(row.id),
+      },
+      seller,
+      actions: withoutEmpty([
+        active
+          ? { key: 'reserve', label: 'Choisir un créneau', kind: 'reserve', type: 'offre', id: Number(row.id), requires: ['date', 'time'] }
+          : null,
+        seller && seller.telephone ? { key: 'call', label: 'Appeler', kind: 'tel', value: seller.telephone } : null,
+        row.calendly_link ? { key: 'open', label: 'Ouvrir le calendrier', kind: 'link', value: row.calendly_link } : null,
+      ]),
+      raw: { booking_kind: row.booking_kind ?? null, source_id: row.source_id ?? null, duration: row.duration ?? null },
+      source: 'booking_services',
+    },
+  };
+}
+
+/* ── Fiche événement (offre réservable publiée par le site) ───── */
+
+function eventPhotos(row) {
+  const entries = [{ url: str(row.cover_image), alt: str(row.title) || null }];
+  const images = row.images;
+  if (Array.isArray(images)) {
+    images.forEach((entry) => entries.push({ url: str(entry && typeof entry === 'object' ? entry.url : entry), alt: null }));
+  }
+  return photoList(entries);
+}
+
+async function evenementModal(admin, id) {
+  const { data: row, error } = await admin.from('events').select('*').eq('id', id).maybeSingle();
+  if (error) return { fail: fail(500, 'evenement_unavailable', 'Lecture de l’événement impossible : ' + error.message) };
+  if (!row) return { fail: fail(404, 'evenement_not_found', 'Cet événement n’existe plus.') };
+
+  const seller = await sellerCard(admin, row.id_user);
+  const currency = str(row.currency) || (seller && seller.monnaie) || 'MAD';
+  const rawPrice = num(row.price);
+  const price = rawPrice != null ? rawPrice : null;
+  const photos = eventPhotos(row);
+  const open = row.registration_open !== false && str(row.status).toLowerCase() !== 'cancelled';
+
+  return {
+    payload: {
+      type: 'evenement',
+      resource_type: 'event',
+      id: Number(row.id),
+      title: row.title ?? null,
+      subtitle: 'Événement',
+      image: firstUrl(photos),
+      gallery: photos.map((photo) => photo.url),
+      photos,
+      photo_count: photos.length,
+      price,
+      price_before_discount: null,
+      price_label: priceLabel(price, currency),
+      price_before_label: null,
+      currency,
+      badge: open ? 'Inscription ouverte' : 'Inscription fermée',
+      available: open,
+      location: { ville: row.location ?? null, pays: null },
+      description: stripHtml(row.description),
+      description_html: row.description ?? null,
+      sections: withoutEmpty([
+        detailSection('Début', row.start_datetime),
+        detailSection('Fin', row.end_datetime),
+        detailSection('Lieu', row.location),
+        detailSection('Capacité', row.capacity),
+        detailSection('Code', row.code),
+      ]),
+      variants: [],
+      skus: [],
+      seller,
+      actions: withoutEmpty([
+        { key: 'open_event', label: 'Ouvrir la page de l’événement', kind: 'route', value: 'events/' + Number(row.id) },
+        seller && seller.telephone ? { key: 'call', label: 'Appeler', kind: 'tel', value: seller.telephone } : null,
+      ]),
+      raw: { status: row.status ?? null, registration_open: row.registration_open ?? null },
+      source: 'events',
+    },
+  };
+}
+
+/* ── Page publique d’un vendeur ───────────────────────────────── */
+
+function rowLabel(row) {
+  if (!row) return null;
+  return str(row.nom) || str(row.name) || str(row.titre) || str(row.title) || str(row.libelle) || null;
+}
+
+async function categoryLabels(admin, ids) {
+  const wanted = [...new Set((ids || []).map((id) => num(id)).filter((id) => id != null && id > 0))];
+  const labels = new Map();
+  if (wanted.length === 0) return labels;
+  const [main, services] = await Promise.all([
+    admin.from('product_categories').select('id, name').in('id', wanted),
+    admin.from('categorieservices').select('*').in('id', wanted),
+  ]);
+  ((main && main.data) || []).forEach((row) => labels.set(Number(row.id), str(row.name) || null));
+  ((services && services.data) || []).forEach((row) => {
+    if (!labels.get(Number(row.id))) labels.set(Number(row.id), rowLabel(row));
+  });
+  return labels;
+}
+
+async function sellerProfile(admin, rawId) {
+  const id = num(rawId);
+  if (id == null || id <= 0) return { fail: fail(422, 'invalid_seller', 'Identifiant vendeur manquant : ?id=123.') };
+  const { data: user } = await admin.from('users').select('*').eq('id', id).maybeSingle();
+  if (!user) return { fail: fail(404, 'seller_not_found', 'Ce vendeur n’existe pas.') };
+
+  const [productsRes, servicesRes, annoncesRes, logementsRes] = await Promise.all([
+    admin.from('product_items').select('id, category_id').eq('idcommerce', id).eq('status', 'active').limit(500),
+    admin.from('services').select('id, categorie_id').or('owner.eq.' + id + ',idvendeur.eq.' + id).limit(500),
+    admin.from('annonce').select('id, idcategorie, idcategorie_parent').eq('idvendeur', id).limit(500),
+    admin.from('hebergement_properties').select('id').or('merchant_id.eq.' + id + ',owner_id.eq.' + id).eq('published', true).limit(500),
+  ]);
+
+  const productCats = ((productsRes && productsRes.data) || []).map((row) => num(row.category_id)).filter((v) => v);
+  const serviceCats = ((servicesRes && servicesRes.data) || []).map((row) => num(row.categorie_id)).filter((v) => v);
+  const annonceCats = ((annoncesRes && annoncesRes.data) || []).map((row) => num(row.idcategorie_parent) || num(row.idcategorie)).filter((v) => v);
+  const labels = await categoryLabels(admin, [...productCats, ...serviceCats, ...annonceCats]);
+
+  const tally = new Map();
+  const addCat = (categoryId, source) => {
+    if (categoryId == null) return;
+    const key = source + ':' + categoryId;
+    const current = tally.get(key) || { id: categoryId, name: labels.get(categoryId) || null, source, count: 0 };
+    current.count += 1;
+    tally.set(key, current);
+  };
+  productCats.forEach((categoryId) => addCat(categoryId, 'produit'));
+  serviceCats.forEach((categoryId) => addCat(categoryId, 'service'));
+  annonceCats.forEach((categoryId) => addCat(categoryId, 'annonce'));
+
+  const seller = await sellerCard(admin, id);
+  const counts = {
+    produits: ((productsRes && productsRes.data) || []).length,
+    services: ((servicesRes && servicesRes.data) || []).length,
+    annonces: ((annoncesRes && annoncesRes.data) || []).length,
+    logements: ((logementsRes && logementsRes.data) || []).length,
+  };
+  counts.total = counts.produits + counts.services + counts.annonces + counts.logements;
+
+  return {
+    payload: {
+      id: Number(user.id),
+      name: seller ? seller.nom : null,
+      user_name: user.user_name ?? null,
+      logo: str(user.image) || str(user.imageaboutus) || null,
+      cover: str(user.imageaboutus) || str(user.image) || null,
+      description: stripHtml(user.description || user.aboutus),
+      ville: user.Ville ?? null,
+      pays: user.Pays ?? null,
+      quartier: user.Quartier ?? null,
+      adresse: user.adresse ?? null,
+      telephone: user.telephone ?? null,
+      whatsapp: user.whatsapp ?? user.telephone ?? null,
+      email: user.email ?? null,
+      site: user.user_name ? 'https://' + String(user.user_name) + '.zifek.fr' : null,
+      horaires: user.horaires ?? null,
+      currency: user.monaie ?? 'MAD',
+      categories: [...tally.values()].sort((a, b) => b.count - a.count),
+      counts,
+      items_endpoint: '/catalog/seller/items?seller_id=' + Number(user.id),
+      public: true,
+    },
+  };
+}
+
+/** Cartes d’un vendeur, construites depuis ses tables métier réelles. */
+async function sellerItems(admin, url) {
+  const sellerId = num(url.searchParams.get('seller_id') || url.searchParams.get('id'));
+  if (sellerId == null || sellerId <= 0) return fail(422, 'invalid_seller', 'Indiquez ?seller_id=… .');
+
+  const requestedType = str(url.searchParams.get('type'));
+  const wantType = requestedType ? mobileTypeOf(requestedType) : null;
+  if (requestedType && !wantType) return fail(422, 'invalid_type', 'type doit valoir produit, service, annonce, logement ou offre.');
+  const categoryId = num(url.searchParams.get('category_id'));
+  const limit = Math.min(Math.max(num(url.searchParams.get('limit')) ?? 20, 1), 40);
+  const offset = Math.max(num(url.searchParams.get('cursor')) ?? num(url.searchParams.get('offset')) ?? 0, 0);
+
+  const seller = await sellerCard(admin, sellerId);
+  const cards = [];
+  const includes = (type) => !wantType || wantType === type;
+
+  if (includes('produit')) {
+    let request = admin
+      .from('product_items')
+      .select('id, name, price, currency, stock, media, category_id, discount_enabled, discount_price, created_at')
+      .eq('idcommerce', sellerId)
+      .eq('status', 'active')
+      .order('created_at', { ascending: false })
+      .limit(limit + offset);
+    if (categoryId != null) request = request.eq('category_id', categoryId);
+    const { data } = await request;
+    ((data || [])).forEach((row) => {
+      const media = Array.isArray(row.media) && row.media.length > 0 ? str(row.media[0] && row.media[0].url) : null;
+      const sale = row.discount_enabled === true && row.discount_price != null ? Number(row.discount_price) : null;
+      const price = sale != null ? sale : (row.price == null ? null : Number(row.price));
+      const stock = row.stock == null ? null : Number(row.stock);
+      cards.push({
+        ...cardFromCover('produit', row.id, row.name, null, media, price, row.currency || (seller && seller.monnaie), stock == null ? null : stock > 0 ? 'En stock' : 'Rupture de stock', seller),
+        created_at: row.created_at ?? null,
+        category_id: row.category_id == null ? null : Number(row.category_id),
+      });
+    });
+  }
+
+  if (includes('service')) {
+    const { data } = await admin
+      .from('services')
+      .select('id, titre, prix, product_image, typeservice, categorie_id, ville')
+      .or('owner.eq.' + sellerId + ',idvendeur.eq.' + sellerId)
+      .order('id', { ascending: false })
+      .limit(limit + offset);
+    ((data || [])).forEach((row) => {
+      if (categoryId != null && Number(row.categorie_id) !== categoryId) return;
+      cards.push({
+        ...cardFromCover('service', row.id, row.titre, str(row.typeservice) || null, str(row.product_image) || null, num(row.prix), seller && seller.monnaie, 'Service', seller),
+        category_id: row.categorie_id == null ? null : Number(row.categorie_id),
+      });
+    });
+  }
+
+  if (includes('annonce')) {
+    const { data } = await admin
+      .from('annonce')
+      .select('id, titre, prix, image, type, idcategorie, idcategorie_parent, is_boost')
+      .eq('idvendeur', sellerId)
+      .order('id', { ascending: false })
+      .limit(limit + offset);
+    ((data || [])).forEach((row) => {
+      const cat = num(row.idcategorie_parent) || num(row.idcategorie);
+      if (categoryId != null && cat !== categoryId) return;
+      const parsed = row.prix == null || String(row.prix).trim() === ''
+        ? null
+        : Number(String(row.prix).replace(/[^0-9.,-]/g, '').replace(',', '.'));
+      const price = parsed != null && Number.isFinite(parsed) ? parsed : null;
+      cards.push({
+        ...cardFromCover('annonce', row.id, row.titre, str(row.type) || null, str(row.image) || null, price, seller && seller.monnaie, row.is_boost === true ? 'Mise en avant' : 'Annonce', seller),
+        category_id: cat,
+      });
+    });
+  }
+
+  if (includes('logement')) {
+    const { data } = await admin
+      .from('hebergement_properties')
+      .select('id, name, price, currency, cover_image, city, type, created_at')
+      .or('merchant_id.eq.' + sellerId + ',owner_id.eq.' + sellerId)
+      .eq('published', true)
+      .limit(limit + offset);
+    ((data || [])).forEach((row) => {
+      const price = num(row.price) != null && Number(row.price) > 0 ? Number(row.price) : null;
+      cards.push({
+        ...cardFromCover('logement', row.id, row.name, str(row.city) || str(row.type) || null, str(row.cover_image) || null, price, row.currency || (seller && seller.monnaie), 'Logement', seller),
+        created_at: row.created_at ?? null,
+        category_id: null,
+      });
+    });
+  }
+
+  if (includes('offre')) {
+    const { data } = await admin
+      .from('booking_services')
+      .select('id, service_name, price, currency, image, location, duration')
+      .eq('owner', sellerId)
+      .eq('statut', 1)
+      .order('id', { ascending: false })
+      .limit(limit + offset);
+    ((data || [])).forEach((row) => {
+      const price = num(row.price) != null && Number(row.price) > 0 ? Number(row.price) : null;
+      cards.push({
+        ...cardFromCover('offre', row.id, row.service_name, str(row.location) || null, str(row.image) || null, price, row.currency || (seller && seller.monnaie), 'Réservable', seller),
+        category_id: null,
+      });
+    });
+  }
+
+  const page = cards.slice(offset, offset + limit);
+  const nextCursor = cards.length > offset + limit ? offset + limit : null;
+
+  return json({
+    success: true,
+    data: {
+      seller,
+      items: page,
+      total: cards.length,
+      filters: { type: wantType || 'all', category_id: categoryId },
+    },
+    meta: {
+      version: API_VERSION,
+      source: 'product_items + services + annonce + hebergement_properties + booking_services',
+      pagination: { limit, offset, next_cursor: nextCursor },
+      rule: 'Seules les offres publiées du vendeur sont renvoyées ; la catégorie est contrôlée côté serveur.',
+    },
+  });
+}
+
+/* ── Panier du compte ─────────────────────────────────────────── */
+
+function cartLineView(row, product, seller) {
+  const availability = [];
+  let unitPrice = row.unit_price == null ? 0 : Number(row.unit_price);
+  let image = str(row.image_url) || null;
+  let title = str(row.name) || null;
+  let currency = str(row.currency) || 'MAD';
+
+  if (row.product_id != null) {
+    if (!product) {
+      availability.push('product_unavailable');
+    } else {
+      title = str(product.name) || title;
+      currency = str(product.currency) || currency;
+      const media = Array.isArray(product.media) && product.media.length > 0 ? str(product.media[0] && product.media[0].url) : null;
+      image = media || image;
+      const sale = product.discount_enabled === true && product.discount_price != null ? Number(product.discount_price) : null;
+      const current = sale != null ? sale : (product.price == null ? 0 : Number(product.price));
+      if (current !== unitPrice) availability.push('price_changed');
+      unitPrice = current;
+      if (String(product.status) !== 'active') availability.push('product_inactive');
+      if (product.stock != null && Number(product.stock) < Number(row.quantity)) availability.push('insufficient_stock');
+    }
+  }
+
+  return {
+    line_id: Number(row.id),
+    type: mobileTypeOf(row.ref_type) || 'produit',
+    id: row.product_id == null ? null : Number(row.product_id),
+    title,
+    image,
+    quantity: Number(row.quantity ?? 0),
+    unit_price: unitPrice,
+    unit_price_label: priceLabel(unitPrice, currency),
+    subtotal: unitPrice * Number(row.quantity ?? 0),
+    currency,
+    variant: row.variant_id == null ? null : { id: Number(row.variant_id) },
+    seller,
+    availability,
+  };
+}
+
+async function currentCart(admin, user, create) {
+  const { data } = await admin
+    .from('core_carts')
+    .select('*')
+    .eq('user_id', Number(user.id))
+    .order('updated_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (data) return data;
+  if (!create) return null;
+  const { data: created, error } = await admin
+    .from('core_carts')
+    .insert({
+      user_id: Number(user.id),
+      currency: user.monaie || 'MAD',
+      session_id: 'mobile-' + Number(user.id),
+      chat_id: 'mobile',
+    })
+    .select('*')
+    .maybeSingle();
+  if (error) return null;
+  return created;
+}
+
+async function cartPayload(admin, user) {
+  const cart = await currentCart(admin, user, true);
+  if (!cart) return { fail: fail(500, 'cart_unavailable', 'Panier indisponible : impossible d’ouvrir le panier du compte.') };
+
+  const { data: rows, error } = await admin
+    .from('core_cart_items')
+    .select('*')
+    .eq('cart_id', Number(cart.id))
+    .order('created_at', { ascending: true });
+  if (error) return { fail: fail(500, 'cart_unavailable', 'Lecture du panier impossible : ' + error.message) };
+
+  const productIds = [...new Set(((rows || [])).map((row) => num(row.product_id)).filter((id) => id != null && id > 0))];
+  const products = new Map();
+  if (productIds.length > 0) {
+    const { data: found } = await admin
+      .from('product_items')
+      .select('id, name, price, currency, stock, media, discount_enabled, discount_price, status')
+      .in('id', productIds);
+    ((found || [])).forEach((row) => products.set(Number(row.id), row));
+  }
+
+  const sellerIds = [...new Set(((rows || [])).map((row) => num(row.merchant_id)).filter((id) => id != null && id > 0))];
+  const sellers = new Map();
+  if (sellerIds.length > 0) {
+    const { data: found } = await admin.from('users').select('id, name, nomcommerce').in('id', sellerIds);
+    ((found || [])).forEach((row) => sellers.set(Number(row.id), { id: Number(row.id), name: row.nomcommerce || row.name || null }));
+  }
+
+  const lines = ((rows || [])).map((row) => cartLineView(
+    row,
+    row.product_id == null ? null : products.get(Number(row.product_id)),
+    row.merchant_id == null ? null : sellers.get(Number(row.merchant_id)) || { id: Number(row.merchant_id), name: null },
+  ));
+
+  const blockers = [...new Set(lines.flatMap((line) => line.availability))];
+  const currency = str(cart.currency) || user.monaie || 'MAD';
+  const total = lines.reduce((sum, line) => sum + line.subtotal, 0);
+  const count = lines.reduce((sum, line) => sum + line.quantity, 0);
+
+  return {
+    payload: {
+      cart_id: Number(cart.id),
+      currency,
+      lines,
+      count,
+      item_count: count,
+      lines_count: lines.length,
+      subtotal: total,
+      total,
+      total_label: priceLabel(total, currency),
+      blockers,
+      can_checkout: lines.length > 0 && blockers.length === 0,
+      checkout_endpoint: '/cart/checkout',
+    },
+  };
+}
+
+async function handleCartGet(req, admin) {
+  const auth = await authenticate(req, admin);
+  if (auth.error) return auth.error;
+  const result = await cartPayload(admin, auth.user);
+  if (result.fail) return result.fail;
+  return json({
+    success: true,
+    data: result.payload,
+    meta: {
+      version: API_VERSION,
+      source: 'core_carts + core_cart_items + product_items',
+      rule: 'Les prix affichés sont ceux du catalogue au moment de la lecture ; tout écart avec la ligne enregistrée est signalé dans availability.',
+    },
+  });
+}
+
+async function handleCartAdd(req, admin) {
+  const auth = await authenticate(req, admin);
+  if (auth.error) return auth.error;
+  const user = auth.user;
+  const body = (await req.json().catch(() => undefined)) || {};
+
+  const rawType = str(body.type) || str(body.resource_type) || 'produit';
+  const type = mobileTypeOf(rawType) || 'produit';
+  const id = num(body.id != null ? body.id : body.product_id);
+  const quantity = Math.max(1, Math.floor(num(body.quantity) ?? 1));
+  if (id == null || id <= 0) return fail(422, 'invalid_id', 'Identifiant de l’offre manquant.');
+  if (type !== 'produit') {
+    return fail(422, 'reservation_required', 'Cette offre ne passe pas par le panier : utilisez le parcours de réservation ou de contact.', {
+      type,
+      next_step: type === 'logement' || type === 'offre' ? '/reservations' : '/catalog/item?type=' + type + '&id=' + id,
+    });
+  }
+
+  const { data: product } = await admin
+    .from('product_items')
+    .select('id, name, price, currency, stock, media, discount_enabled, discount_price, status, idcommerce, product_type')
+    .eq('id', id)
+    .maybeSingle();
+  if (!product) return fail(404, 'item_not_found', 'Ce produit n’existe plus.');
+  if (String(product.status) !== 'active') return fail(409, 'item_unavailable', 'Ce produit n’est plus disponible.');
+  const stock = product.stock == null ? null : Number(product.stock);
+  if (stock != null && stock <= 0) return fail(409, 'out_of_stock', 'Ce produit est en rupture de stock.');
+  if (stock != null && quantity > stock) return fail(409, 'insufficient_stock', 'Quantité supérieure au stock disponible (' + stock + ').');
+
+  const cart = await currentCart(admin, user, true);
+  if (!cart) return fail(500, 'cart_unavailable', 'Ouverture du panier impossible.');
+
+  const variantId = num(body.variant_id != null ? body.variant_id : body.sku_id);
+  const sale = product.discount_enabled === true && product.discount_price != null ? Number(product.discount_price) : null;
+  const unitPrice = sale != null ? sale : (product.price == null ? 0 : Number(product.price));
+  const media = Array.isArray(product.media) && product.media.length > 0 ? str(product.media[0] && product.media[0].url) : null;
+  const currency = str(product.currency) || user.monaie || 'MAD';
+
+  let existingQuery = admin
+    .from('core_cart_items')
+    .select('id, quantity')
+    .eq('cart_id', Number(cart.id))
+    .eq('product_id', Number(product.id));
+  existingQuery = variantId == null ? existingQuery.is('variant_id', null) : existingQuery.eq('variant_id', variantId);
+  const { data: existingRows } = await existingQuery.limit(1);
+  const existing = ((existingRows || []))[0] || null;
+
+  if (existing) {
+    const nextQuantity = Number(existing.quantity) + quantity;
+    if (stock != null && nextQuantity > stock) {
+      return fail(409, 'insufficient_stock', 'La quantité totale dépasse le stock disponible (' + stock + ').');
+    }
+    const { error } = await admin.from('core_cart_items').update({ quantity: nextQuantity }).eq('id', Number(existing.id));
+    if (error) return fail(500, 'cart_write_failed', 'Mise à jour du panier impossible : ' + error.message);
+  } else {
+    const { error } = await admin.from('core_cart_items').insert({
+      cart_id: Number(cart.id),
+      product_id: Number(product.id),
+      variant_id: variantId,
+      name: str(product.name) || null,
+      unit_price: unitPrice,
+      quantity,
+      currency,
+      merchant_id: product.idcommerce == null ? null : Number(product.idcommerce),
+      image_url: media,
+      item_kind: 'product',
+      ref_type: 'product',
+      ref_id: Number(product.id),
+      metadata: { product_type: product.product_type || 'physical', added_from: 'mobile' },
+    });
+    if (error) return fail(500, 'cart_write_failed', 'Ajout au panier impossible : ' + error.message);
+  }
+
+  await admin.from('core_carts').update({ updated_at: new Date().toISOString() }).eq('id', Number(cart.id));
+  const result = await cartPayload(admin, user);
+  if (result.fail) return result.fail;
+  return json({ success: true, data: result.payload, meta: { version: API_VERSION, source: 'core_carts + core_cart_items' } }, 201);
+}
+
+async function handleCartLine(req, admin, rawLineId) {
+  const auth = await authenticate(req, admin);
+  if (auth.error) return auth.error;
+  const user = auth.user;
+  const lineId = num(rawLineId);
+  if (lineId == null || lineId <= 0) return fail(422, 'invalid_line', 'Identifiant de ligne invalide.');
+
+  const { data: line } = await admin.from('core_cart_items').select('id, cart_id, product_id, quantity').eq('id', lineId).maybeSingle();
+  if (!line) return fail(404, 'line_not_found', 'Cette ligne n’existe plus.');
+  const { data: cart } = await admin.from('core_carts').select('id, user_id').eq('id', Number(line.cart_id)).maybeSingle();
+  if (!cart || Number(cart.user_id) !== Number(user.id)) {
+    return fail(404, 'line_not_found', 'Cette ligne n’existe plus.');
+  }
+
+  if (req.method === 'DELETE') {
+    const { error } = await admin.from('core_cart_items').delete().eq('id', lineId);
+    if (error) return fail(500, 'cart_write_failed', 'Suppression impossible : ' + error.message);
+    const result = await cartPayload(admin, user);
+    if (result.fail) return result.fail;
+    return json({ success: true, data: result.payload, meta: { version: API_VERSION, removed_line: lineId } });
+  }
+
+  const body = (await req.json().catch(() => undefined)) || {};
+  const quantity = Math.floor(num(body.quantity) ?? num(body.qty) ?? NaN);
+  if (!Number.isFinite(quantity) || quantity < 0) return fail(422, 'invalid_quantity', 'Indiquez quantity (entier, 0 pour retirer).');
+
+  if (quantity === 0) {
+    await admin.from('core_cart_items').delete().eq('id', lineId);
+  } else {
+    if (line.product_id != null) {
+      const { data: product } = await admin.from('product_items').select('stock').eq('id', Number(line.product_id)).maybeSingle();
+      const stock = product && product.stock != null ? Number(product.stock) : null;
+      if (stock != null && quantity > stock) return fail(409, 'insufficient_stock', 'Stock insuffisant (' + stock + ').');
+    }
+    const { error } = await admin.from('core_cart_items').update({ quantity }).eq('id', lineId);
+    if (error) return fail(500, 'cart_write_failed', 'Mise à jour impossible : ' + error.message);
+  }
+
+  const result = await cartPayload(admin, user);
+  if (result.fail) return result.fail;
+  return json({ success: true, data: result.payload, meta: { version: API_VERSION } });
+}
+
+/* ── Clé d’idempotence (commandes et réservations) ────────────── */
+
+function failBody(status, code, message, extra) {
+  return { success: false, error: { code, message, status }, ...(extra || {}) };
+}
+
+async function withIdempotency(req, admin, user, scope, run) {
+  const key = str(req.headers.get('idempotency-key')) || str(req.headers.get('x-idempotency-key'));
+  if (!key) return await run();
+  const cleanKey = key.slice(0, 180);
+
+  try {
+    const { data: existing } = await admin
+      .from('zifek_mobile_idempotency')
+      .select('response')
+      .eq('user_id', Number(user.id))
+      .eq('scope', scope)
+      .eq('idem_key', cleanKey)
+      .maybeSingle();
+    if (existing && existing.response) {
+      return json({ ...existing.response, meta: { ...((existing.response && existing.response.meta) || {}), replayed: true } }, 200);
+    }
+  } catch {
+    /* table absente : on continue sans rejeu */
+  }
+
+  const result = await run();
+  if (result && result.status >= 200 && result.status < 300) {
+    try {
+      await admin.from('zifek_mobile_idempotency').insert({
+        user_id: Number(user.id),
+        scope,
+        idem_key: cleanKey,
+        response: result.body,
+      });
+    } catch {
+      /* best-effort : la réponse est déjà renvoyée */
+    }
+  }
+  return json(result.body, result.status);
+}
+
+async function handleCartCheckout(req, admin) {
+  const auth = await authenticate(req, admin);
+  if (auth.error) return auth.error;
+  const user = auth.user;
+  const body = (await req.json().catch(() => undefined)) || {};
+
+  return await withIdempotency(req, admin, user, 'cart.checkout', async () => {
+    const cart = await currentCart(admin, user, false);
+    if (!cart) return { status: 422, body: failBody(422, 'empty_cart', 'Le panier est vide.') };
+
+    const { data: rows } = await admin.from('core_cart_items').select('id, product_id, quantity').eq('cart_id', Number(cart.id));
+    const items = ((rows || []))
+      .filter((row) => row.product_id != null)
+      .map((row) => ({ product_id: Number(row.product_id), quantity: Number(row.quantity) }));
+    if (items.length === 0) return { status: 422, body: failBody(422, 'empty_cart', 'Le panier est vide.') };
+
+    const parsed = await buildOrderLines(admin, items);
+    if (parsed.error) return { status: 422, body: failBody(422, 'invalid_cart', parsed.error) };
+
+    const created = await createOrdersFromLines(admin, user, parsed.lines, body);
+    if (created.fail) {
+      const detail = await created.fail.json().catch(() => null);
+      const status = created.fail.status || 500;
+      return { status, body: detail || failBody(status, 'checkout_failed', 'Validation du panier impossible.') };
+    }
+
+    await admin.from('core_cart_items').delete().eq('cart_id', Number(cart.id));
+
+    return {
+      status: 201,
+      body: {
+        success: true,
+        data: {
+          orders: created.orders,
+          total: created.total,
+          item_count: items.reduce((sum, item) => sum + item.quantity, 0),
+          payment: {
+            step: 'merchant_confirmation',
+            provider: 'merchant',
+            note: 'Les commandes sont créées et le marchand est prévenu. Le paiement est confirmé avec le marchand (mêmes règles que le site).',
+          },
+          cart: { cleared: true },
+        },
+        meta: {
+          version: API_VERSION,
+          source: 'core_carts + commande + details_commande + product_items',
+          rule: 'Le panier ne fait foi pour aucun montant : prix et stock sont revérifiés au moment de valider.',
+        },
+      },
+    };
+  });
+}
+
+/* ── Détail privé d’une commande ──────────────────────────────── */
+
+async function handleOrderDetail(req, admin, rawId) {
+  const auth = await authenticate(req, admin);
+  if (auth.error) return auth.error;
+  const user = auth.user;
+  const id = num(rawId);
+  if (id == null || id <= 0) return fail(422, 'invalid_order', 'Identifiant de commande invalide.');
+
+  const { data: row } = await admin.from('commande').select('*').eq('id', id).maybeSingle();
+  if (!row) return fail(404, 'order_not_found', 'Commande introuvable.');
+
+  const email = str(user.email).toLowerCase();
+  const owned = String(row.user_id || '') === String(user.id)
+    || (email && str(row.email).toLowerCase() === email);
+  if (!owned) return fail(404, 'order_not_found', 'Cette commande n’appartient pas à ce compte.');
+
+  const { data: lines } = await admin.from('details_commande').select('*').eq('id_commande', id);
+  const productIds = [...new Set(((lines || [])).map((line) => num(line.id_produit)).filter((v) => v != null && v > 0))];
+  const products = new Map();
+  if (productIds.length > 0) {
+    const { data: found } = await admin.from('product_items').select('id, name, media').in('id', productIds);
+    ((found || [])).forEach((product) => products.set(Number(product.id), product));
+  }
+
+  return json({
+    success: true,
+    data: {
+      id: Number(row.id),
+      title: row.titre ?? null,
+      status: {
+        client: row.statut_com_client ?? null,
+        vendeur: row.statut_com_vendeur ?? null,
+        livreur: row.statut_com_livreur ?? null,
+      },
+      seller: { id: row.idvendeur == null ? null : Number(row.idvendeur), name: row.nom ?? null },
+      buyer: row.nomclient ?? null,
+      date: row.date_time ?? null,
+      currency: row.monaie ?? null,
+      total: row.totalttc ?? null,
+      paid: row.sommepayee ?? null,
+      remaining: row.restant ?? null,
+      payment_method: row.methodepayment ?? null,
+      delivery: { address: row.adresse ?? null, city: row.ville ?? null, phone: row.tel ?? null },
+      notes: { client: row.noteclient ?? null, vendor: row.notevendeur ?? null },
+      items: ((lines || [])).map((line) => {
+        const product = products.get(Number(line.id_produit));
+        return {
+          product_id: line.id_produit == null ? null : Number(line.id_produit),
+          name: product ? product.name : null,
+          quantity: line.product_quantity == null ? null : Number(line.product_quantity),
+          unit_price: line.prix == null ? null : Number(line.prix),
+          image: product && Array.isArray(product.media) && product.media.length > 0 ? str(product.media[0] && product.media[0].url) : null,
+        };
+      }),
+      items_json: row.items_json ?? null,
+      detail_endpoint: { route: 'me/orders/{id}', id: Number(row.id) },
+    },
+    meta: { version: API_VERSION, source: 'commande + details_commande + product_items', scope: 'compte' },
+  });
+}
+
+/* ── Disponibilités, devis et réservations ────────────────────── */
+
+const MOBILE_TIMEZONE = 'Africa/Casablanca';
+
+async function logementAvailability(admin, id, from, to) {
+  const { data: row } = await admin.from('hebergement_properties').select('*').eq('id', id).maybeSingle();
+  if (!row) return { fail: fail(404, 'logement_not_found', 'Ce logement n’existe plus.') };
+
+  const { data: resa } = await admin
+    .from('hebergement_reservations')
+    .select('check_in, check_out, status')
+    .eq('property_id', id)
+    .gte('check_out', todayIso())
+    .limit(200);
+
+  const booked = ((resa || []))
+    .filter((item) => String(item.status || '').toLowerCase() !== 'cancelled')
+    .map((item) => ({ from: isoDate(item.check_in), to: isoDate(item.check_out) }))
+    .filter((item) => item.from && item.to);
+
+  const fromIso = isoDate(from);
+  const toIso = isoDate(to);
+  let available = row.published !== false && str(row.status) !== 'inactive';
+  let reason = available ? null : 'logement_non_publie';
+  let nights = null;
+
+  if (fromIso && toIso) {
+    nights = daysBetween(fromIso, toIso);
+    if (nights == null || nights <= 0) {
+      available = false;
+      reason = 'invalid_dates';
+    } else {
+      const overlaps = booked.some((range) => fromIso < range.to && toIso > range.from);
+      if (overlaps) {
+        available = false;
+        reason = 'dates_unavailable';
+      }
+    }
+  }
+
+  return {
+    payload: {
+      type: 'logement',
+      id: Number(row.id),
+      title: row.name ?? null,
+      timezone: MOBILE_TIMEZONE,
+      unit: 'night',
+      min_nights: 1,
+      capacity: row.capacity == null ? null : Number(row.capacity),
+      price_per_night: num(row.price) != null && Number(row.price) > 0 ? Number(row.price) : null,
+      currency: str(row.currency) || 'MAD',
+      available,
+      reason,
+      requested: { from: fromIso, to: toIso, nights },
+      booked_ranges: booked,
+    },
+  };
+}
+
+async function offreAvailability(admin, id, from, to) {
+  const { data: row } = await admin.from('booking_services').select('*').eq('id', id).maybeSingle();
+  if (!row) return { fail: fail(404, 'offre_not_found', 'Cette offre n’existe plus.') };
+
+  const serviceIds = [Number(row.id)];
+  const sourceId = num(row.source_id);
+  if (sourceId != null && sourceId > 0 && !serviceIds.includes(sourceId)) serviceIds.push(sourceId);
+
+  const [appts, windows, breaks, holidays] = await Promise.all([
+    admin.from('booking_appointments').select('date, time, status').in('service_id', serviceIds).gte('date', todayIso()).limit(300),
+    admin.from('booking_availabilities').select('day_of_week, start_time, end_time').in('service_id', serviceIds),
+    admin.from('booking_breaks').select('day_of_week, start_time, end_time').in('service_id', serviceIds),
+    admin.from('booking_holidays').select('date_from, date_to, title').in('service_id', serviceIds),
+  ]);
+
+  const booked = ((appts && appts.data) || [])
+    .filter((item) => String(item.status || '').toLowerCase() !== 'cancelled')
+    .map((item) => ({ date: isoDate(item.date), time: item.time == null ? null : String(item.time).slice(0, 5) }));
+
+  const active = Number(row.statut ?? 1) !== 0;
+  let available = active;
+  let reason = active ? null : 'offre_indisponible';
+  const fromIso = isoDate(from);
+  const toIso = isoDate(to) || fromIso;
+  if (available && fromIso && toIso) {
+    const closed = ((holidays && holidays.data) || []).some((item) => {
+      const start = isoDate(item.date_from);
+      const end = isoDate(item.date_to) || start;
+      return start && end && fromIso <= end && toIso >= start;
+    });
+    if (closed) {
+      available = false;
+      reason = 'holiday_closure';
+    }
+  }
+
+  return {
+    payload: {
+      type: 'offre',
+      id: Number(row.id),
+      title: row.service_name ?? null,
+      timezone: MOBILE_TIMEZONE,
+      unit: 'slot',
+      duration_minutes: row.duration == null ? null : Number(row.duration),
+      location: row.location ?? null,
+      price: num(row.price) != null && Number(row.price) > 0 ? Number(row.price) : null,
+      currency: str(row.currency) || 'MAD',
+      available,
+      reason,
+      requested: { from: fromIso, to: toIso },
+      windows: ((windows && windows.data) || []).map((item) => ({
+        day_of_week: item.day_of_week == null ? null : Number(item.day_of_week),
+        start: item.start_time == null ? null : String(item.start_time).slice(0, 5),
+        end: item.end_time == null ? null : String(item.end_time).slice(0, 5),
+      })),
+      breaks: ((breaks && breaks.data) || []).map((item) => ({
+        day_of_week: item.day_of_week == null ? null : Number(item.day_of_week),
+        start: item.start_time == null ? null : String(item.start_time).slice(0, 5),
+        end: item.end_time == null ? null : String(item.end_time).slice(0, 5),
+      })),
+      holidays: ((holidays && holidays.data) || []).map((item) => ({ from: isoDate(item.date_from), to: isoDate(item.date_to), title: item.title ?? null })),
+      booked_slots: booked,
+    },
+  };
+}
+
+async function handleAvailability(admin, url) {
+  const type = mobileTypeOf(url.searchParams.get('type'));
+  if (!type) return fail(422, 'invalid_type', 'type doit valoir logement ou offre.');
+  const id = num(url.searchParams.get('id'));
+  if (id == null || id <= 0) return fail(422, 'invalid_id', 'Indiquez ?id=… .');
+  const from = url.searchParams.get('from');
+  const to = url.searchParams.get('to');
+
+  const result = type === 'logement'
+    ? await logementAvailability(admin, id, from, to)
+    : type === 'offre'
+      ? await offreAvailability(admin, id, from, to)
+      : null;
+  if (!result) return fail(422, 'invalid_type', 'Les disponibilités concernent un logement ou une offre réservable.');
+  if (result.fail) return result.fail;
+
+  return json({
+    success: true,
+    data: result.payload,
+    meta: {
+      version: API_VERSION,
+      source: type === 'logement' ? 'hebergement_properties + hebergement_reservations' : 'booking_services + booking_availabilities',
+      rule: 'La disponibilité affichée vient des réservations réelles ; elle est revérifiée au moment de confirmer.',
+    },
+  });
+}
+
+async function quoteFor(admin, type, id, from, to, guests) {
+  const people = guests == null || guests <= 0 ? 1 : guests;
+
+  if (type === 'logement') {
+    const { data: row } = await admin
+      .from('hebergement_properties')
+      .select('id, name, price, currency, capacity, published, status')
+      .eq('id', id)
+      .maybeSingle();
+    if (!row) return { fail: fail(404, 'logement_not_found', 'Ce logement n’existe plus.') };
+    const fromIso = isoDate(from);
+    const toIso = isoDate(to);
+    const nights = daysBetween(fromIso, toIso);
+    if (nights == null || nights <= 0) return { fail: fail(422, 'invalid_dates', 'Indiquez from et to (format AAAA-MM-JJ) avec au moins une nuit.') };
+    if (row.capacity != null && people > Number(row.capacity)) {
+      return { fail: fail(422, 'capacity_exceeded', 'Ce logement accueille au maximum ' + row.capacity + ' personne(s).') };
+    }
+    const pricePerNight = num(row.price) != null && Number(row.price) > 0 ? Number(row.price) : null;
+    const currency = str(row.currency) || 'MAD';
+    const total = pricePerNight == null ? null : pricePerNight * nights;
+    return {
+      payload: {
+        type: 'logement',
+        id: Number(row.id),
+        title: row.name ?? null,
+        from: fromIso,
+        to: toIso,
+        nights,
+        guests: people,
+        price_per_night: pricePerNight,
+        price_per_night_label: priceLabel(pricePerNight, currency),
+        subtotal: total,
+        fees: 0,
+        total,
+        total_label: priceLabel(total, currency),
+        currency,
+        price_available: pricePerNight != null,
+        note: pricePerNight == null ? 'Tarif non renseigné : la réservation sera transmise avec un prix à confirmer.' : null,
+        confirm_endpoint: '/reservations',
+      },
+    };
+  }
+
+  if (type === 'offre') {
+    const { data: row } = await admin
+      .from('booking_services')
+      .select('id, service_name, price, currency, duration, location, statut, owner')
+      .eq('id', id)
+      .maybeSingle();
+    if (!row) return { fail: fail(404, 'offre_not_found', 'Cette offre n’existe plus.') };
+    if (Number(row.statut ?? 1) === 0) return { fail: fail(409, 'offre_unavailable', 'Cette offre n’est plus réservable.') };
+    const dateIso = isoDate(from);
+    if (!dateIso) return { fail: fail(422, 'invalid_date', 'Indiquez la date souhaitée (from, format AAAA-MM-JJ).') };
+    const price = num(row.price) != null && Number(row.price) > 0 ? Number(row.price) : null;
+    const currency = str(row.currency) || 'MAD';
+    return {
+      payload: {
+        type: 'offre',
+        id: Number(row.id),
+        title: row.service_name ?? null,
+        date: dateIso,
+        time: str(to) && to.length <= 5 ? str(to) : null,
+        guests: people,
+        duration_minutes: row.duration == null ? null : Number(row.duration),
+        location: row.location ?? null,
+        price,
+        price_label: priceLabel(price, currency),
+        subtotal: price,
+        fees: 0,
+        total: price,
+        total_label: priceLabel(price, currency),
+        currency,
+        price_available: price != null,
+        note: price == null ? 'Tarif non renseigné : la réservation sera transmise avec un prix à confirmer.' : null,
+        confirm_endpoint: '/reservations',
+      },
+    };
+  }
+
+  return { fail: fail(422, 'invalid_type', 'type doit valoir logement ou offre.') };
+}
+
+async function handleReservationQuote(req, admin) {
+  const body = (await req.json().catch(() => undefined)) || {};
+  const type = mobileTypeOf(body.type);
+  if (!type) return fail(422, 'invalid_type', 'type doit valoir logement ou offre.');
+  const id = num(body.id);
+  if (id == null || id <= 0) return fail(422, 'invalid_id', 'Indiquez l’identifiant de l’offre.');
+
+  const result = await quoteFor(admin, type, id, body.from || body.date, body.to || body.time, num(body.guests));
+  if (result.fail) return result.fail;
+  return json({
+    success: true,
+    data: result.payload,
+    meta: { version: API_VERSION, source: type === 'logement' ? 'hebergement_properties' : 'booking_services', rule: 'Devis recalculé côté serveur au moment de confirmer.' },
+  });
+}
+
+async function handleReservationCreate(req, admin) {
+  const auth = await authenticate(req, admin);
+  if (auth.error) return auth.error;
+  const user = auth.user;
+  const body = (await req.json().catch(() => undefined)) || {};
+  const type = mobileTypeOf(body.type);
+  if (!type) return fail(422, 'invalid_type', 'type doit valoir logement ou offre.');
+  const id = num(body.id);
+  if (id == null || id <= 0) return fail(422, 'invalid_id', 'Indiquez l’identifiant de l’offre à réserver.');
+
+  return await withIdempotency(req, admin, user, 'reservation.create', async () => {
+    const guests = num(body.guests) == null ? 1 : Number(body.guests);
+    const guestName = str(body.name) || user.name || user.nomcommerce || 'Client';
+    const guestEmail = str(body.email) || str(user.email);
+    const guestPhone = str(body.phone) || str(user.telephone);
+    const notes = str(body.notes) || 'Réservation confirmée depuis l’application mobile Zifek';
+
+    if (type === 'logement') {
+      const fromIso = isoDate(body.from || body.check_in);
+      const toIso = isoDate(body.to || body.check_out);
+      const check = await logementAvailability(admin, id, fromIso, toIso);
+      if (check.fail) return { status: check.fail.status || 500, body: failBody(check.fail.status || 500, 'reservation_failed', 'Vérification impossibles.') };
+      if (!check.payload.available) {
+        return { status: 409, body: failBody(409, check.payload.reason || 'dates_unavailable', 'Ces dates ne sont plus disponibles.', { availability: check.payload.requested }) };
+      }
+      const quote = await quoteFor(admin, 'logement', id, fromIso, toIso, guests);
+      if (quote.fail) return { status: quote.fail.status || 422, body: failBody(quote.fail.status || 422, 'invalid_quote', 'Devis impossible pour ces dates.') };
+      const price = quote.payload.price_per_night;
+      const { data: property } = await admin
+        .from('hebergement_properties')
+        .select('merchant_id, owner_id')
+        .eq('id', id)
+        .maybeSingle();
+      const merchantId = property && property.merchant_id != null
+        ? Number(property.merchant_id)
+        : property && property.owner_id != null ? Number(property.owner_id) : null;
+
+      const { data: created, error } = await admin
+        .from('hebergement_reservations')
+        .insert({
+          merchant_id: merchantId,
+          property_id: id,
+          customer_id: Number(user.id),
+          guest_name: guestName,
+          guest_email: guestEmail || null,
+          guest_phone: guestPhone || null,
+          check_in: fromIso,
+          check_out: toIso,
+          guests,
+          status: 'pending',
+          price_per_night: price == null ? 0 : price,
+          nights: quote.payload.nights,
+          subtotal: quote.payload.total == null ? 0 : quote.payload.total,
+          discount: 0,
+          fees: 0,
+          total: quote.payload.total == null ? 0 : quote.payload.total,
+          currency: quote.payload.currency,
+          payment_status: 'unpaid',
+          source: 'mobile',
+          notes,
+        })
+        .select('*')
+        .maybeSingle();
+
+      if (error || !created) {
+        return { status: 500, body: failBody(500, 'reservation_failed', 'Réservation impossible : ' + ((error && error.message) || 'erreur inconnue')) };
+      }
+
+      return {
+        status: 201,
+        body: {
+          success: true,
+          data: {
+            type: 'logement',
+            kind: 'reservation',
+            id: Number(created.id),
+            property_id: id,
+            check_in: created.check_in,
+            check_out: created.check_out,
+            nights: created.nights,
+            guests: created.guests,
+            total: created.total,
+            currency: created.currency,
+            status: created.status,
+            payment_status: created.payment_status,
+            total_label: priceLabel(created.total, created.currency),
+            detail_endpoint: { route: 'me/reservations/{id}', id: Number(created.id), type: 'logement' },
+          },
+          meta: { version: API_VERSION, source: 'hebergement_reservations', scope: 'compte' },
+        },
+      };
+    }
+
+    const dateIso = isoDate(body.from || body.date);
+    if (!dateIso) return { status: 422, body: failBody(422, 'invalid_date', 'Indiquez la date souhaitée (from ou date, AAAA-MM-JJ).') };
+    const { data: offre } = await admin.from('booking_services').select('*').eq('id', id).maybeSingle();
+    if (!offre) return { status: 404, body: failBody(404, 'offre_not_found', 'Cette offre n’existe plus.') };
+
+    const quote = await quoteFor(admin, 'offre', id, dateIso, body.to || body.time, guests);
+    if (quote.fail) return { status: quote.fail.status || 422, body: failBody(quote.fail.status || 422, 'invalid_quote', 'Devis impossible.') };
+
+    const serviceId = num(offre.source_id) != null && Number(offre.source_id) > 0 ? Number(offre.source_id) : Number(offre.id);
+    const timeValue = str(body.time) || str(body.to);
+    const { data: created, error } = await admin
+      .from('booking_appointments')
+      .insert({
+        service_id: serviceId,
+        fullname: guestName,
+        email: guestEmail || null,
+        phone: guestPhone || null,
+        message: notes,
+        date: dateIso,
+        time: timeValue && timeValue.length <= 8 ? timeValue : null,
+        status: 'pending',
+        amount: quote.payload.total == null ? 0 : quote.payload.total,
+        currency: quote.payload.currency,
+        payment_status: 'unpaid',
+      })
+      .select('*')
+      .maybeSingle();
+
+    if (error || !created) {
+      return { status: 500, body: failBody(500, 'reservation_failed', 'Réservation impossible : ' + ((error && error.message) || 'erreur inconnue')) };
+    }
+
+    return {
+      status: 201,
+      body: {
+        success: true,
+        data: {
+          type: 'offre',
+          kind: 'reservation',
+          id: Number(created.id),
+          offre_id: id,
+          date: created.date,
+          time: created.time,
+          guests,
+          total: created.amount,
+          currency: created.currency,
+          status: created.status,
+          payment_status: created.payment_status,
+          total_label: priceLabel(created.amount, created.currency),
+          detail_endpoint: { route: 'me/reservations/{id}', id: Number(created.id), type: 'offre' },
+        },
+        meta: { version: API_VERSION, source: 'booking_appointments', scope: 'compte' },
+      },
+    };
+  });
+}
+
+async function handleReservationDetail(req, admin, rawId) {
+  const auth = await authenticate(req, admin);
+  if (auth.error) return auth.error;
+  const user = auth.user;
+  const id = num(rawId);
+  if (id == null || id <= 0) return fail(422, 'invalid_reservation', 'Identifiant de réservation invalide.');
+  const email = str(user.email).toLowerCase();
+
+  const { data: resa } = await admin.from('hebergement_reservations').select('*').eq('id', id).maybeSingle();
+  if (resa && (Number(resa.customer_id) === Number(user.id) || (email && str(resa.guest_email).toLowerCase() === email))) {
+    const { data: property } = await admin.from('hebergement_properties').select('id, name, city, cover_image').eq('id', Number(resa.property_id)).maybeSingle();
+    return json({
+      success: true,
+      data: {
+        type: 'logement',
+        id: Number(resa.id),
+        title: property ? property.name : null,
+        image: property ? property.cover_image : null,
+        property_id: resa.property_id == null ? null : Number(resa.property_id),
+        check_in: resa.check_in,
+        check_out: resa.check_out,
+        nights: resa.nights,
+        guests: resa.guests,
+        price_per_night: resa.price_per_night,
+        total: resa.total,
+        total_label: priceLabel(resa.total, resa.currency),
+        currency: resa.currency,
+        status: resa.status,
+        payment_status: resa.payment_status,
+        notes: resa.notes ?? null,
+        location: property ? { ville: property.city } : null,
+        created_at: resa.created_at ?? null,
+      },
+      meta: { version: API_VERSION, source: 'hebergement_reservations', scope: 'compte' },
+    });
+  }
+
+  const { data: appt } = await admin.from('booking_appointments').select('*').eq('id', id).maybeSingle();
+  if (appt && email && str(appt.email).toLowerCase() === email) {
+    return json({
+      success: true,
+      data: {
+        type: 'offre',
+        id: Number(appt.id),
+        service_id: appt.service_id == null ? null : Number(appt.service_id),
+        date: appt.date,
+        time: appt.time,
+        guests: null,
+        total: appt.amount,
+        total_label: priceLabel(appt.amount, appt.currency),
+        currency: appt.currency,
+        status: appt.status,
+        payment_status: appt.payment_status,
+        notes: appt.message ?? null,
+        created_at: appt.created_at ?? null,
+      },
+      meta: { version: API_VERSION, source: 'booking_appointments', scope: 'compte' },
+    });
+  }
+
+  return fail(404, 'reservation_not_found', 'Cette réservation n’existe pas ou n’appartient pas à ce compte.');
+}
+
+/* ── Lecture audio d’un message et votes ──────────────────────── */
+
+async function handleChatTts(req, admin) {
+  const auth = await authenticate(req, admin);
+  if (auth.error) return auth.error;
+  const user = auth.user;
+  const body = (await req.json().catch(() => undefined)) || {};
+  const messageId = num(body.message_id != null ? body.message_id : body.id);
+  if (messageId == null || messageId <= 0) return fail(422, 'missing_message_id', 'Indiquez message_id.');
+
+  const { data: message } = await admin
+    .from('core_conversation_messages')
+    .select('id, conversation_id, author_type, body')
+    .eq('id', messageId)
+    .maybeSingle();
+  if (!message) return fail(404, 'message_not_found', 'Ce message n’existe pas.');
+
+  const thread = await chatThreadOwned(admin, Number(user.id), message.conversation_id);
+  if (!thread) return fail(404, 'message_not_found', 'Ce message n’appartient pas à une discussion de ce compte.');
+  if (chatRole(message.author_type) !== 'assistant') {
+    return fail(422, 'not_an_assistant_message', 'La lecture audio ne concerne que les réponses de l’assistant.');
+  }
+
+  const text = stripHtml(message.body).slice(0, 3000);
+  if (!text) return fail(422, 'empty_message', 'Ce message ne contient aucun texte lisible.');
+
+  const base = str(Deno.env.get('SUPABASE_URL')).replace(/\/+$/, '');
+  const key = str(Deno.env.get('SUPABASE_SERVICE_ROLE_KEY'));
+  if (!base || !key) return fail(500, 'backend_not_configured', 'Le backend Zifek n’est pas configuré.');
+
+  let audioBytes = null;
+  let mimeType = 'audio/mpeg';
+  try {
+    const response = await fetch(base + '/functions/v1/kokoro-tts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key, apikey: key },
+      body: JSON.stringify({ text, voice: str(body.voice) || undefined, speed: num(body.speed) || undefined }),
+    });
+    if (response.status === 403) {
+      return fail(503, 'tts_unavailable', 'La synthèse vocale est désactivée sur la plateforme. La lecture audio reste indisponible.');
+    }
+    if (!response.ok) {
+      return fail(502, 'tts_failed', 'Le serveur vocal n’a pas pu générer l’audio (' + response.status + ').');
+    }
+    mimeType = response.headers.get('content-type') || 'audio/mpeg';
+    audioBytes = new Uint8Array(await response.arrayBuffer());
+  } catch {
+    return fail(502, 'tts_unreachable', 'Le serveur vocal est momentanément injoignable.');
+  }
+  if (!audioBytes || audioBytes.length === 0) return fail(502, 'tts_empty', 'Le serveur vocal a renvoyé un audio vide.');
+
+  const objectPath = `users/${Number(user.id)}/tts/message-${messageId}.mp3`;
+  let audioUrl = null;
+  try {
+    const upload = await swSend('PUT', `/${SW_BUCKET}/${objectPath}`, {
+      'Content-Type': mimeType,
+      'x-amz-acl': 'public-read',
+    }, audioBytes);
+    if (upload.ok) audioUrl = `${SW_ENDPOINT}/${SW_BUCKET}/${objectPath}`;
+  } catch {
+    audioUrl = null;
+  }
+
+  if (!audioUrl) {
+    return fail(502, 'tts_storage_failed', 'L’audio a été généré mais n’a pas pu être stocké. Réessayez.');
+  }
+
+  return json({
+    success: true,
+    data: {
+      message_id: Number(messageId),
+      thread_id: Number(thread.id),
+      audio_url: audioUrl,
+      mime_type: mimeType,
+      expires_in: null,
+      permanent: true,
+      cache: 'stable',
+    },
+    meta: {
+      version: API_VERSION,
+      source: 'core_conversation_messages + kokoro-tts + SeaweedFS',
+      note: 'URL HTTPS publique stable : la même réponse réutilise le même fichier audio.',
+      rule: 'Le texte lu provient de la réponse enregistrée ; l’appartenance du message au compte est vérifiée avant la synthèse.',
+    },
+  });
+}
+
+async function handleChatFeedback(req, admin) {
+  const auth = await authenticate(req, admin);
+  if (auth.error) return auth.error;
+  const user = auth.user;
+  const body = (await req.json().catch(() => undefined)) || {};
+  const messageId = num(body.message_id != null ? body.message_id : body.id);
+  const rating = str(body.rating).toLowerCase();
+  if (messageId == null || messageId <= 0) return fail(422, 'missing_message_id', 'Indiquez message_id.');
+  if (!['up', 'down'].includes(rating)) return fail(422, 'invalid_rating', 'rating doit valoir « up » ou « down ».');
+
+  const { data: message } = await admin
+    .from('core_conversation_messages')
+    .select('id, conversation_id, author_type')
+    .eq('id', messageId)
+    .maybeSingle();
+  if (!message) return fail(404, 'message_not_found', 'Ce message n’existe pas.');
+
+  const thread = await chatThreadOwned(admin, Number(user.id), message.conversation_id);
+  if (!thread) return fail(404, 'message_not_found', 'Ce message n’appartient pas à une discussion de ce compte.');
+  if (chatRole(message.author_type) !== 'assistant') {
+    return fail(422, 'not_an_assistant_message', 'Le vote ne concerne que les réponses de l’assistant.');
+  }
+
+  const nowIso = new Date().toISOString();
+  const { data: saved, error } = await admin
+    .from('zifek_mobile_message_feedback')
+    .upsert({
+      user_id: Number(user.id),
+      message_id: Number(messageId),
+      conversation_id: Number(message.conversation_id),
+      rating,
+      updated_at: nowIso,
+    }, { onConflict: 'user_id,message_id' })
+    .select('message_id, rating, updated_at')
+    .maybeSingle();
+
+  if (error || !saved) {
+    return fail(500, 'feedback_failed', 'Enregistrement du vote impossible : ' + ((error && error.message) || 'erreur inconnue'));
+  }
+
+  return json({
+    success: true,
+    data: {
+      message_id: Number(saved.message_id),
+      rating: saved.rating,
+      updated_at: saved.updated_at,
+      thread_id: Number(thread.id),
+    },
+    meta: {
+      version: API_VERSION,
+      source: 'zifek_mobile_message_feedback',
+      rule: 'Un seul vote par compte et par message, modifiable : renvoyer un vote remplace le précédent.',
+    },
+  });
 }
 
 /* ── Routage ───────────────────────────────────────────────────── */
@@ -3717,7 +5474,13 @@ Deno.serve(async (req) => {
     if (route === 'me' && (req.method === 'PATCH' || req.method === 'PUT')) return await handleUpdateMe(req, admin);
     if (route === 'me/summary' && req.method === 'GET') return await handleSummary(req, admin);
     if (route === 'me/orders' && req.method === 'GET') return await handleOrders(req, admin, url);
+    if (route.startsWith('me/orders/') && req.method === 'GET') {
+      return await handleOrderDetail(req, admin, route.split('/')[2] || '');
+    }
     if (route === 'me/reservations' && req.method === 'GET') return await handleReservations(req, admin, url);
+    if (route.startsWith('me/reservations/') && req.method === 'GET') {
+      return await handleReservationDetail(req, admin, route.split('/')[2] || '');
+    }
     if (route === 'catalog/products' && req.method === 'GET') return await handleProducts(admin, url);
     if (route === 'catalog/search' && req.method === 'GET') return await handleCatalogSearch(admin, url);
     if (route === 'catalog/item' && req.method === 'GET') return await handleCatalogItem(admin, url);
@@ -3730,6 +5493,32 @@ Deno.serve(async (req) => {
     if (route.startsWith('catalog/annonces/') && req.method === 'GET') {
       return await handleCatalogItem(admin, url, 'annonce', route.split('/')[2] || '');
     }
+
+    if (route === 'catalog/seller' && req.method === 'GET') {
+      const profile = await sellerProfile(admin, url.searchParams.get('id') || url.searchParams.get('seller_id'));
+      if (profile.fail) return profile.fail;
+      return json({
+        success: true,
+        data: profile.payload,
+        meta: {
+          version: API_VERSION,
+          source: 'users + product_items + services + annonce + hebergement_properties',
+          rule: 'Les catégories listées sont celles réellement utilisées par ce vendeur, pas un catalogue théorique.',
+        },
+      });
+    }
+    if (route === 'catalog/seller/items' && req.method === 'GET') return await sellerItems(admin, url);
+    if (route === 'catalog/availability' && req.method === 'GET') return await handleAvailability(admin, url);
+
+    if (route === 'cart' && req.method === 'GET') return await handleCartGet(req, admin);
+    if (route === 'cart/items' && req.method === 'POST') return await handleCartAdd(req, admin);
+    if (route.startsWith('cart/items/') && (req.method === 'PATCH' || req.method === 'DELETE')) {
+      return await handleCartLine(req, admin, route.split('/')[2] || '');
+    }
+    if (route === 'cart/checkout' && req.method === 'POST') return await handleCartCheckout(req, admin);
+
+    if (route === 'reservations/quote' && req.method === 'POST') return await handleReservationQuote(req, admin);
+    if (route === 'reservations' && req.method === 'POST') return await handleReservationCreate(req, admin);
 
     if (route === 'chat/threads' && (req.method === 'GET' || req.method === 'POST')) {
       return await handleChatThreads(req, admin, url);
@@ -3766,6 +5555,9 @@ Deno.serve(async (req) => {
         return await handleChatThread(req, admin, url, wanted);
       }
     }
+
+    if (route === 'chat/tts' && req.method === 'POST') return await handleChatTts(req, admin);
+    if (route === 'chat/feedback' && req.method === 'POST') return await handleChatFeedback(req, admin);
 
     if (route === 'me/navigation' && req.method === 'GET') return await handleNavigation(req, admin);
     if (route === 'me/apps' && req.method === 'GET') return await handleApps(req, admin);

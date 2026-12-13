@@ -53,7 +53,7 @@ const ENDPOINTS: Endpoint[] = [
   { method: 'GET', path: '/catalog/products', auth: false, desc: 'Produits publiés, avec recherche, ville et pagination.' },
   { method: 'GET', path: '/catalog/products/{id}', auth: false, desc: 'Détail complet d’un produit : galerie, catégorie, vendeur, variantes.' },
   { method: 'GET', path: '/catalog/search', auth: false, desc: 'Recherche unifiée produits / services / annonces : cartes pour l’agent.' },
-  { method: 'GET', path: '/catalog/item', auth: false, desc: 'Fiche de la modal : ?type=product|service|annonce&id=…' },
+  { method: 'GET', path: '/catalog/item', auth: false, desc: 'Fiche de la modal : ?type=produit|service|annonce|logement|offre|evenement&id=…' },
   { method: 'GET', path: '/chat/threads', auth: true, desc: 'Historique des discussions du compte avec l’assistant IA (titre, aperçu, nombre de messages).' },
   { method: 'POST', path: '/chat/threads', auth: true, desc: 'Ouvre une nouvelle discussion vide et renvoie son identifiant.' },
   { method: 'GET', path: '/chat/threads/{id}', auth: true, desc: 'Messages d’une discussion : rôle user / assistant, texte et fiches jointes.' },
@@ -63,6 +63,20 @@ const ENDPOINTS: Endpoint[] = [
   { method: 'PATCH', path: '/chat/threads/{id}', auth: true, desc: 'Renomme une discussion (title) ou la marque comme lue (read=true).' },
   { method: 'DELETE', path: '/chat/threads/{id}', auth: true, desc: 'Retire une discussion de l’historique du compte (suppression logique).' },
   { method: 'POST', path: '/chat/messages', auth: true, desc: 'Envoi direct avec thread_id, ou sans identifiant pour démarrer une discussion. Accepte ?stream=1.' },
+  { method: 'POST', path: '/chat/tts', auth: true, desc: 'Lecture audio d’un message de l’assistant : {message_id} → URL HTTPS du fichier audio.' },
+  { method: 'POST', path: '/chat/feedback', auth: true, desc: 'Vote sur une réponse de l’assistant : {message_id, rating: up|down}. Un vote modifiable par compte.' },
+  { method: 'GET', path: '/catalog/seller', auth: false, desc: 'Page publique d’un vendeur : identité, contacts, catégories réellement utilisées. ?id=…' },
+  { method: 'GET', path: '/catalog/seller/items', auth: false, desc: 'Offres publiées d’un vendeur, filtrables par type et catégorie, avec pagination par cursor.' },
+  { method: 'GET', path: '/catalog/availability', auth: false, desc: 'Disponibilités d’un logement ou d’une offre réservable : ?type=…&id=…&from=…&to=…' },
+  { method: 'POST', path: '/reservations/quote', auth: false, desc: 'Devis d’une réservation (nuits, personnes, total) sans rien créer.' },
+  { method: 'POST', path: '/reservations', auth: true, desc: 'Confirme une réservation de logement ou de créneau ; prix et disponibilité revérifiés.' },
+  { method: 'GET', path: '/cart', auth: true, desc: 'Panier du compte : lignes, quantités, prix, totaux, blocages et compteur.' },
+  { method: 'POST', path: '/cart/items', auth: true, desc: 'Ajoute une offre achetable au panier : {type, id, quantity, variant_id?}.' },
+  { method: 'PATCH', path: '/cart/items/{line_id}', auth: true, desc: 'Modifie la quantité d’une ligne (0 la retire).' },
+  { method: 'DELETE', path: '/cart/items/{line_id}', auth: true, desc: 'Retire une ligne du panier.' },
+  { method: 'POST', path: '/cart/checkout', auth: true, desc: 'Valide le panier : stock revérifié, commandes créées, étape de paiement renvoyée.' },
+  { method: 'GET', path: '/me/orders/{id}', auth: true, desc: 'Détail privé d’une commande : statuts, lignes, livraison, paiement.' },
+  { method: 'GET', path: '/me/reservations/{id}', auth: true, desc: 'Détail privé d’une réservation (logement ou rendez-vous).' },
   { method: 'GET', path: '/me/navigation', auth: true, desc: 'Type de compte, capacités et menus autorisés — calculés par le backend.' },
   { method: 'GET', path: '/me/apps', auth: true, desc: 'Applications accessibles : AppStore installées et applications personnelles.' },
   { method: 'GET', path: '/apps/{slug}', auth: true, desc: 'Définition et contenu publié d’une application (même rendu que sur le site).' },
@@ -612,6 +626,246 @@ data: {"text":"Je suis "}`}
               l’historique retrouve la conversation, même s’il a fermé l’écran en cours de réponse.
             </p>
           </div>
+        </div>
+
+        {/* Contrat v2 : cartes, vendeur, panier, réservations */}
+        <div className="bg-background-50 border border-background-200/70 rounded-lg p-5 md:p-6 mb-6">
+          <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 mb-5">
+            <div>
+              <h2 className="text-base font-semibold font-heading text-foreground-950">Cartes, vendeur, panier et réservations</h2>
+              <p className="text-xs text-foreground-500 mt-1 max-w-2xl">
+                Une seule forme de carte pour tous les types d’offres, un identifiant vendeur stable, et des actions
+                d’achat ou de réservation déclenchées par l’application — sans passer par une phrase adressée à l’agent.
+              </p>
+            </div>
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-accent-100 text-accent-900 text-[11px] font-semibold self-start whitespace-nowrap">
+              <i className="ri-price-tag-3-line"></i>
+              passerelle 2.0.0
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2 mb-4">
+            {[
+              { key: 'produit', label: 'Produit', from: 'product_items' },
+              { key: 'service', label: 'Service', from: 'services' },
+              { key: 'annonce', label: 'Annonce', from: 'annonce' },
+              { key: 'logement', label: 'Logement', from: 'hebergement_properties' },
+              { key: 'offre', label: 'Offre réservable', from: 'booking_services' },
+              { key: 'evenement', label: 'Événement', from: 'events' },
+            ].map((item) => (
+              <div key={item.key} className="rounded-md border border-background-200/70 bg-background-100 px-3 py-2.5">
+                <code className="text-[11px] font-mono text-foreground-950">{item.key}</code>
+                <p className="text-[11px] text-foreground-500 mt-1">{item.label}</p>
+                <p className="text-[10px] text-foreground-400 font-mono mt-0.5 truncate">{item.from}</p>
+              </div>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div className="rounded-lg border border-background-200/70 bg-background-100 p-4">
+              <h3 className="text-sm font-semibold text-foreground-950 mb-2">Événement SSE « card »</h3>
+              <pre className="rounded-md bg-foreground-950 text-background-100 p-3 text-[11px] leading-relaxed font-mono overflow-x-auto whitespace-pre">
+{`{
+  "type": "logement",
+  "id": 1,
+  "title": "appartement mont fleuri",
+  "thumbnail_url": "https://…",
+  "image_count": 5,
+  "price_label": "—",
+  "seller": { "id": 265, "name": "fes store" },
+  "detail_endpoint": {
+    "route": "catalog/item",
+    "type": "logement",
+    "id": 1
+  }
+}`}
+              </pre>
+              <p className="text-[11px] text-foreground-500 mt-2 leading-relaxed">
+                Le titre de la carte ouvre la modal. Le nom du vendeur ouvre sa page publique. Aucun lien Markdown
+                « Voir la fiche » n’est ajouté quand une carte existe déjà.
+              </p>
+            </div>
+
+            <div className="rounded-lg border border-background-200/70 bg-background-100 p-4">
+              <h3 className="text-sm font-semibold text-foreground-950 mb-2">Fiche unifiée</h3>
+              <pre className="rounded-md bg-foreground-950 text-background-100 p-3 text-[11px] leading-relaxed font-mono overflow-x-auto whitespace-pre">
+{`GET ?route=catalog/item&type=logement&id=1
+
+→ data.type, resource_type, id, title,
+  subtitle, description, badge,
+  image, gallery[], photos[{url, alt}],
+  price, currency, price_label,
+  seller{id, name}, location{},
+  sections[{label, value}],
+  variants[], capacity, availability,
+  actions[{key, label, kind, …}]`}
+              </pre>
+              <p className="text-[11px] text-foreground-500 mt-2 leading-relaxed">
+                <code className="font-mono text-foreground-900">gallery</code> contient toutes les photos publiques ;
+                <code className="font-mono text-foreground-900">photos</code> ajoute le texte alternatif. Les URL sont
+                des HTTPS directs servis par le stockage média (pas d’expiration, donc pas de lien mort).
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-4">
+            <div className="rounded-md bg-background-100 border border-background-200/70 px-4 py-3">
+              <p className="text-[11px] uppercase tracking-wide text-foreground-500 mb-1.5">Page vendeur</p>
+              <pre className="text-[11px] font-mono text-foreground-900 leading-relaxed overflow-x-auto whitespace-pre">
+{`GET ?route=catalog/seller&id=265
+GET ?route=catalog/seller/items
+    ?seller_id=265&type=produit
+    &category_id=7&cursor=20`}
+              </pre>
+              <p className="text-[11px] text-foreground-600 mt-2 leading-relaxed">
+                Identité, contacts, catégories réellement exploitées et nombre d’offres publiées par type.
+              </p>
+            </div>
+            <div className="rounded-md bg-background-100 border border-background-200/70 px-4 py-3">
+              <p className="text-[11px] uppercase tracking-wide text-foreground-500 mb-1.5">Panier et commande</p>
+              <pre className="text-[11px] font-mono text-foreground-900 leading-relaxed overflow-x-auto whitespace-pre">
+{`POST ?route=cart/items
+{ "type": "produit", "id": 100042,
+  "quantity": 2 }
+
+PATCH ?route=cart/items/{line_id}
+{ "quantity": 3 }
+
+POST ?route=cart/checkout
+Idempotency-Key: cmd-2026-0001`}
+              </pre>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-3">
+            <div className="rounded-md bg-accent-50 border border-accent-100 px-4 py-3">
+              <p className="text-[11px] uppercase tracking-wide text-accent-900/70 mb-1.5">Réservation manuelle</p>
+              <pre className="text-[11px] font-mono text-foreground-900 leading-relaxed overflow-x-auto whitespace-pre">
+{`GET ?route=catalog/availability
+    &type=logement&id=1
+    &from=2026-12-20&to=2026-12-23
+
+POST ?route=reservations/quote
+{ "type": "logement", "id": 1,
+  "from": "2026-12-20", "to": "2026-12-23",
+  "guests": 2 }
+
+POST ?route=reservations
+Idempotency-Key: resa-2026-0001`}
+              </pre>
+            </div>
+            <div className="rounded-md bg-secondary-50 border border-secondary-100 px-4 py-3">
+              <p className="text-[11px] uppercase tracking-wide text-secondary-900/70 mb-1.5">Audio et votes</p>
+              <pre className="text-[11px] font-mono text-foreground-900 leading-relaxed overflow-x-auto whitespace-pre">
+{`POST ?route=chat/tts
+{ "message_id": 123 }
+→ audio_url, mime_type, expires_in
+
+POST ?route=chat/feedback
+{ "message_id": 123, "rating": "up" }
+→ message_id, rating, updated_at`}
+              </pre>
+              <p className="text-[11px] text-foreground-600 mt-2 leading-relaxed">
+                Le vote courant est renvoyé dans chaque message de l’historique
+                (<code className="font-mono text-foreground-900">feedback.rating</code>), donc les boutons reprennent
+                leur état à la réouverture.
+              </p>
+            </div>
+          </div>
+
+          <div className="mt-4 rounded-md bg-background-100 border border-background-200/70 px-4 py-3">
+            <p className="text-[11px] uppercase tracking-wide text-foreground-500 mb-1.5">Offre réservable ou dossier de réservation ?</p>
+            <p className="text-xs text-foreground-700 leading-relaxed">
+              Une <strong className="text-foreground-950">offre</strong> (type <code className="font-mono">offre</code>{' '}
+              ou <code className="font-mono">logement</code>) est ce que le vendeur propose : elle se consulte et se
+              réserve. Le <strong className="text-foreground-950">dossier de réservation</strong> est créé après
+              confirmation, il est privé et se lit sur{' '}
+              <code className="font-mono text-foreground-900">GET ?route=me/reservations/&#123;id&#125;</code>. Le prix, le
+              stock et le créneau sont revérifiés au moment de confirmer, et une clé d’idempotence empêche un double
+              dossier en cas de nouvel essai réseau.
+            </p>
+          </div>
+
+          <div className="mt-3 rounded-md bg-background-100 border border-background-200/70 px-4 py-3">
+            <p className="text-[11px] uppercase tracking-wide text-foreground-500 mb-1.5">CORS et précontrôle</p>
+            <p className="text-xs text-foreground-700 leading-relaxed">
+              <code className="font-mono text-foreground-900">OPTIONS</code> est accepté sur toutes les routes et
+              autorise <code className="font-mono text-foreground-900">Authorization</code>,{' '}
+              <code className="font-mono text-foreground-900">Content-Type</code>,{' '}
+              <code className="font-mono text-foreground-900">x-zifek-app</code>,{' '}
+              <code className="font-mono text-foreground-900">x-zifek-version</code> et{' '}
+              <code className="font-mono text-foreground-900">Idempotency-Key</code> — nécessaire pour FlutLab Web.
+              Le flux SSE est protégé du buffering (<code className="font-mono text-foreground-900">no-transform</code>,{' '}
+              <code className="font-mono text-foreground-900">X-Accel-Buffering: no</code>).
+            </p>
+          </div>
+        </div>
+
+        {/* Flux SSE complet */}
+        <div className="bg-background-50 border border-background-200/70 rounded-lg p-5 md:p-6 mb-6">
+          <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 mb-4">
+            <div>
+              <h2 className="text-base font-semibold font-heading text-foreground-950">Exemple SSE brut complet</h2>
+              <p className="text-xs text-foreground-500 mt-1 max-w-2xl">
+                start → delta → card → done. Les cartes arrivent aussi dans{' '}
+                <code className="font-mono text-foreground-900">done.resources</code> et dans le message enregistré,
+                donc l’historique reste cliquable.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => copy(`event: start\ndata: {"thread_id":12,"conversation_id":12}\n\nevent: delta\ndata: {"text":"Voici "}\n\nevent: delta\ndata: {"text":"un logement. "}\n\nevent: card\ndata: {"type":"logement","id":1,"title":"appartement mont fleuri","thumbnail_url":"https://…","seller":{"id":265,"name":"fes store"},"detail_endpoint":{"route":"catalog/item","type":"logement","id":1}}\n\nevent: done\ndata: {"thread_id":12,"message":"Voici un logement.","cards":[ … ],"resources":[ … ]}\n\n`, 'sse')}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-md border border-background-200/70 text-xs text-foreground-700 hover:bg-background-100 transition-colors cursor-pointer whitespace-nowrap self-start"
+            >
+              <i className={copied === 'sse' ? 'ri-check-line' : 'ri-file-copy-line'}></i>
+              {copied === 'sse' ? 'Copié' : 'Copier'}
+            </button>
+          </div>
+          <pre className="rounded-md bg-foreground-950 text-background-100 p-4 text-[11px] leading-relaxed font-mono overflow-x-auto whitespace-pre">
+{`POST ${API_BASE}?route=chat/threads/12/messages?stream=1
+Authorization: Bearer zfm_…
+Content-Type: application/json
+
+{ "message": "je cherche un logement à Fès" }
+
+── réponse ─────────────────────────────
+
+event: start
+data: {"thread_id":12,"conversation_id":12}
+
+event: delta
+data: {"text":"Voici "}
+
+event: delta
+data: {"text":"un logement. "}
+
+event: card
+data: {
+  "type": "logement",
+  "id": 1,
+  "title": "appartement mont fleuri",
+  "subtitle": "appartement",
+  "thumbnail_url": "https://…",
+  "image_count": 5,
+  "price": null,
+  "price_label": null,
+  "currency": "MAD",
+  "badge": "Logement",
+  "seller": { "id": 265, "name": "fes store" },
+  "detail_endpoint": { "route": "catalog/item", "type": "logement", "id": 1 },
+  "endpoint": "/catalog/item?type=logement&id=1"
+}
+
+event: done
+data: {
+  "thread_id": 12,
+  "conversation_id": 12,
+  "conversation_title": "je cherche un logement à Fès",
+  "message": "Voici un logement.",
+  "cards": [ … ],
+  "resources": [ … ]
+}`}
+          </pre>
         </div>
 
         {/* Exemples */}
