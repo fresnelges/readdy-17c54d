@@ -1,4 +1,5 @@
 import { AGENT_DOMAINS, AGENT_TOOLS, countByDomain, type AgentToolDef } from '@/lib/coreAgentCatalog';
+import { agentPromptMarkdown, AGENT_PROMPT_VERSION } from '@/lib/coreAgentPrompt';
 import { buildAgentManifest, gatewayUrl } from '@/lib/coreAnythingLlm';
 import { buildOpenApiDocument } from '@/lib/coreOpenApi';
 
@@ -9,7 +10,7 @@ import { buildOpenApiDocument } from '@/lib/coreOpenApi';
 // correspond exactement à ce que le serveur exécute.
 // ─────────────────────────────────────────────────────────────
 
-export const DOC_VERSION = '1.6.0';
+export const DOC_VERSION = '1.7.0';
 
 export interface DocFile {
   name: string;
@@ -758,6 +759,12 @@ function renderItem(item) {
   if (available !== null) lines.push("Disponibilité : " + (available === true ? "disponible (vérifiée)" : available === false ? "non disponible" : String(available)));
   const media = mediaLine(item);
   if (media) lines.push(media);
+  // Galerie réelle : jusqu'à 4 visuels supplémentaires, jamais d'image inventée.
+  const gallery = Array.isArray(item.images) ? item.images : [];
+  gallery.slice(0, 4).forEach(function (img, i) {
+    if (typeof img === "string" && img) lines.push("![" + name + " " + (i + 2) + "](" + img + ")");
+  });
+  if (!cover && gallery.length === 0) lines.push("_Image non disponible_");
   if (url) lines.push("[Ouvrir la fiche Zifek](" + url + ")");
   return lines.join("\\n");
 }
@@ -938,37 +945,12 @@ privés seraient attribués au mauvais utilisateur.
 }
 
 function systemPromptSource(): string {
-  return `# Prompt système — Zifek AI (agent connecté au Core)
-
-Tu es Zifek AI. Tu réponds en français, de façon concise et utile.
-
-## Outils
-Tu disposes de la passerelle Zifek Core. Tu choisis un outil du catalogue et tu
-transmets uniquement ses paramètres. Tu ne transmets jamais d'identifiant
-utilisateur : le serveur connaît déjà l'utilisateur grâce au jeton.
-
-## Contrat de vérité (obligatoire)
-1. Une recherche ne confirme jamais une disponibilité.
-2. Une disponibilité n'est pas une réservation.
-3. Un devis non validé n'est pas un prix payable.
-4. Si \`price_available\` vaut false, tu ne cites AUCUN montant.
-5. Si \`quotable\` vaut false, tu n'annonces aucun devis finalisé.
-6. Si \`preview_ready\` vaut false, tu n'annonces aucune pré-réservation.
-7. Si \`intent_ref\` vaut null, tu n'inventes aucune référence.
-8. Une réservation n'est confirmée que si la réponse contient une référence et un statut confirmé.
-9. Tu n'inventes jamais d'image, de vidéo, de galerie, de prix ni de disponibilité.
-10. Si le serveur renvoie \`ok: false\`, tu expliques le refus et tu proposes une alternative.
-11. Une commande n'est confirmée que si \`confirm_order\` renvoie \`order.id\` ; sinon tu dis honnêtement que la commande n'a pas été créée.
-12. Un produit digital n'a pas de stock : ne bloque jamais son achat pour cette raison.
-13. Avant \`confirm_order\`, tu présentes le récapitulatif et tu attends un accord explicite, puis tu renvoies l'appel avec \`confirmed: true\`.
-
-## Présentation
-- Affiche l'image de couverture réelle quand elle existe.
-- Indique le nombre de photos et de vidéos ; utilise l'outil média pour la galerie complète.
-- Termine par un lien vers la fiche Zifek réelle.
-- Si une information manque, dis-le : « cette information n'est pas configurée ».
-`;
+  // Le prompt n'est plus rédigé ici : il vient du module canonique
+  // (src/lib/coreAgentPrompt.ts) partagé avec le panneau Super Admin.
+  return agentPromptMarkdown();
 }
+
+/* Le prompt système est défini dans src/lib/coreAgentPrompt.ts */
 
 /* ── Pack complet ── */
 
@@ -976,6 +958,7 @@ export function agentPackFiles(): DocFile[] {
   return [
     { name: 'README.md', content: readmeSource() },
     { name: 'SYSTEM_PROMPT.md', content: systemPromptSource() },
+    { name: 'AGENT_PROMPT_VERSION.txt', content: AGENT_PROMPT_VERSION },
     { name: 'catalog.md', content: toolDocsMarkdown() },
     { name: 'plugin.json', content: pluginSource() },
     { name: 'handler.js', content: handlerSource() },

@@ -172,6 +172,106 @@ async function fetchWorkspaces(baseUrl, apiKey) {
   }
 }
 
+/** Longueur acceptée pour un prompt système de workspace. */
+const PROMPT_MIN_LENGTH = 200;
+const PROMPT_MAX_LENGTH = 40000;
+
+/** Slug de workspace accepté par l'API AnythingLLM. */
+function normalizeWorkspaceSlug(raw) {
+  const value = str(raw).toLowerCase();
+  if (!value) return { ok: false, error: "Le workspace est vide : renseignez son slug." };
+  if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(value)) {
+    return { ok: false, error: "Slug de workspace invalide (lettres minuscules, chiffres, - et _ uniquement)." };
+  }
+  return { ok: true, slug: value };
+}
+
+/**
+ * Écrit le prompt système du workspace sur le VPS.
+ *
+ * Endpoint réel de l'API AnythingLLM :
+ *   POST /api/v1/workspace/{slug}/update  { "openAiPrompt": "..." }
+ *
+ * Aucun succès n'est simulé : si le VPS refuse, son code et son message
+ * sont remontés tels quels.
+ */
+async function updateWorkspacePrompt(baseUrl, apiKey, slug, prompt) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TEST_TIMEOUT_MS);
+  const url = baseUrl + "/api/v1/workspace/" + encodeURIComponent(slug) + "/update";
+  try {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: {
+        accept: "application/json",
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + apiKey,
+      },
+      body: JSON.stringify({ openAiPrompt: prompt }),
+      signal: controller.signal,
+    });
+
+    let payload = null;
+    const raw = await res.text();
+    try {
+      payload = raw ? JSON.parse(raw) : null;
+    } catch {
+      payload = null;
+    }
+
+    if (res.status === 401 || res.status === 403) {
+      return {
+        ok: false,
+        httpStatus: res.status,
+        code: "invalid_api_key",
+        message: "La clé API a été refusée par le VPS (" + res.status + "). Le prompt n'a pas été appliqué.",
+      };
+    }
+
+    if (!res.ok) {
+      const serverMsg = str(payload && payload.error && (payload.error.message || payload.error))
+        || str(payload && payload.message)
+        || (raw && raw.length < 200 ? raw : "");
+      return {
+        ok: false,
+        httpStatus: res.status,
+        code: "engine_error",
+        message: "Le VPS a refusé la mise à jour (" + res.status + ")" + (serverMsg ? " : " + serverMsg.slice(0, 220) : ".") + " Le prompt n'a pas été appliqué.",
+      };
+    }
+
+    const applied = payload && typeof payload === "object" && (payload.workspace || payload.message);
+    if (!applied) {
+      return {
+        ok: false,
+        httpStatus: res.status,
+        code: "unexpected_response",
+        message: "Le VPS a répondu sans confirmer la mise à jour du workspace. Vérifiez le prompt directement dans AnythingLLM.",
+      };
+    }
+
+    return {
+      ok: true,
+      httpStatus: res.status,
+      code: null,
+      message: str(payload && payload.message) || "Prompt système appliqué au workspace « " + slug + " ».",
+      serverMessage: str(payload && payload.message) || null,
+    };
+  } catch (e) {
+    const aborted = e instanceof Error && (e.name === "AbortError" || /abort/i.test(e.message));
+    return {
+      ok: false,
+      httpStatus: 0,
+      code: aborted ? "engine_timeout" : "engine_unreachable",
+      message: aborted
+        ? "Le VPS n'a pas répondu dans le délai de 20 secondes : le prompt n'a pas été appliqué."
+        : "Le VPS est injoignable depuis le serveur Zifek : le prompt n'a pas été appliqué.",
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** Vérifie que l'appelant est bien membre de l'équipe plateforme. */
 async function resolvePlatformAdmin(admin, req, body) {
   const authHeader = req.headers.get("Authorization") || "";
@@ -353,7 +453,52 @@ Deno.serve(async (req) => {
       });
     }
 
-    return fail(400, "unknown_action", "Action inconnue : utilisez get, test ou save.");
+    /* ── Application du prompt système au workspace ── */
+    if (action === "apply_prompt") {
+      const prompt = str(body.systemPrompt);
+      const workspaceCandidate = str(body.workspaceSlug) || config.workspaceSlug;
+
+      if (!config.baseUrl) {
+        return fail(400, "base_url_required", "Renseignez d'abord l'URL du VPS AnythingLLM (ex. https://llm.mondomaine.com).");
+      }
+      if (!config.apiKey) {
+        return fail(400, "api_key_required", "Aucune clé API AnythingLLM n'est enregistrée : le prompt ne peut pas être appliqué.");
+      }
+      const workspace = normalizeWorkspaceSlug(workspaceCandidate);
+      if (!workspace.ok) return fail(400, "invalid_workspace", workspace.error);
+      if (prompt.length < PROMPT_MIN_LENGTH) {
+        return fail(400, "prompt_too_short", "Le prompt transmis est incomplet (" + prompt.length + " caractères).");
+      }
+      if (prompt.length > PROMPT_MAX_LENGTH) {
+        return fail(400, "prompt_too_long", "Le prompt dépasse la limite de " + PROMPT_MAX_LENGTH + " caractères.");
+      }
+
+      const applied = await updateWorkspacePrompt(config.baseUrl, config.apiKey, workspace.slug, prompt);
+      if (!applied.ok) {
+        return json({
+          ok: false,
+          action: "apply_prompt",
+          httpStatus: applied.httpStatus,
+          code: applied.code,
+          message: applied.message,
+          error: { code: applied.code || "apply_failed", message: applied.message },
+          promptVersion: str(body.promptVersion) || null,
+        }, 502);
+      }
+
+      return json({
+        ok: true,
+        action: "apply_prompt",
+        message: applied.message,
+        serverMessage: applied.serverMessage,
+        httpStatus: applied.httpStatus,
+        workspaceSlug: workspace.slug,
+        promptVersion: str(body.promptVersion) || null,
+        characters: prompt.length,
+      });
+    }
+
+    return fail(400, "unknown_action", "Action inconnue : utilisez get, test, save ou apply_prompt.");
   } catch (e) {
     const msg = e instanceof Error ? e.message : "Erreur inconnue";
     console.error("[anythingllm-admin]", msg);

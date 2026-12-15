@@ -12,6 +12,7 @@ import AudioModelsSettings from './components/AudioModelsSettings';
 import TtsSettings from './components/TtsSettings';
 import OllamaCloudSettings from './components/OllamaCloudSettings';
 import AnythingLlmSettings from './components/AnythingLlmSettings';
+import AgentPromptPanel from './components/AgentPromptPanel';
 
 interface ApiKeys {
   xai: string;
@@ -715,6 +716,19 @@ export default function SuperAdminSettingsPage() {
           et choisissez le workspace qui contient la compétence <span className="font-mono">zifek-core</span>.
         </p>
         <AnythingLlmSettings />
+      </div>
+
+      {/* Consignes de l'agent (prompt système unifié) */}
+      <div className="mt-8 max-w-3xl">
+        <h3 className="text-base font-semibold text-foreground-950 mb-3 flex items-center gap-2">
+          <i className="ri-file-text-line text-foreground-500"></i>
+          Consignes de l&apos;agent Zifek
+        </h3>
+        <p className="text-xs text-foreground-500 mb-4">
+          Le prompt système complet : recherche élargie, classement, images obligatoires, cartes,
+          liens vers le site du vendeur et interdiction d&apos;inventer une disponibilité.
+        </p>
+        <AgentPromptPanel />
       </div>
 
       {/* Dictée vocale (Whisper) */}
