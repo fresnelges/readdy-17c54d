@@ -1,6 +1,7 @@
 import { supabase } from '@/lib/supabase';
 import { computeBalance, formatMoney, type CreditTransaction } from '@/lib/credit';
 import { getBalance as getWalletBalance } from '@/lib/wallet';
+import { triggerPushForUser } from '@/lib/notifyPush';
 
 // ─────────────────────────────────────────────────────────────
 // Solde « magasin » (fonds déposés par un client chez un commerçant)
@@ -262,6 +263,14 @@ async function notifyStoreTransfer(input: {
 
   try {
     await supabase.from('notifications').insert(notifications);
+    // 📲 Le destinataire reçoit aussi l'alerte système (site + application).
+    notifications.forEach((row) => {
+      void triggerPushForUser(row.user_id, {
+        title: 'Mouvement de solde magasin',
+        body: String(row.message || 'Votre solde magasin a été mis à jour.'),
+        type: 'store_transfer',
+      });
+    });
     // Prévient la cloche de notifications (même onglet) de se rafraîchir immédiatement.
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new Event('notifications-changed'));

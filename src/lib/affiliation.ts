@@ -1,4 +1,5 @@
 import { supabase } from '@/lib/supabase';
+import { triggerPushForUser } from '@/lib/notifyPush';
 
 // ─────────────────────────────────────────────────────────────
 // ZIFEK — Affiliation entre comptes
@@ -128,6 +129,12 @@ export async function requestAffiliation(
       message: `${actor.name || actor.email || 'Un compte'} souhaite s'affilier à votre commerce.`,
       is_read: 0,
     });
+    // 📲 Alerte système (site + application) en plus de la cloche.
+    void triggerPushForUser(commerce.id, {
+      title: 'Nouvelle demande d’affiliation',
+      body: `${actor.name || actor.email || 'Un compte'} souhaite s’affilier à votre commerce.`,
+      type: 'affiliation',
+    });
   } catch {
     /* notification facultative */
   }
@@ -160,6 +167,13 @@ export async function decideAffiliation(
           ? `Votre demande d'affiliation à ${commerceName} a été validée.`
           : `Votre demande d'affiliation à ${commerceName} a été refusée.`,
         is_read: 0,
+      });
+      void triggerPushForUser(requesterId, {
+        title: status === 'approved' ? 'Affiliation validée' : 'Affiliation refusée',
+        body: status === 'approved'
+          ? `Votre demande d'affiliation à ${commerceName} a été validée.`
+          : `Votre demande d'affiliation à ${commerceName} a été refusée.`,
+        type: 'affiliation',
       });
     } catch {
       /* notification facultative */

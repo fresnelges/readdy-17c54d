@@ -1,5 +1,6 @@
 import { supabase } from '@/lib/supabase';
 import { resolveUserIdByEmail } from '@/lib/assocMembers';
+import { triggerPushForUser } from '@/lib/notifyPush';
 
 // ─────────────────────────────────────────────────────────────
 // ZIFEK — Cotisations mensuelles d'une association
@@ -417,18 +418,25 @@ export async function sendMonthlyReminders(
       skipped += 1;
       continue;
     }
+    const reminderMessage = `Rappel : la cotisation de ${periodLabel(period)} (${Number(row.amount || 0).toLocaleString('fr-FR')} ${currency}) n'a pas encore été reçue par ${orgName}. Merci de régulariser.`;
     const { error } = await supabase.from('notifications').insert({
       user_id: userId,
       sender_id: ownerId,
       publication_id: 0,
       type: 'payment',
-      message: `Rappel : la cotisation de ${periodLabel(period)} (${Number(row.amount || 0).toLocaleString('fr-FR')} ${currency}) n'a pas encore été reçue par ${orgName}. Merci de régulariser.`,
+      message: reminderMessage,
       is_read: 0,
     });
     if (error) {
       skipped += 1;
     } else {
       sent += 1;
+      // 📲 Le rappel part aussi en notification système (site + application).
+      void triggerPushForUser(userId, {
+        title: 'Rappel de cotisation',
+        body: reminderMessage,
+        type: 'payment',
+      });
     }
   }
 

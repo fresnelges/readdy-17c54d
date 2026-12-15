@@ -1,4 +1,5 @@
 import { supabase } from '@/lib/supabase';
+import { triggerPushForUser } from '@/lib/notifyPush';
 
 // ─────────────────────────────────────────────────────────────
 // Application « Communauté » — fonctionnement inspiré de Discord.
@@ -406,6 +407,11 @@ export async function joinCommunity(
         type: 'system',
         message: `${actor.name || actor.email || 'Un utilisateur'} souhaite rejoindre votre communauté « ${community.name} ».`,
         is_read: 0,
+      });
+      void triggerPushForUser(community.owner_id, {
+        title: 'Demande d’adhésion',
+        body: `${actor.name || actor.email || 'Un utilisateur'} souhaite rejoindre votre communauté « ${community.name} ».`,
+        type: 'message',
       });
     } catch {
       /* notification facultative */

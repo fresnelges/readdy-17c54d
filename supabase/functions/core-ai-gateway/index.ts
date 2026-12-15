@@ -2430,9 +2430,8 @@ async function gwSellerOrigins(admin: any, ownerIds: Array<number | null | undef
       });
     }
   } catch {
-    return map;
+    sites = [];
   }
-  if (sites.length === 0) return map;
 
   const userIds = [...new Set(sites.map((s) => Number(s.iduser)).filter((n) => Number.isFinite(n) && n > 0))];
   const domainByUser = new Map<number, string>();
@@ -2453,15 +2452,74 @@ async function gwSellerOrigins(admin: any, ownerIds: Array<number | null | undef
     } catch { /* domaine personnalise optionnel */ }
   }
 
+  /* ── Repli et arbitrage du domaine public ──────────────────
+   * 1. Un domaine personnalisé vérifié prime toujours.
+   * 2. Un contenu publié DANS une marketplace appartient au site de la
+   *    marketplace (son vendeur n y possède pas de site propre) : le lien
+   *    pointe donc vers la marketplace, jamais vers zifek.fr.
+   * 3. Sinon, sous-domaine réel du propriétaire (<user_name>.domaine) lu
+   *    dans `users` — même quand `userwebsite` n a aucune ligne. C était la
+   *    cause réelle des liens « zifek.fr/produit/ID » renvoyés à l agent.
+   */
+  const usersById = new Map<number, Record<string, unknown>>();
+  const loadUsers = async (wanted: number[]) => {
+    const missing = [...new Set(wanted)].filter((id) => Number.isFinite(id) && id > 0 && !usersById.has(id));
+    if (missing.length === 0) return;
+    try {
+      const { data } = await admin.from('users').select('id, user_name, idcommerce, typecompte').in('id', missing);
+      ((data || []) as Record<string, unknown>[]).forEach((u) => usersById.set(Number(u.id), u));
+    } catch {
+      /* repli indisponible : on garde l origine de la requete */
+    }
+  };
+
+  const marketplaceOf = new Map<number, number>();
   sites.forEach((s) => {
     const uid = Number(s.iduser);
-    const commerceId = Number(s.idcommerce);
-    const slug = str(s.user_name).toLowerCase().replace(/[^a-z0-9-]/g, '');
-    const custom = Number.isFinite(uid) ? domainByUser.get(uid) : '';
-    const siteOrigin = custom ? 'https://' + custom : (slug ? 'https://' + slug + '.' + GW_TENANT_BASE_DOMAIN : '');
-    if (!siteOrigin) return;
-    if (Number.isFinite(uid) && uid > 0) map.set(uid, siteOrigin);
-    if (Number.isFinite(commerceId) && commerceId > 0) map.set(commerceId, siteOrigin);
+    const cid = Number(s.idcommerce);
+    if (uid > 0 && cid > 0 && cid !== uid) marketplaceOf.set(uid, cid);
+  });
+
+  await loadUsers([...ids, ...marketplaceOf.values()]);
+  ids.forEach((id) => {
+    const user = usersById.get(id);
+    const commerce = user ? Number(user.idcommerce) : 0;
+    if (commerce > 0 && commerce !== id && !marketplaceOf.has(id)) marketplaceOf.set(id, commerce);
+  });
+  await loadUsers([...ids, ...marketplaceOf.values()]);
+
+  const customOrigins = new Map<number, string>();
+  const wantedDomains = [...new Set([...ids, ...marketplaceOf.values()])];
+  if (wantedDomains.length > 0) {
+    try {
+      const { data: extraDomains } = await admin.from('websitedomain')
+        .select('user_id, domaine, verified, is_active, hostname_status')
+        .in('user_id', wantedDomains);
+      ((extraDomains || []) as Record<string, unknown>[]).forEach((d) => {
+        const uid = Number(d.user_id);
+        const host = gwCleanHost(d.domaine);
+        if (!uid || !host || d.is_active === false) return;
+        const status = str(d.hostname_status).toLowerCase();
+        const ready = d.verified === true || ['active', 'verified', 'ready', 'valid'].includes(status);
+        if (ready) customOrigins.set(uid, host);
+      });
+    } catch { /* domaine optionnel */ }
+  }
+
+  const siteOf = (id: number): string => {
+    const custom = customOrigins.get(id) || domainByUser.get(id) || '';
+    if (custom) return /^https?:/i.test(custom) ? custom : 'https://' + custom;
+    const site = sites.find((s) => Number(s.iduser) === id);
+    const user = usersById.get(id);
+    const raw = str(site && site.user_name) || str(user && user.user_name);
+    const slug = raw.toLowerCase().replace(/[^a-z0-9-]/g, '');
+    return slug ? 'https://' + slug + '.' + GW_TENANT_BASE_DOMAIN : '';
+  };
+
+  ids.forEach((id) => {
+    const market = marketplaceOf.get(id);
+    const origin = (market ? siteOf(market) : '') || siteOf(id);
+    if (origin) map.set(id, origin);
   });
 
   return map;

@@ -18,7 +18,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import bcrypt from 'https://esm.sh/bcryptjs@2.4.3';
 import md5 from 'https://esm.sh/blueimp-md5@2.19.0';
 
-const API_VERSION = '2.0.0';
+const API_VERSION = '2.6.0';
 const SESSION_DAYS = 30;
 const ROUTES = [
   { method: 'GET', path: '/health', auth: false, desc: 'État de la passerelle et liste des routes.' },
@@ -28,6 +28,7 @@ const ROUTES = [
   { method: 'GET', path: '/reference/typecomptes', auth: false, desc: 'Types de compte réellement proposés à l’inscription (table typecompte).' },
   { method: 'GET', path: '/reference/pays', auth: false, desc: 'Pays disponibles à l’inscription (table pays).' },
   { method: 'GET', path: '/reference/villes', auth: false, desc: 'Villes d’un pays (table ville) : ?pays=Maroc, ?pays_id=1 ou ?codepays=212.' },
+  { method: 'GET', path: '/reference/locations', auth: false, desc: 'Pays AVEC leurs villes liées + types de compte : un seul appel pour l’écran d’inscription. ?with_cities=0 pour ne pas charger les villes.' },
   { method: 'GET', path: '/reference/categories', auth: false, desc: 'Catégories produits du backend (table product_categories), à plat et en arbre.' },
   { method: 'GET', path: '/reference/products', auth: false, desc: 'Formulaire de fiche produit : catégories, types, statuts et devise par défaut.' },
   { method: 'GET', path: '/chat/threads', auth: true, desc: 'Historique des discussions du compte avec l’assistant IA Zifek (titre, aperçu, nombre de messages).' },
@@ -41,6 +42,17 @@ const ROUTES = [
   { method: 'POST', path: '/chat/messages', auth: true, desc: 'Envoi direct d’un message avec thread_id (ou sans identifiant pour démarrer une discussion). Accepte aussi ?stream=1.' },
   { method: 'POST', path: '/chat/tts', auth: true, desc: 'Lecture audio d’un message de l’assistant. Corps : {message_id}. Renvoie une URL audio HTTPS.' },
   { method: 'POST', path: '/chat/feedback', auth: true, desc: 'Vote sur un message de l’assistant. Corps : {message_id, rating: up|down}. Un seul vote modifiable par compte.' },
+  { method: 'POST', path: '/chat/transcribe', auth: true, desc: 'Dictée vocale du chat : fichier M4A (ou autre audio) dans le champ multipart « audio ». Renvoie {data:{text}}.' },
+  { method: 'POST', path: '/me/avatar', auth: true, desc: 'Photo de profil du compte (client ou professionnel). Corps : {base64 (data URL acceptée), filename}. Renvoie {data:{url}}.' },
+  { method: 'GET', path: '/me/dashboard', auth: true, desc: 'Tableau de bord complet du compte : identité, capacités selon typecompte, compteurs, raccourcis, menus et applications. Un seul appel pour l’écran d’accueil.' },
+  { method: 'GET', path: '/me/activity', auth: true, desc: 'Activité détaillée du compte (commandes, réservations, rendez-vous, discussions), fusionnée et triée. ?type=all|order|reservation|appointment|chat&limit=30.' },
+  { method: 'POST', path: '/me/files', auth: true, desc: 'Envoi d’un fichier du compte (PDF, image, archive, document…). Corps : {base64 (data URL acceptée), filename, folder?}. Renvoie {data:{url}}.' },
+  { method: 'POST', path: '/me/password', auth: true, desc: 'Change le mot de passe (ancien + nouveau) et révoque TOUTES les autres sessions du compte. La session courante reste ouverte.' },
+  { method: 'GET', path: '/me/notifications', auth: true, desc: 'Notifications du compte (cloche) : liste, non-lues et compteur. Chaque entrée porte target (écran à ouvrir au clic) + deep_link. ?unread=1 pour n’afficher que les non-lues, ?limit=&offset=.' },
+  { method: 'GET', path: '/me/notifications/{id}', auth: true, desc: 'Une notification du compte, déjà résolue en écran cible (commande, message, réservation) : l’application ouvre la fiche réelle au clic.' },
+  { method: 'PATCH', path: '/me/notifications', auth: true, desc: 'Marque des notifications comme lues. Corps : {ids:[…]} ou {id} ou {all:true}. POST /me/notifications/read équivalent.' },
+  { method: 'GET', path: '/me/sessions', auth: true, desc: 'Appareils actuellement connectés au compte (session courante signalée par current:true).' },
+  { method: 'DELETE', path: '/me/sessions/{id}', auth: true, desc: 'Révoque une session précise du compte. /me/sessions/revoke-others (POST) ferme toutes les autres.' },
   { method: 'GET', path: '/catalog/seller', auth: false, desc: 'Page publique d’un vendeur : identité, contacts, catégories réellement utilisées. ?id=…' },
   { method: 'GET', path: '/catalog/seller/items', auth: false, desc: 'Offres publiées d’un vendeur, filtrables par type et catégorie, avec pagination. ?seller_id=…&category_id=…&type=…&cursor=…' },
   { method: 'GET', path: '/cart', auth: true, desc: 'Panier courant du compte : lignes, quantités, prix, devise, totaux, blocages et compteur.' },
@@ -87,11 +99,20 @@ const ROUTES = [
   { method: 'POST', path: '/me/orders/quote', auth: true, desc: 'Devis panier : prix et stock revérifiés côté serveur, sans rien créer.' },
   { method: 'POST', path: '/me/orders', auth: true, desc: 'Commande réelle : contrôle de stock, décrément et création de la commande.' },
   { method: 'POST', path: '/me/uploads', auth: true, desc: 'Envoie une photo prise sur le téléphone et renvoie son URL publique (fiches produits et services).' },
+  { method: 'POST', path: '/analytics/events', auth: true, desc: 'Mesure d’usage consentie : app_open, screen_view, screen_time ou browser_page. Le compte est déduit du jeton, insertion idempotente par event_id.' },
+  { method: 'GET', path: '/admin/analytics', auth: true, desc: 'Statistiques agrégées (réservé aux administrateurs) : ouvertures, comptes et sessions actifs, durée par session, écrans populaires, pays/villes, domaines navigateur. ?days=30&min_group=5.' },
+  { method: 'POST', path: '/admin/analytics/purge', auth: true, desc: 'Purge les événements plus anciens que la durée de conservation (180 jours par défaut).' },
+  { method: 'POST', path: '/me/push/devices', auth: true, desc: 'Associe au compte l’installation FCM. Corps : {token, provider:"fcm", platform, device_id}. Jeton chiffré au repos.' },
+  { method: 'DELETE', path: '/me/push/devices/{device_id}', auth: true, desc: 'Désactive la liaison de l’appareil du compte connecté.' },
+  { method: 'POST', path: '/push/outbox/run', auth: true, desc: 'Worker d’envoi des notifications système (outbox), route manuelle de diagnostic. Le worker tourne désormais AUTOMATIQUEMENT après chaque événement métier et à chaque requête authentifiée (aucune action manuelle).' },
+  { method: 'GET', path: '/reference/firebase', auth: false, desc: 'Configuration Firebase PUBLIQUE du projet de notifications (apiKey, authDomain, projectId, messagingSenderId, appId, measurementId). Aucun secret serveur n’y figure.' },
+  { method: 'GET', path: '/admin/push/status', auth: true, desc: 'État réel de Firebase Cloud Messaging : transport (fcm_http_v1 / legacy / non configuré), projet, appareils actifs par plateforme et compteurs de l’outbox. Réservé aux administrateurs.' },
+  { method: 'POST', path: '/admin/push/test', auth: true, desc: 'Envoie une notification de test FCM aux appareils d’un compte : {account_id?, title?, body?}. Réservé aux administrateurs.' },
 ];
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'content-type, authorization, x-zifek-app, x-zifek-version, idempotency-key, x-idempotency-key',
+  'Access-Control-Allow-Headers': 'content-type, authorization, x-zifek-app, x-zifek-version, idempotency-key, x-idempotency-key, x-zifek-worker-key',
   'Access-Control-Expose-Headers': 'content-type, idempotency-key',
   'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
   'Cache-Control': 'no-store',
@@ -843,6 +864,28 @@ async function handleRegister(req, admin) {
     newUser.parrain_id = referral.parrain_id;
   }
 
+  // Traçabilité : on note explicitement qu’un compte a été créé depuis
+  // l’application mobile (le site et l’app partagent la même table users).
+  try {
+    await admin.from('user_audit_log').insert({
+      user_id: userId,
+      category: 'account',
+      action: 'mobile_register',
+      description: `Compte ${typeName} créé depuis l’application mobile Zifek`,
+      actor_id: userId,
+      metadata: {
+        source: 'zifek_mobile_api',
+        platform: str(req.headers.get('x-zifek-app')) || null,
+        app_version: str(req.headers.get('x-zifek-version')) || null,
+        typecompte,
+        pays,
+        ville,
+      },
+    });
+  } catch {
+    /* journal best-effort : la création du compte ne doit jamais en dépendre */
+  }
+
   const session = await issueSession(admin, userId, readDevice(body, req), req);
   const account = await accountInfo(admin, newUser);
 
@@ -961,15 +1004,74 @@ async function handleUpdateMe(req, admin) {
     if (body[field] === undefined) return;
     patch[field] = body[field];
   });
+
+  // Alias pratiques du formulaire mobile : même valeur, autre nom de champ.
+  if (patch.name === undefined) {
+    const alias = str(body.full_name) || str(body.nom_complet);
+    if (alias) patch.name = alias;
+  }
+  if (patch.telephone === undefined) {
+    const alias = str(body.phone) || str(body.tel) || str(body.mobile) || str(body.whatsapp);
+    if (alias) patch.telephone = alias;
+  }
+  if (patch.adresse === undefined) {
+    const alias = str(body.address);
+    if (alias) patch.adresse = alias;
+  }
+
+  // E-mail : même contrôle qu’à l’inscription, et jamais deux comptes identiques.
+  if (body.email !== undefined) {
+    const email = str(body.email).toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+      return fail(422, 'invalid_email', 'Adresse e-mail invalide.');
+    }
+    if (email !== str(auth.user.email).toLowerCase()) {
+      const { data: taken } = await admin
+        .from('users')
+        .select('id')
+        .eq('email', email)
+        .neq('id', Number(auth.user.id))
+        .limit(1);
+      if ((taken || []).length > 0) return fail(409, 'email_taken', 'Cet e-mail est déjà utilisé par un autre compte.');
+      patch.email = email;
+    }
+  }
+
+  // Nom d’utilisateur : normalisé comme à l’inscription, puis rendu unique.
+  if (body.user_name !== undefined) {
+    const check = validateUsername(str(body.user_name));
+    if (!check.valid) return fail(422, 'invalid_username', check.error || 'Nom d’utilisateur invalide.');
+    if (check.normalized !== str(auth.user.user_name).toLowerCase()) {
+      const { data: taken } = await admin
+        .from('users')
+        .select('id')
+        .ilike('user_name', check.normalized)
+        .neq('id', Number(auth.user.id))
+        .limit(1);
+      if ((taken || []).length > 0) return fail(409, 'username_taken', 'Ce nom d’utilisateur est déjà pris.');
+      patch.user_name = check.normalized;
+    }
+  }
+
   if (Object.keys(patch).length === 0) {
-    return fail(422, 'nothing_to_update', 'Aucun champ modifiable fourni.', { allowed: PROFILE_FIELDS });
+    return fail(422, 'nothing_to_update', 'Aucun champ modifiable fourni.', {
+      allowed: [...PROFILE_FIELDS, 'email', 'user_name', 'full_name', 'phone', 'address'],
+    });
   }
 
   const { data, error } = await admin.from('users').update(patch).eq('id', auth.user.id).select('*');
   if (error || !data || data.length === 0) {
     return fail(500, 'update_failed', 'Mise à jour impossible : ' + ((error && error.message) || 'erreur inconnue'));
   }
-  return json({ success: true, data: { user: publicUser(data[0]) } });
+  return json({
+    success: true,
+    data: { user: publicUser(data[0]), updated_fields: Object.keys(patch) },
+    meta: {
+      version: API_VERSION,
+      source: 'users',
+      rule: 'La photo de profil se change via POST /me/avatar ; l’e-mail et le nom d’utilisateur restent uniques sur toute la plateforme.',
+    },
+  });
 }
 
 /* ── Historique ────────────────────────────────────────────────── */
@@ -1817,7 +1919,7 @@ async function handleMyAppointments(req, admin, url, rawId) {
 
   const { data: existing } = await admin
     .from('booking_appointments')
-    .select('id, service_id, fullname, status')
+    .select('id, service_id, fullname, email, status')
     .eq('id', id)
     .maybeSingle();
   if (!existing) return fail(404, 'appointment_not_found', 'Rendez-vous introuvable.');
@@ -1843,7 +1945,41 @@ async function handleMyAppointments(req, admin, url, rawId) {
     if (error || !data || data.length === 0) {
       return fail(500, 'appointment_update_failed', 'Mise à jour impossible : ' + ((error && error.message) || 'erreur inconnue'));
     }
-    return json({ success: true, data: { appointment: data[0] } });
+
+    // Validation métier : on ne notifie QUE sur une vraie transition vers
+    // « confirmé ». La clé d’événement est stable (type + id réel), donc un
+    // second clic ne crée ni doublon de cloche ni second envoi système.
+    const updated = data[0];
+    const CONFIRMED_STATUSES = [
+      'confirmed', 'confirm', 'confirme', 'confirmé', 'validated', 'valide', 'validé',
+      'accepted', 'approved', 'accepted_by_merchant',
+    ];
+    const previousStatus = str(existing.status).toLowerCase();
+    const nextStatus = str(updated.status).toLowerCase();
+    let push = null;
+    if (CONFIRMED_STATUSES.includes(nextStatus) && previousStatus !== nextStatus) {
+      const customerEmail = str(updated.email || existing.email).toLowerCase();
+      let customerId = null;
+      if (customerEmail) {
+        const { data: customer } = await admin
+          .from('users')
+          .select('id')
+          .ilike('email', customerEmail)
+          .limit(1)
+          .maybeSingle();
+        customerId = customer ? Number(customer.id) : null;
+      }
+      if (customerId) {
+        push = await enqueueReservationConfirmedPush(admin, {
+          customerAccountId: customerId,
+          reservationId: Number(updated.id),
+          reservationType: 'appointment',
+          label: updated.fullname || null,
+        });
+      }
+    }
+
+    return json({ success: true, data: { appointment: updated, push } });
   }
 
   return fail(405, 'method_not_allowed', 'Utilisez GET sur /me/appointments, PATCH ou DELETE sur /me/appointments/{id}.');
@@ -2292,7 +2428,732 @@ async function handleUploadPhoto(req, admin) {
   }, 201);
 }
 
-/* ── Applications accessibles ──────────────────────────────────── */
+/* ── Dictée vocale du chat (POST /chat/transcribe) ────────────────
+ *
+ * L'application envoie un enregistrement M4A ; le serveur le transmet au
+ * MÊME moteur de transcription que la dictée du site (WHISPER / second
+ * moteur de secours). Aucune clé n'est exposée au téléphone.
+ */
+
+const MAX_AUDIO_BYTES = 8 * 1024 * 1024;
+const AUDIO_EXTENSIONS = ['m4a', 'mp4', 'mp3', 'mpeg', 'wav', 'webm', 'ogg', 'oga', 'aac', 'amr', '3gp', 'caf', 'flac'];
+const AUDIO_EXT_MIME = {
+  m4a: 'audio/m4a',
+  mp4: 'audio/mp4',
+  mp3: 'audio/mpeg',
+  mpeg: 'audio/mpeg',
+  wav: 'audio/wav',
+  webm: 'audio/webm',
+  ogg: 'audio/ogg',
+  oga: 'audio/ogg',
+  aac: 'audio/aac',
+  amr: 'audio/amr',
+  '3gp': 'audio/3gpp',
+  caf: 'audio/x-caf',
+  flac: 'audio/flac',
+};
+
+/** Nom de fichier audio propre (le moteur exige une extension connue). */
+function audioFileName(rawName, mime) {
+  const name = str(rawName);
+  const ext = (name.split('.').pop() || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (AUDIO_EXTENSIONS.includes(ext)) return `enregistrement.${ext}`;
+  const fromMime = Object.keys(AUDIO_EXT_MIME).find((key) => AUDIO_EXT_MIME[key] === str(mime).toLowerCase());
+  return `enregistrement.${fromMime || 'm4a'}`;
+}
+
+/** Décode un audio base64 (avec ou sans préfixe data:) en Blob. */
+function audioBlobFromBase64(raw, mimeHint) {
+  const value = str(raw);
+  if (!value) return null;
+  const match = value.match(/^data:([^;]+);base64,(.*)$/s);
+  const mime = match ? match[1].toLowerCase() : (str(mimeHint) || 'audio/m4a');
+  const base64 = (match ? match[2] : value).replace(/\s/g, '');
+  if (!base64) return null;
+  let binary = '';
+  try {
+    binary = atob(base64);
+  } catch {
+    return null;
+  }
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return new Blob([bytes], { type: mime });
+}
+
+async function handleChatTranscribe(req, admin) {
+  const auth = await authenticate(req, admin);
+  if (auth.error) return auth.error;
+  const user = auth.user;
+
+  const contentType = str(req.headers.get('content-type')).toLowerCase();
+  let blob = null;
+  let fileName = 'enregistrement.m4a';
+  let language = '';
+
+  if (contentType.includes('multipart/form-data')) {
+    let form = null;
+    try {
+      form = await req.formData();
+    } catch {
+      return fail(422, 'invalid_multipart', 'Le corps multipart n’a pas pu être lu. Envoyez le fichier dans le champ « audio ».');
+    }
+    const entry = form.get('audio') || form.get('file') || form.get('audio_file') || form.get('recording');
+    language = str(form.get('language'));
+    if (entry instanceof Blob && entry.size > 0) {
+      blob = entry;
+      fileName = audioFileName(entry.name, entry.type);
+    }
+  } else {
+    const body = (await req.json().catch(() => undefined)) || {};
+    language = str(body.language);
+    const fallback = body.audio || body.audio_base64 || body.base64 || body.file || body.data;
+    blob = audioBlobFromBase64(fallback, body.mime_type || body.mimeType);
+    if (blob) fileName = audioFileName(body.filename || body.file_name, body.mime_type || body.mimeType);
+  }
+
+  if (!blob || blob.size === 0) {
+    return fail(422, 'missing_audio', 'Aucun enregistrement reçu. Envoyez le fichier dans le champ multipart « audio ».');
+  }
+  if (blob.size > MAX_AUDIO_BYTES) {
+    return fail(413, 'audio_too_large', 'Enregistrement trop volumineux (8 Mo maximum).');
+  }
+
+  const base = str(Deno.env.get('SUPABASE_URL')).replace(/\/+$/, '');
+  const key = str(Deno.env.get('SUPABASE_SERVICE_ROLE_KEY'));
+  if (!base || !key) return fail(500, 'backend_not_configured', 'Le backend Zifek n’est pas configuré.');
+
+  // Le moteur du site reçoit le fichier + l'identifiant réel du compte :
+  // il applique sa configuration vocale, sa clé et son moteur de secours.
+  const out = new FormData();
+  out.append('file', blob, fileName);
+  out.append('userId', String(Number(user.id)));
+  if (language) out.append('language', language);
+
+  let response = null;
+  try {
+    response = await fetch(base + '/functions/v1/transcribe-audio', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + key, apikey: key },
+      body: out,
+    });
+  } catch {
+    return fail(502, 'transcribe_unreachable', 'Le service de transcription est momentanément injoignable. Réessayez dans un instant.');
+  }
+
+  const payload = await response.json().catch(() => null);
+  if (!response.ok || !payload || payload.error) {
+    const code = str(payload && payload.error) || 'transcribe_failed';
+    const serverMessage = str(payload && payload.message);
+    if (code === 'voice_disabled' || code === 'not_configured') {
+      return fail(503, 'transcribe_unavailable', serverMessage || 'La dictée vocale est désactivée sur la plateforme. Écrivez votre message.');
+    }
+    if (code === 'no_audio' || code === 'missing_user') {
+      return fail(422, 'missing_audio', serverMessage || 'Aucun enregistrement exploitable reçu.');
+    }
+    if (code === 'too_large') return fail(413, 'audio_too_large', serverMessage || 'Enregistrement trop volumineux (8 Mo maximum).');
+    if (code === 'rate_limited') return fail(429, 'rate_limited', serverMessage || 'Trop de dictées en peu de temps. Patientez un instant.');
+    if (code === 'timeout') return fail(504, 'transcribe_timeout', serverMessage || 'Le traitement a dépassé le délai. Réessayez.');
+    return fail(502, 'transcribe_failed', serverMessage || 'La transcription n’a pas pu aboutir. Réessayez.');
+  }
+
+  const text = str(payload && payload.text);
+  if (!text) return fail(422, 'empty_transcription', 'Aucune parole n’a été reconnue. Réessayez en parlant plus près du micro.');
+
+  return json({
+    success: true,
+    data: {
+      text,
+      language: language || null,
+      engine: str(payload && payload.engine) || null,
+    },
+    meta: {
+      version: API_VERSION,
+      source: 'transcribe-audio (moteur vocal du site)',
+      rule: 'Le fichier audio est transcrit côté serveur : aucune clé vocale n’est installée dans l’application.',
+    },
+  });
+}
+
+/* ── Photo de profil du compte (POST /me/avatar) ─────────────────
+ *
+ * Ouvert aux comptes clients ET professionnels : chaque compte peut
+ * changer sa photo. L'image est écrite dans le même stockage média que
+ * le site, puis l'URL est enregistrée sur le compte (users.image), donc
+ * elle apparaît aussi sur le site web.
+ */
+
+const AVATAR_IMAGE_TYPES = {
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+  gif: 'image/gif',
+};
+
+async function handleAvatarUpload(req, admin) {
+  const auth = await authenticate(req, admin);
+  if (auth.error) return auth.error;
+  const user = auth.user;
+
+  const body = (await req.json().catch(() => undefined)) || {};
+  const raw = str(body.base64) || str(body.dataUrl) || str(body.data_url) || str(body.image) || str(body.file) || str(body.data);
+  if (!raw) {
+    return fail(422, 'missing_avatar', 'Envoyez l’image dans « base64 » (data URL acceptée) avec éventuellement « filename ».');
+  }
+
+  const filename = str(body.filename) || str(body.file_name) || str(body.name);
+  const ext = (filename.split('.').pop() || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  let dataUrl = raw;
+  if (!raw.startsWith('data:')) {
+    const guessed = AVATAR_IMAGE_TYPES[ext];
+    if (filename && !guessed) {
+      return fail(422, 'avatar_rejected', 'Format d’image non accepté (JPEG, PNG, WebP ou GIF).');
+    }
+    dataUrl = `data:${guessed || 'image/jpeg'};base64,${raw.replace(/\s/g, '')}`;
+  }
+
+  const stored = await storePhonePhoto(user, dataUrl, 'avatars');
+  if (stored.error) return fail(413, 'avatar_rejected', stored.error);
+
+  let saved = false;
+  try {
+    const { error } = await admin
+      .from('users')
+      .update({ image: stored.url })
+      .eq('id', Number(user.id));
+    saved = !error;
+  } catch {
+    saved = false;
+  }
+
+  return json({
+    success: true,
+    data: {
+      url: stored.url,
+      image: stored.url,
+      content_type: stored.contentType,
+      saved,
+      user: publicUser({ ...user, image: stored.url }),
+    },
+    meta: {
+      version: API_VERSION,
+      source: 'SeaweedFS + product-media',
+      rule: saved
+        ? 'La photo est enregistrée sur le compte : elle est aussi visible sur le site web.'
+        : 'La photo est téléversée mais n’a pas pu être enregistrée sur le compte. Renvoyez la demande pour réessayer.',
+    },
+  }, 201);
+}
+
+/* ── Fichiers du compte (documents, pièces jointes) ─────────────
+ *
+ * Les photos de produit passent par /me/uploads et la photo de profil par
+ * /me/avatar. Ici on accepte TOUS les fichiers utiles au compte (PDF,
+ * images, tableurs, archives, audio…) : le fichier est écrit dans le même
+ * stockage média que le site et l’URL HTTPS renvoyée est utilisable telle
+ * quelle dans l’application.
+ */
+
+const MAX_FILE_BYTES = 15 * 1024 * 1024;
+const FILE_EXTENSIONS = [
+  'pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'odt', 'ods', 'txt', 'csv', 'json', 'xml',
+  'zip', 'rar', '7z', 'jpg', 'jpeg', 'png', 'webp', 'gif', 'heic', 'svg', 'mp3', 'm4a', 'wav',
+  'ogg', 'aac', 'amr', 'mp4', 'mov', 'webm',
+];
+
+const FILE_MIME_BY_EXT = {
+  pdf: 'application/pdf',
+  jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif',
+  heic: 'image/heic', svg: 'image/svg+xml',
+  txt: 'text/plain', csv: 'text/csv', json: 'application/json', xml: 'application/xml',
+  zip: 'application/zip', rar: 'application/vnd.rar', '7z': 'application/x-7z-compressed',
+  doc: 'application/msword',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xls: 'application/vnd.ms-excel',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  ppt: 'application/vnd.ms-powerpoint',
+  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  odt: 'application/vnd.oasis.opendocument.text',
+  ods: 'application/vnd.oasis.opendocument.spreadsheet',
+  mp3: 'audio/mpeg', m4a: 'audio/m4a', wav: 'audio/wav', ogg: 'audio/ogg', aac: 'audio/aac', amr: 'audio/amr',
+  mp4: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm',
+};
+
+/** Extension sûre : d’abord le nom de fichier, sinon le type MIME. */
+function fileExtensionOf(filename, contentType) {
+  const fromName = (str(filename).split('.').pop() || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (FILE_EXTENSIONS.includes(fromName)) return fromName;
+  const mime = str(contentType).toLowerCase();
+  const fromMime = Object.keys(FILE_MIME_BY_EXT).find((key) => FILE_MIME_BY_EXT[key] === mime);
+  return fromMime || null;
+}
+
+/** Écrit un fichier du compte dans le stockage média de la plateforme. */
+async function storePhoneFile(user, raw, filename, folder) {
+  let base64 = String(raw || '').trim();
+  let contentType = '';
+  const match = base64.match(/^data:([^;]+);base64,(.*)$/s);
+  if (match) {
+    contentType = match[1].toLowerCase();
+    base64 = match[2];
+  }
+  base64 = base64.replace(/\s/g, '');
+  if (!base64) return { error: 'Fichier vide.' };
+
+  const extension = fileExtensionOf(filename, contentType);
+  if (!extension) {
+    return { error: 'Indiquez un nom de fichier avec une extension connue (ex. « facture.pdf »).' };
+  }
+  const mime = contentType || FILE_MIME_BY_EXT[extension] || 'application/octet-stream';
+
+  let binary = '';
+  try {
+    binary = atob(base64);
+  } catch {
+    return { error: 'Fichier illisible (encodage base64 invalide).' };
+  }
+  if (binary.length > MAX_FILE_BYTES) return { error: 'Fichier trop volumineux (15 Mo maximum).' };
+
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+
+  const safeFolder = String(folder || 'files').toLowerCase().replace(/[^a-z0-9-]/g, '') || 'files';
+  const objectPath =
+    `users/${Number(user.id)}/${safeFolder}/${Date.now()}-${crypto.randomUUID().slice(0, 8)}.${extension}`;
+  const resp = await swSend('PUT', `/${SW_BUCKET}/${objectPath}`, {
+    'Content-Type': mime,
+    'x-amz-acl': 'public-read',
+  }, bytes);
+  if (!resp.ok) {
+    const detail = await resp.text().catch(() => '');
+    return { error: `Le stockage a refusé le fichier (${resp.status})${detail ? ' : ' + detail.slice(0, 120) : ''}.` };
+  }
+  return {
+    url: `${SW_ENDPOINT}/${SW_BUCKET}/${objectPath}`,
+    contentType: mime,
+    size: binary.length,
+    extension,
+    folder: safeFolder,
+  };
+}
+
+async function handleMeFileUpload(req, admin) {
+  const auth = await authenticate(req, admin);
+  if (auth.error) return auth.error;
+  const user = auth.user;
+
+  const body = (await req.json().catch(() => undefined)) || {};
+  const raw = str(body.base64) || str(body.dataUrl) || str(body.data_url) || str(body.file) || str(body.data);
+  if (!raw) {
+    return fail(422, 'missing_file', 'Envoyez le fichier dans « base64 » (data URL acceptée) avec son « filename ».');
+  }
+  const filename = str(body.filename) || str(body.file_name) || str(body.name);
+  if (!filename) return fail(422, 'missing_filename', 'Le nom du fichier est obligatoire (avec son extension).');
+
+  const stored = await storePhoneFile(user, raw, filename, str(body.folder) || 'files');
+  if (stored.error) return fail(413, 'file_rejected', stored.error);
+
+  return json({
+    success: true,
+    data: {
+      url: stored.url,
+      filename,
+      content_type: stored.contentType,
+      size: stored.size,
+      folder: stored.folder,
+      max_size: MAX_FILE_BYTES,
+    },
+    meta: {
+      version: API_VERSION,
+      source: 'SeaweedFS + product-media',
+      rule: 'Le fichier est écrit dans le même stockage que le site : l’URL HTTPS renvoyée reste lisible sans authentification.',
+    },
+  }, 201);
+}
+
+/* ── Tableau de bord et activité du compte ──────────────────────
+ *
+ * L’écran d’accueil de l’application n’appelle qu’UNE route : identité
+ * éditable, capacités réelles du typecompte, compteurs, raccourcis,
+ * menus et applications. L’application se contente d’afficher — elle ne
+ * décide ni d’un accès ni d’un montant.
+ */
+
+function orderActivity(row) {
+  return {
+    type: 'order',
+    id: Number(row.id),
+    title: row.titre ?? `Commande #${row.id}`,
+    subtitle: str(row.details) || row.typecommande || null,
+    date: row.date_time ?? null,
+    amount: row.totalttc == null ? null : Number(row.totalttc),
+    amount_label: priceLabel(row.totalttc, row.monaie),
+    currency: row.monaie ?? null,
+    status: row.statut_com_client ?? row.statut_com_vendeur ?? null,
+    icon: 'ri-shopping-bag-3-line',
+    route: 'me/orders/' + Number(row.id),
+    detail_endpoint: { route: 'me/orders', id: Number(row.id) },
+  };
+}
+
+async function recentOrders(admin, user, limit) {
+  const userId = String(Number(user.id));
+  const email = str(user.email).toLowerCase();
+  const select = 'id, titre, details, date_time, monaie, totalttc, statut_com_client, statut_com_vendeur, typecommande';
+  const queries = [
+    admin.from('commande').select(select).eq('user_id', userId).order('date_time', { ascending: false }).limit(limit),
+  ];
+  if (email) {
+    queries.push(
+      admin.from('commande').select(select).ilike('email', email).order('date_time', { ascending: false }).limit(limit),
+    );
+  }
+  const results = await Promise.all(queries);
+  const map = new Map();
+  results.forEach((res) => {
+    ((res && res.data) || []).forEach((row) => map.set(Number(row.id), row));
+  });
+  return [...map.values()];
+}
+
+async function recentReservations(admin, user, limit) {
+  const userId = Number(user.id);
+  const email = str(user.email).toLowerCase();
+  const select = 'id, property_id, check_in, check_out, guests, total, currency, status, payment_status, created_at, customer_id, guest_email';
+  const queries = [
+    admin.from('hebergement_reservations').select(select).eq('customer_id', userId).order('created_at', { ascending: false }).limit(limit),
+  ];
+  if (email) {
+    queries.push(
+      admin.from('hebergement_reservations').select(select).ilike('guest_email', email).order('created_at', { ascending: false }).limit(limit),
+    );
+  }
+  const results = await Promise.all(queries);
+  const map = new Map();
+  results.forEach((res) => {
+    ((res && res.data) || []).forEach((row) => map.set(Number(row.id), row));
+  });
+  const rows = [...map.values()];
+
+  const propertyIds = [...new Set(rows.map((row) => num(row.property_id)).filter((id) => id != null && id > 0))];
+  const properties = new Map();
+  if (propertyIds.length > 0) {
+    const { data } = await admin.from('hebergement_properties').select('id, name, city').in('id', propertyIds);
+    ((data || [])).forEach((row) => properties.set(Number(row.id), row));
+  }
+  return rows.map((row) => ({
+    ...row,
+    property_name: (properties.get(Number(row.property_id)) || {}).name || null,
+    property_city: (properties.get(Number(row.property_id)) || {}).city || null,
+  }));
+}
+
+async function recentAppointments(admin, user, limit) {
+  const email = str(user.email).toLowerCase();
+  if (!email) return [];
+  const { data } = await admin
+    .from('booking_appointments')
+    .select('id, service_id, fullname, email, date, time, status, amount, currency, created_at')
+    .ilike('email', email)
+    .order('date', { ascending: false })
+    .limit(limit);
+  return data || [];
+}
+
+async function recentThreads(admin, user, limit) {
+  const { data } = await admin
+    .from('core_conversations')
+    .select('id, subject, status, last_message_at, updated_at, created_at')
+    .eq('entity_type', CHAT_ENTITY)
+    .eq('entity_id', String(Number(user.id)))
+    .is('deleted_at', null)
+    .order('last_message_at', { ascending: false, nullsFirst: false })
+    .limit(limit);
+  return data || [];
+}
+
+/** Fusionne les sources d’activité en une seule liste triée. */
+async function buildActivity(admin, user, filter, limit) {
+  const want = (key) => filter === 'all' || filter === key;
+  const [orders, reservations, appointments, threads] = await Promise.all([
+    want('order') ? recentOrders(admin, user, limit) : Promise.resolve([]),
+    want('reservation') || filter === 'all' ? recentReservations(admin, user, limit) : Promise.resolve([]),
+    want('appointment') || filter === 'all' ? recentAppointments(admin, user, limit) : Promise.resolve([]),
+    want('chat') || filter === 'all' ? recentThreads(admin, user, limit) : Promise.resolve([]),
+  ]);
+
+  const items = [];
+  if (want('order')) orders.forEach((row) => items.push(orderActivity(row)));
+  if (want('reservation') || filter === 'all') {
+    reservations.forEach((row) => items.push({
+      type: 'reservation',
+      id: Number(row.id),
+      title: row.property_name || `Réservation #${row.id}`,
+      subtitle: [row.check_in, row.check_out].filter(Boolean).join(' → ') || row.property_city || null,
+      date: row.created_at ?? row.check_in ?? null,
+      amount: row.total == null ? null : Number(row.total),
+      amount_label: priceLabel(row.total, row.currency),
+      currency: row.currency ?? null,
+      status: row.status ?? row.payment_status ?? null,
+      icon: 'ri-hotel-bed-line',
+      route: 'me/reservations/' + Number(row.id),
+      detail_endpoint: { route: 'me/reservations', id: Number(row.id) },
+    }));
+  }
+  if (want('appointment') || filter === 'all') {
+    appointments.forEach((row) => items.push({
+      type: 'appointment',
+      id: Number(row.id),
+      title: 'Rendez-vous',
+      subtitle: [row.date, row.time, row.fullname].filter(Boolean).join(' · ') || null,
+      date: row.created_at ?? row.date ?? null,
+      amount: row.amount == null ? null : Number(row.amount),
+      amount_label: priceLabel(row.amount, row.currency),
+      currency: row.currency ?? null,
+      status: row.status ?? null,
+      icon: 'ri-calendar-check-line',
+      route: 'me/reservations/' + Number(row.id),
+      detail_endpoint: { route: 'me/reservations', id: Number(row.id) },
+    }));
+  }
+  if (want('chat') || filter === 'all') {
+    threads.forEach((row) => items.push({
+      type: 'chat',
+      id: Number(row.id),
+      title: str(row.subject) || CHAT_DEFAULT_TITLE,
+      subtitle: 'Discussion avec l’assistant',
+      date: row.last_message_at ?? row.updated_at ?? row.created_at ?? null,
+      amount: null,
+      amount_label: null,
+      currency: null,
+      status: row.status ?? null,
+      icon: 'ri-chat-3-line',
+      route: 'chat/threads/' + Number(row.id),
+      detail_endpoint: { route: 'chat/threads', id: Number(row.id) },
+    }));
+  }
+
+  return items
+    .sort((a, b) => {
+      const da = a.date ? new Date(String(a.date)).getTime() : 0;
+      const db = b.date ? new Date(String(b.date)).getTime() : 0;
+      return (Number.isFinite(db) ? db : 0) - (Number.isFinite(da) ? da : 0);
+    })
+    .slice(0, limit);
+}
+
+async function handleActivity(req, admin, url) {
+  const auth = await authenticate(req, admin);
+  if (auth.error) return auth.error;
+
+  const raw = str(url.searchParams.get('type')).toLowerCase() || 'all';
+  const filter = ['order', 'orders', 'commande', 'commandes'].includes(raw)
+    ? 'order'
+    : ['reservation', 'reservations'].includes(raw)
+      ? 'reservation'
+      : ['appointment', 'appointments', 'rendez_vous'].includes(raw)
+        ? 'appointment'
+        : ['chat', 'threads', 'discussion', 'discussions'].includes(raw)
+          ? 'chat'
+          : 'all';
+  const limit = Math.min(Math.max(num(url.searchParams.get('limit')) ?? 30, 1), 100);
+
+  const items = await buildActivity(admin, auth.user, filter, limit);
+  return json({
+    success: true,
+    data: { items, total: items.length, type: filter },
+    meta: {
+      version: API_VERSION,
+      source: 'commande + hebergement_reservations + booking_appointments + core_conversations',
+      rule: 'Chaque élément porte un type, un identifiant et detail_endpoint : l’application ouvre la fiche réelle, elle ne reconstruit aucun détail.',
+    },
+  });
+}
+
+async function handleDashboard(req, admin) {
+  const auth = await authenticate(req, admin);
+  if (auth.error) return auth.error;
+  const user = auth.user;
+  const userId = Number(user.id);
+  const email = str(user.email);
+  const account = await accountInfo(admin, user);
+  const isClient = account.kind === 'client';
+
+  const [orders, reservations, appointments, threads, cart, apps, navigation] = await Promise.all([
+    recentOrders(admin, user, 3),
+    recentReservations(admin, user, 3),
+    recentAppointments(admin, user, 3),
+    recentThreads(admin, user, 3),
+    currentCart(admin, user, false),
+    installedApps(admin, user),
+    navigationItemsFor(admin, user.typecompte),
+  ]);
+
+  const [ordersCount, resaCount, apptCount, convCount] = await Promise.all([
+    admin.from('commande').select('id', { count: 'exact', head: true }).eq('user_id', String(userId)).then((r) => r.count ?? 0, () => 0),
+    admin.from('hebergement_reservations').select('id', { count: 'exact', head: true }).eq('customer_id', userId).then((r) => r.count ?? 0, () => 0),
+    email
+      ? admin.from('booking_appointments').select('id', { count: 'exact', head: true }).ilike('email', email).then((r) => r.count ?? 0, () => 0)
+      : Promise.resolve(0),
+    admin
+      .from('core_conversations')
+      .select('id', { count: 'exact', head: true })
+      .eq('entity_type', CHAT_ENTITY)
+      .eq('entity_id', String(userId))
+      .is('deleted_at', null)
+      .then((r) => r.count ?? 0, () => 0),
+  ]);
+
+  let cartCount = 0;
+  let cartTotal = 0;
+  const cartBlockers = [];
+  if (cart) {
+    const { data: rows } = await admin
+      .from('core_cart_items')
+      .select('quantity, unit_price, subtotal, product_id')
+      .eq('cart_id', Number(cart.id));
+    const lines = rows || [];
+    lines.forEach((row) => {
+      cartCount += Number(row.quantity) || 0;
+      cartTotal += Number(row.subtotal != null ? row.subtotal : (Number(row.unit_price) || 0) * (Number(row.quantity) || 0)) || 0;
+    });
+
+    // Le panier peut être bloqué : produit retiré, masqué ou stock insuffisant.
+    const productIds = [...new Set(lines.map((row) => num(row.product_id)).filter((id) => id != null && id > 0))];
+    const catalog = new Map();
+    if (productIds.length > 0) {
+      const { data: found } = await admin.from('product_items').select('id, status, stock').in('id', productIds);
+      ((found || [])).forEach((row) => catalog.set(Number(row.id), row));
+    }
+    lines.forEach((row) => {
+      const product = catalog.get(Number(row.product_id));
+      if (!product) cartBlockers.push('product_unavailable');
+      else if (String(product.status) !== 'active') cartBlockers.push('product_inactive');
+      else if (product.stock != null && Number(product.stock) < (Number(row.quantity) || 0)) cartBlockers.push('insufficient_stock');
+    });
+  }
+
+  const activeApps = ((apps || [])).filter((app) => app.active);
+  const activity = await buildActivity(admin, user, 'all', 8);
+
+  const shortcuts = [
+    { key: 'profile', label: 'Mon profil', icon: 'ri-user-3-line', route: 'me', kind: 'screen' },
+    { key: 'orders', label: 'Mes commandes', icon: 'ri-shopping-bag-3-line', route: 'me/orders', kind: 'screen', badge: ordersCount },
+    { key: 'reservations', label: 'Mes réservations', icon: 'ri-hotel-bed-line', route: 'me/reservations', kind: 'screen', badge: resaCount },
+    { key: 'chat', label: 'Assistant Zifek', icon: 'ri-chat-3-line', route: 'chat/threads', kind: 'screen', badge: convCount },
+    { key: 'cart', label: 'Panier', icon: 'ri-shopping-cart-2-line', route: 'cart', kind: 'screen', badge: cartCount },
+    { key: 'apps', label: 'Mes applications', icon: 'ri-apps-2-line', route: 'me/apps', kind: 'screen', badge: activeApps.length },
+  ];
+  if (!isClient) {
+    shortcuts.push(
+      { key: 'appointments', label: 'Rendez-vous reçus', icon: 'ri-calendar-check-line', route: 'me/appointments', kind: 'screen', badge: apptCount },
+      { key: 'products', label: 'Mes produits', icon: 'ri-store-3-line', route: 'me/products', kind: 'screen' },
+      { key: 'services', label: 'Mes services', icon: 'ri-service-line', route: 'me/services', kind: 'screen' },
+      { key: 'store', label: 'AppStore', icon: 'ri-shopping-bag-line', route: 'me/apps/store', kind: 'screen' },
+    );
+  }
+
+  const groups = [];
+  const byKey = new Map();
+  navigation.forEach((item) => {
+    if (!byKey.has(item.group_key)) {
+      const group = { key: item.group_key, label: item.group_label, items: [] };
+      byKey.set(item.group_key, group);
+      groups.push(group);
+    }
+    byKey.get(item.group_key).items.push(serializeNavItem(item));
+  });
+
+  return json({
+    success: true,
+    data: {
+      user_id: userId,
+      account,
+      identity: {
+        full_name: user.name ?? user.nomcommerce ?? null,
+        company_name: user.nomcommerce ?? null,
+        username: user.user_name ?? null,
+        email: user.email ?? null,
+        phone: user.telephone ?? null,
+        city: user.Ville ?? null,
+        country: user.Pays ?? null,
+        district: user.Quartier ?? null,
+        address: user.adresse ?? null,
+        avatar_url: user.image ?? null,
+        language: user.langue ?? 'fr',
+        currency: user.monaie ?? 'MAD',
+        editable_fields: ['name', 'user_name', 'email', 'telephone', 'adresse', 'Quartier', 'Ville', 'Pays', 'langue', 'monaie'],
+        endpoints: { update: 'PATCH me', avatar: 'POST me/avatar', files: 'POST me/files' },
+      },
+      wallet: { solde: Number(user.solde ?? 0), currency: user.monaie ?? 'MAD' },
+      counters: {
+        orders: ordersCount,
+        hebergement_reservations: resaCount,
+        appointments: apptCount,
+        conversations: convCount,
+        cart_items: cartCount,
+        apps_installed: activeApps.length,
+      },
+      cart: {
+        cart_id: cart ? Number(cart.id) : null,
+        count: cartCount,
+        total: cartTotal,
+        total_label: priceLabel(cartTotal, (cart && cart.currency) || user.monaie || 'MAD'),
+        currency: (cart && cart.currency) || user.monaie || 'MAD',
+        blockers: cartBlockers,
+      },
+      shortcuts,
+      navigation: { groups, total: navigation.length, revision: navigation.reduce((max, item) => (String(item.updated_at || '') > max ? String(item.updated_at || '') : max), '') || null },
+      apps: {
+        installed: activeApps.map((app) => ({
+          slug: app.slug,
+          name: app.name,
+          description: app.description,
+          image: app.image,
+          active: app.active,
+          in_menu: app.in_menu,
+          menu_order: app.menu_order,
+        })),
+        store_available: !isClient,
+        endpoints: { list: 'me/apps', store: 'me/apps/store', detail: 'apps/{slug}', data: 'apps/{slug}/data' },
+      },
+      alerts: cartBlockers.map((code) => ({ code, level: 'warning', message: 'Certaines lignes du panier ne sont plus disponibles.' })),
+      activity: { recent: activity },
+      recent: {
+        orders: orders.map(orderActivity),
+        reservations: reservations.map((row) => ({
+          id: Number(row.id),
+          title: row.property_name || `Réservation #${row.id}`,
+          check_in: row.check_in ?? null,
+          check_out: row.check_out ?? null,
+          status: row.status ?? null,
+          total: row.total == null ? null : Number(row.total),
+          currency: row.currency ?? null,
+        })),
+        appointments: appointments.map((row) => ({
+          id: Number(row.id),
+          date: row.date ?? null,
+          time: row.time ?? null,
+          status: row.status ?? null,
+        })),
+        conversations: threads.map((row) => ({
+          id: Number(row.id),
+          title: str(row.subject) || CHAT_DEFAULT_TITLE,
+          last_message_at: row.last_message_at ?? null,
+        })),
+      },
+    },
+    meta: {
+      version: API_VERSION,
+      source: 'users + typecompte + commande + hebergement_reservations + booking_appointments + core_conversations + core_carts + appvendeur + zifek_navigation_items',
+      scope: 'compte',
+      rule: 'Le typecompte (client = 6, sinon commerce) décide des capacités et des raccourcis. L’identifiant du compte vient du jeton, jamais de la requête.',
+    },
+  });
+}
+
+/* ── Applications accessibles ─────────────────────────────────── */
 
 async function handleApps(req, admin) {
   const auth = await authenticate(req, admin);
@@ -5430,6 +6291,1610 @@ function routeFrom(url) {
   return tail.join('/').toLowerCase();
 }
 
+/* ── Mot de passe du compte (POST /me/password) ─────────────────
+ *
+ * L’application envoie l’ancien ET le nouveau mot de passe. Le serveur
+ * vérifie l’ancien (bcrypt, ou MD5 historique migré comme sur le site),
+ * enregistre le nouveau, puis révoque TOUTES les autres sessions du
+ * compte. La session courante reste ouverte : l’appareil qui agit n’est
+ * jamais déconnecté au milieu de l’action.
+ */
+
+function passwordMatches(raw, storedHash) {
+  if (!storedHash) return false;
+  if (storedHash.startsWith('$2')) return bcrypt.compareSync(raw, storedHash);
+  return md5(raw) === storedHash;
+}
+
+async function handleChangePassword(req, admin) {
+  const auth = await authenticate(req, admin);
+  if (auth.error) return auth.error;
+  const body = (await req.json().catch(() => undefined)) || {};
+
+  const current =
+    str(body.current_password) || str(body.old_password) || str(body.password_actuel) || str(body.password);
+  const next =
+    str(body.new_password) || str(body.password_new) || str(body.nouveau_mot_de_passe);
+  const confirmation =
+    str(body.new_password_confirmation) || str(body.password_confirmation) || str(body.confirm_password) || '';
+
+  if (!current) return fail(422, 'missing_current_password', 'Le mot de passe actuel est obligatoire.');
+  if (!next) return fail(422, 'missing_new_password', 'Le nouveau mot de passe est obligatoire.');
+  if (confirmation && confirmation !== next) {
+    return fail(422, 'password_mismatch', 'Les deux nouveaux mots de passe ne correspondent pas.');
+  }
+  const policy = checkPassword(next);
+  if (policy) return fail(422, 'invalid_new_password', policy);
+
+  if (!passwordMatches(current, typeof auth.user.password === 'string' ? auth.user.password : '')) {
+    return fail(401, 'invalid_current_password', 'Le mot de passe actuel est incorrect.');
+  }
+  if (current === next) {
+    return fail(422, 'password_unchanged', 'Le nouveau mot de passe doit être différent de l’ancien.');
+  }
+
+  const hash = bcrypt.hashSync(next, 10);
+  const { error } = await admin.from('users').update({ password: hash }).eq('id', Number(auth.user.id));
+  if (error) return fail(500, 'password_update_failed', 'Changement de mot de passe impossible : ' + error.message);
+
+  // Révocation de toutes les AUTRES sessions : les autres appareils se
+  // reconnectent avec le nouveau mot de passe, celui-ci reste connecté.
+  let revoked = 0;
+  try {
+    const { data } = await admin
+      .from('zifek_mobile_sessions')
+      .update({ revoked_at: new Date().toISOString() })
+      .eq('user_id', Number(auth.user.id))
+      .is('revoked_at', null)
+      .neq('id', Number(auth.session.id))
+      .select('id');
+    revoked = (data || []).length;
+  } catch {
+    revoked = 0;
+  }
+
+  return json({
+    success: true,
+    data: {
+      changed: true,
+      user_id: Number(auth.user.id),
+      revoked_sessions: revoked,
+      current_session_kept: true,
+    },
+    meta: {
+      version: API_VERSION,
+      source: 'users + zifek_mobile_sessions',
+      rule: 'Un changement de mot de passe ferme toutes les autres sessions : elles devront se reconnecter avec le nouveau mot de passe.',
+    },
+  });
+}
+
+/* ── Notifications du compte (cloche) ─────────────────────────── */
+
+/* Écran à ouvrir au clic sur une notification.
+ *
+ * Le serveur décide de la destination : commande → fiche de commande,
+ * message → discussions, réservation/rendez-vous → fiche de réservation,
+ * alerte stock → catalogue du commerce. L’application n’a donc aucune
+ * règle à coder : elle lit `target.screen` + `target.params` et ouvre
+ * l’écran correspondant, puis charge `target.api_route`.
+ */
+function notificationTarget(type, publicationId) {
+  const id = Number(publicationId) || 0;
+  const key = String(type || '').toLowerCase();
+  const make = (screen, apiRoute, webPath, params) => ({
+    screen,
+    api_route: apiRoute,
+    web_path: webPath,
+    params: params || {},
+    deep_link: `zifek://${screen}${id > 0 ? '/' + String(id) : ''}`,
+  });
+
+  if (['order', 'commande', 'payment', 'payment_failed', 'store_transfer'].includes(key)) {
+    return make(
+      'order_detail',
+      id > 0 ? `me/orders/${id}` : 'me/orders',
+      id > 0 ? `/mon-compte/orders?order=${id}` : '/mon-compte/orders',
+      id > 0 ? { order_id: id } : {},
+    );
+  }
+  if (['reservation', 'reservation_confirmed', 'booking', 'appointment', 'appointments'].includes(key)) {
+    return make(
+      'reservation_detail',
+      id > 0 ? `me/reservations/${id}` : 'me/reservations',
+      '/mon-compte/reservations',
+      id > 0 ? { reservation_id: id } : {},
+    );
+  }
+  if (['message', 'contact', 'chat'].includes(key)) {
+    return make('chat_threads', 'chat/threads', '/mon-compte/messages', {});
+  }
+  if (['stock'].includes(key)) {
+    return make('merchant_products', 'me/products', '/dashboard/products', {});
+  }
+  if (['vendor', 'form', 'besoin', 'mission', 'finance', 'loyalty_points'].includes(key)) {
+    return make('merchant_activity', 'me/activity', '/dashboard', {});
+  }
+  return make('notification_center', 'me/notifications', '/mon-compte/notifications', {});
+}
+
+function notificationView(row) {
+  const target = notificationTarget(row.type, row.publication_id);
+  return {
+    id: Number(row.id),
+    type: row.type ?? null,
+    message: row.message ?? null,
+    is_read: Number(row.is_read ?? 0) === 1,
+    sender_id: row.sender_id == null ? null : Number(row.sender_id),
+    publication_id: row.publication_id == null ? null : Number(row.publication_id),
+    created_at: row.created_at ?? null,
+    target,
+  };
+}
+
+async function handleNotifications(req, admin, url) {
+  const auth = await authenticate(req, admin);
+  if (auth.error) return auth.error;
+  const userId = Number(auth.user.id);
+  const limit = Math.min(Math.max(num(url.searchParams.get('limit')) ?? 30, 1), 100);
+  const offset = Math.max(num(url.searchParams.get('offset')) ?? 0, 0);
+  const unreadOnly = ['1', 'true', 'yes'].includes(str(url.searchParams.get('unread')).toLowerCase());
+
+  let request = admin
+    .from('notifications')
+    .select('id, user_id, sender_id, publication_id, type, message, is_read, created_at', { count: 'exact' })
+    .eq('user_id', userId)
+    .order('created_at', { ascending: false })
+    .range(offset, offset + limit - 1);
+  if (unreadOnly) request = request.eq('is_read', 0);
+
+  const { data, error, count } = await request;
+  if (error) return fail(500, 'notifications_unavailable', 'Lecture des notifications impossible : ' + error.message);
+
+  const { count: unread } = await admin
+    .from('notifications')
+    .select('id', { count: 'exact', head: true })
+    .eq('user_id', userId)
+    .eq('is_read', 0);
+
+  return json({
+    success: true,
+    data: {
+      notifications: ((data || [])).map(notificationView),
+      unread_count: unread ?? 0,
+      total: count ?? ((data || [])).length,
+      limit,
+      offset,
+    },
+    meta: { version: API_VERSION, source: 'notifications', scope: 'compte' },
+  });
+}
+
+/** Une seule notification, avec son écran cible déjà résolu. */
+async function handleNotificationDetail(req, admin, rawId) {
+  const auth = await authenticate(req, admin);
+  if (auth.error) return auth.error;
+  const id = num(rawId);
+  if (id == null || id <= 0) return fail(422, 'invalid_notification', 'Identifiant de notification invalide.');
+
+  const { data, error } = await admin
+    .from('notifications')
+    .select('id, user_id, sender_id, publication_id, type, message, is_read, created_at')
+    .eq('id', id)
+    .eq('user_id', Number(auth.user.id))
+    .maybeSingle();
+  if (error) return fail(500, 'notification_unavailable', 'Lecture impossible : ' + error.message);
+  if (!data) return fail(404, 'notification_not_found', 'Cette notification n’appartient pas à ce compte.');
+
+  return json({
+    success: true,
+    data: { notification: notificationView(data) },
+    meta: {
+      version: API_VERSION,
+      source: 'notifications',
+      scope: 'compte',
+      rule: 'L’écran cible vient du serveur : l’application n’a aucune règle de navigation à coder.',
+    },
+  });
+}
+
+async function handleNotificationsRead(req, admin) {
+  const auth = await authenticate(req, admin);
+  if (auth.error) return auth.error;
+  const userId = Number(auth.user.id);
+  const body = (await req.json().catch(() => undefined)) || {};
+
+  const rawIds = body.ids ?? body.notification_ids ?? (body.id != null ? [body.id] : []);
+  const ids = (Array.isArray(rawIds) ? rawIds : [rawIds])
+    .map((value) => num(value))
+    .filter((value) => value != null && value > 0);
+  const all = body.all === true || body.mark_all === true || ids.length === 0;
+
+  let request = admin
+    .from('notifications')
+    .update({ is_read: 1 })
+    .eq('user_id', userId)
+    .eq('is_read', 0);
+  if (!all) request = request.in('id', ids);
+
+  const { data, error } = await request.select('id');
+  if (error) return fail(500, 'notification_update_failed', 'Mise à jour impossible : ' + error.message);
+
+  return json({
+    success: true,
+    data: { updated: (data || []).length, all, ids: all ? null : ids },
+    meta: { version: API_VERSION, source: 'notifications', scope: 'compte' },
+  });
+}
+
+/* ── Appareils connectés (sessions) ──────────────────────────── */
+
+function sessionView(row, currentId) {
+  return {
+    id: Number(row.id),
+    device_name: row.device_name ?? null,
+    platform: row.platform ?? null,
+    app_version: row.app_version ?? null,
+    ip: row.ip ?? null,
+    created_at: row.created_at ?? null,
+    last_used_at: row.last_used_at ?? null,
+    expires_at: row.expires_at ?? null,
+    current: Number(row.id) === Number(currentId),
+  };
+}
+
+async function handleSessions(req, admin) {
+  const auth = await authenticate(req, admin);
+  if (auth.error) return auth.error;
+  const { data, error } = await admin
+    .from('zifek_mobile_sessions')
+    .select('id, device_name, platform, app_version, ip, created_at, last_used_at, expires_at, revoked_at')
+    .eq('user_id', Number(auth.user.id))
+    .is('revoked_at', null)
+    .order('last_used_at', { ascending: false, nullsFirst: false });
+  if (error) return fail(500, 'sessions_unavailable', 'Lecture des appareils impossible : ' + error.message);
+  const sessions = ((data || []))
+    .filter((row) => !row.expires_at || new Date(row.expires_at).getTime() > Date.now())
+    .map((row) => sessionView(row, auth.session.id));
+  return json({
+    success: true,
+    data: { sessions, total: sessions.length },
+    meta: {
+      version: API_VERSION,
+      source: 'zifek_mobile_sessions',
+      scope: 'compte',
+      rule: 'Le compte est lu depuis le jeton : un compte ne voit et ne révoque que ses propres appareils.',
+    },
+  });
+}
+
+async function handleRevokeSession(req, admin, rawId) {
+  const auth = await authenticate(req, admin);
+  if (auth.error) return auth.error;
+  const keepCurrent = ['others', 'all'].includes(str(rawId).toLowerCase());
+  if (keepCurrent) {
+    const { data } = await admin
+      .from('zifek_mobile_sessions')
+      .update({ revoked_at: new Date().toISOString() })
+      .eq('user_id', Number(auth.user.id))
+      .is('revoked_at', null)
+      .neq('id', Number(auth.session.id))
+      .select('id');
+    return json({
+      success: true,
+      data: { revoked_sessions: (data || []).length, current_session_kept: true },
+      meta: { version: API_VERSION, source: 'zifek_mobile_sessions' },
+    });
+  }
+
+  const id = num(rawId);
+  if (id == null || id <= 0) return fail(422, 'invalid_session', 'Identifiant de session invalide.');
+  const { data: existing } = await admin
+    .from('zifek_mobile_sessions')
+    .select('id, user_id')
+    .eq('id', id)
+    .maybeSingle();
+  if (!existing || Number(existing.user_id) !== Number(auth.user.id)) {
+    return fail(404, 'session_not_found', 'Cette session n’appartient pas à ce compte.');
+  }
+  const { error } = await admin
+    .from('zifek_mobile_sessions')
+    .update({ revoked_at: new Date().toISOString() })
+    .eq('id', id);
+  if (error) return fail(500, 'session_revoke_failed', 'Révocation impossible : ' + error.message);
+  return json({
+    success: true,
+    data: { revoked: true, id, current: id === Number(auth.session.id) },
+    meta: { version: API_VERSION, source: 'zifek_mobile_sessions' },
+  });
+}
+
+/* ── Pays + villes liés (formulaire d’inscription) ──────────────
+ *
+ * Une seule réponse pour l’écran d’inscription : chaque pays porte ses
+ * villes. L’application n’a donc qu’un appel à faire, et le choix de la
+ * ville reste toujours cohérent avec le pays sélectionné.
+ */
+
+async function handleReferenceLocations(admin, url) {
+  const result = await activeCountries(admin);
+  if (result.error) return fail(500, 'reference_unavailable', 'Pays indisponibles : ' + result.error);
+
+  const wanted = num(url.searchParams.get('pays_id')) ?? num(url.searchParams.get('codepays'));
+  const withCities = !['0', 'false', 'no'].includes(str(url.searchParams.get('with_cities')).toLowerCase());
+  const countries =
+    wanted != null
+      ? result.pays.filter((p) => Number(p.id) === wanted || Number(p.codepays) === wanted)
+      : result.pays;
+
+  const types = await proposableAccountTypes(admin);
+
+  let villes = [];
+  if (withCities) {
+    const { data, error } = await admin
+      .from('ville')
+      .select('id, nom_ville, id_pays')
+      .order('nom_ville', { ascending: true })
+      .limit(5000);
+    if (error) return fail(500, 'reference_unavailable', 'Villes indisponibles : ' + error.message);
+    villes = data || [];
+  }
+
+  const byCountry = new Map();
+  ((villes || [])).forEach((row) => {
+    const key = Number(row.id_pays);
+    if (!Number.isFinite(key)) return;
+    const nom = String(row.nom_ville || '').trim();
+    if (!nom) return;
+    const bucket = byCountry.get(key) || [];
+    if (bucket.some((city) => city.nom.toLowerCase() === nom.toLowerCase())) return;
+    bucket.push({ id: Number(row.id), nom, codepays: key });
+    byCountry.set(key, bucket);
+  });
+
+  const pays = countries.map((country) => {
+    const cities = (byCountry.get(Number(country.codepays)) || []).sort((a, b) =>
+      a.nom.localeCompare(b.nom, 'fr'),
+    );
+    return { ...country, villes: cities, villes_count: cities.length };
+  });
+
+  return json({
+    success: true,
+    data: {
+      pays,
+      types: types.types || [],
+      default_pays: pays.find((p) => p.id === 1) || pays[0] || null,
+      endpoints: {
+        pays: '/reference/pays',
+        villes: '/reference/villes?codepays={codepays}',
+        typecomptes: '/reference/typecomptes',
+        signup: '/reference/signup',
+      },
+    },
+    meta: referenceMeta({
+      total: pays.length,
+      villes: pays.reduce((sum, country) => sum + country.villes_count, 0),
+      rule: 'Les villes sont rattachées à leur pays : choisir un pays filtre les villes affichées et le serveur refuse une ville d’un autre pays.',
+    }),
+  });
+}
+
+/* ── OBSERVABILITÉ MOBILE (analytics consentie + notifications push) ──
+ *
+ * Ces routes ne stockent QUE des agrégats d’usage : aucun contenu de page,
+ * aucune URL complète, aucun cookie ni identifiant de site tiers. Le compte
+ * est TOUJOURS lu depuis le jeton `zfm_…` : il n’est jamais accepté en
+ * paramètre, donc un appareil ne peut écrire que pour son propre compte.
+ *
+ * Les trois tables sont privées (RLS + privilèges révoqués pour anon et
+ * authenticated) : seul le service backend y accède.
+ */
+
+const ANALYTICS_EVENT_TYPES = ['app_open', 'screen_view', 'screen_time', 'browser_page'];
+const ANALYTICS_MAX_PER_HOUR = 600;
+const ANALYTICS_MAX_DURATION = 3600;
+const ANALYTICS_RETENTION_DAYS = Math.min(
+  Math.max(Number(Deno.env.get('ZIFEK_ANALYTICS_RETENTION_DAYS') || 180), 7),
+  730,
+);
+const ANALYTICS_FIELDS = [
+  'event_id', 'session_id', 'event', 'screen', 'duration_seconds', 'platform', 'app_version', 'host',
+];
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const SCREEN_RE = /^[a-z0-9][a-z0-9._:-]{0,39}$/i;
+const PRIVATE_HOST_SUFFIXES = [
+  '.localhost', '.local', '.localdomain', '.internal', '.lan', '.home', '.arpa', '.test',
+  '.invalid', '.example', '.onion', '.intranet', '.corp', '.private',
+];
+
+function isPlatformAdmin(user) {
+  return [0, 1].includes(Number(user && user.typecompte));
+}
+
+function isUuid(value) {
+  return typeof value === 'string' && UUID_RE.test(value.trim());
+}
+
+/** Nom d’écran statique (route Flutter) : jamais une URL. */
+function normalizeScreen(value) {
+  const raw = str(value).toLowerCase();
+  if (!raw || !SCREEN_RE.test(raw)) return null;
+  return raw;
+}
+
+function isPrivateIpv4(host) {
+  const parts = host.split('.').map((part) => Number(part));
+  if (parts.length !== 4 || parts.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) return true;
+  const [a, b] = parts;
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 169 && b === 254) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  if (a >= 224) return true;
+  return false;
+}
+
+/**
+ * Normalise un domaine navigateur : minuscules, DNS valide, sans port,
+ * sans chemin, sans paramètres, et jamais une adresse privée.
+ */
+function normalizeBrowserHost(raw) {
+  const value = str(raw).toLowerCase().replace(/\.$/, '');
+  if (!value) return { error: 'missing_host' };
+  if (value.length > 253) return { error: 'invalid_host' };
+  if (/[\s/?#@:\\]/.test(value)) return { error: 'invalid_host' };
+  if (value.split('.').some((label) => !label || label.length > 63)) return { error: 'invalid_host' };
+  if (!/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/.test(value)) {
+    return { error: 'invalid_host' };
+  }
+  if (PRIVATE_HOST_SUFFIXES.some((suffix) => value.endsWith(suffix))) return { error: 'private_host' };
+  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(value)) {
+    return isPrivateIpv4(value) ? { error: 'private_host' } : { host: value };
+  }
+  return { host: value };
+}
+
+function boundedText(value, max) {
+  const text = str(value);
+  if (!text) return null;
+  return text.slice(0, max);
+}
+
+async function handleAnalyticsEvent(req, admin) {
+  const auth = await authenticate(req, admin);
+  if (auth.error) return auth.error;
+  const accountId = Number(auth.user.id);
+  const body = (await req.json().catch(() => undefined)) || {};
+
+  const unknown = Object.keys(body).filter((key) => !ANALYTICS_FIELDS.includes(key));
+  if (unknown.length > 0) {
+    return fail(422, 'unknown_properties', 'Certaines propriétés ne sont pas acceptées par cette route.', {
+      unknown_properties: unknown,
+    });
+  }
+
+  const eventId = str(body.event_id);
+  if (!isUuid(eventId)) {
+    return fail(422, 'invalid_event_id', 'event_id doit être un UUID v4 généré par l’application.');
+  }
+  const sessionId = str(body.session_id);
+  if (!isUuid(sessionId)) {
+    return fail(422, 'invalid_session_id', 'session_id doit être un UUID (identifiant de session de l’application).');
+  }
+
+  const eventType = str(body.event).toLowerCase();
+  if (!ANALYTICS_EVENT_TYPES.includes(eventType)) {
+    return fail(422, 'invalid_event', 'event doit valoir app_open, screen_view, screen_time ou browser_page.', {
+      allowed_events: ANALYTICS_EVENT_TYPES,
+    });
+  }
+
+  let screen = null;
+  let host = null;
+  let duration = null;
+
+  if (eventType === 'screen_view' || eventType === 'screen_time') {
+    screen = normalizeScreen(body.screen);
+    if (!screen) {
+      return fail(422, 'invalid_screen', 'screen doit être un nom d’écran statique (lettres, chiffres, . _ : -), 40 caractères maximum.');
+    }
+  }
+
+  if (eventType === 'screen_time') {
+    duration = num(body.duration_seconds);
+    if (duration == null || !Number.isInteger(duration) || duration < 0 || duration > ANALYTICS_MAX_DURATION) {
+      return fail(422, 'invalid_duration', `duration_seconds doit être un entier entre 0 et ${ANALYTICS_MAX_DURATION}.`);
+    }
+  }
+
+  if (eventType === 'browser_page') {
+    const parsed = normalizeBrowserHost(body.host);
+    if (parsed.error === 'missing_host') {
+      return fail(422, 'missing_host', 'host est obligatoire pour un événement browser_page (ex. example.com).');
+    }
+    if (parsed.error === 'private_host') {
+      return fail(422, 'private_host', 'Les adresses privées et domaines locaux ne sont pas mesurés.');
+    }
+    if (parsed.error) {
+      return fail(422, 'invalid_host', 'host doit être un nom DNS en minuscules, sans port, chemin ni paramètres.');
+    }
+    host = parsed.host;
+  }
+
+  // Limitation de fréquence : un appareil ne peut pas noyer la table.
+  const hourAgo = new Date(Date.now() - 3600000).toISOString();
+  const { count: recentCount } = await admin
+    .from('zifek_mobile_analytics_events')
+    .select('event_id', { count: 'exact', head: true })
+    .eq('account_id', accountId)
+    .gte('occurred_at', hourAgo);
+  if ((recentCount ?? 0) >= ANALYTICS_MAX_PER_HOUR) {
+    return fail(429, 'rate_limited', 'Trop d’événements envoyés en peu de temps. Patientez un instant.');
+  }
+
+  // Pays / ville : uniquement les champs DÉCLARÉS du compte, jamais l’IP.
+  let country = null;
+  let city = null;
+  try {
+    const { data: declared } = await admin
+      .from('users')
+      .select('Pays, Ville')
+      .eq('id', accountId)
+      .maybeSingle();
+    country = declared ? boundedText(declared.Pays, 100) : null;
+    city = declared ? boundedText(declared.Ville, 100) : null;
+  } catch {
+    country = null;
+    city = null;
+  }
+
+  // La date vient du serveur : l’application ne peut pas antidater un événement.
+  const occurredAt = new Date().toISOString();
+  const { error } = await admin.from('zifek_mobile_analytics_events').insert({
+    account_id: accountId,
+    event_id: eventId,
+    session_id: sessionId,
+    event_type: eventType,
+    screen,
+    host,
+    duration_seconds: duration,
+    country,
+    city,
+    platform: boundedText(body.platform, 20),
+    app_version: boundedText(body.app_version, 30),
+    occurred_at: occurredAt,
+  });
+
+  if (error) {
+    // Clé primaire (account_id, event_id) : le renvoi réseau est idempotent.
+    if (String(error.code) === '23505' || /duplicate key/i.test(error.message || '')) {
+      return json({
+        success: true,
+        data: { recorded: false, duplicate: true, event_id: eventId },
+        meta: { version: API_VERSION, source: 'zifek_mobile_analytics_events' },
+      });
+    }
+    return fail(500, 'analytics_write_failed', 'Enregistrement de l’événement impossible : ' + error.message);
+  }
+
+  return json({
+    success: true,
+    data: { recorded: true, duplicate: false, event_id: eventId, occurred_at: occurredAt },
+    meta: {
+      version: API_VERSION,
+      source: 'zifek_mobile_analytics_events',
+      scope: 'compte',
+      rule: 'Le compte et la date viennent du serveur ; seules les propriétés déclarées sont acceptées.',
+    },
+  }, 201);
+}
+
+function median(values) {
+  if (!values || values.length === 0) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 0 ? Math.round((sorted[middle - 1] + sorted[middle]) / 2) : sorted[middle];
+}
+
+/** Agrégats réservés aux administrateurs. Les groupes trop petits sont masqués. */
+async function handleAnalyticsReport(req, admin, url) {
+  const auth = await authenticate(req, admin);
+  if (auth.error) return auth.error;
+  if (!isPlatformAdmin(auth.user)) {
+    return fail(403, 'forbidden', 'Ces statistiques sont réservées aux administrateurs de la plateforme.');
+  }
+  return buildAnalyticsReport(admin, url, auth.user);
+}
+
+async function buildAnalyticsReport(admin, url, user) {
+  if (!isPlatformAdmin(user)) {
+    return fail(403, 'forbidden', 'Ces statistiques sont réservées aux administrateurs de la plateforme.');
+  }
+  const days = Math.min(Math.max(num(url.searchParams.get('days')) ?? 30, 1), 365);
+  const minGroup = Math.min(Math.max(num(url.searchParams.get('min_group')) ?? 5, 2), 100);
+  const from = new Date(Date.now() - days * 86400000).toISOString();
+
+  const { data, error } = await admin
+    .from('zifek_mobile_analytics_events')
+    .select('account_id, session_id, event_type, screen, host, duration_seconds, country, city, occurred_at')
+    .gte('occurred_at', from)
+    .order('occurred_at', { ascending: false })
+    .limit(20000);
+  if (error) return fail(500, 'analytics_unavailable', 'Lecture des statistiques impossible : ' + error.message);
+
+  const rows = data || [];
+  const accounts = new Set();
+  const sessions = new Map();
+  const screens = new Map();
+  const countries = new Map();
+  const cities = new Map();
+  const hosts = new Map();
+  let appOpen = 0;
+  let screenView = 0;
+  let screenTimeSeconds = 0;
+  let browserPage = 0;
+  let browserScreenSeconds = 0;
+
+  rows.forEach((row) => {
+    const accountId = Number(row.account_id);
+    const sessionId = String(row.session_id);
+    accounts.add(accountId);
+
+    const bucket = sessions.get(sessionId) || { session_id: sessionId, account_id: accountId, active_seconds: 0, events: 0 };
+    bucket.events += 1;
+    sessions.set(sessionId, bucket);
+
+    if (row.event_type === 'app_open') appOpen += 1;
+    if (row.event_type === 'screen_view') {
+      screenView += 1;
+      const key = row.screen || 'unknown';
+      const entry = screens.get(key) || { screen: key, views: 0, active_seconds: 0 };
+      entry.views += 1;
+      screens.set(key, entry);
+    }
+    if (row.event_type === 'screen_time') {
+      const seconds = Math.max(0, Number(row.duration_seconds) || 0);
+      screenTimeSeconds += seconds;
+      bucket.active_seconds += seconds;
+      const key = row.screen || 'unknown';
+      const entry = screens.get(key) || { screen: key, views: 0, active_seconds: 0 };
+      entry.active_seconds += seconds;
+      screens.set(key, entry);
+      if (key === 'browser') browserScreenSeconds += seconds;
+    }
+    if (row.event_type === 'browser_page') {
+      browserPage += 1;
+      const key = row.host || 'unknown';
+      const entry = hosts.get(key) || { host: key, visits: 0, accounts: new Set() };
+      entry.visits += 1;
+      entry.accounts.add(accountId);
+      hosts.set(key, entry);
+    }
+
+    if (row.country) {
+      const entry = countries.get(row.country) || { country: row.country, accounts: new Set(), events: 0 };
+      entry.accounts.add(accountId);
+      entry.events += 1;
+      countries.set(row.country, entry);
+    }
+    if (row.country || row.city) {
+      const cityKey = `${row.country || '—'}/${row.city || '—'}`;
+      const entry = cities.get(cityKey) || { country: row.country || null, city: row.city || null, accounts: new Set(), events: 0 };
+      entry.accounts.add(accountId);
+      entry.events += 1;
+      cities.set(cityKey, entry);
+    }
+  });
+
+  let masked = 0;
+  const keep = (list, size) => {
+    const visible = list.filter((entry) => size(entry) >= minGroup);
+    masked += list.length - visible.length;
+    return visible;
+  };
+
+  // Les sessions ne sont pas des « groupes » : elles restent lisibles, seules
+  // les ventilations pays / ville / domaine sont masquées sous le seuil.
+  const sessionList = [...sessions.values()].sort((a, b) => b.active_seconds - a.active_seconds);
+  const durations = [...sessions.values()].map((entry) => Math.round(entry.active_seconds));
+  const totalActive = durations.reduce((sum, value) => sum + value, 0);
+
+  const countryList = keep([...countries.values()], (entry) => entry.accounts.size)
+    .map((entry) => ({ country: entry.country, accounts: entry.accounts.size, events: entry.events }))
+    .sort((a, b) => b.accounts - a.accounts);
+
+  const cityList = keep([...cities.values()], (entry) => entry.accounts.size)
+    .map((entry) => ({ country: entry.country, city: entry.city, accounts: entry.accounts.size, events: entry.events }))
+    .sort((a, b) => b.accounts - a.accounts);
+
+  const hostList = keep([...hosts.values()], (entry) => entry.accounts.size)
+    .map((entry) => ({ host: entry.host, visits: entry.visits, accounts: entry.accounts.size }))
+    .sort((a, b) => b.visits - a.visits);
+
+  return json({
+    success: true,
+    data: {
+      period: { from, to: new Date().toISOString(), days },
+      min_group: minGroup,
+      totals: {
+        events: rows.length,
+        app_open: appOpen,
+        screen_view: screenView,
+        screen_time_seconds: screenTimeSeconds,
+        browser_page: browserPage,
+        distinct_accounts: accounts.size,
+        distinct_sessions: sessions.size,
+      },
+      sessions: {
+        count: sessions.size,
+        total_active_seconds: totalActive,
+        average_active_seconds: sessions.size > 0 ? Math.round(totalActive / sessions.size) : 0,
+        median_active_seconds: median(durations),
+        top: sessionList.slice(0, 20),
+      },
+      screens: sortViews([...screens.values()]).slice(0, 30),
+      countries: countryList.slice(0, 50),
+      cities: cityList.slice(0, 50),
+      browser: {
+        visits: browserPage,
+        screen_time_seconds: browserScreenSeconds,
+        hosts: hostList.slice(0, 50),
+      },
+      privacy: {
+        masked_groups: masked,
+        retention_days: ANALYTICS_RETENTION_DAYS,
+        excluded: [
+          'URL complète',
+          'historique de navigation individuel',
+          'cookies',
+          'identifiants de sites tiers',
+          'contenu des formulaires',
+          'contenu des pages web',
+          'mots de passe',
+        ],
+        consent: 'Seuls les comptes connectés ayant activé la mesure dans les réglages sont mesurés.',
+      },
+    },
+    meta: {
+      version: API_VERSION,
+      source: 'zifek_mobile_analytics_events',
+      scope: 'plateforme',
+      rule: 'Les groupes de moins de ' + minGroup + ' comptes sont masqués pour empêcher toute réidentification.',
+    },
+  });
+}
+
+function sortViews(list) {
+  return [...list].sort((a, b) => b.views - a.views || b.active_seconds - a.active_seconds);
+}
+
+async function handleAnalyticsPurge(req, admin) {
+  const auth = await authenticate(req, admin);
+  if (auth.error) return auth.error;
+  if (!isPlatformAdmin(auth.user)) {
+    return fail(403, 'forbidden', 'La purge est réservée aux administrateurs de la plateforme.');
+  }
+  const body = (await req.json().catch(() => undefined)) || {};
+  const requested = num(body.retention_days);
+  const days = Math.min(Math.max(requested == null ? ANALYTICS_RETENTION_DAYS : requested, 1), 730);
+  const cutoff = new Date(Date.now() - days * 86400000).toISOString();
+
+  const { data: deleted, error } = await admin
+    .from('zifek_mobile_analytics_events')
+    .delete()
+    .lt('occurred_at', cutoff)
+    .select('event_id');
+  if (error) return fail(500, 'analytics_purge_failed', 'Purge impossible : ' + error.message);
+
+  return json({
+    success: true,
+    data: { deleted: (deleted || []).length, retention_days: days, cutoff },
+    meta: { version: API_VERSION, source: 'zifek_mobile_analytics_events' },
+  });
+}
+
+/* ── Appareils push (FCM) ─────────────────────────────────────── */
+
+const PUSH_PLATFORMS = ['android', 'iOS', 'ios'];
+const PUSH_MAX_DEVICES_PER_ACCOUNT = 20;
+const PUSH_MAX_PER_HOUR = 60;
+
+function bytesToBase64Url(bytes) {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 1) binary += String.fromCharCode(bytes[i]);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function base64UrlToBytes(value) {
+  const normalized = String(value || '').replace(/-/g, '+').replace(/_/g, '/');
+  const padded = normalized + '='.repeat((4 - (normalized.length % 4)) % 4);
+  const binary = atob(padded);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) out[i] = binary.charCodeAt(i);
+  return out;
+}
+
+/** Clé AES-GCM dérivée d’un secret serveur : le jeton FCM n’est jamais en clair en base. */
+async function pushCryptoKey() {
+  const secret =
+    Deno.env.get('ZIFEK_PUSH_TOKEN_KEY') ||
+    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ||
+    'zifek-mobile-push';
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('zifek-push:' + secret));
+  return await crypto.subtle.importKey('raw', digest, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+}
+
+async function encryptPushToken(token) {
+  const key = await pushCryptoKey();
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const cipher = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(token));
+  return `v1.${bytesToBase64Url(iv)}.${bytesToBase64Url(new Uint8Array(cipher))}`;
+}
+
+async function decryptPushToken(payload) {
+  const parts = String(payload || '').split('.');
+  if (parts.length !== 3 || parts[0] !== 'v1') return null;
+  try {
+    const key = await pushCryptoKey();
+    const plain = await crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv: base64UrlToBytes(parts[1]) },
+      key,
+      base64UrlToBytes(parts[2]),
+    );
+    return new TextDecoder().decode(plain);
+  } catch {
+    return null;
+  }
+}
+
+function pushDeviceView(row) {
+  return {
+    device_id: row.device_id,
+    provider: row.provider,
+    platform: row.platform,
+    enabled: row.enabled !== false,
+    updated_at: row.updated_at ?? null,
+  };
+}
+
+async function handlePushDeviceRegister(req, admin) {
+  const auth = await authenticate(req, admin);
+  if (auth.error) return auth.error;
+  const accountId = Number(auth.user.id);
+  const body = (await req.json().catch(() => undefined)) || {};
+
+  const token = str(body.token);
+  if (!token || token.length < 20 || token.length > 4096) {
+    return fail(422, 'invalid_token', 'token FCM invalide (20 à 4096 caractères).');
+  }
+  if (str(body.provider).toLowerCase() !== 'fcm') {
+    return fail(422, 'invalid_provider', 'provider doit valoir « fcm ».', { allowed_providers: ['fcm'] });
+  }
+  const platform = str(body.platform);
+  if (!PUSH_PLATFORMS.includes(platform)) {
+    return fail(422, 'invalid_platform', 'platform doit valoir android, iOS ou ios.', { allowed_platforms: PUSH_PLATFORMS });
+  }
+  const deviceId = str(body.device_id);
+  if (!deviceId || deviceId.length > 128) {
+    return fail(422, 'invalid_device_id', 'device_id est obligatoire (128 caractères maximum).');
+  }
+
+  const hourAgo = new Date(Date.now() - 3600000).toISOString();
+  const { count: recent } = await admin
+    .from('zifek_mobile_push_devices')
+    .select('device_id', { count: 'exact', head: true })
+    .eq('account_id', accountId)
+    .gte('updated_at', hourAgo);
+  if ((recent ?? 0) >= PUSH_MAX_PER_HOUR) {
+    return fail(429, 'rate_limited', 'Trop d’enregistrements d’appareil en peu de temps. Patientez un instant.');
+  }
+
+  const tokenHash = await sha256Hex(token);
+  const tokenCiphertext = await encryptPushToken(token);
+
+  // Réassignation atomique : un jeton ne peut appartenir qu’à un seul compte.
+  try {
+    await admin
+      .from('zifek_mobile_push_devices')
+      .delete()
+      .eq('token_hash', tokenHash)
+      .neq('account_id', accountId);
+  } catch {
+    /* best-effort : l’insertion ci-dessous reste protégée par l’unicité */
+  }
+
+  const { data: existing } = await admin
+    .from('zifek_mobile_push_devices')
+    .select('device_id, account_id')
+    .eq('device_id', deviceId)
+    .maybeSingle();
+
+  const payload = {
+    device_id: deviceId,
+    account_id: accountId,
+    provider: 'fcm',
+    platform,
+    token_hash: tokenHash,
+    token_ciphertext: tokenCiphertext,
+    enabled: true,
+    updated_at: new Date().toISOString(),
+  };
+
+  if (existing) {
+    // Un appareil partagé change de compte : l’ancienne liaison est remplacée.
+    if (Number(existing.account_id) !== accountId) {
+      try {
+        await admin
+          .from('zifek_mobile_push_devices')
+          .delete()
+          .eq('device_id', deviceId)
+          .neq('account_id', accountId);
+      } catch {
+        /* best-effort */
+      }
+    }
+    const { error } = await admin
+      .from('zifek_mobile_push_devices')
+      .update(payload)
+      .eq('device_id', deviceId);
+    if (error) return fail(500, 'device_register_failed', 'Enregistrement de l’appareil impossible : ' + error.message);
+  } else {
+    const { count: deviceCount } = await admin
+      .from('zifek_mobile_push_devices')
+      .select('device_id', { count: 'exact', head: true })
+      .eq('account_id', accountId)
+      .eq('enabled', true);
+    if ((deviceCount ?? 0) >= PUSH_MAX_DEVICES_PER_ACCOUNT) {
+      return fail(429, 'device_limit_reached', 'Trop d’appareils actifs sur ce compte. Désactivez un ancien appareil.');
+    }
+    const { error } = await admin.from('zifek_mobile_push_devices').insert(payload);
+    if (error) return fail(500, 'device_register_failed', 'Enregistrement de l’appareil impossible : ' + error.message);
+  }
+
+  return json({
+    success: true,
+    data: {
+      device: {
+        device_id: deviceId,
+        provider: 'fcm',
+        platform,
+        enabled: true,
+        updated_at: payload.updated_at,
+      },
+    },
+    meta: {
+      version: API_VERSION,
+      source: 'zifek_mobile_push_devices',
+      scope: 'compte',
+      rule: 'Le jeton FCM est chiffré au repos ; le compte est déduit du jeton de session, jamais du corps de la requête.',
+    },
+  });
+}
+
+async function handlePushDeviceDisable(req, admin, rawDeviceId) {
+  const auth = await authenticate(req, admin);
+  if (auth.error) return auth.error;
+  const deviceId = str(decodeURIComponent(str(rawDeviceId)));
+  if (!deviceId) return fail(422, 'missing_device_id', 'Indiquez l’identifiant de l’appareil.');
+
+  const { data: existing } = await admin
+    .from('zifek_mobile_push_devices')
+    .select('device_id, account_id, enabled')
+    .eq('device_id', deviceId)
+    .maybeSingle();
+  if (!existing || Number(existing.account_id) !== Number(auth.user.id)) {
+    return fail(404, 'device_not_found', 'Cet appareil n’est pas lié à ce compte.');
+  }
+
+  const { error } = await admin
+    .from('zifek_mobile_push_devices')
+    .update({ enabled: false, updated_at: new Date().toISOString() })
+    .eq('device_id', deviceId)
+    .eq('account_id', Number(auth.user.id));
+  if (error) return fail(500, 'device_disable_failed', 'Désactivation impossible : ' + error.message);
+
+  return json({
+    success: true,
+    data: { device_id: deviceId, enabled: false },
+    meta: { version: API_VERSION, source: 'zifek_mobile_push_devices', scope: 'compte' },
+  });
+}
+
+/* ── Outbox push : notification système à la confirmation d’une réservation ── */
+
+/**
+ * Crée, DANS LA MÊME OPÉRATION MÉTIER, l’entrée de la cloche et l’événement
+ * d’envoi système. La clé d’événement est stable (type + identifiant réel),
+ * donc un double clic de validation ne crée jamais deux notifications.
+ */
+async function enqueueReservationConfirmedPush(admin, options) {
+  const { customerAccountId, reservationId, reservationType, label } = options;
+  const recipient = Number(customerAccountId);
+  const id = Number(reservationId);
+  if (!Number.isFinite(recipient) || recipient <= 0 || !Number.isFinite(id) || id <= 0) return null;
+
+  const eventKey = `reservation_confirmed:${reservationType || 'reservation'}:${id}`;
+  const message = label
+    ? `Réservation confirmée : ${String(label).slice(0, 120)}`
+    : `Votre réservation #${id} a été confirmée.`;
+
+  let notificationId = null;
+  try {
+    const { data: created, error } = await admin
+      .from('notifications')
+      .insert({
+        user_id: recipient,
+        sender_id: 0,
+        publication_id: id,
+        type: 'reservation',
+        message,
+        is_read: 0,
+      })
+      .select('id');
+    if (error || !created || created.length === 0) return null;
+    notificationId = Number(created[0].id);
+  } catch {
+    return null;
+  }
+
+  try {
+    const { error } = await admin.from('zifek_mobile_push_outbox').insert({
+      event_key: eventKey,
+      recipient_account_id: recipient,
+      notification_id: notificationId,
+      event_type: 'reservation_confirmed',
+      state: 'pending',
+      attempts: 0,
+      available_at: new Date().toISOString(),
+    });
+    if (error && String(error.code) !== '23505' && !/duplicate key/i.test(error.message || '')) {
+      // L’entrée de la cloche reste valable même si l’outbox a échoué.
+      return { notification_id: notificationId, queued: false };
+    }
+  } catch {
+    return { notification_id: notificationId, queued: false };
+  }
+
+  // 📲 Envoi immédiat : la notification système part sans attendre une action
+  // manuelle ni une tâche planifiée (le worker est déclenché en arrière-plan).
+  scheduleAutoDrain(admin, { force: true, actor: 'event' });
+
+  return { notification_id: notificationId, queued: true, event_key: eventKey, auto_sent: true };
+}
+
+async function fcmImportPrivateKey(pem) {
+  const body = String(pem || '')
+    .replace(/-----BEGIN PRIVATE KEY-----/g, '')
+    .replace(/-----END PRIVATE KEY-----/g, '')
+    .replace(/\s+/g, '');
+  const binary = atob(body);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return await crypto.subtle.importKey(
+    'pkcs8',
+    bytes,
+    { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  );
+}
+
+function fcmServiceAccount() {
+  const raw = Deno.env.get('FCM_SERVICE_ACCOUNT_JSON') || Deno.env.get('FIREBASE_SERVICE_ACCOUNT');
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && parsed.client_email && parsed.private_key) return parsed;
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+async function fcmAccessToken(serviceAccount) {
+  const tokenUri = serviceAccount.token_uri || 'https://oauth2.googleapis.com/token';
+  const now = Math.floor(Date.now() / 1000);
+  const header = bytesToBase64Url(new TextEncoder().encode(JSON.stringify({ alg: 'RS256', typ: 'JWT' })));
+  const claims = bytesToBase64Url(
+    new TextEncoder().encode(
+      JSON.stringify({
+        iss: serviceAccount.client_email,
+        scope: 'https://www.googleapis.com/auth/firebase.messaging',
+        aud: tokenUri,
+        iat: now,
+        exp: now + 3600,
+      }),
+    ),
+  );
+  const key = await fcmImportPrivateKey(serviceAccount.private_key);
+  const signature = await crypto.subtle.sign(
+    'RSASSA-PKCS1-v1_5',
+    key,
+    new TextEncoder().encode(`${header}.${claims}`),
+  );
+  const assertion = `${header}.${claims}.${bytesToBase64Url(new Uint8Array(signature))}`;
+
+  const response = await fetch(tokenUri, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+      assertion,
+    }).toString(),
+  });
+  const payload = await response.json().catch(() => null);
+  if (!response.ok || !payload || !payload.access_token) return null;
+  return { accessToken: String(payload.access_token), projectId: serviceAccount.project_id || null };
+}
+
+/**
+ * Envoi FCM en mode « notification » avec des données MINIMALES :
+ * type = reservation_confirmed + identifiant de notification. Aucune adresse,
+ * aucun détail de réservation n’apparaît dans l’aperçu.
+ */
+/* ── Firebase : configuration publique + envoi générique ───────
+ *
+ * Le projet Firebase de notifications est « zifekpushnotif ». Les valeurs
+ * ci-dessous sont PUBLIQUES (elles sont embarquées dans toute application
+ * cliente) : elles servent au téléphone à s'enregistrer et à recevoir.
+ * Le secret serveur, lui, ne vit que dans les secrets du backend sous
+ * `FCM_SERVICE_ACCOUNT_JSON` (ou l'ancienne clé `FCM_SERVER_KEY`).
+ */
+
+const FIREBASE_WEB_CONFIG = {
+  apiKey: 'AIzaSyDGgsUF0K6BTKFIKxXe9hzeGBdesTqPg1Y',
+  authDomain: 'zifekpushnotif.firebaseapp.com',
+  projectId: 'zifekpushnotif',
+  storageBucket: 'zifekpushnotif.firebasestorage.app',
+  messagingSenderId: '709682581966',
+  appId: '1:709682581966:web:d2d8e2c471cd3a1dbedb9f',
+  measurementId: 'G-VMS9TZSKJM',
+};
+
+/** Titres lisibles par type d’événement — aucune donnée personnelle. */
+const PUSH_TITLES = {
+  order: 'Nouvelle commande',
+  payment: 'Paiement reçu',
+  message: 'Nouveau message',
+  contact: 'Nouveau message de contact',
+  booking: 'Nouveau rendez-vous',
+  reservation: 'Réservation',
+  reservation_confirmed: 'Réservation confirmée',
+  vendor: 'Nouveau vendeur',
+  stock: 'Alerte stock',
+  form: 'Nouveau formulaire rempli',
+  store_transfer: 'Transfert reçu',
+  loyalty_points: 'Points de fidélité',
+  finance: 'Alerte financière',
+  mission: 'Mission',
+  system: 'Zifek',
+};
+
+function pushTitleFor(type) {
+  return PUSH_TITLES[String(type || '').toLowerCase()] || 'Zifek';
+}
+
+/** Transport réellement disponible pour l’envoi serveur. */
+function firebaseTransport() {
+  if (fcmServiceAccount()) return 'fcm_http_v1';
+  if (str(Deno.env.get('FCM_SERVER_KEY'))) return 'fcm_legacy';
+  return 'not_configured';
+}
+
+/**
+ * Envoi FCM en mode « notification » avec des données MINIMALES :
+ * type d’événement + identifiant de notification (+ chemin interne).
+ * Aucune adresse, aucun détail de commande ou de réservation dans l’aperçu.
+ */
+async function sendFcmNotification(token, data) {
+  const serviceAccount = fcmServiceAccount();
+  const title = str(data && data.title) || pushTitleFor(data && data.type);
+  const body = str(data && data.body) || 'Nouvelle activité sur votre compte Zifek.';
+  const payloadData = { type: String((data && data.type) || 'system') };
+  if (data && data.notificationId != null) payloadData.notification_id = String(data.notificationId);
+  if (data && data.url) payloadData.url = String(data.url).slice(0, 500);
+  // Écran à ouvrir au clic : envoyé par le serveur, l’application l’applique
+  // sans reconstruire aucune règle de navigation.
+  if (data && data.screen) payloadData.screen = String(data.screen).slice(0, 60);
+  if (data && data.entityId != null) payloadData.entity_id = String(data.entityId);
+  if (data && data.webPath) payloadData.web_path = String(data.webPath).slice(0, 200);
+  payloadData.click_action = 'ZIFEK_NOTIFICATION';
+  if (data && data.screen) {
+    payloadData.deep_link = `zifek://${String(data.screen)}${data.entityId != null ? '/' + String(data.entityId) : ''}`;
+  }
+
+  if (serviceAccount) {
+    const auth = await fcmAccessToken(serviceAccount);
+    if (!auth || !auth.projectId) return { ok: false, transient: true, reason: 'fcm_token_unavailable' };
+    const response = await fetch(
+      `https://fcm.googleapis.com/v1/projects/${encodeURIComponent(auth.projectId)}/messages:send`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${auth.accessToken}` },
+        body: JSON.stringify({
+          message: {
+            token,
+            notification: { title, body },
+            data: payloadData,
+            android: { priority: 'high' },
+            apns: { headers: { 'apns-priority': '10' }, payload: { aps: { sound: 'default' } } },
+          },
+        }),
+      },
+    );
+    const payload = await response.json().catch(() => null);
+    if (response.ok) return { ok: true };
+    const reason = String((payload && payload.error && payload.error.status) || response.status);
+    const invalid = ['UNREGISTERED', 'INVALID_ARGUMENT', 'SENDER_ID_MISMATCH', 'NOT_FOUND'].includes(reason);
+    return { ok: false, transient: !invalid, reason };
+  }
+
+  const legacyKey = Deno.env.get('FCM_SERVER_KEY');
+  if (legacyKey) {
+    const response = await fetch('https://fcm.googleapis.com/fcm/send', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `key=${legacyKey}` },
+      body: JSON.stringify({
+        to: token,
+        notification: { title, body, sound: 'default' },
+        data: payloadData,
+        priority: 'high',
+      }),
+    });
+    const payload = await response.json().catch(() => null);
+    if (response.ok && payload && Number(payload.success) === 1) return { ok: true };
+    const error = payload && Array.isArray(payload.results) && payload.results[0] ? payload.results[0].error : null;
+    const invalid = ['NotRegistered', 'InvalidRegistration', 'MismatchSenderId'].includes(String(error));
+    return { ok: false, transient: !invalid, reason: String(error || response.status) };
+  }
+
+  return { ok: false, transient: true, reason: 'push_not_configured' };
+}
+
+/* ── Firebase : configuration publique, état et test ─────────── */
+
+/**
+ * Configuration Firebase PUBLIQUE : le téléphone s'en sert pour s'enregistrer
+ * auprès de FCM. Aucune clé serveur, aucun jeton n'y figure.
+ */
+async function handleReferenceFirebase() {
+  return json({
+    success: true,
+    data: {
+      project_id: FIREBASE_WEB_CONFIG.projectId,
+      sender_id: FIREBASE_WEB_CONFIG.messagingSenderId,
+      web: FIREBASE_WEB_CONFIG,
+      transport: firebaseTransport(),
+      android: {
+        package_hint: 'le package de votre application Android',
+        config_file: 'google-services.json (console Firebase → Paramètres du projet → Vos applications)',
+        plugin: 'com.google.gms.google-services',
+      },
+      ios: {
+        bundle_hint: 'le bundle id de votre application iOS',
+        config_file: 'GoogleService-Info.plist',
+        capability: 'Push Notifications + Background Modes → Remote notifications',
+      },
+      endpoints: {
+        register: 'POST me/push/devices',
+        unregister: 'DELETE me/push/devices/{device_id}',
+        notifications: 'GET me/notifications',
+        status: 'GET admin/push/status',
+        test: 'POST admin/push/test',
+      },
+      rule: 'Le jeton FCM monte depuis l’appareil, jamais une clé d’envoi. L’envoi serveur utilise le secret FCM_SERVICE_ACCOUNT_JSON du backend.',
+    },
+    meta: { version: API_VERSION, source: 'firebase (projet zifekpushnotif)' },
+  });
+}
+
+/** État réel de Firebase Cloud Messaging et de l’outbox (administrateurs). */
+async function handleAdminPushStatus(req, admin) {
+  const auth = await authenticate(req, admin);
+  if (auth.error) return auth.error;
+  if (!isPlatformAdmin(auth.user)) {
+    return fail(403, 'forbidden', 'L’état des notifications système est réservé aux administrateurs.');
+  }
+
+  const serviceAccount = fcmServiceAccount();
+  const countOf = (builder) => builder.then((r) => r.count ?? 0, () => 0);
+
+  const [devicesEnabled, devicesTotal, pending, sent, failed, android, ios] = await Promise.all([
+    countOf(admin.from('zifek_mobile_push_devices').select('device_id', { count: 'exact', head: true }).eq('enabled', true)),
+    countOf(admin.from('zifek_mobile_push_devices').select('device_id', { count: 'exact', head: true })),
+    countOf(admin.from('zifek_mobile_push_outbox').select('event_key', { count: 'exact', head: true }).eq('state', 'pending')),
+    countOf(admin.from('zifek_mobile_push_outbox').select('event_key', { count: 'exact', head: true }).eq('state', 'sent')),
+    countOf(admin.from('zifek_mobile_push_outbox').select('event_key', { count: 'exact', head: true }).eq('state', 'failed')),
+    countOf(admin.from('zifek_mobile_push_devices').select('device_id', { count: 'exact', head: true }).eq('enabled', true).eq('platform', 'android')),
+    countOf(admin.from('zifek_mobile_push_devices').select('device_id', { count: 'exact', head: true }).eq('enabled', true).in('platform', ['ios', 'iOS'])),
+  ]);
+
+  const transport = firebaseTransport();
+  return json({
+    success: true,
+    data: {
+      configured: transport !== 'not_configured',
+      transport,
+      project_id: serviceAccount ? serviceAccount.project_id || FIREBASE_WEB_CONFIG.projectId : FIREBASE_WEB_CONFIG.projectId,
+      client_email: serviceAccount ? serviceAccount.client_email || null : null,
+      secret_name: 'FCM_SERVICE_ACCOUNT_JSON',
+      legacy_secret_name: 'FCM_SERVER_KEY',
+      worker_secret_name: 'ZIFEK_PUSH_WORKER_KEY',
+      web_config: FIREBASE_WEB_CONFIG,
+      devices: { enabled: devicesEnabled, total: devicesTotal, android, ios },
+      outbox: { pending, sent, failed },
+      endpoints: {
+        register: 'POST me/push/devices',
+        unregister: 'DELETE me/push/devices/{device_id}',
+        worker: 'POST push/outbox/run',
+        test: 'POST admin/push/test',
+      },
+    },
+    meta: {
+      version: API_VERSION,
+      source: 'zifek_mobile_push_devices + zifek_mobile_push_outbox',
+      rule: 'Aucune clé privée n’est renvoyée : la réponse indique seulement si l’envoi serveur est configuré.',
+    },
+  });
+}
+
+/** Envoie une notification de test aux appareils d’un compte (administrateurs). */
+async function handleAdminPushTest(req, admin) {
+  const auth = await authenticate(req, admin);
+  if (auth.error) return auth.error;
+  if (!isPlatformAdmin(auth.user)) {
+    return fail(403, 'forbidden', 'Le test d’envoi est réservé aux administrateurs.');
+  }
+
+  const body = (await req.json().catch(() => undefined)) || {};
+  const target = num(body.account_id) != null && num(body.account_id) > 0 ? Number(num(body.account_id)) : Number(auth.user.id);
+  const title = str(body.title) || 'Test Zifek';
+  const message = str(body.message) || str(body.body) || 'Si vous voyez cette notification, Firebase Cloud Messaging est bien configuré.';
+
+  const transport = firebaseTransport();
+  if (transport === 'not_configured') {
+    return fail(503, 'push_not_configured', 'Aucune clé serveur Firebase n’est configurée : ajoutez le secret FCM_SERVICE_ACCOUNT_JSON.', {
+      secret_name: 'FCM_SERVICE_ACCOUNT_JSON',
+    });
+  }
+
+  const { data: devices, error } = await admin
+    .from('zifek_mobile_push_devices')
+    .select('device_id, token_ciphertext, platform')
+    .eq('account_id', target)
+    .eq('enabled', true)
+    .limit(20);
+  if (error) return fail(500, 'devices_unavailable', 'Lecture des appareils impossible : ' + error.message);
+  if (!devices || devices.length === 0) {
+    return json({
+      success: true,
+      data: { sent: 0, total: 0, disabled: 0, reason: 'no_device', account_id: target, transport },
+      meta: {
+        version: API_VERSION,
+        rule: 'Ce compte n’a encore enregistré aucun appareil : ouvrez l’application puis autorisez les notifications pour créer la liaison.',
+      },
+    });
+  }
+
+  let sent = 0;
+  let disabled = 0;
+  let reason = 'ok';
+  for (const device of devices) {
+    const token = await decryptPushToken(device.token_ciphertext);
+    if (!token) {
+      await admin
+        .from('zifek_mobile_push_devices')
+        .update({ enabled: false, updated_at: new Date().toISOString() })
+        .eq('device_id', device.device_id);
+      disabled += 1;
+      continue;
+    }
+    const result = await sendFcmNotification(token, { type: 'system', title, body: message, notificationId: 0 });
+    if (result.ok) {
+      sent += 1;
+      continue;
+    }
+    reason = result.reason || reason;
+    if (!result.transient) {
+      await admin
+        .from('zifek_mobile_push_devices')
+        .update({ enabled: false, updated_at: new Date().toISOString() })
+        .eq('device_id', device.device_id);
+      disabled += 1;
+    }
+  }
+
+  return json({
+    success: true,
+    data: { sent, total: devices.length, disabled, reason, account_id: target, transport },
+    meta: { version: API_VERSION, source: 'zifek_mobile_push_devices', rule: 'Envoi direct, hors outbox : réservé au diagnostic.' },
+  });
+}
+
+/**
+ * Traitement réel de la file d’attente push.
+ *
+ * Extrait de la route HTTP afin de pouvoir être déclenché AUTOMATIQUEMENT :
+ *   • immédiatement après la création d’un événement (validation métier),
+ *   • à chaque requête reçue par la passerelle (au plus une fois toutes les
+ *     20 s). Les rappels partent donc sans aucune action manuelle, même si
+ *     l’hébergement ne fournit pas de tâche planifiée.
+ */
+async function runOutboxQueue(admin, actor) {
+  const { data: events, error } = await admin
+    .from('zifek_mobile_push_outbox')
+    .select('event_key, recipient_account_id, notification_id, event_type, attempts')
+    .eq('state', 'pending')
+    .lte('available_at', new Date().toISOString())
+    .order('available_at', { ascending: true })
+    .limit(50);
+  if (error) return fail(500, 'outbox_unavailable', 'Lecture de l’outbox impossible : ' + error.message);
+
+  const summary = { processed: 0, sent: 0, retried: 0, failed: 0, disabled_devices: 0, actor };
+
+  for (const event of events || []) {
+    summary.processed += 1;
+    const eventKey = String(event.event_key);
+    const attempts = Number(event.attempts || 0);
+
+    const { data: devices } = await admin
+      .from('zifek_mobile_push_devices')
+      .select('device_id, token_ciphertext')
+      .eq('account_id', Number(event.recipient_account_id))
+      .eq('enabled', true)
+      .limit(20);
+
+    if (!devices || devices.length === 0) {
+      await admin
+        .from('zifek_mobile_push_outbox')
+        .update({
+          state: attempts + 1 >= 5 ? 'failed' : 'pending',
+          attempts: attempts + 1,
+          available_at: new Date(Date.now() + 15 * 60000).toISOString(),
+        })
+        .eq('event_key', eventKey);
+      summary.failed += 1;
+      continue;
+    }
+
+    let allOk = true;
+    let transient = false;
+
+    for (const device of devices) {
+      const token = await decryptPushToken(device.token_ciphertext);
+      if (!token) {
+        await admin
+          .from('zifek_mobile_push_devices')
+          .update({ enabled: false, updated_at: new Date().toISOString() })
+          .eq('device_id', device.device_id);
+        summary.disabled_devices += 1;
+        continue;
+      }
+      // L’écran cible est relu sur la notification réelle : le clic ouvre
+      // la commande, le message ou la réservation concernés.
+      let target = { screen: 'notification_center', api_route: 'me/notifications', web_path: '/mon-compte/notifications' };
+      if (event.notification_id != null) {
+        const { data: notif } = await admin
+          .from('notifications')
+          .select('id, type, publication_id')
+          .eq('id', Number(event.notification_id))
+          .maybeSingle();
+        if (notif) target = notificationTarget(notif.type, notif.publication_id);
+      }
+      const result = await sendFcmNotification(token, {
+        type: event.event_type,
+        notificationId: Number(event.notification_id),
+        screen: target.screen,
+        entityId: Number(event.notification_id),
+        webPath: target.web_path,
+        url: target.web_path,
+      });
+      if (result.ok) continue;
+      allOk = false;
+      if (result.transient) {
+        transient = true;
+      } else {
+        await admin
+          .from('zifek_mobile_push_devices')
+          .update({ enabled: false, updated_at: new Date().toISOString() })
+          .eq('device_id', device.device_id);
+        summary.disabled_devices += 1;
+      }
+    }
+
+    if (allOk) {
+      await admin
+        .from('zifek_mobile_push_outbox')
+        .update({ state: 'sent', attempts: attempts + 1, sent_at: new Date().toISOString() })
+        .eq('event_key', eventKey);
+      summary.sent += 1;
+      continue;
+    }
+
+    const nextAttempts = attempts + 1;
+    const giveUp = !transient || nextAttempts >= 5;
+    const backoffMinutes = Math.min(2 ** Math.min(nextAttempts, 6) * 5, 360);
+    await admin
+      .from('zifek_mobile_push_outbox')
+      .update({
+        state: giveUp ? 'failed' : 'pending',
+        attempts: nextAttempts,
+        available_at: new Date(Date.now() + backoffMinutes * 60000).toISOString(),
+      })
+      .eq('event_key', eventKey);
+    if (giveUp) summary.failed += 1;
+    else summary.retried += 1;
+  }
+
+  return summary;
+}
+
+/** Route manuelle / de diagnostic du worker (clé interne ou administrateur). */
+async function handlePushOutboxRun(req, admin) {
+  const expected = str(Deno.env.get('ZIFEK_PUSH_WORKER_KEY'));
+  const provided = str(req.headers.get('x-zifek-worker-key'));
+  let actor = 'internal';
+  if (!expected || !provided || provided !== expected) {
+    const auth = await authenticate(req, admin);
+    if (auth.error) return auth.error;
+    if (!isPlatformAdmin(auth.user)) {
+      return fail(403, 'forbidden', 'Ce worker est réservé aux administrateurs de la plateforme.');
+    }
+    actor = `admin:${Number(auth.user.id)}`;
+  }
+
+  const summary = await runOutboxQueue(admin, actor);
+  return json({
+    success: true,
+    data: summary,
+    meta: {
+      version: API_VERSION,
+      source: 'zifek_mobile_push_outbox + zifek_mobile_push_devices',
+      rule: 'Envoi en mode notification avec données minimales ; les erreurs transitoires sont réessayées, les jetons invalides désactivés. Le worker tourne aussi automatiquement, cette route ne sert qu’au diagnostic.',
+    },
+  });
+}
+
+/* ── Déclenchement automatique du worker ──────────────────────
+ *
+ * Aucune tâche planifiée n’est nécessaire : la file est vidée
+ *   • immédiatement après la création d’un événement métier,
+ *   • puis à chaque requête reçue (une fois toutes les 20 secondes).
+ * Le traitement est silencieux (best-effort) et ne bloque jamais la
+ * réponse rendue à l’application.
+ */
+
+const AUTO_DRAIN_INTERVAL_MS = 20000;
+let autoDrainLastAt = 0;
+let autoDrainRunning = false;
+
+function scheduleAutoDrain(admin, options) {
+  if (autoDrainRunning) return;
+  const force = Boolean(options && options.force);
+  const now = Date.now();
+  if (!force && now - autoDrainLastAt < AUTO_DRAIN_INTERVAL_MS) return;
+  autoDrainRunning = true;
+  autoDrainLastAt = now;
+  const task = (async () => {
+    try {
+      await runOutboxQueue(admin, (options && options.actor) || 'auto');
+    } catch {
+      /* best-effort : un envoi manqué sera repris au prochain passage */
+    } finally {
+      autoDrainRunning = false;
+    }
+  })();
+  try {
+    if (typeof EdgeRuntime !== 'undefined' && EdgeRuntime && typeof EdgeRuntime.waitUntil === 'function') {
+      EdgeRuntime.waitUntil(task);
+    }
+  } catch {
+    /* sans EdgeRuntime, la tâche continue en arrière-plan */
+  }
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS_HEADERS });
 
@@ -5442,6 +7907,10 @@ Deno.serve(async (req) => {
   const admin = createClient(supabaseUrl, serviceKey, { auth: { persistSession: false } });
   const url = new URL(req.url);
   const route = routeFrom(url);
+
+  // File d’attente des notifications système : vidée en arrière-plan, sans
+  // action manuelle (au plus une fois toutes les 20 s par instance).
+  scheduleAutoDrain(admin);
 
   try {
     if (!route || route === 'health') {
@@ -5467,12 +7936,15 @@ Deno.serve(async (req) => {
     if (route === 'reference/typecomptes' && req.method === 'GET') return await handleReferenceTypeComptes(admin);
     if (route === 'reference/pays' && req.method === 'GET') return await handleReferencePays(admin);
     if (route === 'reference/villes' && req.method === 'GET') return await handleReferenceVilles(admin, url);
+    if (route === 'reference/locations' && req.method === 'GET') return await handleReferenceLocations(admin, url);
     if (route === 'reference/categories' && req.method === 'GET') return await handleReferenceCategories(admin);
     if (route === 'reference/products' && req.method === 'GET') return await handleReferenceProducts(admin);
 
     if (route === 'me' && req.method === 'GET') return await handleMe(req, admin);
     if (route === 'me' && (req.method === 'PATCH' || req.method === 'PUT')) return await handleUpdateMe(req, admin);
     if (route === 'me/summary' && req.method === 'GET') return await handleSummary(req, admin);
+    if (route === 'me/dashboard' && req.method === 'GET') return await handleDashboard(req, admin);
+    if (route === 'me/activity' && req.method === 'GET') return await handleActivity(req, admin, url);
     if (route === 'me/orders' && req.method === 'GET') return await handleOrders(req, admin, url);
     if (route.startsWith('me/orders/') && req.method === 'GET') {
       return await handleOrderDetail(req, admin, route.split('/')[2] || '');
@@ -5558,6 +8030,7 @@ Deno.serve(async (req) => {
 
     if (route === 'chat/tts' && req.method === 'POST') return await handleChatTts(req, admin);
     if (route === 'chat/feedback' && req.method === 'POST') return await handleChatFeedback(req, admin);
+    if (route === 'chat/transcribe' && req.method === 'POST') return await handleChatTranscribe(req, admin);
 
     if (route === 'me/navigation' && req.method === 'GET') return await handleNavigation(req, admin);
     if (route === 'me/apps' && req.method === 'GET') return await handleApps(req, admin);
@@ -5597,6 +8070,39 @@ Deno.serve(async (req) => {
     }
 
     if (route === 'me/uploads' && req.method === 'POST') return await handleUploadPhoto(req, admin);
+    if (route === 'me/avatar' && req.method === 'POST') return await handleAvatarUpload(req, admin);
+    if (route === 'me/files' && req.method === 'POST') return await handleMeFileUpload(req, admin);
+
+    if (route === 'me/password' && req.method === 'POST') return await handleChangePassword(req, admin);
+    if (route === 'me/notifications' && req.method === 'GET') return await handleNotifications(req, admin, url);
+    if (route === 'me/notifications' && (req.method === 'PATCH' || req.method === 'POST')) {
+      return await handleNotificationsRead(req, admin);
+    }
+    if (route === 'me/notifications/read' && req.method === 'POST') {
+      return await handleNotificationsRead(req, admin);
+    }
+    if (route.startsWith('me/notifications/') && req.method === 'GET') {
+      return await handleNotificationDetail(req, admin, route.split('/')[2] || '');
+    }
+    if (route === 'me/sessions' && req.method === 'GET') return await handleSessions(req, admin);
+    if (route === 'me/sessions/revoke-others' && req.method === 'POST') {
+      return await handleRevokeSession(req, admin, 'others');
+    }
+    if (route.startsWith('me/sessions/') && req.method === 'DELETE') {
+      return await handleRevokeSession(req, admin, route.split('/')[2] || '');
+    }
+
+    if (route === 'analytics/events' && req.method === 'POST') return await handleAnalyticsEvent(req, admin);
+    if (route === 'admin/analytics' && req.method === 'GET') return await handleAnalyticsReport(req, admin, url);
+    if (route === 'admin/analytics/purge' && req.method === 'POST') return await handleAnalyticsPurge(req, admin);
+    if (route === 'me/push/devices' && req.method === 'POST') return await handlePushDeviceRegister(req, admin);
+    if (route.startsWith('me/push/devices/') && req.method === 'DELETE') {
+      return await handlePushDeviceDisable(req, admin, route.split('/')[3] || '');
+    }
+    if (route === 'push/outbox/run' && req.method === 'POST') return await handlePushOutboxRun(req, admin);
+    if (route === 'reference/firebase' && req.method === 'GET') return await handleReferenceFirebase();
+    if (route === 'admin/push/status' && req.method === 'GET') return await handleAdminPushStatus(req, admin);
+    if (route === 'admin/push/test' && req.method === 'POST') return await handleAdminPushTest(req, admin);
 
     if (route === 'me/orders/quote' && req.method === 'POST') return await handleOrderQuote(req, admin);
     if (route === 'me/orders' && req.method === 'POST') return await handleCreateOrder(req, admin);

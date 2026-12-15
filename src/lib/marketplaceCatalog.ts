@@ -1,6 +1,7 @@
 import { supabase } from '@/lib/supabase';
 import { fetchUserReseauIds, fetchNetworkMemberIds, fetchUserReseaux, type Reseau } from '@/lib/networks';
 import type { OpeningHours } from '@/lib/restaurantHours';
+import { triggerPushForUser } from '@/lib/notifyPush';
 
 // ─────────────────────────────────────────────────────────────
 // ZIFEK — Données du site public « Marketplace mixte »
@@ -1126,6 +1127,13 @@ export async function notifyVendor(
       type: opts?.type ?? 'system',
       message,
       is_read: 0,
+    });
+    // 📲 Alerte système (site + application mobile) en plus de la cloche.
+    void triggerPushForUser(userId, {
+      title: 'Zifek',
+      body: message,
+      type: opts?.type ?? 'system',
+      tag: `vendor-${userId}-${opts?.publicationId ?? 0}`,
     });
   } catch {
     /* la notification est best-effort */

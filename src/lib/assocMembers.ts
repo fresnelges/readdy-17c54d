@@ -1,4 +1,5 @@
 import { supabase } from '@/lib/supabase';
+import { triggerPushForUser } from '@/lib/notifyPush';
 import { buildExcelDocument } from '@/lib/excelExport';
 
 // ─────────────────────────────────────────────────────────────
@@ -253,6 +254,11 @@ export async function affiliateUserToAssociation(
       type: 'affiliation',
       message: `${displayName} a rejoint votre association en créant son compte.`,
       is_read: 0,
+    });
+    void triggerPushForUser(commerceId, {
+      title: 'Nouveau membre',
+      body: `${displayName} a rejoint votre association en créant son compte.`,
+      type: 'affiliation',
     });
   } catch {
     /* best-effort */

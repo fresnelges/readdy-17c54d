@@ -1,4 +1,5 @@
 import { supabase } from '@/lib/supabase';
+import { triggerPushForUser } from '@/lib/notifyPush';
 
 // ─────────────────────────────────────────────────────────────
 // Points de fidélité (scopés au commerçant).
@@ -111,6 +112,11 @@ export async function addLoyaltyPoints(input: {
       type: 'loyalty_points',
       message: delta > 0 ? `+${delta} points de fidélité` : `${delta} points de fidélité`,
       is_read: 0,
+    });
+    void triggerPushForUser(clientUserId, {
+      title: 'Points de fidélité',
+      body: delta > 0 ? `+${delta} points de fidélité` : `${delta} points de fidélité`,
+      type: 'loyalty_points',
     });
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new Event('notifications-changed'));

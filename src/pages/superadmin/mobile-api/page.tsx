@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useAuth } from '@/hooks/useAuth';
 import NavigationAccessPanel from '@/pages/superadmin/mobile-api/components/NavigationAccessPanel';
+import FirebasePushPanel from '@/pages/superadmin/mobile-api/components/FirebasePushPanel';
 
 // ─────────────────────────────────────────────────────────────
 // SUPERADMIN — API MOBILE ZIFEK
@@ -35,6 +36,7 @@ const ENDPOINTS: Endpoint[] = [
   { method: 'GET', path: '/reference/typecomptes', auth: false, desc: 'Types de compte réellement proposés à l’inscription (table typecompte).' },
   { method: 'GET', path: '/reference/pays', auth: false, desc: 'Pays ouverts à l’inscription, avec indicatif et devise (table pays).' },
   { method: 'GET', path: '/reference/villes', auth: false, desc: 'Villes d’un pays : ?pays=Maroc, ?pays_id=1 ou ?codepays=212 (table ville).' },
+  { method: 'GET', path: '/reference/locations', auth: false, desc: 'Pays AVEC leurs villes liées + types de compte : un seul appel pour l’écran d’inscription. ?with_cities=0 pour ne pas charger les villes.' },
   { method: 'GET', path: '/reference/categories', auth: false, desc: 'Catégories produits du backend, à plat et en arbre (table product_categories).' },
   { method: 'GET', path: '/reference/products', auth: false, desc: 'Formulaire de fiche produit : catégories, types, statuts et devise par défaut.' },
   {
@@ -46,8 +48,17 @@ const ENDPOINTS: Endpoint[] = [
   },
   { method: 'POST', path: '/auth/logout', auth: true, desc: 'Révoque le jeton courant côté serveur.' },
   { method: 'GET', path: '/me', auth: true, desc: 'Profil complet du compte (solde, boutique, parrainage) sans le mot de passe.' },
-  { method: 'PATCH', path: '/me', auth: true, desc: 'Met à jour les champs autorisés : nom, téléphone, adresse, réseaux, horaires.' },
+  { method: 'PATCH', path: '/me', auth: true, desc: 'Met à jour l’identité : nom complet, e-mail, nom d’utilisateur, téléphone, adresse, ville, pays, réseaux, horaires.' },
   { method: 'GET', path: '/me/summary', auth: true, desc: 'Solde, nombre de commandes, réservations et rendez-vous.' },
+  { method: 'GET', path: '/me/dashboard', auth: true, desc: 'Tableau de bord complet du compte : identité éditable, capacités selon typecompte, compteurs, raccourcis, menus et applications.' },
+  { method: 'GET', path: '/me/activity', auth: true, desc: 'Activité fusionnée du compte (commandes, réservations, rendez-vous, discussions) : ?type=all|order|reservation|appointment|chat&limit=30.' },
+  { method: 'POST', path: '/me/files', auth: true, desc: 'Envoi d’un fichier du compte (PDF, image, tableur, archive…) : {base64, filename, folder?} → {data:{url}}.' },
+  { method: 'POST', path: '/me/password', auth: true, desc: 'Change le mot de passe : {current_password, new_password}. Vérifie l’ancien, enregistre le nouveau et révoque toutes les autres sessions.' },
+  { method: 'GET', path: '/me/notifications', auth: true, desc: 'Notifications du compte (cloche) : liste, non-lues et compteur. Chaque entrée porte target (écran à ouvrir au clic) et deep_link. ?unread=1, ?limit=, ?offset=.' },
+  { method: 'GET', path: '/me/notifications/{id}', auth: true, desc: 'Une notification du compte, déjà résolue en écran cible : commande, discussion ou réservation. Un compte ne peut pas lire celle d’un autre.' },
+  { method: 'PATCH', path: '/me/notifications', auth: true, desc: 'Marque des notifications comme lues : {ids:[…]}, {id} ou {all:true}. POST /me/notifications/read équivalent.' },
+  { method: 'GET', path: '/me/sessions', auth: true, desc: 'Appareils connectés au compte, la session courante signalée par current:true.' },
+  { method: 'DELETE', path: '/me/sessions/{id}', auth: true, desc: 'Révoque une session du compte. POST /me/sessions/revoke-others ferme toutes les autres.' },
   { method: 'GET', path: '/me/orders', auth: true, desc: 'Historique des commandes avec leurs lignes détaillées.' },
   { method: 'GET', path: '/me/reservations', auth: true, desc: 'Réservations d’hébergement et rendez-vous du compte.' },
   { method: 'GET', path: '/catalog/products', auth: false, desc: 'Produits publiés, avec recherche, ville et pagination.' },
@@ -65,6 +76,8 @@ const ENDPOINTS: Endpoint[] = [
   { method: 'POST', path: '/chat/messages', auth: true, desc: 'Envoi direct avec thread_id, ou sans identifiant pour démarrer une discussion. Accepte ?stream=1.' },
   { method: 'POST', path: '/chat/tts', auth: true, desc: 'Lecture audio d’un message de l’assistant : {message_id} → URL HTTPS du fichier audio.' },
   { method: 'POST', path: '/chat/feedback', auth: true, desc: 'Vote sur une réponse de l’assistant : {message_id, rating: up|down}. Un vote modifiable par compte.' },
+  { method: 'POST', path: '/chat/transcribe', auth: true, desc: 'Dictée vocale du chat : fichier M4A dans le champ multipart « audio » → {data:{text}}. Même moteur que la dictée du site.' },
+  { method: 'POST', path: '/me/avatar', auth: true, desc: 'Photo de profil du compte (client ou professionnel) : {base64, filename} → {data:{url}}. Enregistrée aussi sur le site.' },
   { method: 'GET', path: '/catalog/seller', auth: false, desc: 'Page publique d’un vendeur : identité, contacts, catégories réellement utilisées. ?id=…' },
   { method: 'GET', path: '/catalog/seller/items', auth: false, desc: 'Offres publiées d’un vendeur, filtrables par type et catégorie, avec pagination par cursor.' },
   { method: 'GET', path: '/catalog/availability', auth: false, desc: 'Disponibilités d’un logement ou d’une offre réservable : ?type=…&id=…&from=…&to=…' },
@@ -97,6 +110,15 @@ const ENDPOINTS: Endpoint[] = [
   { method: 'DELETE', path: '/me/appointments/{id}', auth: true, desc: 'Supprime un rendez-vous du commerce.' },
   { method: 'POST', path: '/me/orders/quote', auth: true, desc: 'Devis du panier : prix et stock revérifiés côté serveur, rien n’est créé.' },
   { method: 'POST', path: '/me/orders', auth: true, desc: 'Commande réelle : stock décrémenté, commande et lignes créées.' },
+  { method: 'POST', path: '/analytics/events', auth: true, desc: 'Mesure d’usage consentie : {event_id, session_id, event, screen, duration_seconds, platform, app_version, host}. Compte déduit du jeton, insertion idempotente.' },
+  { method: 'GET', path: '/admin/analytics', auth: true, desc: 'Statistiques agrégées réservées aux administrateurs : ouvertures, comptes et sessions actifs, durée par session, écrans, pays/villes, domaines navigateur. ?days=30&min_group=5.' },
+  { method: 'POST', path: '/admin/analytics/purge', auth: true, desc: 'Purge les événements plus anciens que la rétention (180 jours par défaut).' },
+  { method: 'POST', path: '/me/push/devices', auth: true, desc: 'Associe l’installation FCM au compte : {token, provider:"fcm", platform, device_id}. Jeton chiffré au repos, réassignation atomique.' },
+  { method: 'DELETE', path: '/me/push/devices/{device_id}', auth: true, desc: 'Désactive la liaison de l’appareil du compte connecté.' },
+  { method: 'POST', path: '/push/outbox/run', auth: true, desc: 'Worker d’envoi des notifications système, route de diagnostic : le worker tourne désormais automatiquement (aucune action manuelle requise).' },
+  { method: 'GET', path: '/reference/firebase', auth: false, desc: 'Configuration Firebase PUBLIQUE du projet de notifications (projectId, senderId, appId web…). Aucun secret serveur.' },
+  { method: 'GET', path: '/admin/push/status', auth: true, desc: 'État réel de Firebase Cloud Messaging : transport, appareils actifs par plateforme, file d’envoi. Réservé aux administrateurs.' },
+  { method: 'POST', path: '/admin/push/test', auth: true, desc: 'Envoie une notification de test FCM aux appareils d’un compte : {account_id?, title?, message?}. Réservé aux administrateurs.' },
 ];
 
 function methodClass(method: string): string {
@@ -135,7 +157,7 @@ const SECURITY = [
 const NEXT_STEPS = [
   'Brancher le paiement mobile (FeexPay) sur les commandes créées par l’application.',
   'Envoyer une notification push au marchand dès qu’une commande mobile arrive.',
-  'Ajouter l’envoi de photos depuis le téléphone pour les fiches produits et services.',
+  'Exposer le suivi des réservations avec un rappel avant la date d’arrivée.',
   'Exposer les tableaux de bord (chiffre d’affaires, meilleures ventes) dans l’application.',
 ];
 
@@ -369,6 +391,9 @@ export default function MobileApiPage() {
 
         {/* Menus par type de compte */}
         <NavigationAccessPanel />
+
+        {/* Firebase Cloud Messaging : configuration et état */}
+        <FirebasePushPanel />
 
         {/* Routes */}
         <div className="bg-background-50 border border-background-200/70 rounded-lg overflow-hidden mb-6">
@@ -640,7 +665,7 @@ data: {"text":"Je suis "}`}
             </div>
             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-accent-100 text-accent-900 text-[11px] font-semibold self-start whitespace-nowrap">
               <i className="ri-price-tag-3-line"></i>
-              passerelle 2.0.0
+              passerelle 2.6.0
             </span>
           </div>
 
@@ -798,6 +823,721 @@ POST ?route=chat/feedback
               Le flux SSE est protégé du buffering (<code className="font-mono text-foreground-900">no-transform</code>,{' '}
               <code className="font-mono text-foreground-900">X-Accel-Buffering: no</code>).
             </p>
+          </div>
+        </div>
+
+        {/* Dictée vocale et photo de profil */}
+        <div className="bg-background-50 border border-background-200/70 rounded-lg p-5 md:p-6 mb-6">
+          <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 mb-5">
+            <div>
+              <h2 className="text-base font-semibold font-heading text-foreground-950">Dictée vocale et photo de profil</h2>
+              <p className="text-xs text-foreground-500 mt-1 max-w-2xl">
+                Deux routes ouvertes à <strong className="text-foreground-900">tous les comptes</strong>, clients comme
+                professionnels. Elles écrivent dans le même stockage média et le même moteur vocal que le site : rien
+                n’est dupliqué dans l’application.
+              </p>
+            </div>
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-secondary-100 text-secondary-900 text-[11px] font-semibold self-start whitespace-nowrap">
+              <i className="ri-mic-line"></i>
+              passerelle 2.6.0
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div className="rounded-lg border border-background-200/70 bg-background-100 p-4">
+              <div className="flex items-center gap-2 mb-2">
+                <div className="w-7 h-7 rounded-md bg-primary-100 text-primary-900 flex items-center justify-center shrink-0">
+                  <i className="ri-mic-2-line"></i>
+                </div>
+                <h3 className="text-sm font-semibold text-foreground-950">POST ?route=chat/transcribe</h3>
+              </div>
+              <p className="text-xs text-foreground-600 leading-relaxed mb-3">
+                Le fichier part dans le champ multipart <code className="font-mono text-foreground-900">audio</code>.
+                Formats acceptés : M4A, MP4, MP3, WAV, WebM, OGG, AAC, AMR, 3GP (8 Mo maximum). Un corps JSON avec un
+                base64 est également accepté en secours.
+              </p>
+              <pre className="rounded-md bg-foreground-950 text-background-100 p-3 text-[11px] leading-relaxed font-mono overflow-x-auto whitespace-pre">
+{`curl -X POST "${API_BASE}?route=chat/transcribe" \\
+  -H "Authorization: Bearer zfm_…" \\
+  -F "audio=@note.m4a" \\
+  -F "language=fr"
+
+→ { "success": true,
+    "data": { "text": "je cherche un logement" } }`}
+              </pre>
+            </div>
+
+            <div className="rounded-lg border border-background-200/70 bg-background-100 p-4">
+              <div className="flex items-center gap-2 mb-2">
+                <div className="w-7 h-7 rounded-md bg-accent-100 text-accent-900 flex items-center justify-center shrink-0">
+                  <i className="ri-account-circle-line"></i>
+                </div>
+                <h3 className="text-sm font-semibold text-foreground-950">POST ?route=me/avatar</h3>
+              </div>
+              <p className="text-xs text-foreground-600 leading-relaxed mb-3">
+                L’image arrive en base64 (data URL acceptée) avec son nom de fichier. L’URL renvoyée est aussi
+                enregistrée sur le compte, donc la photo apparaît immédiatement sur le site web.
+              </p>
+              <pre className="rounded-md bg-foreground-950 text-background-100 p-3 text-[11px] leading-relaxed font-mono overflow-x-auto whitespace-pre">
+{`POST ?route=me/avatar
+{
+  "base64": "data:image/jpeg;base64,/9j/4AAQ…",
+  "filename": "avatar.jpg"
+}
+
+→ { "data": { "url": "https://…/avatars/…jpg",
+                "saved": true } }`}
+              </pre>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-4">
+            <div className="rounded-md bg-background-100 border border-background-200/70 px-4 py-3">
+              <p className="text-[11px] uppercase tracking-wide text-foreground-500 mb-1.5">Erreurs utiles</p>
+              <ul className="space-y-1.5 text-xs text-foreground-700 leading-relaxed">
+                <li><code className="font-mono text-foreground-900">503 transcribe_unavailable</code> · dictée désactivée côté plateforme</li>
+                <li><code className="font-mono text-foreground-900">413 audio_too_large</code> · enregistrement au-delà de 8 Mo</li>
+                <li><code className="font-mono text-foreground-900">422 missing_audio</code> · aucun fichier dans « audio »</li>
+                <li><code className="font-mono text-foreground-900">413 avatar_rejected</code> · format ou poids d’image refusé</li>
+              </ul>
+            </div>
+            <div className="rounded-md bg-background-100 border border-background-200/70 px-4 py-3">
+              <p className="text-[11px] uppercase tracking-wide text-foreground-500 mb-1.5">Règles</p>
+              <p className="text-xs text-foreground-700 leading-relaxed">
+                Les deux routes exigent le jeton <code className="font-mono text-foreground-900">zfm_…</code> et
+                n’utilisent que le compte du jeton : un client ne peut ni dicter pour un autre compte, ni changer la
+                photo d’un autre compte. Aucune clé vocale ni clé de stockage n’est installée dans l’application.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* Tableau de bord du compte */}
+        <div className="bg-background-50 border border-background-200/70 rounded-lg p-5 md:p-6 mb-6">
+          <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 mb-5">
+            <div>
+              <h2 className="text-base font-semibold font-heading text-foreground-950">Tableau de bord du compte dans l’application</h2>
+              <p className="text-xs text-foreground-500 mt-1 max-w-2xl">
+                Le bouton « Dashboard » de l’application ouvre un seul écran, alimenté par un seul appel.
+                L’identité, les capacités du <code className="font-mono text-foreground-900">typecompte</code>, les
+                compteurs, les raccourcis, les menus et les applications arrivent déjà calculés par le serveur.
+              </p>
+            </div>
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-primary-100 text-primary-900 text-[11px] font-semibold self-start whitespace-nowrap">
+              <i className="ri-dashboard-line"></i>
+              passerelle 2.6.0
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+            <div className="rounded-lg border border-background-200/70 bg-background-100 p-4">
+              <div className="flex items-center gap-2 mb-2">
+                <div className="w-7 h-7 rounded-md bg-primary-100 text-primary-900 flex items-center justify-center shrink-0">
+                  <i className="ri-dashboard-2-line"></i>
+                </div>
+                <h3 className="text-sm font-semibold text-foreground-950">1 · Accueil</h3>
+              </div>
+              <p className="text-xs text-foreground-600 leading-relaxed mb-3">
+                Un appel unique renvoie l’écran d’accueil complet : aucune donnée n’est recalculée dans l’application.
+              </p>
+              <pre className="rounded-md bg-foreground-950 text-background-100 p-3 text-[11px] leading-relaxed font-mono overflow-x-auto whitespace-pre">
+{`GET ?route=me/dashboard
+Authorization: Bearer zfm_…
+
+→ data.account.kind
+  data.account.capabilities
+  data.identity{…}
+  data.counters{…}
+  data.shortcuts[]
+  data.navigation.groups[]
+  data.apps.installed[]`}
+              </pre>
+            </div>
+
+            <div className="rounded-lg border border-background-200/70 bg-background-100 p-4">
+              <div className="flex items-center gap-2 mb-2">
+                <div className="w-7 h-7 rounded-md bg-accent-100 text-accent-900 flex items-center justify-center shrink-0">
+                  <i className="ri-time-line"></i>
+                </div>
+                <h3 className="text-sm font-semibold text-foreground-950">2 · Activité</h3>
+              </div>
+              <p className="text-xs text-foreground-600 leading-relaxed mb-3">
+                Commandes, réservations, rendez-vous et discussions sont fusionnés puis triés du plus récent au plus ancien.
+              </p>
+              <pre className="rounded-md bg-foreground-950 text-background-100 p-3 text-[11px] leading-relaxed font-mono overflow-x-auto whitespace-pre">
+{`GET ?route=me/activity
+    &type=all&limit=30
+
+→ data.items[] : type, id, title,
+  subtitle, date, amount_label,
+  status, icon, route,
+  detail_endpoint{route, id}`}
+              </pre>
+            </div>
+
+            <div className="rounded-lg border border-background-200/70 bg-background-100 p-4">
+              <div className="flex items-center gap-2 mb-2">
+                <div className="w-7 h-7 rounded-md bg-secondary-100 text-secondary-900 flex items-center justify-center shrink-0">
+                  <i className="ri-user-settings-line"></i>
+                </div>
+                <h3 className="text-sm font-semibold text-foreground-950">3 · Identité et fichiers</h3>
+              </div>
+              <p className="text-xs text-foreground-600 leading-relaxed mb-3">
+                Le compte modifie lui-même son nom, son e-mail, son téléphone et son adresse, puis sa photo et ses documents.
+              </p>
+              <pre className="rounded-md bg-foreground-950 text-background-100 p-3 text-[11px] leading-relaxed font-mono overflow-x-auto whitespace-pre">
+{`PATCH ?route=me
+{ "name": "Ahmed B.",
+  "email": "ahmed@exemple.com",
+  "telephone": "+212600000000",
+  "adresse": "12 rue…" }
+
+POST ?route=me/avatar
+POST ?route=me/files`}
+              </pre>
+            </div>
+          </div>
+
+          <div className="mt-4 grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div className="rounded-lg border border-background-200/70 bg-background-100 p-4">
+              <h3 className="text-sm font-semibold text-foreground-950 mb-2">Réponse réelle (extrait)</h3>
+              <pre className="rounded-md bg-foreground-950 text-background-100 p-3 text-[11px] leading-relaxed font-mono overflow-x-auto whitespace-pre">
+{`{
+  "success": true,
+  "data": {
+    "user_id": 265,
+    "account": {
+      "typecompte": 6,
+      "name": "Client",
+      "kind": "client",
+      "capabilities": {
+        "products": false,
+        "services": false,
+        "marketplace": false
+      }
+    },
+    "identity": {
+      "full_name": "Ahmed B.",
+      "email": "ahmed@exemple.com",
+      "avatar_url": "https://…",
+      "editable_fields": ["name", "email", "telephone"]
+    },
+    "counters": {
+      "orders": 3, "hebergement_reservations": 1,
+      "appointments": 0, "conversations": 7,
+      "cart_items": 2, "apps_installed": 0
+    },
+    "cart": { "count": 2, "total_label": "480 MAD" },
+    "shortcuts": [ … ],
+    "navigation": { "groups": [ … ] },
+    "apps": { "installed": [ … ], "store_available": false }
+  }
+}`}
+              </pre>
+            </div>
+
+            <div className="rounded-md bg-background-100 border border-background-200/70 px-4 py-3">
+              <p className="text-[11px] uppercase tracking-wide text-foreground-500 mb-1.5">Ce que le serveur décide</p>
+              <ul className="space-y-1.5 text-xs text-foreground-700 leading-relaxed">
+                <li>
+                  <code className="font-mono text-foreground-900">kind</code> vaut <code className="font-mono text-foreground-900">client</code> pour{' '}
+                  <code className="font-mono text-foreground-900">typecompte = 6</code>, sinon{' '}
+                  <code className="font-mono text-foreground-900">commerce</code> : les raccourcis produits, services,
+                  AppStore et rendez-vous reçus n’apparaissent que dans le second cas.
+                </li>
+                <li>
+                  <code className="font-mono text-foreground-900">navigation.groups</code> est déjà filtré par{' '}
+                  <code className="font-mono text-foreground-900">zifek_navigation_access</code> selon le type de compte.
+                </li>
+                <li>
+                  <code className="font-mono text-foreground-900">alerts</code> signale un panier bloqué (produit retiré,
+                  masqué ou stock insuffisant) : l’application n’a pas à comparer les stocks.
+                </li>
+                <li>
+                  L’identifiant du compte vient du jeton <code className="font-mono text-foreground-900">zfm_…</code> :
+                  aucun <code className="font-mono text-foreground-900">user_id</code> n’est accepté en paramètre.
+                </li>
+              </ul>
+            </div>
+          </div>
+
+          <div className="mt-3 rounded-md bg-background-100 border border-background-200/70 px-4 py-3">
+            <p className="text-[11px] uppercase tracking-wide text-foreground-500 mb-1.5">Envoi de fichiers et erreurs</p>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <pre className="text-[11px] font-mono text-foreground-900 leading-relaxed overflow-x-auto whitespace-pre">
+{`POST ?route=me/files
+{
+  "base64": "data:application/pdf;base64,JVBERi0…",
+  "filename": "facture.pdf",
+  "folder": "documents"
+}
+
+→ { "data": { "url": "https://…/facture.pdf",
+              "content_type": "application/pdf",
+              "size": 48213 } }`}
+              </pre>
+              <ul className="space-y-1.5 text-xs text-foreground-700 leading-relaxed">
+                <li><code className="font-mono text-foreground-900">422 missing_file</code> · aucun contenu base64</li>
+                <li><code className="font-mono text-foreground-900">422 missing_filename</code> · nom de fichier absent</li>
+                <li><code className="font-mono text-foreground-900">413 file_rejected</code> · extension inconnue ou fichier au-dessus de 15 Mo</li>
+                <li><code className="font-mono text-foreground-900">409 email_taken</code> · e-mail déjà utilisé par un autre compte</li>
+                <li><code className="font-mono text-foreground-900">409 username_taken</code> · nom d’utilisateur déjà pris</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+
+        {/* Sécurité du compte et inscription */}
+        <div className="bg-background-50 border border-background-200/70 rounded-lg p-5 md:p-6 mb-6">
+          <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 mb-5">
+            <div>
+              <h2 className="text-base font-semibold font-heading text-foreground-950">Mot de passe, notifications et appareils</h2>
+              <p className="text-xs text-foreground-500 mt-1 max-w-2xl">
+                Trois gestes du compte qui existaient uniquement sur le site : changer son mot de passe, lire la
+                cloche de notifications et voir les appareils connectés. Ils sont désormais disponibles dans
+                l’application, sur le même compte.
+              </p>
+            </div>
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-accent-100 text-accent-900 text-[11px] font-semibold self-start whitespace-nowrap">
+              <i className="ri-shield-keyhole-line"></i>
+              passerelle 2.6.0
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+            <div className="rounded-lg border border-background-200/70 bg-background-100 p-4">
+              <div className="flex items-center gap-2 mb-2">
+                <div className="w-7 h-7 rounded-md bg-primary-100 text-primary-900 flex items-center justify-center shrink-0">
+                  <i className="ri-lock-password-line"></i>
+                </div>
+                <h3 className="text-sm font-semibold text-foreground-950">1 · Mot de passe</h3>
+              </div>
+              <p className="text-xs text-foreground-600 leading-relaxed mb-3">
+                L’ancien mot de passe est vérifié (bcrypt, ou MD5 historique migré). Le nouveau doit contenir au
+                moins 6 caractères et être différent de l’ancien.
+              </p>
+              <pre className="rounded-md bg-foreground-950 text-background-100 p-3 text-[11px] leading-relaxed font-mono overflow-x-auto whitespace-pre">
+{`POST ?route=me/password
+{
+  "current_password": "ancien",
+  "new_password": "nouveau-secret",
+  "new_password_confirmation": "nouveau-secret"
+}
+
+→ { "data": {
+      "changed": true,
+      "revoked_sessions": 2,
+      "current_session_kept": true } }`}
+              </pre>
+            </div>
+
+            <div className="rounded-lg border border-background-200/70 bg-background-100 p-4">
+              <div className="flex items-center gap-2 mb-2">
+                <div className="w-7 h-7 rounded-md bg-accent-100 text-accent-900 flex items-center justify-center shrink-0">
+                  <i className="ri-notification-3-line"></i>
+                </div>
+                <h3 className="text-sm font-semibold text-foreground-950">2 · Cloche</h3>
+              </div>
+              <p className="text-xs text-foreground-600 leading-relaxed mb-3">
+                La liste et le compteur des non-lues arrivent ensemble : la pastille de la cloche ne clignote jamais
+                toute seule.
+              </p>
+              <pre className="rounded-md bg-foreground-950 text-background-100 p-3 text-[11px] leading-relaxed font-mono overflow-x-auto whitespace-pre">
+{`GET ?route=me/notifications&unread=1
+
+→ { "data": {
+      "notifications": [ … ],
+      "unread_count": 3,
+      "total": 12 } }
+
+PATCH ?route=me/notifications
+{ "ids": [41, 42] }
+{ "all": true }`}
+              </pre>
+            </div>
+
+            <div className="rounded-lg border border-background-200/70 bg-background-100 p-4">
+              <div className="flex items-center gap-2 mb-2">
+                <div className="w-7 h-7 rounded-md bg-secondary-100 text-secondary-900 flex items-center justify-center shrink-0">
+                  <i className="ri-device-line"></i>
+                </div>
+                <h3 className="text-sm font-semibold text-foreground-950">3 · Appareils</h3>
+              </div>
+              <p className="text-xs text-foreground-600 leading-relaxed mb-3">
+                Chaque connexion crée une session révocable. Un appareil perdu se ferme en un appel, sans toucher
+                aux autres.
+              </p>
+              <pre className="rounded-md bg-foreground-950 text-background-100 p-3 text-[11px] leading-relaxed font-mono overflow-x-auto whitespace-pre">
+{`GET ?route=me/sessions
+
+→ sessions[{ id, device_name,
+    platform, last_used_at,
+    current }]
+
+DELETE ?route=me/sessions/18
+POST ?route=me/sessions/revoke-others`}
+              </pre>
+            </div>
+          </div>
+
+          <div className="mt-4 grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div className="rounded-lg border border-background-200/70 bg-background-100 p-4">
+              <h3 className="text-sm font-semibold text-foreground-950 mb-2">Inscription : pays, villes et types de compte</h3>
+              <p className="text-xs text-foreground-600 leading-relaxed mb-3">
+                La page de création de compte n’a qu’un seul appel à faire : les pays portent déjà leurs villes, et
+                les types de compte proposés viennent de la table <code className="font-mono text-foreground-900">typecompte</code>.
+              </p>
+              <pre className="rounded-md bg-foreground-950 text-background-100 p-3 text-[11px] leading-relaxed font-mono overflow-x-auto whitespace-pre">
+{`GET ?route=reference/locations
+
+→ {
+  "pays": [
+    {
+      "id": 1, "nom": "Maroc", "codepays": 212,
+      "monnaie": "MAD", "villes_count": 75,
+      "villes": [
+        { "id": 1, "nom": "Fes", "codepays": 212 }
+      ]
+    }
+  ],
+  "types": [ { "id": 6, "nom": "Client" } ],
+  "default_pays": { … }
+}`}
+              </pre>
+            </div>
+
+            <div className="rounded-md bg-background-100 border border-background-200/70 px-4 py-3">
+              <p className="text-[11px] uppercase tracking-wide text-foreground-500 mb-1.5">Routes unitaires conservées</p>
+              <ul className="space-y-1.5 text-xs text-foreground-700 leading-relaxed">
+                <li>
+                  <code className="font-mono text-foreground-900">GET ?route=reference/pays</code> · pays ouverts à
+                  l’inscription
+                </li>
+                <li>
+                  <code className="font-mono text-foreground-900">GET ?route=reference/villes&amp;codepays=212</code> ·
+                  villes d’un pays précis
+                </li>
+                <li>
+                  <code className="font-mono text-foreground-900">GET ?route=reference/typecomptes</code> · types de
+                  compte proposés
+                </li>
+                <li>
+                  <code className="font-mono text-foreground-900">GET ?route=reference/signup</code> · tout le
+                  formulaire en un appel
+                </li>
+              </ul>
+              <p className="text-[11px] text-foreground-500 mt-3 leading-relaxed">
+                Une ville d’un autre pays est refusée (<code className="font-mono text-foreground-900">invalid_ville</code>),
+                comme un type de compte absent de la table (<code className="font-mono text-foreground-900">invalid_typecompte</code>).
+                Les comptes créés depuis l’application sont tracés dans le journal d’audit du backend
+                (<code className="font-mono text-foreground-900">mobile_register</code>).
+              </p>
+            </div>
+          </div>
+
+          <div className="mt-3 rounded-md bg-background-100 border border-background-200/70 px-4 py-3">
+            <p className="text-[11px] uppercase tracking-wide text-foreground-500 mb-1.5">Parcours complet à tester avec un jeton réel</p>
+            <pre className="text-[11px] font-mono text-foreground-900 leading-relaxed overflow-x-auto whitespace-pre">
+{`# 1. Inscription (client)  → jeton zfm_…
+curl -X POST "${API_BASE}?route=auth/register" \
+  -H "Content-Type: application/json" \
+  -H "x-zifek-app: android" \
+  -d '{ "role": "client", "user_name": "testclient", \
+        "email": "test@exemple.com", "password": "motdepasse", \
+        "name": "Test Client", "pays_id": 1, "ville_id": 1 }'
+
+# 2. Tableau de bord
+curl "${API_BASE}?route=me/dashboard" \
+  -H "Authorization: Bearer zfm_…"
+
+# 3. Panier → commande
+curl -X POST "${API_BASE}?route=cart/items" \
+  -H "Authorization: Bearer zfm_…" -H "Content-Type: application/json" \
+  -d '{ "type": "produit", "id": 100042, "quantity": 2 }'
+
+curl -X POST "${API_BASE}?route=cart/checkout" \
+  -H "Authorization: Bearer zfm_…" \
+  -H "Idempotency-Key: cmd-2026-0001"
+
+# 4. Historique et détail
+curl "${API_BASE}?route=me/orders" -H "Authorization: Bearer zfm_…"`}
+            </pre>
+            <p className="text-[11px] text-foreground-500 mt-2 leading-relaxed">
+              La <strong className="text-foreground-900">dictée vocale est active</strong> côté plateforme
+              (<code className="font-mono text-foreground-900">whisper_enabled = true</code>), avec le modèle
+              <code className="font-mono text-foreground-900"> Systran/faster-whisper-small</code> : la route
+              <code className="font-mono text-foreground-900"> POST ?route=chat/transcribe</code> répond donc
+              immédiatement pour tout compte connecté.
+            </p>
+          </div>
+        </div>
+
+        {/* Statistiques consenties et notifications de réservation */}
+        <div className="bg-background-50 border border-background-200/70 rounded-lg p-5 md:p-6 mb-6">
+          <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 mb-5">
+            <div>
+              <h2 className="text-base font-semibold font-heading text-foreground-950">Statistiques consenties et notifications de réservation</h2>
+              <p className="text-xs text-foreground-500 mt-1 max-w-2xl">
+                La mesure d’usage n’est envoyée <strong className="text-foreground-900">qu’après activation volontaire</strong> dans les réglages de l’application.
+                Elle se limite à des noms d’écrans et à des domaines : aucune URL complète, aucun contenu de page, aucun cookie.
+              </p>
+            </div>
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-primary-100 text-primary-900 text-[11px] font-semibold self-start whitespace-nowrap">
+              <i className="ri-bar-chart-box-line"></i>
+              passerelle 2.6.0
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+            <div className="rounded-lg border border-background-200/70 bg-background-100 p-4">
+              <div className="flex items-center gap-2 mb-2">
+                <div className="w-7 h-7 rounded-md bg-primary-100 text-primary-900 flex items-center justify-center shrink-0">
+                  <i className="ri-line-chart-line"></i>
+                </div>
+                <h3 className="text-sm font-semibold text-foreground-950">1 · Événement mesuré</h3>
+              </div>
+              <p className="text-xs text-foreground-600 leading-relaxed mb-3">
+                Quatre événements seulement : <code className="font-mono text-foreground-900">app_open</code>,
+                <code className="font-mono text-foreground-900"> screen_view</code>,
+                <code className="font-mono text-foreground-900"> screen_time</code> et
+                <code className="font-mono text-foreground-900"> browser_page</code>.
+              </p>
+              <pre className="rounded-md bg-foreground-950 text-background-100 p-3 text-[11px] leading-relaxed font-mono overflow-x-auto whitespace-pre">
+{`POST ?route=analytics/events
+Authorization: Bearer zfm_…
+{
+  "event_id": "e023014a-f126-4eb7-bb98-4085c9051754",
+  "session_id": "1d467bd1-57c2-4d3a-bc20-fe3d41a0be5a",
+  "event": "screen_time",
+  "screen": "dashboard",
+  "duration_seconds": 42,
+  "platform": "android",
+  "app_version": "1.0.0"
+}
+
+→ { "data": { "recorded": true,
+              "event_id": "e023014a-…" } }`}
+              </pre>
+            </div>
+
+            <div className="rounded-lg border border-background-200/70 bg-background-100 p-4">
+              <div className="flex items-center gap-2 mb-2">
+                <div className="w-7 h-7 rounded-md bg-accent-100 text-accent-900 flex items-center justify-center shrink-0">
+                  <i className="ri-global-line"></i>
+                </div>
+                <h3 className="text-sm font-semibold text-foreground-950">2 · Domaine navigateur</h3>
+              </div>
+              <p className="text-xs text-foreground-600 leading-relaxed mb-3">
+                Seul un nom DNS en minuscules est accepté : ni port, ni chemin, ni paramètres, ni adresse privée.
+              </p>
+              <pre className="rounded-md bg-foreground-950 text-background-100 p-3 text-[11px] leading-relaxed font-mono overflow-x-auto whitespace-pre">
+{`POST ?route=analytics/events
+{
+  "event_id": "…", "session_id": "…",
+  "event": "browser_page",
+  "host": "example.com"
+}
+
+REFUSÉ (422) :
+  https://example.com/a?b=1
+  example.com:8080
+  localhost / 192.168.1.10`}
+              </pre>
+            </div>
+
+            <div className="rounded-lg border border-background-200/70 bg-background-100 p-4">
+              <div className="flex items-center gap-2 mb-2">
+                <div className="w-7 h-7 rounded-md bg-secondary-100 text-secondary-900 flex items-center justify-center shrink-0">
+                  <i className="ri-shield-user-line"></i>
+                </div>
+                <h3 className="text-sm font-semibold text-foreground-950">3 · Règles serveur</h3>
+              </div>
+              <ul className="space-y-1.5 text-xs text-foreground-700 leading-relaxed">
+                <li>Compte et date viennent du serveur ; un <code className="font-mono text-foreground-900">user_id</code> envoyé est ignoré.</li>
+                <li>Durée limitée à 3600 s, UUID v4 obligatoires, propriétés inconnues refusées (422).</li>
+                <li>Limite de 600 événements par heure et par compte.</li>
+                <li>Insertion idempotente : renvoyer le même <code className="font-mono text-foreground-900">event_id</code> ne crée pas de doublon.</li>
+                <li>Pays et ville lus dans les champs déclarés du compte — jamais l’IP, jamais le GPS.</li>
+              </ul>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mt-4">
+            <div className="rounded-lg border border-background-200/70 bg-background-100 p-4">
+              <h3 className="text-sm font-semibold text-foreground-950 mb-2">Affichage administrateur</h3>
+              <p className="text-xs text-foreground-600 leading-relaxed mb-3">
+                Réservé aux comptes <code className="font-mono text-foreground-900">typecompte</code> 0 ou 1. Les groupes de moins de 5 comptes sont masqués pour empêcher toute réidentification.
+              </p>
+              <pre className="rounded-md bg-foreground-950 text-background-100 p-3 text-[11px] leading-relaxed font-mono overflow-x-auto whitespace-pre">
+{`GET ?route=admin/analytics?days=30&min_group=5
+
+→ totals: app_open, screen_view,
+   screen_time_seconds, browser_page,
+   distinct_accounts, distinct_sessions
+   sessions: average_active_seconds,
+   median_active_seconds, top[]
+   screens[]: screen, views, active_seconds
+   countries[] / cities[]
+   browser: visits, screen_time_seconds,
+   hosts[]
+   privacy: masked_groups, retention_days,
+   excluded[]`}
+              </pre>
+            </div>
+
+            <div className="rounded-lg border border-background-200/70 bg-background-100 p-4">
+              <h3 className="text-sm font-semibold text-foreground-950 mb-2">Appareils et envoi système</h3>
+              <p className="text-xs text-foreground-600 leading-relaxed mb-3">
+                Le jeton FCM est chiffré au repos (AES-GCM) et seul son empreinte SHA-256 est indexée. Un appareil qui change de compte est réassigné atomiquement.
+              </p>
+              <pre className="rounded-md bg-foreground-950 text-background-100 p-3 text-[11px] leading-relaxed font-mono overflow-x-auto whitespace-pre">
+{`POST ?route=me/push/devices
+{ "token": "fcm_…", "provider": "fcm",
+  "platform": "android",
+  "device_id": "pixel-8-…" }
+
+DELETE ?route=me/push/devices/pixel-8-…
+
+POST ?route=push/outbox/run
+→ processed, sent, retried, failed,
+  disabled_devices`}
+              </pre>
+            </div>
+          </div>
+
+          <div className="mt-4 grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div className="rounded-md bg-background-100 border border-background-200/70 px-4 py-3">
+              <p className="text-[11px] uppercase tracking-wide text-foreground-500 mb-1.5">Confirmation d’une réservation</p>
+              <p className="text-xs text-foreground-700 leading-relaxed">
+                Quand un commerce valide un rendez-vous (<code className="font-mono text-foreground-900">PATCH ?route=me/appointments/&#123;id&#125;</code>),
+                la transition métier est contrôlée : une entrée est créée dans la cloche du client <em>et</em> un événement dans
+                <code className="font-mono text-foreground-900"> zifek_mobile_push_outbox</code>. La clé est stable
+                (<code className="font-mono text-foreground-900">reservation_confirmed:appointment:&#123;id&#125;</code>) : un second clic ne crée ni doublon ni second envoi.
+              </p>
+            </div>
+            <div className="rounded-md bg-background-100 border border-background-200/70 px-4 py-3">
+              <p className="text-[11px] uppercase tracking-wide text-foreground-500 mb-1.5">Contenu de la notification système</p>
+              <p className="text-xs text-foreground-700 leading-relaxed">
+                Mode <code className="font-mono text-foreground-900">notification</code> avec des données minimales :
+                <code className="font-mono text-foreground-900"> type = reservation_confirmed</code> et l’identifiant de notification.
+                Aucune adresse, aucun numéro, aucun détail de réservation dans l’aperçu. Les erreurs transitoires sont réessayées avec temporisation,
+                et les jetons invalides sont désactivés automatiquement.
+              </p>
+            </div>
+          </div>
+
+          <div className="mt-3 rounded-md bg-secondary-50 border border-secondary-100 px-4 py-3">
+            <p className="text-[11px] uppercase tracking-wide text-secondary-900/70 mb-1.5">Confidentialité, conservation et suppression</p>
+            <p className="text-xs text-foreground-700 leading-relaxed">
+              <strong className="text-foreground-950">Finalité :</strong> comprendre l’usage de l’application et du navigateur intégré pour l’améliorer.
+              <strong className="text-foreground-950"> Conservation :</strong> 180 jours par défaut, purge manuelle via
+              <code className="font-mono text-foreground-900"> POST ?route=admin/analytics/purge</code>.
+              <strong className="text-foreground-950"> Suppression :</strong> en désactivant la mesure, l’application cesse d’envoyer ; les événements existants sont purgés à l’échéance de rétention.
+              Les tables sont privées : <code className="font-mono text-foreground-900">anon</code> et <code className="font-mono text-foreground-900">authenticated</code> n’y ont aucun privilège.
+            </p>
+          </div>
+        </div>
+
+        {/* Ouverture au clic + worker automatique */}
+        <div className="bg-background-50 border border-background-200/70 rounded-lg p-5 md:p-6 mb-6">
+          <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 mb-5">
+            <div>
+              <h2 className="text-base font-semibold font-heading text-foreground-950">Ouverture au clic sur une notification</h2>
+              <p className="text-xs text-foreground-500 mt-1 max-w-2xl">
+                Le serveur décide de l’écran à ouvrir : une commande mène à sa fiche, un message aux discussions, une
+                réservation confirmée à son dossier. L’application n’a aucune règle de navigation à coder — elle lit{' '}
+                <code className="font-mono text-foreground-900">target</code> et ouvre l’écran correspondant.
+              </p>
+            </div>
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-accent-100 text-accent-900 text-[11px] font-semibold self-start whitespace-nowrap">
+              <i className="ri-notification-3-line"></i>
+              passerelle 2.6.0
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div className="rounded-lg border border-background-200/70 bg-background-100 p-4">
+              <h3 className="text-sm font-semibold text-foreground-950 mb-2">Réponse de la cloche</h3>
+              <pre className="rounded-md bg-foreground-950 text-background-100 p-3 text-[11px] leading-relaxed font-mono overflow-x-auto whitespace-pre">
+{`GET ?route=me/notifications&unread=1
+Authorization: Bearer zfm_…
+
+→ { "data": {
+  "notifications": [
+    {
+      "id": 41,
+      "type": "order",
+      "message": "Nouvelle commande…",
+      "is_read": false,
+      "publication_id": 903,
+      "created_at": "2026-12-14T09:12:00Z",
+      "target": {
+        "screen": "order_detail",
+        "api_route": "me/orders/903",
+        "web_path": "/mon-compte/orders?order=903",
+        "params": { "order_id": 903 },
+        "deep_link": "zifek://order_detail/903"
+      }
+    }
+  ],
+  "unread_count": 3
+} }`}
+              </pre>
+            </div>
+
+            <div className="rounded-lg border border-background-200/70 bg-background-100 p-4">
+              <h3 className="text-sm font-semibold text-foreground-950 mb-2">Écrans disponibles</h3>
+              <div className="space-y-2 text-xs text-foreground-700 leading-relaxed">
+                <div className="rounded-md bg-background-50 border border-background-200/70 px-3 py-2">
+                  <code className="font-mono text-foreground-900">order_detail</code> · commande et paiement →{' '}
+                  <code className="font-mono text-foreground-900">me/orders/&#123;id&#125;</code>
+                </div>
+                <div className="rounded-md bg-background-50 border border-background-200/70 px-3 py-2">
+                  <code className="font-mono text-foreground-900">reservation_detail</code> · réservation confirmée, rendez-vous →{' '}
+                  <code className="font-mono text-foreground-900">me/reservations/&#123;id&#125;</code>
+                </div>
+                <div className="rounded-md bg-background-50 border border-background-200/70 px-3 py-2">
+                  <code className="font-mono text-foreground-900">chat_threads</code> · message, contact →{' '}
+                  <code className="font-mono text-foreground-900">chat/threads</code>
+                </div>
+                <div className="rounded-md bg-background-50 border border-background-200/70 px-3 py-2">
+                  <code className="font-mono text-foreground-900">merchant_products</code> · alerte stock →{' '}
+                  <code className="font-mono text-foreground-900">me/products</code>
+                </div>
+                <div className="rounded-md bg-background-50 border border-background-200/70 px-3 py-2">
+                  <code className="font-mono text-foreground-900">notification_center</code> · tout le reste →{' '}
+                  <code className="font-mono text-foreground-900">me/notifications</code>
+                </div>
+              </div>
+              <p className="text-[11px] text-foreground-500 mt-3 leading-relaxed">
+                Les données FCM transportent aussi <code className="font-mono text-foreground-900">screen</code>,{' '}
+                <code className="font-mono text-foreground-900">entity_id</code> et{' '}
+                <code className="font-mono text-foreground-900">deep_link</code> : un appui sur la notification système
+                ouvre donc directement le bon écran, application au premier plan, en arrière-plan ou fermée.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-4">
+            <div className="rounded-md bg-primary-50 border border-primary-100 px-4 py-3">
+              <p className="text-[11px] uppercase tracking-wide text-primary-900/70 mb-1.5">Worker automatique</p>
+              <p className="text-xs text-foreground-700 leading-relaxed">
+                La file <code className="font-mono text-foreground-900">zifek_mobile_push_outbox</code> est vidée
+                immédiatement après chaque événement métier, puis à chaque requête reçue (au plus une fois toutes les
+                20 secondes). Les rappels de réservation partent donc sans action manuelle, même sans tâche planifiée
+                côté hébergement. <code className="font-mono text-foreground-900">POST ?route=push/outbox/run</code>{' '}
+                ne sert plus qu’au diagnostic.
+              </p>
+            </div>
+            <div className="rounded-md bg-secondary-50 border border-secondary-100 px-4 py-3">
+              <p className="text-[11px] uppercase tracking-wide text-secondary-900/70 mb-1.5">Réessais</p>
+              <p className="text-xs text-foreground-700 leading-relaxed">
+                Une erreur transitoire repasse en attente avec temporisation exponentielle (5 à 360 minutes, abandon
+                après 5 tentatives). Un jeton invalide est désactivé sans intervention, et un second clic de validation
+                ne crée ni doublon de cloche ni second envoi (clé{' '}
+                <code className="font-mono text-foreground-900">reservation_confirmed:appointment:&#123;id&#125;</code>).
+              </p>
+            </div>
           </div>
         </div>
 
