@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useCart } from '@/hooks/useCart';
 import { useTenant } from '@/hooks/useTenant';
@@ -7,6 +8,13 @@ import { isDigitalProduct } from '@/lib/productType';
 import { useStoreWhatsApp, buildWhatsAppUrl } from '@/hooks/useStoreWhatsApp';
 import { resolveStoreName } from '@/lib/display';
 import { useThemePageTracking } from '@/hooks/useThemePageTracking';
+import {
+  applySitePromo,
+  clearSitePromo,
+  readSitePromo,
+  sitePromoDiscount,
+  type SitePromo,
+} from '@/lib/sitePromo';
 
 export default function PanierPublic() {
   const navigate = useNavigate();
@@ -19,7 +27,42 @@ export default function PanierPublic() {
 
   const vatEnabled = chargesVat(tenant?.tva);
   const vat = computeVat(subtotal, tenant?.tva);
-  const total = subtotal + vat;
+
+  // Code de réduction / parrainage : vérifié dans le registre réel, jamais
+  // décidé par le navigateur. Le total affiché est le total payé.
+  const [promo, setPromo] = useState<SitePromo | null>(() => readSitePromo());
+  const [promoInput, setPromoInput] = useState('');
+  const [promoBusy, setPromoBusy] = useState(false);
+  const [promoMessage, setPromoMessage] = useState<{ type: 'ok' | 'error'; text: string } | null>(null);
+
+  useEffect(() => {
+    setPromo(readSitePromo());
+  }, []);
+
+  const discount = promo && promo.kind === 'discount' ? sitePromoDiscount(subtotal, promo.percent) : 0;
+  const total = Math.max(0, subtotal + vat - discount);
+
+  const handleApplyPromo = async () => {
+    if (promoBusy) return;
+    setPromoBusy(true);
+    setPromoMessage(null);
+    const result = await applySitePromo(promoInput, subtotal);
+    if (!result.ok || !result.promo) {
+      setPromoMessage({ type: 'error', text: result.error || 'Code refusé.' });
+      setPromoBusy(false);
+      return;
+    }
+    setPromo(result.promo);
+    setPromoInput('');
+    setPromoMessage({ type: 'ok', text: result.promo.message });
+    setPromoBusy(false);
+  };
+
+  const handleRemovePromo = () => {
+    clearSitePromo();
+    setPromo(null);
+    setPromoMessage(null);
+  };
 
   // Message WhatsApp contenant TOUTE la commande (articles, quantités, total).
   const buildOrderMessage = (): string => {
@@ -157,6 +200,55 @@ export default function PanierPublic() {
               </div>
 
               <div className="bg-background-50 border border-background-200/70 rounded-lg p-5">
+                <div className="rounded-lg border border-background-200/70 bg-background-100/60 p-3 mb-4">
+                  <p className="text-xs font-semibold text-foreground-700 mb-2 flex items-center gap-1.5">
+                    <i className="ri-coupon-3-line text-primary-600"></i>
+                    Code de réduction ou de parrainage
+                  </p>
+                  {promo ? (
+                    <div className="flex items-center justify-between gap-2 rounded-md bg-background-50 border border-background-200/70 px-3 py-2">
+                      <div className="min-w-0">
+                        <p className="text-sm font-bold text-foreground-950 truncate">{promo.code}</p>
+                        <p className="text-[11px] text-foreground-500">
+                          {promo.kind === 'discount' ? `${promo.percent} % de remise` : 'Code de parrainage (sans remise)'}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleRemovePromo}
+                        className="text-xs text-foreground-500 hover:text-red-600 whitespace-nowrap cursor-pointer"
+                      >
+                        Retirer
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <input
+                        type="text"
+                        name="promo_code"
+                        value={promoInput}
+                        onChange={(e) => setPromoInput(e.target.value.toUpperCase())}
+                        placeholder="Ex. ZIF2026"
+                        maxLength={40}
+                        className="w-full box-border min-w-0 h-10 px-3 rounded-md border border-background-200/70 bg-background-50 text-sm text-foreground-900 placeholder:text-foreground-400 focus:outline-none focus:border-primary-300"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleApplyPromo}
+                        disabled={promoBusy || !promoInput.trim()}
+                        className="h-10 px-4 rounded-md bg-secondary-500 text-background-50 text-xs font-semibold whitespace-nowrap cursor-pointer hover:bg-secondary-600 disabled:opacity-50 transition-colors flex items-center justify-center gap-1.5"
+                      >
+                        {promoBusy ? <i className="ri-loader-4-line animate-spin"></i> : <i className="ri-check-line"></i>}
+                        Appliquer
+                      </button>
+                    </div>
+                  )}
+                  {promoMessage && (
+                    <p className={`mt-2 text-[11px] rounded-md px-2.5 py-1.5 ${promoMessage.type === 'ok' ? 'bg-accent-100 text-accent-900' : 'bg-red-50 text-red-700'}`}>
+                      {promoMessage.text}
+                    </p>
+                  )}
+                </div>
                 <div className="space-y-2 mb-4">
                   <div className="flex items-center justify-between">
                     <span className="text-foreground-500">Sous-total</span>
@@ -169,6 +261,17 @@ export default function PanierPublic() {
                       <span className="text-foreground-500">TVA ({(VAT_RATE * 100).toFixed(0)}%)</span>
                       <span className="text-sm text-foreground-800 tabular-nums">
                         {display(vat, currency)}
+                      </span>
+                    </div>
+                  )}
+                  {discount > 0 && (
+                    <div className="flex items-center justify-between">
+                      <span className="text-foreground-500 flex items-center gap-1.5">
+                        <i className="ri-coupon-3-line text-accent-600"></i>
+                        Remise {promo ? promo.code : ''}
+                      </span>
+                      <span className="text-sm font-semibold text-accent-700 tabular-nums">
+                        −{display(discount, currency)}
                       </span>
                     </div>
                   )}

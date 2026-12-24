@@ -2222,6 +2222,147 @@ Deno.serve(async (req: Request) => {
       }
     }
 
+    // 🌐 Sites partenaires référencés (uniquement les sites VÉRIFIÉS).
+    // Le catalogue externe est interrogé en plus du catalogue Zifek : les fiches
+    // pertinentes sont ajoutées APRÈS les résultats Zifek, jamais au milieu.
+    try {
+      const wantsExternal = ["search_products", "search_services", "search_bookings", "search_annonces"].includes(searchIntent);
+      const termsSource = `${message} ${category || ""}`.trim();
+      if (wantsExternal && termsSource) {
+        const fold = (value: unknown) => String(value ?? "")
+          .toLowerCase()
+          .normalize("NFD")
+          .replace(/[\u0300-\u036f]/g, "");
+        const terms = fold(termsSource).split(/[^a-z0-9]+/).filter((t) => t.length > 2);
+
+        if (terms.length > 0) {
+          const { data: externalRows } = await supabase
+            .from("referencement_catalog")
+            .select("id, site_id, kind, title, description, price, currency, stock, image, images, url, category, keywords, city, referencement_sites!inner(site_name, site_url, domain, status)")
+            .eq("active", true)
+            .eq("referencement_sites.status", "verified")
+            .limit(300);
+
+          const ranked = ((externalRows || []) as Record<string, unknown>[])
+            .map((row) => {
+              const title = fold(row.title);
+              const haystack = fold(`${row.title} ${row.description} ${row.keywords} ${row.category}`);
+              let score = 0;
+              for (const term of terms) {
+                if (title.includes(term)) score += 5;
+                else if (haystack.includes(term)) score += 2;
+              }
+              return { row, score };
+            })
+            .filter((entry) => entry.score >= 4)
+            .sort((a, b) => b.score - a.score)
+            .slice(0, 4);
+
+          if (ranked.length > 0) {
+            for (const { row } of ranked) {
+              const site = (row.referencement_sites || {}) as Record<string, unknown>;
+              const gallery = Array.isArray(row.images) ? (row.images as unknown[]) : [];
+              const isPortfolio = String(row.kind || "") === "portfolio";
+              results.push({
+                type: isPortfolio ? "reference_portfolio" : "reference_externe",
+                id: Number(row.id),
+                name: String(row.title || ""),
+                description: String(row.description || ""),
+                price: row.price != null ? Number(row.price) : undefined,
+                currency: (row.currency as string) || null,
+                stock: row.stock != null ? Number(row.stock) : null,
+                image: (row.image as string) || (typeof gallery[0] === "string" ? gallery[0] : null),
+                category: row.category || undefined,
+                ville: row.city || undefined,
+                href: (row.url as string) || (site.site_url as string) || null,
+                site_name: site.site_name || null,
+                site_url: site.site_url || null,
+                external_id: row.id,
+              });
+            }
+
+            const hasPortfolio = ranked.some(({ row }) => String(row.kind || "") === "portfolio");
+            const noun = hasPortfolio
+              ? "projet(s) / offre(s)"
+              : `offre${ranked.length > 1 ? "s" : ""}`;
+            replyText += `\n\n🌐 ${ranked.length} ${noun} de sites partenaires vérifiés correspond${ranked.length > 1 ? "ent" : ""} aussi à votre demande.`;
+
+            // 🗓️ Créneaux de réservation ouverts des partenaires concernés.
+            const matchedSiteIds = Array.from(new Set(
+              ranked.map(({ row }) => Number(row.site_id)).filter((n) => Number.isFinite(n) && n > 0),
+            )).slice(0, 3);
+            const wantsSlots = ["search_bookings", "search_services", "search_availability"].includes(searchIntent);
+            if (matchedSiteIds.length > 0 && wantsSlots) {
+              const today = new Date().toISOString().slice(0, 10);
+              try {
+                const { data: slotRows } = await supabase
+                  .from("referencement_calendar_slots")
+                  .select("id, site_id, resource_title, slot_date, start_time, status, capacity, booked, referencement_sites!inner(site_name, site_url, status)")
+                  .in("site_id", matchedSiteIds)
+                  .eq("status", "open")
+                  .eq("referencement_sites.status", "verified")
+                  .gte("slot_date", today)
+                  .order("slot_date", { ascending: true })
+                  .order("start_time", { ascending: true })
+                  .limit(6);
+                const slots = (slotRows || []) as Record<string, unknown>[];
+                if (slots.length > 0) {
+                  for (const slot of slots.slice(0, 3)) {
+                    const slotSite = (slot.referencement_sites || {}) as Record<string, unknown>;
+                    const date = String(slot.slot_date || "");
+                    const time = String(slot.start_time || "").slice(0, 5);
+                    const capacity = slot.capacity != null ? Number(slot.capacity) : null;
+                    const booked = Number(slot.booked) || 0;
+                    const place = String(slotSite.site_name || "le partenaire");
+                    results.push({
+                      type: "reference_creneau",
+                      id: Number(slot.id),
+                      name: `${String(slot.resource_title || "Réservation")} — ${date} à ${time}`,
+                      description: capacity != null
+                        ? `${Math.max(capacity - booked, 0)} place(s) restante(s) chez ${place}.`
+                        : `Créneau ouvert chez ${place}.`,
+                      slot_id: Number(slot.id),
+                      slot_date: date,
+                      slot_time: time,
+                      resource_title: String(slot.resource_title || "Réservation"),
+                      site_name: slotSite.site_name || null,
+                      site_url: slotSite.site_url || null,
+                      href: (slotSite.site_url as string) || null,
+                    });
+                  }
+                  replyText += `\n🗓️ Des créneaux de réservation sont ouverts chez ${slots.length > 1 ? "ces partenaires" : "ce partenaire"} — ouvrez le créneau pour réserver sur son site.`;
+                }
+              } catch {
+                /* best-effort */
+              }
+            }
+
+            const bySite = new Map<number, number>();
+            ranked.forEach(({ row }) => {
+              const siteId = Number(row.site_id);
+              bySite.set(siteId, (bySite.get(siteId) || 0) + 1);
+            });
+            for (const [siteId, matched] of bySite.entries()) {
+              void (async () => {
+                try {
+                  await supabase
+                    .from("referencement_search_logs")
+                    .insert({ site_id: siteId, query: message.slice(0, 300), matched, user_id: userId });
+                  await supabase
+                    .from("referencement_events")
+                    .insert({ site_id: siteId, event_type: "search_impression", payload: { query: message.slice(0, 300), matched } });
+                } catch {
+                  /* best-effort */
+                }
+              })();
+            }
+          }
+        }
+      }
+    } catch (externalError) {
+      console.error("[referencement] external search failed:", externalError instanceof Error ? externalError.message : externalError);
+    }
+
     return new Response(
       JSON.stringify({
         reply: replyText,

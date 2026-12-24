@@ -20,6 +20,8 @@ export type NotificationType =
   | 'vendor'
   | 'stock'
   | 'form'
+  | 'mission'
+  | 'mission_candidature'
   | 'system';
 
 export interface PushNotificationInput {

@@ -49,6 +49,7 @@ const NAV_ITEMS: NavItem[] = [
   { icon: 'ri-customer-service-2-line', label: 'Support client', tkey: 'sa.support', path: '/superadmin/support', permission: 'support.read' },
   { icon: 'ri-global-line', label: 'Domaines personnalisés', tkey: 'sa.domains', path: '/superadmin/domains', permission: 'domains.read' },
   { icon: 'ri-price-tag-3-line', label: 'Types de compte', tkey: 'sa.accountTypes', path: '/superadmin/account-types', permission: 'accountTypes.read' },
+  { icon: 'ri-radar-line', label: 'Référencement des sites', tkey: 'sa.referencement', path: '/superadmin/referencement', permission: null },
   { icon: 'ri-share-forward-line', label: 'Réseaux', tkey: 'sa.reseaux', path: '/superadmin/reseaux', permission: null },
   { icon: 'ri-share-circle-line', label: 'Codes de parrainage', tkey: 'sa.parrainage', path: '/superadmin/parrainage', permission: null },
   { icon: 'ri-hand-heart-line', label: 'ZIFEK PARTENAIRE', tkey: 'sa.partenaire', path: '/superadmin/partenaire', permission: null },

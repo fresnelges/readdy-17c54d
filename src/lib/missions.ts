@@ -357,7 +357,7 @@ export async function accepterCandidat(
   await updateCandidature(candidature.id, { statut: 'acceptee' });
   await pushNotification({
     userId: candidature.user_id,
-    type: 'mission',
+    type: 'mission_candidature',
     publicationId: mission.id,
     message: `Vous êtes retenu pour « ${mission.titre} ». Publiez le contenu puis ajoutez le lien de votre publication.`,
   });
@@ -370,7 +370,7 @@ export async function refuserCandidat(
   await updateCandidature(candidature.id, { statut: 'refusee' });
   await pushNotification({
     userId: candidature.user_id,
-    type: 'mission',
+    type: 'mission_candidature',
     publicationId: mission.id,
     message: `Votre candidature pour « ${mission.titre} » n’a pas été retenue.`,
   });
@@ -410,7 +410,7 @@ export async function validerLivraison(
   });
   await pushNotification({
     userId: candidature.user_id,
-    type: 'mission',
+    type: 'mission_candidature',
     publicationId: mission.id,
     message: `Votre publication pour « ${mission.titre} » est validée : ${vuesValidees.toLocaleString('fr-FR')} vues → ${montant.toLocaleString('fr-FR', { maximumFractionDigits: 2 })} ${mission.monaie || 'MAD'}.`,
   });
@@ -428,7 +428,7 @@ export async function rejeterLivraison(
   });
   await pushNotification({
     userId: candidature.user_id,
-    type: 'mission',
+    type: 'mission_candidature',
     publicationId: mission.id,
     message: `Publication refusée pour « ${mission.titre} »${motif ? ` — ${motif}` : ''}. Corrigez puis renvoyez le lien.`,
   });

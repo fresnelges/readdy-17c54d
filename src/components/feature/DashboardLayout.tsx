@@ -80,6 +80,7 @@ const BASE_NAV_ITEMS: BaseNavItem[] = [
   { icon: 'ri-bank-card-line', label: 'Paiements', tkey: 'dash.payments', path: '/dashboard/payments' },
   { icon: 'ri-hand-heart-line', label: 'Besoins', path: '/dashboard/besoins' },
   { icon: 'ri-megaphone-line', label: 'Missions', path: '/dashboard/missions' },
+  { icon: 'ri-advertisement-line', label: 'Zifek Ads', path: '/dashboard/zifek-ads' },
   { icon: 'ri-wallet-3-line', label: 'Portefeuille', tkey: 'dash.wallet', path: '/dashboard/wallet' },
   { icon: 'ri-share-circle-line', label: 'Revendeur', path: '/dashboard/revendeur' },
   { icon: 'ri-hand-heart-line', label: 'ZIFEK PARTENAIRE', path: '/dashboard/partenaire' },
@@ -149,7 +150,7 @@ const NAV_GROUPS: { key: string; label: string; icon: string; paths: string[] }[
     key: 'croissance',
     label: 'Croissance & outils',
     icon: 'ri-line-chart-line',
-    paths: ['/dashboard/analytics', '/dashboard/appstore', '/dashboard/apps'],
+    paths: ['/dashboard/analytics', '/dashboard/appstore', '/dashboard/apps', '/dashboard/zifek-ads'],
   },
   {
     key: 'entreprise',

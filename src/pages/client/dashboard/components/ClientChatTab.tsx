@@ -17,6 +17,8 @@ import { getBalance } from '@/lib/wallet';
 import { payOrdersWithWallet } from '@/lib/walletPay';
 import QuickBookingModal from './QuickBookingModal';
 import ServiceAvailabilityModal from './ServiceAvailabilityModal';
+import PartnerSlotConfirm from './PartnerSlotConfirm';
+import { bookPartnerSlot } from '@/lib/referencement';
 import { useFavorites } from '@/hooks/useFavorites';
 import {
   isAppointmentsRequest,
@@ -104,6 +106,9 @@ function actionLabel(type: string): string {
   if (type === 'service') return 'Voir le service';
   if (type === 'hebergement') return 'Voir la fiche';
   if (type === 'evenement') return 'Voir l\'événement';
+  if (type === 'reference_portfolio') return 'Voir le projet';
+  if (type === 'reference_externe') return 'Voir sur le site';
+  if (type === 'reference_creneau') return 'Réserver';
   return 'Ouvrir la boutique';
 }
 
@@ -132,6 +137,9 @@ function resultIcon(type: string): string {
   if (type === 'restaurant') return 'ri-restaurant-2-line';
   if (type === 'guide') return 'ri-road-map-line';
   if (type === 'transport') return 'ri-car-line';
+  if (type === 'reference_portfolio') return 'ri-briefcase-4-line';
+  if (type === 'reference_creneau') return 'ri-calendar-2-line';
+  if (type === 'reference_externe') return 'ri-global-line';
   return 'ri-service-line';
 }
 
@@ -419,6 +427,9 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
   const [wallet, setWallet] = useState<{ balance: number; currency: string } | null>(null);
   // Action sur un rendez-vous en attente de confirmation (« confirmez-vous ? »).
   const [pendingAction, setPendingAction] = useState<PendingApptAction | null>(null);
+  // Créneau d'un site PARTENAIRE en attente de confirmation avant réservation.
+  const [pendingSlot, setPendingSlot] = useState<SearchResult | null>(null);
+  const [slotBusy, setSlotBusy] = useState(false);
   // Devise d'affichage choisie dans le chat : on part de la devise d'affichage
   // globale du visiteur ('', = monnaie du produit/vendeur par défaut).
   const [chatCurrency, setChatCurrency] = useState<string>(() => getDisplayCurrency());
@@ -1426,12 +1437,58 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
     setLoading(false);
   }, [pendingAction, pushAssistant]);
 
+  // Réservation d'un créneau partenaire : exécutée UNIQUEMENT après la
+  // confirmation explicite du client (« Confirmer la réservation »).
+  const confirmPartnerSlot = useCallback(async () => {
+    const slot = pendingSlot;
+    if (!slot || slotBusy || !user) return;
+    const slotId = Number(slot.slot_id ?? slot.id);
+    if (!Number.isFinite(slotId) || slotId <= 0) {
+      setPendingSlot(null);
+      pushAssistant("❌ Ce créneau n'est plus disponible. Demandez-moi les disponibilités du partenaire et je vous en propose d'autres.");
+      return;
+    }
+    setSlotBusy(true);
+    try {
+      const res = await bookPartnerSlot({
+        slotId,
+        userId: user.id,
+        client: { name: user.name, email: user.email, phone: user.telephone },
+      });
+      const partner = res.site?.name || slot.site_name || 'le partenaire';
+      const when = [res.date ? formatWhen(res.date) : '', res.time].filter(Boolean).join(' à ');
+      const left = res.remaining != null
+        ? ` (${res.remaining} place${res.remaining > 1 ? 's' : ''} restante${res.remaining > 1 ? 's' : ''})`
+        : '';
+      pushAssistant(`✅ C'est réservé chez ${partner}${when ? ` — ${when}` : ''}${left}. ${res.notified
+        ? 'Le commerçant vient de recevoir une notification.'
+        : 'La réservation est enregistrée dans son calendrier.'}`);
+      setPendingSlot(null);
+    } catch (err) {
+      pushAssistant(`❌ Je n'ai pas pu réserver ce créneau : ${err instanceof Error ? err.message : 'créneau indisponible.'} Dites-moi si vous souhaitez d'autres disponibilités.`);
+    }
+    setSlotBusy(false);
+  }, [pendingSlot, slotBusy, user, pushAssistant]);
+
   // Ouverture d'un résultat depuis le chat → stat « consultation » ou fiche commerce.
   // Le marchand n'est notifié QUE maintenant (clic réel), plus à l'affichage.
   const openResult = useCallback((r: SearchResult) => {
     // Résultat porteur d'un lien direct : on ouvre la page concernée plutôt que
     // la fiche générique du commerce. Exception : un hébergement s'affiche dans
     // le modal de détail (comme un produit), sans quitter le chat.
+    // 🌐 Fiche d'un site partenaire : elle vit hors de Zifek.
+    // 🗓️ Un CRÉNEAU partenaire se réserve DANS le chat : on demande d'abord
+    // une confirmation explicite (rien n'est envoyé au partenaire avant).
+    if (r.type === 'reference_creneau') {
+      setSelected(null);
+      setPendingSlot(r);
+      return;
+    }
+    if (r.type === 'reference_externe' || r.type === 'reference_portfolio') {
+      const target = (r as { href?: string }).href;
+      if (target) window.open(target, '_blank', 'noopener,noreferrer');
+      return;
+    }
     const direct = (r as { href?: string }).href;
     // Les contenus achetables/réservables s'ouvrent dans le MODAL de détail
     // (même comportement que hors agent) : on ne quitte plus la conversation.
@@ -1497,6 +1554,8 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
   }, []);
 
   const handleAction = (r: SearchResult) => {
+    // 🗓️ Créneau partenaire : direction la confirmation dans le chat.
+    if (r.type === 'reference_creneau') { setSelected(null); setPendingSlot(r); return; }
     const direct = (r as { href?: string }).href;
     if (direct) { navigate(internalPath(direct)); return; }
     if (r.type === 'service_réservation') navigate(`/booking/${r.id}`);
@@ -1876,6 +1935,21 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
                           </div>
 
                           <div className="flex flex-wrap items-center gap-2 mt-1.5">
+                            {(result.type === 'reference_externe' || result.type === 'reference_portfolio' || result.type === 'reference_creneau') && result.site_name && (
+                              <span className="inline-flex items-center gap-1 text-[10px] text-primary-700 bg-primary-50 px-1.5 py-0.5 rounded">
+                                <i className="ri-global-line text-xs"></i>{result.site_name}
+                              </span>
+                            )}
+                            {result.type === 'reference_portfolio' && (
+                              <span className="inline-flex items-center gap-1 text-[10px] text-accent-700 bg-accent-50 px-1.5 py-0.5 rounded">
+                                <i className="ri-briefcase-4-line text-xs"></i>Projet réalisé
+                              </span>
+                            )}
+                            {result.type === 'reference_creneau' && (
+                              <span className="inline-flex items-center gap-1 text-[10px] text-accent-700 bg-accent-50 px-1.5 py-0.5 rounded">
+                                <i className="ri-calendar-check-line text-xs"></i>Réserver ici
+                              </span>
+                            )}
                             {result.type === 'service_réservation' && (
                               <span className="inline-flex items-center gap-1 text-[10px] text-accent-600 bg-accent-50 px-1.5 py-0.5 rounded">
                                 <i className="ri-calendar-check-line text-xs"></i>Réservation
@@ -2042,6 +2116,20 @@ export default function ClientChatTab({ openCartSignal = 0 }: ClientChatTabProps
           )}
           <div ref={chatEndRef} />
         </div>
+
+        {/* Confirmation explicite avant de réserver un créneau PARTENAIRE */}
+        {pendingSlot && (
+          <PartnerSlotConfirm
+            result={pendingSlot}
+            busy={slotBusy}
+            onCancel={() => setPendingSlot(null)}
+            onConfirm={() => { void confirmPartnerSlot(); }}
+            onOpenSite={() => {
+              const target = (pendingSlot as { href?: string }).href || pendingSlot.site_url;
+              if (target) window.open(target, '_blank', 'noopener,noreferrer');
+            }}
+          />
+        )}
 
         {/* Confirmation explicite avant annulation / déplacement d'un RDV */}
         {pendingAction && (

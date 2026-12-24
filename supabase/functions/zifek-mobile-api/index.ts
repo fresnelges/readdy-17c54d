@@ -18,7 +18,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import bcrypt from 'https://esm.sh/bcryptjs@2.4.3';
 import md5 from 'https://esm.sh/blueimp-md5@2.19.0';
 
-const API_VERSION = '2.6.0';
+const API_VERSION = '3.1.0';
 const SESSION_DAYS = 30;
 const ROUTES = [
   { method: 'GET', path: '/health', auth: false, desc: 'État de la passerelle et liste des routes.' },
@@ -51,6 +51,7 @@ const ROUTES = [
   { method: 'GET', path: '/me/notifications', auth: true, desc: 'Notifications du compte (cloche) : liste, non-lues et compteur. Chaque entrée porte target (écran à ouvrir au clic) + deep_link. ?unread=1 pour n’afficher que les non-lues, ?limit=&offset=.' },
   { method: 'GET', path: '/me/notifications/{id}', auth: true, desc: 'Une notification du compte, déjà résolue en écran cible (commande, message, réservation) : l’application ouvre la fiche réelle au clic.' },
   { method: 'PATCH', path: '/me/notifications', auth: true, desc: 'Marque des notifications comme lues. Corps : {ids:[…]} ou {id} ou {all:true}. POST /me/notifications/read équivalent.' },
+  { method: 'GET', path: '/me/missions/applications', auth: true, desc: 'Mes candidatures aux missions (campagnes) : mission, statut réel, publication envoyée, vues déclarées/validées, montant dû. ?mission_id=&limit=. C’est l’écran ouvert par la notification « candidature retenue » (type mission_candidature).' },
   { method: 'GET', path: '/me/sessions', auth: true, desc: 'Appareils actuellement connectés au compte (session courante signalée par current:true).' },
   { method: 'DELETE', path: '/me/sessions/{id}', auth: true, desc: 'Révoque une session précise du compte. /me/sessions/revoke-others (POST) ferme toutes les autres.' },
   { method: 'GET', path: '/catalog/seller', auth: false, desc: 'Page publique d’un vendeur : identité, contacts, catégories réellement utilisées. ?id=…' },
@@ -96,8 +97,9 @@ const ROUTES = [
   { method: 'GET', path: '/me/appointments', auth: true, desc: 'Rendez-vous reçus par le commerce (via ses services).' },
   { method: 'PATCH', path: '/me/appointments/{id}', auth: true, desc: 'Change le statut d’un rendez-vous du commerce.' },
   { method: 'DELETE', path: '/me/appointments/{id}', auth: true, desc: 'Supprime un rendez-vous du commerce.' },
-  { method: 'POST', path: '/me/orders/quote', auth: true, desc: 'Devis panier : prix et stock revérifiés côté serveur, sans rien créer.' },
-  { method: 'POST', path: '/me/orders', auth: true, desc: 'Commande réelle : contrôle de stock, décrément et création de la commande.' },
+  { method: 'POST', path: '/promo/validate', auth: true, desc: 'Vérifie un code de parrainage ou de réduction saisi par le client et renvoie la remise exacte, sans créer de commande. Corps : {code|promo_code|code_parrainage, amount?, currency?}.' },
+  { method: 'POST', path: '/me/orders/quote', auth: true, desc: 'Devis panier : prix, stock, remise du code de parrainage et points de fidélité revérifiés côté serveur, sans rien créer. Corps : {items, loyalty_points?, promo_code?}.' },
+  { method: 'POST', path: '/me/orders', auth: true, desc: 'Commande réelle : contrôle de stock, remise du code de parrainage, remise fidélité éventuelle, création de la commande et attribution des points gagnés. Corps : {items, loyalty_points?, code_parrainage?}.' },
   { method: 'POST', path: '/me/uploads', auth: true, desc: 'Envoie une photo prise sur le téléphone et renvoie son URL publique (fiches produits et services).' },
   { method: 'POST', path: '/analytics/events', auth: true, desc: 'Mesure d’usage consentie : app_open, screen_view, screen_time ou browser_page. Le compte est déduit du jeton, insertion idempotente par event_id.' },
   { method: 'GET', path: '/admin/analytics', auth: true, desc: 'Statistiques agrégées (réservé aux administrateurs) : ouvertures, comptes et sessions actifs, durée par session, écrans populaires, pays/villes, domaines navigateur. ?days=30&min_group=5.' },
@@ -108,6 +110,50 @@ const ROUTES = [
   { method: 'GET', path: '/reference/firebase', auth: false, desc: 'Configuration Firebase PUBLIQUE du projet de notifications (apiKey, authDomain, projectId, messagingSenderId, appId, measurementId). Aucun secret serveur n’y figure.' },
   { method: 'GET', path: '/admin/push/status', auth: true, desc: 'État réel de Firebase Cloud Messaging : transport (fcm_http_v1 / legacy / non configuré), projet, appareils actifs par plateforme et compteurs de l’outbox. Réservé aux administrateurs.' },
   { method: 'POST', path: '/admin/push/test', auth: true, desc: 'Envoie une notification de test FCM aux appareils d’un compte : {account_id?, title?, body?}. Réservé aux administrateurs.' },
+  { method: 'GET', path: '/me/screens', auth: true, desc: 'Catalogue des écrans de l’application (tableau de bord, messages, espace d’étude, AppStore, mes applications, solde magasin, besoins, packs, dressing, armoire, notes, documents, tasks, flashcards, study AI) avec la route réelle à appeler pour chacun.' },
+  { method: 'GET', path: '/me/messages', auth: true, desc: 'Messagerie unifiée : discussions avec l’assistant + notifications de la cloche + compteurs non lus.' },
+  { method: 'GET', path: '/me/conversations', auth: true, desc: 'Liste des conversations privées du compte avec les autres utilisateurs Zifek (dernier message, non-lus, lien du fil).' },
+  { method: 'POST', path: '/me/conversations', auth: true, desc: 'Ouvre (ou retrouve) la conversation avec un contact : {contact_id|user_id|email|qr}. Renvoie conversation_id et message_url.' },
+  { method: 'GET', path: '/me/conversations/{id}/messages', auth: true, desc: 'Messages d’une conversation privée ({id} = identifiant de l’interlocuteur) ; marque les messages reçus comme lus.' },
+  { method: 'POST', path: '/me/conversations/{id}/messages', auth: true, desc: 'Envoie un texte et/ou une pièce jointe (40 Mo maximum) dans la conversation privée.' },
+  { method: 'GET', path: '/me/study', auth: true, desc: 'Espace d’étude : volumes réels par application installée, documents et formations disponibles.' },
+  { method: 'POST', path: '/me/study-ai', auth: true, desc: 'Relais vers Zifek Study AI (le compte est déduit du jeton). Corps transmis au moteur d’étude.' },
+  { method: 'GET', path: '/me/store-balance', auth: true, desc: 'Solde magasin, solde du compte, points de fidélité et derniers mouvements.' },
+  { method: 'GET', path: '/me/loyalty', auth: true, desc: 'Points de fidélité du compte : total, gagnés, utilisés, valeur en devise, répartition par commerce et règles appliquées (points par unité, taux de conversion, minimum, plafond).' },
+  { method: 'GET', path: '/me/loyalty/history', auth: true, desc: 'Historique des mouvements de points (gains sur commande, utilisations, transferts). ?limit=50&offset=0.' },
+  { method: 'GET', path: '/me/loyalty/merchants', auth: true, desc: 'Écran de transfert de points : liste des commerces où le client possède un solde disponible (nom, ville, points) et total transférable.' },
+  { method: 'POST', path: '/me/loyalty/transfer', auth: true, desc: 'Transfère des points de fidélité à un autre utilisateur, dans le MÊME commerce : les points d’un restaurant restent utilisables uniquement chez ce restaurant. Corps : {points, commerce_id, receiver|receiver_email|receiver_code, note?}.' },
+  { method: 'GET', path: '/me/my-code', auth: true, desc: 'Écran « Mon code » : code personnel du client, remise associée, statut (actif / inactif / expiré), nombre d’utilisations et remise totale accordée.' },
+  { method: 'GET', path: '/merchants', auth: false, desc: 'Annuaire réel des commerces et prestataires : logo, bannière, type (boutique / service / restaurant / hébergement), ville. ?q=&city=&kind=&limit=.' },
+  { method: 'GET', path: '/merchants/{id}', auth: false, desc: 'Fiche complète d’un commerce dans l’application : logo, bannière, contacts, horaires, réseaux, produits, services, logements et services réservables.' },
+  { method: 'GET', path: '/merchants/{id}/calendar', auth: false, desc: 'Calendrier ZCalendar réel du commerce : services réservables, jours et horaires d’ouverture, créneaux déjà pris (sans données personnelles) et créneaux publics du site partenaire.' },
+  { method: 'GET', path: '/me/qr', auth: true, desc: 'QR personnel du compte : contenu du QR, lien de partage, fiche contact (vCard) et nombre de contacts. L’image du QR est générée par le téléphone.' },
+  { method: 'GET', path: '/me/contacts', auth: true, desc: 'Carnet de contacts Zifek du compte (nom, surnom, note, ville, logo). ?q= pour rechercher.' },
+  { method: 'POST', path: '/me/contacts', auth: true, desc: 'Ajoute un contact à partir d’un QR scanné ou d’un identifiant. Corps : {qr|user_id|receiver|email, alias?, note?}.' },
+  { method: 'GET', path: '/me/contacts/lookup', auth: true, desc: 'Lit un QR scanné AVANT ajout : compte concerné, déjà contact ou non, points disponibles. ?code=zifek://user/…' },
+  { method: 'PATCH', path: '/me/contacts/{id}', auth: true, desc: 'Renomme un contact ou modifie sa note. Corps : {alias?, note?}. DELETE sur la même route le retire du carnet.' },
+  { method: 'POST', path: '/me/points/send', auth: true, desc: 'Envoie des points de fidélité avec un message à un contact : {contact_id|receiver|qr, commerce_id, points, message?}. Les points restent utilisables uniquement chez ce commerce.' },
+  { method: 'POST', path: '/me/orders/{id}/deliver', auth: true, desc: 'Le commerçant confirme la livraison d’une commande : c’est À CE MOMENT que les points de fidélité gagnés sont crédités au client.' },
+  { method: 'GET', path: '/me/packs', auth: true, desc: 'Packs réellement souscrits par le compte (dates, statut, prix).' },
+  { method: 'GET', path: '/me/besoins', auth: true, desc: 'Besoins du compte (?scope=mine) ou besoins publics (?scope=public).' },
+  { method: 'POST', path: '/me/besoins', auth: true, desc: 'Publie un besoin depuis l’application.' },
+  { method: 'GET', path: '/me/closet', auth: true, desc: 'Mon dressing : vêtements enregistrés par le compte.' },
+  { method: 'POST', path: '/me/closet', auth: true, desc: 'Ajoute un vêtement au dressing. Corps : {name, category?, photos?[] , description?, brand?, color?, size?, occasion?}.' },
+  { method: 'PATCH', path: '/me/closet/{id}', auth: true, desc: 'Modifie un vêtement du dressing.' },
+  { method: 'DELETE', path: '/me/closet/{id}', auth: true, desc: 'Supprime un vêtement du dressing.' },
+  { method: 'GET', path: '/me/wardrobe', auth: true, desc: 'Armoire : tenues composées à partir du dressing (haut, bas, chaussures, accessoires).' },
+  { method: 'POST', path: '/me/wardrobe', auth: true, desc: 'Crée une tenue. Corps : {name, top_id?, bottom_id?, shoes_id?, accessory_ids?[], occasion?}.' },
+  { method: 'DELETE', path: '/me/wardrobe/{id}', auth: true, desc: 'Supprime une tenue.' },
+  { method: 'GET', path: '/me/documents', auth: true, desc: 'Documents du compte (liste, aperçu, contenu).' },
+  { method: 'POST', path: '/me/documents', auth: true, desc: 'Crée un document. Corps : {name, doc_type?, category?, content?, folder_id?}.' },
+  { method: 'DELETE', path: '/me/documents/{id}', auth: true, desc: 'Supprime un document du compte.' },
+  { method: 'POST', path: '/auth/forgot-password', auth: false, desc: 'Mot de passe oublié : crée un code à durée limitée (60 min) et tente l’envoi par e-mail. Corps : {email}.' },
+  { method: 'POST', path: '/auth/reset-password', auth: false, desc: 'Réinitialise le mot de passe avec le code reçu. Corps : {token, password}. Ferme toutes les sessions mobiles.' },
+  { method: 'GET', path: '/catalog/products/{id}/options', auth: false, desc: 'Plat de restaurant : groupes de suppléments/compléments avec prix, plus les spécificités réelles du produit. Priorité au plat, puis à sa catégorie, puis au commerce.' },
+  { method: 'GET', path: '/me/products/{id}/supplements', auth: true, desc: 'Commerçant : tous les suppléments du commerce, avec linked=true pour ceux réellement rattachés à ce plat, et le niveau réellement appliqué (plat, catégorie ou commerce).' },
+  { method: 'PUT', path: '/me/products/{id}/supplements', auth: true, desc: 'Commerçant : remplace le rattachement des suppléments de ce plat. Corps : {supplement_ids:[…]}. Liste vide = hérite de la catégorie.' },
+  { method: 'GET', path: '/ads/serve', auth: true, desc: 'Campagnes Zifek Ads à afficher dans l’application : ?q=…&category_id=…&limit=1.' },
+  { method: 'POST', path: '/ads/events', auth: true, desc: 'Déclare un affichage ou un clic sur une campagne. Corps : {ad_id, event_type: impression|click}.' },
 ];
 
 const CORS_HEADERS = {
@@ -1088,7 +1134,12 @@ async function handleSummary(req, admin) {
     ? admin.from('booking_appointments').select('id', { count: 'exact', head: true }).ilike('email', email)
     : Promise.resolve({ count: 0 });
 
-  const [orders, resa, appts] = await Promise.all([ordersReq, bookResaReq, apptsReq]);
+  const [orders, resa, appts, loyaltyPoints] = await Promise.all([
+    ordersReq,
+    bookResaReq,
+    apptsReq,
+    loyaltyPointsTotal(admin, Number(user.id)).then((value) => value, () => 0),
+  ]);
 
   return json({
     success: true,
@@ -1096,7 +1147,7 @@ async function handleSummary(req, admin) {
       user_id: Number(user.id),
       solde: Number(user.solde ?? 0),
       monaie: user.monaie ?? 'MAD',
-      loyalty_points: 0,
+      loyalty_points: Number(loyaltyPoints || 0),
       counts: {
         orders: orders.count ?? 0,
         hebergement_reservations: resa.count ?? 0,
@@ -1496,6 +1547,109 @@ async function pushMobileOrderToSeller(admin, sellerId, payload) {
   } catch {
     /* push best-effort */
   }
+}
+
+/* ── Commission plateforme Zifek (commandes & réservations de l’app) ──
+ *
+ * TOUTE commande ou réservation passée depuis l’application est soumise
+ * à la commission de la plateforme Zifek, qu’il s’agisse d’un site
+ * partenaire externe (table `referencement_sites`) ou d’un vendeur
+ * Zifek.fr. Chaque ligne est écrite dans `zifek_platform_commissions`
+ * (une seule par commande / réservation, contrainte unique en base).
+ *
+ * Taux appliqué, dans cet ordre :
+ *   • site partenaire en mode « pourcentage » → son commission_percent ;
+ *   • site partenaire en mode « par lead »    → LEAD_APP_SALES_PERCENT sur
+ *     les ventes réalisées DANS L’APP (le lead reste facturé à part) ;
+ *   • vendeur Zifek.fr                        → taux plateforme ci-dessous.
+ *
+ * Le prélèvement reste un SUIVI (statut « pending ») : aucun débit
+ * automatique n’est déclenché ici.
+ */
+
+const ZIFEK_PLATFORM_COMMISSION_PERCENT = 4;
+
+/** Taux appliqué aux ventes passées dans l’app pour un partenaire « par lead ». */
+const LEAD_APP_SALES_PERCENT = 4;
+
+function commissionMoney(value) {
+  return Math.round((Number(value) || 0) * 100) / 100;
+}
+
+/** Taux réel d’un vendeur (site partenaire ou vendeur Zifek.fr). */
+async function resolvePlatformCommission(admin, sellerId, baseAmount) {
+  const id = Number(sellerId);
+  const base = commissionMoney(baseAmount);
+  const defaultRate = ZIFEK_PLATFORM_COMMISSION_PERCENT;
+
+  if (!Number.isFinite(id) || id <= 0) {
+    return { partner_site_id: null, mode: 'platform', percent: 0, base_amount: base, amount: 0 };
+  }
+
+  let site = null;
+  try {
+    const { data } = await admin
+      .from('referencement_sites')
+      .select('id, user_id, partnership_mode, commission_percent')
+      .eq('user_id', id)
+      .maybeSingle();
+    site = data || null;
+  } catch {
+    site = null;
+  }
+
+  if (site) {
+    const mode = String(site.partnership_mode || 'lead') === 'percentage' ? 'percentage' : 'lead';
+    const rawPercent = Number(site.commission_percent);
+    const savedPercent = Number.isFinite(rawPercent) ? Math.min(Math.max(rawPercent, 0), 50) : null;
+    // Les partenaires « par lead » paient désormais un pourcentage sur les
+    // ventes réalisées dans l’application (leur contrat « lead » continue de
+    // s’appliquer aux mises en relation hors app).
+    const fallback = mode === 'percentage' ? defaultRate : LEAD_APP_SALES_PERCENT;
+    const percent = savedPercent !== null && savedPercent > 0 ? savedPercent : fallback;
+    return {
+      partner_site_id: Number(site.id),
+      mode,
+      percent,
+      base_amount: base,
+      amount: commissionMoney((base * percent) / 100),
+    };
+  }
+
+  return {
+    partner_site_id: null,
+    mode: 'platform',
+    percent: defaultRate,
+    base_amount: base,
+    amount: commissionMoney((base * defaultRate) / 100),
+  };
+}
+
+/** Écrit la commission d’une commande / réservation (jamais bloquant). */
+async function recordPlatformCommission(admin, input) {
+  const plan = await resolvePlatformCommission(admin, input.sellerId, input.baseAmount);
+  const row = {
+    source_type: input.sourceType === 'reservation' ? 'reservation' : 'order',
+    source_id: Number(input.sourceId),
+    seller_id: Number(input.sellerId) || null,
+    seller_name: (input.sellerName || '').slice(0, 160) || null,
+    partner_site_id: plan.partner_site_id,
+    partnership_mode: plan.mode,
+    base_amount: plan.base_amount,
+    percent: plan.percent,
+    commission_amount: plan.amount,
+    currency: (input.currency || 'MAD').slice(0, 8),
+    status: 'pending',
+  };
+  if (!Number.isFinite(row.source_id) || row.source_id <= 0) return plan;
+  try {
+    await admin
+      .from('zifek_platform_commissions')
+      .upsert(row, { onConflict: 'source_type,source_id' });
+  } catch {
+    /* le registre de commission ne doit jamais faire échouer la commande */
+  }
+  return plan;
 }
 
 /* ── Comptes professionnels : produits, services, rendez-vous ───── */
@@ -2129,7 +2283,7 @@ async function buildOrderLines(admin, rawItems) {
     const quantity = Math.floor(num(raw && (raw.quantity ?? raw.qty)) ?? 0);
     if (id == null || id <= 0) return { error: 'Identifiant produit invalide dans le panier.' };
     if (!Number.isFinite(quantity) || quantity <= 0) return { error: 'Quantité invalide dans le panier.' };
-    cleaned.push({ id, quantity });
+    cleaned.push({ id, quantity, supplementIds: Array.isArray(raw && (raw.supplements || raw.option_ids)) ? (raw.supplements || raw.option_ids) : [] });
   }
 
   const ids = [...new Set(cleaned.map((line) => line.id))];
@@ -2154,12 +2308,26 @@ async function buildOrderLines(admin, rawItems) {
     const unit = product.discount_enabled === true && product.discount_price != null
       ? Number(product.discount_price)
       : Number(product.price ?? 0);
+
+    // Suppléments / compléments (plat de restaurant) : prix relus en base.
+    let extra = 0;
+    let supplements = [];
+    if (Array.isArray(line.supplementIds) && line.supplementIds.length > 0) {
+      const resolved = await resolveSupplementSelection(admin, Number(product.id), line.supplementIds);
+      if (resolved.error) return { error: `${product.name} : ${resolved.error}` };
+      extra = resolved.total;
+      supplements = resolved.items;
+    }
+    const unitWithOptions = unit + extra;
+
     lines.push({
       product_id: Number(product.id),
       name: String(product.name || ''),
       quantity: line.quantity,
-      unit_price: unit,
-      subtotal: unit * line.quantity,
+      supplements,
+      supplement_total: extra,
+      unit_price: unitWithOptions,
+      subtotal: unitWithOptions * line.quantity,
       currency: product.currency || null,
       seller_id: Number(product.idcommerce ?? 0),
       stock,
@@ -2212,14 +2380,34 @@ async function handleOrderQuote(req, admin) {
   const body = (await req.json().catch(() => undefined)) || {};
   const parsed = await buildOrderLines(admin, body.items);
   if (parsed.error) return fail(422, 'invalid_cart', parsed.error);
-  const quote = quoteFromLines(parsed.lines, auth.user.monaie || 'MAD');
+  const currency = auth.user.monaie || 'MAD';
+  const quote = quoteFromLines(parsed.lines, currency);
+  const loyalty = await loyaltyPlanForOrder(
+    admin,
+    auth.user,
+    groupBySeller(parsed.lines),
+    Math.max(0, Math.floor(num(body.loyalty_points ?? body.points_used) ?? 0)),
+    currency,
+  );
+  const promo = await buildPromoPlan(admin, body);
+  const promoDiscount = promo.valid ? loyaltyMoney(quote.total * (promo.percent / 100)) : 0;
   return json({
     success: true,
-    data: quote,
+    data: {
+      ...quote,
+      promo: {
+        ...promo,
+        discount: promoDiscount,
+        discount_label: priceLabel(promoDiscount, currency),
+        total_after: loyaltyMoney(Math.max(0, quote.total - promoDiscount)),
+      },
+      loyalty: loyalty.preview,
+      loyalty_error: loyalty.error || null,
+    },
     meta: {
       version: API_VERSION,
-      source: 'product_items',
-      rule: 'Prix et stock vérifiés côté serveur : le panier du téléphone ne fait foi pour aucun montant.',
+      source: 'product_items + pointtransactions',
+      rule: 'Prix, stock et points utilisables vérifiés côté serveur : le panier du téléphone ne fait foi pour aucun montant.',
     },
   });
 }
@@ -2237,13 +2425,178 @@ async function handleCreateOrder(req, admin) {
   if (result.fail) return result.fail;
   return json({
     success: true,
-    data: { orders: result.orders, total: result.total },
+    data: {
+      orders: result.orders,
+      total: result.total,
+      loyalty: result.loyalty || null,
+      promo: result.promo || null,
+    },
     meta: {
       version: API_VERSION,
       source: 'commande + details_commande + product_items',
       rule: 'Stock décrémenté de façon conditionnelle : aucune vente au-delà du stock disponible.',
     },
   }, 201);
+}
+
+/* ── Codes de parrainage / réduction sur une commande ─────────────
+ *
+ * Le client saisit son code dans l’application au moment de commander.
+ * Le serveur le vérifie dans `parrainage_codes`, applique la remise réelle
+ * et l’enregistre SUR la commande : le téléphone ne décide jamais ni du
+ * pourcentage ni du montant. Le site web utilise le même registre, donc un
+ * code donné fonctionne des deux côtés.
+ */
+
+const PROMO_BODY_KEYS = ['promo_code', 'code_promo', 'code_parrainage', 'code_reduction', 'discount_code', 'referral_code'];
+
+function promoCodeFromBody(body) {
+  const source = body && typeof body === 'object' ? body : {};
+  for (const key of PROMO_BODY_KEYS) {
+    const value = str(source[key]);
+    if (value) return value;
+  }
+  return '';
+}
+
+async function buildPromoPlan(admin, body) {
+  const entered = promoCodeFromBody(body);
+  const base = {
+    code: null,
+    entered,
+    valid: false,
+    blocking: false,
+    kind: null,
+    code_id: null,
+    percent: 0,
+    partner_name: null,
+    expires_at: null,
+    message: 'Aucun code de parrainage ou de réduction fourni.',
+    endpoints: { validate: 'POST promo/validate', order: 'POST me/orders' },
+  };
+  if (!entered) return base;
+
+  // On lit le code MÊME s'il est inactif : c'est ce qui permet de dire au
+  // client « ce code n'est plus actif » plutôt qu'un vague « code inconnu ».
+  const { data } = await admin
+    .from('parrainage_codes')
+    .select('id, code, type_partenaire, owner_id, partner_name, pourcentage, actif, description, code_kind, valid_until')
+    .ilike('code', entered)
+    .limit(1);
+  const row = ((data || []))[0];
+  if (!row) {
+    return {
+      ...base,
+      blocking: false,
+      message: 'Ce code est inconnu ou a expiré. La commande continue sans remise.',
+    };
+  }
+
+  const kind = String(row.code_kind || 'referral') === 'discount' ? 'discount' : 'referral';
+  const resolvedCode = String(row.code || entered).toUpperCase();
+  const codeId = Number(row.id);
+  const expiresAt = row.valid_until ? String(row.valid_until) : null;
+  const expired = expiresAt ? new Date(expiresAt).getTime() < Date.now() : false;
+  // Un code de RÉDUCTION qui ne fonctionne pas doit bloquer la commande ;
+  // un code de PARRAINAGE ne bloque jamais l'enregistrement d'une commande.
+  const blocking = kind === 'discount';
+
+  if (row.actif === false) {
+    return {
+      ...base,
+      code: resolvedCode,
+      code_id: codeId,
+      kind,
+      blocking,
+      expires_at: expiresAt,
+      message: 'Ce code n’est plus actif. Changez de code.',
+    };
+  }
+  if (expired) {
+    return {
+      ...base,
+      code: resolvedCode,
+      code_id: codeId,
+      kind,
+      blocking,
+      expires_at: expiresAt,
+      message: 'Ce code a expiré. Changez de code pour bénéficier de la remise.',
+    };
+  }
+
+  // Le pourcentage d'un code de parrainage rémunère le parrain : ce n'est
+  // pas une remise pour l'acheteur. Seuls les codes de réduction donnent
+  // une remise sur la commande.
+  if (kind === 'referral') {
+    return {
+      code: resolvedCode,
+      entered,
+      valid: true,
+      blocking: false,
+      kind,
+      code_id: codeId,
+      percent: 0,
+      partner_name: row.partner_name ?? null,
+      expires_at: expiresAt,
+      message: 'Code de parrainage pris en compte : la commande continue normalement.',
+      endpoints: { validate: 'POST promo/validate', order: 'POST me/orders' },
+    };
+  }
+
+  const rawPercent = Number(row.pourcentage);
+  const percent = Number.isFinite(rawPercent) ? Math.min(Math.max(rawPercent, 0), 50) : 0;
+  if (percent <= 0) {
+    return {
+      ...base,
+      code: resolvedCode,
+      code_id: codeId,
+      kind,
+      blocking: true,
+      expires_at: expiresAt,
+      message: 'Ce code de réduction ne donne aucune remise. Changez de code.',
+    };
+  }
+
+  return {
+    code: resolvedCode,
+    entered,
+    valid: true,
+    blocking: false,
+    kind,
+    code_id: codeId,
+    percent,
+    partner_name: row.partner_name ?? null,
+    expires_at: expiresAt,
+    message: `Code appliqué : ${percent} % de remise.`,
+    endpoints: { validate: 'POST promo/validate', order: 'POST me/orders' },
+  };
+}
+
+/** POST promo/validate — vérifie un code et calcule la remise, sans rien créer. */
+async function handlePromoValidate(req, admin) {
+  const auth = await authenticate(req, admin);
+  if (auth.error) return auth.error;
+  const body = (await req.json().catch(() => undefined)) || {};
+  const currency = str(body.currency) || auth.user.monaie || 'MAD';
+  const amount = Math.max(0, num(body.amount ?? body.total ?? body.subtotal) ?? 0);
+  const promo = await buildPromoPlan(admin, body);
+  const discount = promo.valid ? loyaltyMoney(amount * (promo.percent / 100)) : 0;
+  return json({
+    success: true,
+    data: {
+      ...promo,
+      amount,
+      currency,
+      discount,
+      discount_label: priceLabel(discount, currency),
+      amount_after: loyaltyMoney(Math.max(0, amount - discount)),
+    },
+    meta: {
+      version: API_VERSION,
+      source: 'parrainage_codes',
+      rule: 'Le pourcentage appliqué est celui enregistré pour le code. Aucune remise n’est décidée par l’application.',
+    },
+  });
 }
 
 /**
@@ -2261,7 +2614,26 @@ async function createOrdersFromLines(admin, user, lines, body) {
   const note = str(body.note) || 'Commande passée depuis l’application mobile Zifek';
   const currency = str(body.currency) || user.monaie || 'MAD';
 
-  // 1) Décrément optimiste du stock : jamais de vente au-delà du stock.
+  // 0) Code de parrainage / réduction : vérifié AVANT toute écriture.
+  //    Un code fourni mais invalide bloque la commande pour que le client
+  //    ne paie jamais un montant différent de celui qu’il a vu.
+  const promo = await buildPromoPlan(admin, body);
+  // Seuls les codes de RÉDUCTION bloquent la commande. Un code de parrainage
+  // invalide, inactif ou expiré n'empêche jamais l'enregistrement.
+  if (promo.entered && promo.blocking) {
+    return { fail: fail(422, 'invalid_promo_code', promo.message, { promo }) };
+  }
+
+  // 1) Points de fidélité : plan calculé AVANT toute écriture, pour ne
+  //    jamais consommer de points si la commande échoue ensuite.
+  const groups = groupBySeller(lines);
+  const requestedLoyaltyPoints = Math.max(0, Math.floor(num(body.loyalty_points ?? body.points_used) ?? 0));
+  const loyalty = await loyaltyPlanForOrder(admin, user, groups, requestedLoyaltyPoints, currency);
+  if (loyalty.error) {
+    return { fail: fail(422, 'loyalty_unavailable', loyalty.error, { loyalty: loyalty.preview }) };
+  }
+
+  // 2) Décrément optimiste du stock : jamais de vente au-delà du stock.
   const decremented = [];
   for (const line of lines) {
     if (line.stock == null) continue;
@@ -2282,7 +2654,6 @@ async function createOrdersFromLines(admin, user, lines, body) {
   }
 
   try {
-    const groups = groupBySeller(lines);
     const sellerIds = [...groups.keys()].filter((id) => Number.isFinite(id) && id > 0);
     const sellerNames = new Map();
     if (sellerIds.length > 0) {
@@ -2298,10 +2669,38 @@ async function createOrdersFromLines(admin, user, lines, body) {
     const orders = [];
     for (const [sellerId, group] of groups.entries()) {
       const orderCurrency = group[0].currency || currency;
-      const total = group.reduce((sum, line) => sum + line.subtotal, 0);
+      const gross = loyaltyMoney(group.reduce((sum, line) => sum + line.subtotal, 0));
+      const ownsLoyalty = loyalty.plan.points_used > 0 && Number(loyalty.plan.commerce_id) === Number(sellerId);
+      const groupDiscount = ownsLoyalty ? loyaltyMoney(Math.min(loyalty.plan.discount, gross)) : 0;
+      const promoDiscount = promo.valid && promo.percent > 0
+        ? loyaltyMoney(gross * (promo.percent / 100))
+        : 0;
+      const total = loyaltyMoney(Math.max(0, gross - promoDiscount - groupDiscount));
       const count = group.reduce((sum, line) => sum + line.quantity, 0);
       const sellerName = sellerNames.get(sellerId) || `Boutique #${sellerId}`;
-      const details = group.map((line) => `${line.name} ×${line.quantity}`).join(', ');
+      // Points gagnés : calculés maintenant mais CRÉDITÉS seulement quand le
+      // commerçant confirmera la livraison (colonne `commande.pointgagner`).
+      const sellerRule = loyaltyRuleFor(((loyalty.plan && loyalty.plan.settings) || new Map()).get(Number(sellerId)));
+      const pendingPoints = sellerRule.enabled
+        ? Math.floor(loyaltyMoney(total) * sellerRule.points_per_currency)
+        : 0;
+      const baseDetails = group.map((line) => `${line.name} ×${line.quantity}`).join(', ');
+      const detailParts = [baseDetails];
+      if (promoDiscount > 0 && promo.code) {
+        detailParts.push(`Code ${promo.code} −${priceLabel(promoDiscount, orderCurrency)}`);
+      }
+      if (groupDiscount > 0) {
+        detailParts.push(`Points de fidélité −${priceLabel(groupDiscount, orderCurrency)}`);
+      }
+      const details = detailParts.join(' · ');
+      const orderNoteParts = [note];
+      if (promoDiscount > 0 && promo.code) {
+        orderNoteParts.push(`code ${promo.code} appliqué (−${priceLabel(promoDiscount, orderCurrency)})`);
+      }
+      if (groupDiscount > 0) {
+        orderNoteParts.push(`${loyalty.plan.points_used} points de fidélité utilisés (−${priceLabel(groupDiscount, orderCurrency)})`);
+      }
+      const orderNote = orderNoteParts.join(' · ');
 
       const { data: created, error: orderError } = await admin
         .from('commande')
@@ -2325,14 +2724,17 @@ async function createOrdersFromLines(admin, user, lines, body) {
           totalht: String(total),
           totalttc: String(total),
           quantite: count,
+          pointgagner: pendingPoints > 0 ? String(pendingPoints) : null,
           statut_com_vendeur: 'En attente',
           statut_com_client: 'En attente',
-          noteclient: note,
+          parrainage: promo.valid && promo.code ? promo.code : null,
+          noteclient: orderNote,
           items_json: group.map((line) => ({
             id: line.product_id,
             name: line.name,
             quantity: line.quantity,
             price: line.unit_price,
+            supplements: line.supplements || [],
             product_type: line.product_type,
           })),
           date_time: new Date().toISOString(),
@@ -2358,13 +2760,33 @@ async function createOrdersFromLines(admin, user, lines, body) {
       const { error: detailError } = await admin.from('details_commande').insert(detailRows);
       if (detailError) throw new Error(detailError.message);
 
+      // Points : on consomme seulement les points utilisés. Les points
+      // gagnés sont crédités à la livraison via POST /me/orders/{id}/deliver.
+      const loyaltyResult = await settleOrderLoyalty(admin, user, {
+        orderId,
+        sellerId,
+        netTotal: total,
+        currency: orderCurrency,
+        plan: loyalty.plan,
+        deferEarn: true,
+      });
+
       orders.push({
         id: orderId,
         seller_id: sellerId,
         seller_name: sellerName,
         currency: orderCurrency,
         total,
+        total_before_loyalty: gross,
         count,
+        loyalty: {
+          points_used: loyaltyResult.points_used,
+          discount: loyaltyResult.discount,
+          points_earned: loyaltyResult.points_earned,
+          points_pending: pendingPoints,
+        },
+        promo_code: promo.valid ? promo.code : null,
+        promo_discount: promoDiscount,
         items: group.map((line) => ({
           product_id: line.product_id,
           name: line.name,
@@ -2373,6 +2795,27 @@ async function createOrdersFromLines(admin, user, lines, body) {
           subtotal: line.subtotal,
         })),
       });
+
+      // 💰 Commission plateforme Zifek : toute commande passée depuis
+      //    l’application est soumise à la commission (site externe ou
+      //    vendeur Zifek.fr), enregistrée une seule fois par commande.
+      const orderCommission = await recordPlatformCommission(admin, {
+        sourceType: 'order',
+        sourceId: orderId,
+        sellerId,
+        sellerName,
+        baseAmount: total,
+        currency: orderCurrency,
+      });
+      const lastOrder = orders[orders.length - 1];
+      if (lastOrder) {
+        lastOrder.commission = {
+          mode: orderCommission.mode,
+          percent: orderCommission.percent,
+          amount: orderCommission.amount,
+          currency: orderCurrency,
+        };
+      }
 
       // 🔔 Le marchand est prévenu immédiatement (cloche + notification système).
       await pushMobileOrderToSeller(admin, sellerId, {
@@ -2385,13 +2828,2911 @@ async function createOrdersFromLines(admin, user, lines, body) {
       });
     }
 
-    return { fail: null, orders, total: orders.reduce((sum, order) => sum + order.total, 0) };
+    // Suivi d’usage réel du code : nombre de commandes + remise totale
+    // accordée. Compté une fois par commande réellement créée.
+    if (promo.valid && promo.code_id && orders.length > 0) {
+      try {
+        const promoTotal = loyaltyMoney(orders.reduce((sum, order) => sum + Number(order.promo_discount || 0), 0));
+        const { data: codeRow } = await admin
+          .from('parrainage_codes')
+          .select('usage_count, total_discount')
+          .eq('id', promo.code_id)
+          .maybeSingle();
+        if (codeRow) {
+          await admin
+            .from('parrainage_codes')
+            .update({
+              usage_count: Number(codeRow.usage_count || 0) + orders.length,
+              total_discount: loyaltyMoney(Number(codeRow.total_discount || 0) + promoTotal),
+              updated_at: new Date().toISOString(),
+            })
+            .eq('id', promo.code_id);
+        }
+      } catch {
+        /* le suivi d’usage ne doit jamais faire échouer la commande */
+      }
+    }
+
+    const loyaltyBalance = await loyaltyPointsTotal(admin, Number(user.id)).then((value) => value, () => null);
+    return {
+      fail: null,
+      orders,
+      total: orders.reduce((sum, order) => sum + order.total, 0),
+      loyalty: {
+        points_used: orders.reduce((sum, order) => sum + Number((order.loyalty && order.loyalty.points_used) || 0), 0),
+        discount: loyaltyMoney(orders.reduce((sum, order) => sum + Number((order.loyalty && order.loyalty.discount) || 0), 0)),
+        points_earned: orders.reduce((sum, order) => sum + Number((order.loyalty && order.loyalty.points_earned) || 0), 0),
+        balance: loyaltyBalance,
+      },
+      promo: {
+        code: promo.valid ? promo.code : null,
+        percent: promo.valid ? promo.percent : 0,
+        kind: promo.valid ? promo.kind : null,
+        discount: loyaltyMoney(orders.reduce((sum, order) => sum + Number(order.promo_discount || 0), 0)),
+      },
+    };
   } catch (error) {
     for (const entry of decremented) {
       await admin.from('product_items').update({ stock: entry.stock }).eq('id', entry.id);
     }
     return { fail: fail(500, 'order_failed', 'Commande impossible : ' + (error instanceof Error ? error.message : 'erreur inconnue')) };
   }
+}
+
+/* ══ TRANSFERT DE POINTS, MON CODE ET LIVRAISON ══════════════════
+ *
+ * • Un client peut transférer ses points à un autre compte, mais
+ *   UNIQUEMENT dans le même commerce : les points d’un restaurant ne
+ *   peuvent jamais être utilisés ni transférés ailleurs.
+ * • « Mon code » renvoie le code personnel réel, sa remise, son état et
+ *   son nombre réel d’utilisations.
+ * • Les points gagnés sur une commande ne sont crédités qu’au moment où
+ *   le commerçant confirme la LIVRAISON.
+ */
+
+/** Retrouve le destinataire d’un transfert par identifiant, email, code ou téléphone. */
+async function resolveTransferReceiver(admin, body) {
+  const direct = num(body.receiver_user_id ?? body.receiver_id ?? body.to_user_id);
+  if (direct != null && direct > 0) {
+    const { data } = await admin
+      .from('users')
+      .select('id, name, nomcommerce, email')
+      .eq('id', direct)
+      .eq('active', 1)
+      .maybeSingle();
+    return data ? { user: data, error: null } : { user: null, error: 'Destinataire introuvable.' };
+  }
+
+  const text = str(body.receiver) || str(body.receiver_email) || str(body.to) || str(body.receiver_code) || str(body.qr);
+  if (!text) {
+    return { user: null, error: 'Indiquez le destinataire : email, nom d’utilisateur ou QR de son code.' };
+  }
+
+  const { data: byEmail } = await admin
+    .from('users')
+    .select('id, name, nomcommerce, email')
+    .eq('email', text.toLowerCase())
+    .eq('active', 1)
+    .maybeSingle();
+  if (byEmail) return { user: byEmail, error: null };
+
+  const safe = text.replace(/[%_(),]/g, '');
+  if (safe) {
+    const { data: byCode } = await admin
+      .from('users')
+      .select('id, name, nomcommerce, email')
+      .or(`user_name.ilike.%${safe}%,referral_code.ilike.%${safe}%`)
+      .eq('active', 1)
+      .limit(1);
+    const row = ((byCode || []))[0] || null;
+    if (row) return { user: row, error: null };
+  }
+
+  const { data: byPhone } = await admin
+    .from('users')
+    .select('id, name, nomcommerce, email')
+    .eq('telephone', text)
+    .eq('active', 1)
+    .maybeSingle();
+  return byPhone ? { user: byPhone, error: null } : { user: null, error: 'Aucun compte ne correspond à ce destinataire.' };
+}
+
+/** POST me/loyalty/transfer — transférer des points dans le même commerce. */
+async function handleLoyaltyTransfer(req, admin) {
+  const auth = await authenticate(req, admin);
+  if (auth.error) return auth.error;
+  const user = auth.user;
+  const body = (await req.json().catch(() => undefined)) || {};
+  const points = Math.floor(Number(body.points ?? body.amount) || 0);
+  const commerceId = Number(body.commerce_id ?? body.idcommerce ?? body.shop_id ?? 0);
+  if (!Number.isFinite(commerceId) || commerceId <= 0) {
+    return fail(422, 'missing_commerce', 'Choisissez le commerce concerné : les points restent liés à ce commerce.');
+  }
+  if (points <= 0) return fail(422, 'invalid_points', 'Indiquez un nombre de points supérieur à zéro.');
+
+  const receiver = await resolveTransferReceiver(admin, body);
+  if (receiver.error) return fail(422, 'invalid_receiver', receiver.error);
+  const receiverId = Number(receiver.user.id);
+  const senderId = Number(user.id);
+  if (receiverId === senderId) {
+    return fail(422, 'self_transfer', 'Vous ne pouvez pas vous transférer vos propres points.');
+  }
+
+  const balances = await loyaltyBalanceByCommerce(admin, senderId);
+  const available = Math.max(0, Math.floor(balances.get(commerceId) || 0));
+  if (points > available) {
+    return fail(422, 'insufficient_points', `Solde insuffisant chez ce commerce (${available} point(s) disponible(s)).`);
+  }
+
+  const note = str(body.note);
+  const debited = await recordLoyaltyMovement(admin, {
+    userId: senderId,
+    commerceId,
+    type: 'transfer',
+    points,
+    description: (note || `Transfert de ${points} points`).slice(0, 200),
+  });
+  if (!debited) return fail(500, 'transfer_failed', 'Le transfert n’a pas pu être enregistré.');
+
+  const credited = await recordLoyaltyMovement(admin, {
+    userId: receiverId,
+    commerceId,
+    type: 'earn',
+    points,
+    description: `Transfert reçu de ${user.name || user.email || `#${senderId}`}`.slice(0, 200),
+  });
+  if (!credited) {
+    await recordLoyaltyMovement(admin, {
+      userId: senderId,
+      commerceId,
+      type: 'earn',
+      points,
+      description: 'Annulation : transfert de points impossible',
+    });
+    return fail(500, 'transfer_failed', 'Le destinataire n’a pas pu être crédité. Le transfert a été annulé.');
+  }
+
+  try {
+    await admin.from('pointtransfers').insert({
+      sender_id: senderId,
+      receiver_id: receiverId,
+      points,
+      raison: (note || 'Transfert de points de fidélité').slice(0, 180),
+      idcommerce: commerceId,
+    });
+  } catch {
+    /* le registre des mouvements suffit */
+  }
+
+  await notifyLoyalty(admin, receiverId, `+${points} point(s) de fidélité reçus`);
+  await notifyLoyalty(admin, senderId, `Transfert envoyé : ${points} point(s)`);
+
+  const after = await loyaltyBalanceByCommerce(admin, senderId);
+  return json({
+    success: true,
+    data: {
+      transferred: points,
+      commerce_id: commerceId,
+      receiver: {
+        id: receiverId,
+        name: receiver.user.nomcommerce || receiver.user.name || null,
+      },
+      balance: Math.max(0, Math.floor(after.get(commerceId) || 0)),
+      scope: 'commerce',
+      endpoints: { loyalty: 'me/loyalty', history: 'me/loyalty/history', my_code: 'me/my-code' },
+    },
+    meta: {
+      version: API_VERSION,
+      source: 'pointtransactions + pointtransfers',
+      rule: 'Les points transférés restent utilisables uniquement dans le commerce d’origine.',
+    },
+  });
+}
+
+/** GET me/loyalty/merchants — liste des commerces + solde disponible. */
+async function handleLoyaltyMerchants(req, admin) {
+  const auth = await authenticate(req, admin);
+  if (auth.error) return auth.error;
+  const userId = Number(auth.user.id);
+  const balances = await loyaltyBalanceByCommerce(admin, userId);
+  const ids = [...balances.keys()].filter((id) => Number.isFinite(id) && id > 0);
+
+  const info = new Map();
+  if (ids.length > 0) {
+    const { data } = await admin
+      .from('users')
+      .select('id, name, nomcommerce, image, Ville')
+      .in('id', ids);
+    ((data || [])).forEach((row) => info.set(Number(row.id), row));
+  }
+
+  const merchants = ids
+    .map((id) => {
+      const row = info.get(id) || null;
+      return {
+        commerce_id: id,
+        name: (row && (row.nomcommerce || row.name)) || `Commerce #${id}`,
+        image: row ? row.image ?? null : null,
+        city: row ? row.Ville ?? null : null,
+        points: Math.max(0, Math.floor(balances.get(id) || 0)),
+      };
+    })
+    .filter((row) => row.points > 0)
+    .sort((a, b) => b.points - a.points);
+
+  return json({
+    success: true,
+    data: {
+      merchants,
+      total_points: merchants.reduce((sum, row) => sum + row.points, 0),
+      total_merchants: merchants.length,
+      endpoints: {
+        transfer: 'POST me/loyalty/transfer',
+        history: 'me/loyalty/history',
+        loyalty: 'me/loyalty',
+      },
+    },
+    meta: {
+      version: API_VERSION,
+      source: 'pointtransactions + users',
+      rule: 'Un client ne peut transférer que les points gagnés chez le commerce choisi ; le destinataire ne les utilise que chez ce même commerce.',
+    },
+  });
+}
+
+/** GET me/my-code — écran « Mon code » de l’application. */
+async function handleMyCode(req, admin) {
+  const auth = await authenticate(req, admin);
+  if (auth.error) return auth.error;
+  const user = auth.user;
+  const code = str(user.referral_code).toUpperCase();
+  if (!code) {
+    return json({
+      success: true,
+      data: { code: null, active: false, message: 'Aucun code personnel n’est encore attribué à ce compte.' },
+      meta: { version: API_VERSION, source: 'users.referral_code' },
+    });
+  }
+
+  const { data } = await admin
+    .from('parrainage_codes')
+    .select('id, code, pourcentage, actif, valid_until, usage_count, total_discount, description, code_kind')
+    .ilike('code', code)
+    .maybeSingle();
+  const row = data || null;
+  const expiresAt = row && row.valid_until ? String(row.valid_until) : null;
+  const expired = expiresAt ? new Date(expiresAt).getTime() < Date.now() : false;
+  const active = row ? row.actif !== false && !expired : false;
+  const percent = row ? Number(row.pourcentage) || 0 : 0;
+
+  return json({
+    success: true,
+    data: {
+      code,
+      share_path: `/register?ref=${encodeURIComponent(code)}`,
+      active,
+      status: !row ? 'unknown' : (row.actif === false ? 'inactive' : (expired ? 'expired' : 'active')),
+      expires_at: expiresAt,
+      kind: row && row.code_kind === 'discount' ? 'discount' : 'referral',
+      discount: { percent, label: `${percent} % de remise` },
+      usage: {
+        count: Number((row && row.usage_count) || 0),
+        total_discount: Number((row && row.total_discount) || 0),
+      },
+      description: row ? row.description ?? null : null,
+      endpoints: {
+        loyalty: 'me/loyalty',
+        history: 'me/loyalty/history',
+        transfer: 'POST me/loyalty/transfer',
+        promo_validate: 'POST promo/validate',
+      },
+    },
+    meta: {
+      version: API_VERSION,
+      source: 'users.referral_code + parrainage_codes',
+      rule: 'Le nombre d’utilisations et la remise totale affichés sont ceux réellement enregistrés sur les commandes.',
+    },
+  });
+}
+
+/** POST me/orders/{id}/deliver — confirme la livraison et crédite les points. */
+async function handleDeliverOrder(req, admin, rawId) {
+  const auth = await authenticate(req, admin);
+  if (auth.error) return auth.error;
+  const user = auth.user;
+  const orderId = num(rawId);
+  if (orderId == null || orderId <= 0) return fail(422, 'invalid_order', 'Identifiant de commande invalide.');
+
+  const merchant = commerceIdOf(user);
+  const { data } = await admin
+    .from('commande')
+    .select('id, idvendeur, owner, user_id, totalttc, pointgagner, statut_com_vendeur')
+    .eq('id', orderId)
+    .maybeSingle();
+  if (!data) return fail(404, 'order_not_found', 'Commande introuvable.');
+
+  const seller = Number(data.idvendeur || data.owner || 0);
+  if (seller !== merchant) {
+    return fail(403, 'order_not_owned', 'Cette commande concerne un autre commerce.');
+  }
+
+  const clientId = Number(data.user_id);
+  let creditedPoints = 0;
+
+  if (Number.isFinite(clientId) && clientId > 0) {
+    // Anti-doublon : un seul crédit de livraison par commande.
+    const { data: already } = await admin
+      .from('pointtransactions')
+      .select('id')
+      .eq('user_id', clientId)
+      .eq('idcommerce', seller)
+      .ilike('description', `%Commande #${orderId} livrée%`)
+      .limit(1)
+      .maybeSingle();
+
+    if (!already) {
+      let points = Math.abs(Math.floor(Number(data.pointgagner) || 0));
+      if (points === 0) {
+        const settings = await loyaltySettingsFor(admin, [seller]);
+        const rule = loyaltyRuleFor(settings.get(seller));
+        if (rule.enabled) {
+          points = Math.max(0, Math.floor(loyaltyMoney(data.totalttc) * rule.points_per_currency));
+        }
+      }
+      if (points > 0) {
+        const done = await recordLoyaltyMovement(admin, {
+          userId: clientId,
+          commerceId: seller,
+          type: 'earn',
+          points,
+          description: `Commande #${orderId} livrée`,
+        });
+        if (done) {
+          creditedPoints = points;
+          await notifyLoyalty(admin, clientId, `+${points} points de fidélité (commande #${orderId} livrée)`);
+        }
+      }
+    }
+  }
+
+  const { data: updated, error } = await admin
+    .from('commande')
+    .update({ statut_com_vendeur: 'Livrée', statut_com_client: 'Livrée', pointgagner: null })
+    .eq('id', orderId)
+    .select('id, statut_com_vendeur, statut_com_client');
+  if (error) return fail(500, 'order_update_failed', 'Mise à jour impossible : ' + error.message);
+
+  return json({
+    success: true,
+    data: {
+      order: (updated || [])[0] || null,
+      points_credited: creditedPoints,
+      endpoints: { orders: 'me/orders', loyalty: 'me/loyalty' },
+    },
+    meta: {
+      version: API_VERSION,
+      source: 'commande + pointtransactions',
+      rule: 'Les points sont crédités une seule fois, à la livraison. Un second appel ne double pas les points.',
+    },
+  });
+}
+
+/* ══ ZIFEK ADS — publicités affichées dans l’application ════════
+ *
+ * Le commerçant crée une campagne depuis son tableau de bord
+ * (/dashboard/zifek-ads) : un produit ou service déjà en boutique, ou un
+ * canvas libre. La campagne est écrite dans `zifek_ads`.
+ *
+ * L’application la reçoit de deux façons :
+ *   • automatiquement, collée à la fin d’une réponse de l’IA ;
+ *   • explicitement, via GET ads/serve (écran d’accueil, recherche).
+ * Aucune campagne n’est affichée sur le site web.
+ */
+
+const AD_ORIENTATIONS = ['landscape', 'horizontal', 'portrait', 'vertical', 'square'];
+
+function adDetailOf(row) {
+  if (row.source_type === 'service' && row.service_id != null) {
+    return { type: 'service', id: Number(row.service_id) };
+  }
+  if (row.product_id != null) return { type: 'produit', id: Number(row.product_id) };
+  return null;
+}
+
+function adView(row) {
+  const orientation = AD_ORIENTATIONS.includes(str(row.orientation)) ? str(row.orientation) : 'landscape';
+  const detail = adDetailOf(row);
+  const description = stripHtml(row.description);
+  return {
+    id: Number(row.id),
+    title: row.title ?? null,
+    description: description || null,
+    description_html: row.description ?? null,
+    image: row.image ?? null,
+    orientation,
+    button_label: row.button_label || 'Découvrir',
+    link_url: row.link_url ?? null,
+    category_id: row.category_id == null ? null : Number(row.category_id),
+    keywords: row.keywords ?? null,
+    source_type: row.source_type ?? 'canvas',
+    sponsor: {
+      id: Number(row.owner_id),
+      commerce_id: row.commerce_id == null ? null : Number(row.commerce_id),
+    },
+    detail,
+    detail_endpoint: detail ? { route: 'catalog/item', query: `type=${detail.type}&id=${detail.id}` } : null,
+    card: {
+      kind: 'ad',
+      ad_id: Number(row.id),
+      title: row.title ?? null,
+      subtitle: description || null,
+      image: row.image ?? null,
+      cta_label: row.button_label || 'Découvrir',
+      cta_url: row.link_url ?? null,
+      orientation,
+      link: row.link_url ?? null,
+    },
+  };
+}
+
+function adIsLive(row, nowMs) {
+  if (String(row.status || '') !== 'active') return false;
+  const start = row.start_at ? new Date(String(row.start_at)).getTime() : null;
+  const end = row.end_at ? new Date(String(row.end_at)).getTime() : null;
+  if (start != null && Number.isFinite(start) && start > nowMs) return false;
+  if (end != null && Number.isFinite(end) && end < nowMs) return false;
+  return true;
+}
+
+function adTokens(text) {
+  return String(text || '')
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .split(/[^a-z0-9]+/)
+    .filter((token) => token.length >= 4)
+    .slice(0, 12);
+}
+
+function adScore(row, tokens, categoryIds) {
+  let score = 0;
+  if (row.category_id != null && categoryIds.includes(Number(row.category_id))) score += 5;
+  const hay = `${row.title || ''} ${stripHtml(row.description)} ${row.keywords || ''}`
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '');
+  tokens.forEach((token) => {
+    if (hay.includes(token)) score += 1;
+  });
+  // Rotation douce : une campagne peu vue passe devant à pertinence égale.
+  score += Math.max(0, 2 - Math.log10(Number(row.impressions || 0) + 1));
+  return score;
+}
+
+/**
+ * Campagnes réellement affichables maintenant, classées par pertinence.
+ * Aucune donnée inventée : seules les lignes actives et dans leurs dates
+ * sont renvoyées.
+ */
+async function sponsoredAds(admin, opts) {
+  const options = opts || {};
+  const limit = Math.min(Math.max(Number(options.limit) || 1, 1), 10);
+  const tokens = adTokens(options.text);
+  const categoryIds = Array.isArray(options.categoryIds)
+    ? options.categoryIds.map((id) => Number(id)).filter((id) => Number.isFinite(id) && id > 0)
+    : [];
+
+  const { data, error } = await admin
+    .from('zifek_ads')
+    .select('id, owner_id, commerce_id, source_type, product_id, service_id, title, description, image, orientation, button_label, link_url, category_id, keywords, status, start_at, end_at, impressions, clicks')
+    .eq('status', 'active')
+    .order('impressions', { ascending: true })
+    .limit(60);
+
+  if (error) return [];
+  const nowMs = Date.now();
+  const excluded = Number(options.excludeOwner) || 0;
+
+  return ((data || []))
+    .filter((row) => adIsLive(row, nowMs))
+    .filter((row) => excluded <= 0 || Number(row.owner_id) !== excluded)
+    .map((row) => ({ row, score: adScore(row, tokens, categoryIds) }))
+    .sort((a, b) => b.score - a.score)
+    .slice(0, limit)
+    .map((entry) => adView(entry.row));
+}
+
+/** Une seule campagne (celle qui sera collée sous la réponse de l’IA). */
+async function pickSponsoredAd(admin, opts) {
+  const list = await sponsoredAds(admin, { ...(opts || {}), limit: 1 });
+  return list[0] || null;
+}
+
+async function countAdEvent(admin, adId, eventType, userId) {
+  const id = Number(adId);
+  if (!Number.isFinite(id) || id <= 0) return;
+  try {
+    await admin.from('zifek_ads_events').insert({
+      ad_id: id,
+      event_type: eventType === 'click' ? 'click' : 'impression',
+      user_id: Number.isFinite(userId) ? userId : null,
+      context: 'mobile_app',
+    });
+  } catch {
+    /* le journal est best-effort */
+  }
+  try {
+    const column = eventType === 'click' ? 'clicks' : 'impressions';
+    const { data: current } = await admin.from('zifek_ads').select(column).eq('id', id).maybeSingle();
+    if (current && current[column] != null) {
+      await admin
+        .from('zifek_ads')
+        .update({ [column]: Number(current[column]) + 1 })
+        .eq('id', id);
+    }
+  } catch {
+    /* compteur best-effort */
+  }
+}
+
+/** GET ads/serve — campagnes à afficher (accueil, recherche, après l’IA). */
+async function handleAdsServe(req, admin, url) {
+  const auth = await authenticate(req, admin);
+  if (auth.error) return auth.error;
+
+  const rawCategories = str(url.searchParams.get('category_id') || url.searchParams.get('categories'));
+  const categoryIds = rawCategories
+    .split(',')
+    .map((value) => num(value))
+    .filter((value) => value != null && value > 0);
+  const limit = Math.min(Math.max(num(url.searchParams.get('limit')) ?? 1, 1), 10);
+
+  const ads = await sponsoredAds(admin, {
+    text: str(url.searchParams.get('q') || url.searchParams.get('query')),
+    categoryIds,
+    limit,
+  });
+
+  await Promise.all(ads.map((ad) => countAdEvent(admin, ad.id, 'impression', Number(auth.user.id))));
+
+  return json({
+    success: true,
+    data: { ads, total: ads.length },
+    meta: {
+      version: API_VERSION,
+      source: 'zifek_ads',
+      rule: 'Seules les campagnes actives, dans leur période et réellement pertinentes sont renvoyées. Aucune campagne inventée.',
+    },
+  });
+}
+
+/** POST ads/events — l’application renvoie un affichage ou un clic. */
+async function handleAdsEvent(req, admin) {
+  const auth = await authenticate(req, admin);
+  if (auth.error) return auth.error;
+  const body = (await req.json().catch(() => undefined)) || {};
+  const adId = num(body.ad_id) ?? num(body.id);
+  if (adId == null || adId <= 0) return fail(422, 'missing_ad', 'Identifiant de campagne manquant.');
+  const eventType = str(body.event_type) === 'click' ? 'click' : 'impression';
+  await countAdEvent(admin, adId, eventType, Number(auth.user.id));
+  return json({ success: true, data: { ad_id: adId, event_type: eventType } });
+}
+
+/* ══ ÉCRANS DU TABLEAU DE BORD (application) ═════════════════════
+ *
+ * Une seule route décrit tous les écrans demandés par l’application, avec
+ * pour chacun la route réelle à appeler. Rien n’est décidé côté mobile :
+ * le catalogue vient du backend.
+ */
+
+function appSlugMatching(apps, keywords) {
+  const list = apps || [];
+  const found = list.find((app) => {
+    const hay = `${app.slug || ''} ${app.name || ''}`.toLowerCase();
+    return keywords.some((keyword) => hay.includes(keyword));
+  });
+  return found ? { slug: found.slug, name: found.name } : null;
+}
+
+async function handleMobileScreens(req, admin) {
+  const auth = await authenticate(req, admin);
+  if (auth.error) return auth.error;
+  const user = auth.user;
+  const account = await accountInfo(admin, user);
+
+  const [apps, installed] = await Promise.all([navigationItemsFor(admin, user.typecompte), installedApps(admin, user)]);
+  const appList = [
+    ...apps.filter((item) => item.kind === 'app').map((item) => ({ slug: item.app_slug, name: item.label })),
+    ...installed.map((app) => ({ slug: app.slug, name: app.name })),
+  ];
+
+  const notesApp = appSlugMatching(appList, ['zifek-note', 'notes', 'note']);
+  const documentsApp = appSlugMatching(appList, ['zifek-document', 'document']);
+  const tasksApp = appSlugMatching(appList, ['task', 'planner', 'tache']);
+  const flashcardsApp = appSlugMatching(appList, ['flash', 'quiz']);
+  const studyAiApp = appSlugMatching(appList, ['study', 'etude', 'etude-ai']);
+
+  const screens = [
+    {
+      key: 'dashboard',
+      label: 'Tableau de bord',
+      icon: 'ri-dashboard-line',
+      route: 'me/dashboard',
+      enabled: true,
+      endpoints: { main: 'me/dashboard', screens: 'me/screens', activity: 'me/activity' },
+    },
+    {
+      key: 'messages',
+      label: 'Messages',
+      icon: 'ri-chat-3-line',
+      route: 'me/messages',
+      enabled: true,
+      endpoints: {
+        main: 'me/messages',
+        threads: 'chat/threads',
+        thread: 'chat/threads/{id}',
+        send: 'POST chat/threads/{id}/messages',
+        notifications: 'me/notifications',
+        tts: 'POST chat/tts',
+        transcribe: 'POST chat/transcribe',
+        contacts: 'me/contacts',
+        send_points: 'POST me/points/send',
+        merchants: 'me/loyalty/merchants',
+        my_qr: 'me/qr',
+        conversations: 'me/conversations',
+        open_conversation: 'POST me/conversations',
+        conversation_messages: 'me/conversations/{id}/messages',
+        send_message: 'POST me/conversations/{id}/messages',
+      },
+    },
+    {
+      key: 'study',
+      label: 'Espace d’étude',
+      icon: 'ri-book-open-line',
+      route: 'me/study',
+      enabled: true,
+      endpoints: {
+        main: 'me/study',
+        documents: 'me/documents',
+        notes: notesApp ? `apps/${notesApp.slug}/data` : null,
+        tasks: tasksApp ? `apps/${tasksApp.slug}/data` : null,
+        flashcards: flashcardsApp ? `apps/${flashcardsApp.slug}/data` : null,
+        study_ai: 'POST me/study-ai',
+      },
+    },
+    {
+      key: 'appstore',
+      label: 'AppStore',
+      icon: 'ri-store-3-line',
+      route: 'me/apps/store',
+      enabled: true,
+      endpoints: {
+        main: 'me/apps/store',
+        install: 'POST me/apps/{slug}/install',
+        uninstall: 'POST me/apps/{slug}/uninstall',
+      },
+    },
+    {
+      key: 'my_apps',
+      label: 'Mes applications',
+      icon: 'ri-apps-2-line',
+      route: 'me/apps',
+      enabled: true,
+      endpoints: { main: 'me/apps', detail: 'apps/{slug}', data: 'apps/{slug}/data' },
+    },
+    {
+      key: 'store_balance',
+      label: 'Solde magasin',
+      icon: 'ri-wallet-3-line',
+      route: 'me/store-balance',
+      enabled: true,
+      endpoints: { main: 'me/store-balance', summary: 'me/summary', loyalty: 'me/loyalty', loyalty_history: 'me/loyalty/history' },
+    },
+    {
+      key: 'besoins',
+      label: 'Besoins',
+      icon: 'ri-lightbulb-line',
+      route: 'me/besoins',
+      enabled: true,
+      endpoints: { main: 'me/besoins', create: 'POST me/besoins', public_list: 'me/besoins?scope=public' },
+    },
+    {
+      key: 'packs',
+      label: 'Mes packs',
+      icon: 'ri-box-3-line',
+      route: 'me/packs',
+      enabled: true,
+      endpoints: { main: 'me/packs', subscription: 'me/summary' },
+    },
+    {
+      key: 'closet',
+      label: 'Mon dressing',
+      icon: 'ri-shirt-line',
+      route: 'me/closet',
+      enabled: true,
+      endpoints: {
+        main: 'me/closet',
+        create: 'POST me/closet',
+        update: 'PATCH me/closet/{id}',
+        delete: 'DELETE me/closet/{id}',
+        upload: 'POST me/files',
+      },
+    },
+    {
+      key: 'wardrobe',
+      label: 'Armoire (tenues)',
+      icon: 'ri-layout-grid-line',
+      route: 'me/wardrobe',
+      enabled: true,
+      endpoints: { main: 'me/wardrobe', create: 'POST me/wardrobe', delete: 'DELETE me/wardrobe/{id}' },
+    },
+    {
+      key: 'notes',
+      label: 'Zifek Note',
+      icon: 'ri-sticky-note-line',
+      route: notesApp ? `apps/${notesApp.slug}/data` : null,
+      enabled: Boolean(notesApp),
+      reason: notesApp ? null : 'Application Zifek Note non installée pour ce compte.',
+      endpoints: notesApp ? { main: `apps/${notesApp.slug}/data` } : {},
+    },
+    {
+      key: 'documents',
+      label: 'Zifek Documents',
+      icon: 'ri-file-text-line',
+      route: 'me/documents',
+      enabled: true,
+      endpoints: {
+        main: 'me/documents',
+        create: 'POST me/documents',
+        delete: 'DELETE me/documents/{id}',
+        upload: 'POST me/files',
+        app_data: documentsApp ? `apps/${documentsApp.slug}/data` : null,
+      },
+    },
+    {
+      key: 'tasks',
+      label: 'Zifek Tasks & Planner',
+      icon: 'ri-checkbox-multiple-line',
+      route: tasksApp ? `apps/${tasksApp.slug}/data` : null,
+      enabled: Boolean(tasksApp),
+      reason: tasksApp ? null : 'Application Zifek Tasks non installée pour ce compte.',
+      endpoints: tasksApp ? { main: `apps/${tasksApp.slug}/data` } : {},
+    },
+    {
+      key: 'flashcards',
+      label: 'Flashcards & Quiz',
+      icon: 'ri-question-answer-line',
+      route: flashcardsApp ? `apps/${flashcardsApp.slug}/data` : null,
+      enabled: Boolean(flashcardsApp),
+      reason: flashcardsApp ? null : 'Application Flashcards non installée pour ce compte.',
+      endpoints: flashcardsApp
+        ? { main: `apps/${flashcardsApp.slug}/data`, quiz_public: 'zifek-public-quiz' }
+        : {},
+    },
+    {
+      key: 'study_ai',
+      label: 'Zifek Study AI',
+      icon: 'ri-sparkling-line',
+      route: 'me/study-ai',
+      enabled: true,
+      endpoints: { main: 'POST me/study-ai', catalog: 'apps/{slug}/data', study: 'me/study' },
+      app_slug: studyAiApp ? studyAiApp.slug : null,
+    },
+    {
+      key: 'loyalty',
+      label: 'Points de fidélité',
+      icon: 'ri-award-line',
+      route: 'me/loyalty',
+      enabled: true,
+      in_menu: false,
+      endpoints: {
+        main: 'me/loyalty',
+        history: 'me/loyalty/history',
+        merchants: 'me/loyalty/merchants',
+        balance: 'me/store-balance',
+        quote: 'POST me/orders/quote',
+        order: 'POST me/orders',
+        transfer: 'POST me/loyalty/transfer',
+        deliver: 'POST me/orders/{id}/deliver',
+      },
+    },
+    {
+      key: 'my_code',
+      label: 'Mon code',
+      icon: 'ri-qr-code-line',
+      route: 'me/my-code',
+      enabled: true,
+      in_menu: false,
+      endpoints: {
+        main: 'me/my-code',
+        loyalty: 'me/loyalty',
+        history: 'me/loyalty/history',
+        merchants: 'me/loyalty/merchants',
+        transfer: 'POST me/loyalty/transfer',
+      },
+    },
+    {
+      key: 'loyalty_transfer',
+      label: 'Transférer mes points',
+      icon: 'ri-exchange-funds-line',
+      route: 'me/loyalty/merchants',
+      enabled: true,
+      in_menu: false,
+      screen_hint:
+        'Étape 1 : GET me/loyalty/merchants (commerces + solde disponible). Étape 2 : POST me/loyalty/transfer avec {points, commerce_id, receiver|receiver_email|receiver_code, note}.',
+      endpoints: {
+        main: 'me/loyalty/merchants',
+        transfer: 'POST me/loyalty/transfer',
+        history: 'me/loyalty/history',
+        loyalty: 'me/loyalty',
+        my_code: 'me/my-code',
+      },
+    },
+    {
+      key: 'merchants',
+      label: 'Commerces & prestataires',
+      icon: 'ri-store-2-line',
+      route: 'merchants',
+      enabled: true,
+      endpoints: {
+        main: 'merchants',
+        detail: 'merchants/{id}',
+        calendar: 'merchants/{id}/calendar',
+        items: 'catalog/seller/items?seller_id={id}',
+        reserve: 'POST reservations',
+      },
+      screen_hint: 'Étape 1 : GET merchants (logo, bannière, type). Étape 2 : GET merchants/{id} (services, logements) puis GET merchants/{id}/calendar pour réserver.',
+    },
+    {
+      key: 'merchant_detail',
+      label: 'Fiche commerce',
+      icon: 'ri-building-4-line',
+      route: 'merchants/{id}',
+      enabled: true,
+      in_menu: false,
+      endpoints: {
+        main: 'merchants/{id}',
+        calendar: 'merchants/{id}/calendar',
+        items: 'catalog/seller/items?seller_id={id}',
+        reserve: 'POST reservations',
+        quote: 'POST reservations/quote',
+      },
+    },
+    {
+      key: 'my_qr',
+      label: 'Mon QR Zifek',
+      icon: 'ri-qr-code-line',
+      route: 'me/qr',
+      enabled: true,
+      endpoints: {
+        main: 'me/qr',
+        lookup: 'me/contacts/lookup?code={qr}',
+        add_contact: 'POST me/contacts',
+        contacts: 'me/contacts',
+      },
+      screen_hint: 'Le téléphone dessine le QR à partir de qr_payload. Le bouton « Ajouter aux contacts » enregistre la vCard renvoyée.',
+    },
+    {
+      key: 'contacts',
+      label: 'Mes contacts',
+      icon: 'ri-contacts-book-2-line',
+      route: 'me/contacts',
+      enabled: true,
+      endpoints: {
+        main: 'me/contacts',
+        lookup: 'me/contacts/lookup?code={qr}',
+        add: 'POST me/contacts',
+        update: 'PATCH me/contacts/{id}',
+        remove: 'DELETE me/contacts/{id}',
+        send_points: 'POST me/points/send',
+        my_qr: 'me/qr',
+      },
+      screen_hint: 'Bouton « Scanner » → GET me/contacts/lookup?code=… puis POST me/contacts. Depuis un contact, « Envoyer des points » → POST me/points/send.',
+    },
+    {
+      key: 'points_send',
+      label: 'Envoyer des points',
+      icon: 'ri-coins-line',
+      route: 'me/points/send',
+      enabled: true,
+      in_menu: false,
+      endpoints: {
+        main: 'POST me/points/send',
+        merchants: 'me/loyalty/merchants',
+        contacts: 'me/contacts',
+      },
+      screen_hint: 'Choisir le commerce (GET me/loyalty/merchants), le contact (GET me/contacts), les points et le message, puis POST me/points/send.',
+    },
+    {
+      key: 'my_applications',
+      label: 'Mes candidatures',
+      icon: 'ri-file-list-3-line',
+      route: 'me/missions/applications',
+      enabled: true,
+      in_menu: false,
+      screen_hint:
+        'Ouvert par la notification de type mission_candidature (target.screen = my_applications). Liste les candidatures réelles du compte ; une candidature « acceptee » demande la publication du contenu puis le lien de publication.',
+      endpoints: {
+        main: 'me/missions/applications',
+        notifications: 'me/notifications',
+        activity: 'me/activity',
+      },
+    },
+    {
+      key: 'chat',
+      label: 'Assistant IA',
+      icon: 'ri-robot-2-line',
+      route: 'chat/threads',
+      enabled: true,
+      endpoints: { threads: 'chat/threads', send: 'POST chat/threads/{id}/messages', ads: 'ads/serve' },
+    },
+  ];
+
+  // Menu officiel de l’application : ordre exact demandé, construit à partir
+  // des écrans réels — l’application n’invente donc aucune route.
+  const DASHBOARD_MENU_KEYS = [
+    'dashboard', 'messages', 'merchants', 'contacts', 'study', 'appstore', 'my_apps',
+    'store_balance', 'besoins', 'packs', 'closet', 'wardrobe', 'notes', 'documents',
+    'tasks', 'flashcards', 'study_ai',
+  ];
+  const dashboardMenu = DASHBOARD_MENU_KEYS.map((key, index) => {
+    const screen = screens.find((entry) => entry.key === key);
+    if (!screen) return null;
+    return {
+      position: index + 1,
+      key: screen.key,
+      label: screen.label,
+      icon: screen.icon,
+      route: screen.route,
+      enabled: screen.enabled,
+      reason: screen.reason || null,
+      endpoints: screen.endpoints,
+    };
+  }).filter(Boolean);
+
+  return json({
+    success: true,
+    data: {
+      account,
+      screens,
+      dashboard_menu: dashboardMenu,
+      dashboard_menu_total: dashboardMenu.length,
+      total: screens.length,
+      enabled: screens.filter((screen) => screen.enabled).length,
+    },
+    meta: {
+      version: API_VERSION,
+      source: 'zifek_navigation_items + appvendeur + appstore + product/tables métier',
+      rule: 'Chaque écran renvoie la route réelle à appeler. Un écran désactivé explique pourquoi (application non installée) et n’invente aucune donnée.',
+    },
+  });
+}
+
+/** GET me/messages — messagerie unifiée de l’application. */
+async function handleMessages(req, admin, url) {
+  const auth = await authenticate(req, admin);
+  if (auth.error) return auth.error;
+  const user = auth.user;
+  const limit = Math.min(Math.max(num(url.searchParams.get('limit')) ?? 30, 1), 100);
+
+  const [threads, unread, notifications] = await Promise.all([
+    recentThreads(admin, user, limit),
+    admin
+      .from('notifications')
+      .select('id', { count: 'exact', head: true })
+      .eq('user_id', Number(user.id))
+      .eq('is_read', 0)
+      .then((res) => res.count ?? 0, () => 0),
+    admin
+      .from('notifications')
+      .select('id, type, message, publication_id, is_read, created_at')
+      .eq('user_id', Number(user.id))
+      .order('created_at', { ascending: false })
+      .limit(limit)
+      .then((res) => res.data || [], () => []),
+  ]);
+
+  return json({
+    success: true,
+    data: {
+      conversations: threads.map((row) => ({
+        id: Number(row.id),
+        title: str(row.subject) || CHAT_DEFAULT_TITLE,
+        last_message_at: row.last_message_at ?? row.updated_at ?? null,
+        status: row.status ?? null,
+        endpoint: `chat/threads/${Number(row.id)}`,
+      })),
+      notifications: notifications.map((row) => ({
+        id: Number(row.id),
+        type: row.type ?? null,
+        message: row.message ?? null,
+        publication_id: row.publication_id == null ? null : Number(row.publication_id),
+        is_read: Number(row.is_read) === 1,
+        created_at: row.created_at ?? null,
+      })),
+      counts: { conversations: threads.length, unread_notifications: unread },
+      endpoints: {
+        open_thread: 'chat/threads/{id}',
+        send: 'POST chat/threads/{id}/messages',
+        mark_read: 'PATCH me/notifications',
+        private_conversations: 'me/conversations',
+        private_messages: 'me/conversations/{id}/messages',
+      },
+    },
+    meta: { version: API_VERSION, source: 'core_conversations + notifications', scope: 'compte' },
+  });
+}
+
+/* ══ CONVERSATIONS PRIVÉES ENTRE DEUX COMPTES ════════════════════
+ *
+ * Le site possède déjà une messagerie privée (table `messages`) : chaque
+ * ligne est un message d’un compte vers un autre (sender_id → receiver_id).
+ * Un fil est donc identifié par l’identifiant de l’interlocuteur, ce qui
+ * permet à l’application de rouvrir EXACTEMENT le même fil que le site.
+ *
+ *   GET  me/conversations                 → liste des fils
+ *   POST me/conversations                 → ouvrir le fil d’un contact
+ *   GET  me/conversations/{id}/messages   → messages du fil
+ *   POST me/conversations/{id}/messages   → texte et/ou pièce jointe
+ */
+
+/** Taille maximale d’une pièce jointe envoyée dans un message : 40 Mo. */
+const MAX_MESSAGE_ATTACHMENT_BYTES = 40 * 1024 * 1024;
+const MAX_MESSAGE_TEXT = 4000;
+
+/** Lien du fil privé côté site (navigateur intégré). */
+function messageUrlFor(peerId) {
+  return `/mon-compte/messages?user=${Number(peerId)}`;
+}
+
+function peerUserView(row) {
+  if (!row) return null;
+  return {
+    id: Number(row.id),
+    name: merchantDisplayName(row),
+    logo: row.image ?? null,
+    city: row.Ville ?? null,
+    phone: row.telephone ?? null,
+    email: row.email ?? null,
+  };
+}
+
+function privateMessageView(row, viewerId) {
+  const mine = Number(row.sender_id) === Number(viewerId);
+  return {
+    id: Number(row.id),
+    conversation_id: mine ? Number(row.receiver_id) : Number(row.sender_id),
+    sender_id: Number(row.sender_id),
+    receiver_id: Number(row.receiver_id),
+    direction: mine ? 'out' : 'in',
+    message: row.message ?? null,
+    is_read: Number(row.is_read ?? 0) === 1,
+    attachment: row.attachment_url
+      ? {
+        url: row.attachment_url,
+        name: row.attachment_name ?? null,
+        type: row.attachment_type ?? null,
+      }
+      : null,
+    created_at: row.created_at ?? null,
+  };
+}
+
+const PRIVATE_THREAD_FIELDS = 'id, sender_id, receiver_id, message, is_read, attachment_url, attachment_name, attachment_type, created_at';
+const PEER_FIELDS = 'id, name, nomcommerce, image, Ville, telephone, email';
+
+function privateThreadFilter(me, peerId) {
+  return `and(sender_id.eq.${me},receiver_id.eq.${peerId}),and(sender_id.eq.${peerId},receiver_id.eq.${me})`;
+}
+
+/** Retrouve l’interlocuteur (contact du carnet, identifiant, e-mail ou QR). */
+async function resolvePrivatePeer(admin, ownerId, body) {
+  const contactId = num(body.contact_id);
+  if (contactId != null && contactId > 0) {
+    const { data: contact } = await admin
+      .from('zifek_contacts')
+      .select('id, owner_id, contact_user_id, alias')
+      .eq('id', contactId)
+      .eq('owner_id', ownerId)
+      .maybeSingle();
+    if (!contact) return { error: 'Ce contact n’est pas dans votre carnet.', status: 404, code: 'contact_not_found' };
+    const { data: target } = await admin
+      .from('users')
+      .select(PEER_FIELDS)
+      .eq('id', Number(contact.contact_user_id))
+      .eq('active', 1)
+      .maybeSingle();
+    if (!target) return { error: 'Le compte de ce contact n’est plus actif.', status: 404, code: 'account_not_found' };
+    if (Number(target.id) === Number(ownerId)) {
+      return { error: 'Vous ne pouvez pas ouvrir une conversation avec vous-même.', status: 422, code: 'self_conversation' };
+    }
+    return { user: target, contact };
+  }
+
+  const parsed = parseZifekQr(str(body.qr) || str(body.code_qr) || str(body.raw));
+  const resolved = await resolveTransferReceiver(admin, {
+    receiver_user_id:
+      num(body.user_id) ?? num(body.contact_user_id) ?? num(body.receiver_user_id) ?? parsed.user_id,
+    receiver: str(body.receiver) || str(body.user_name),
+    receiver_email: str(body.email) || str(body.receiver_email),
+    receiver_code: str(body.code) || str(body.receiver_code) || parsed.code,
+  });
+  if (resolved.error) return { error: resolved.error, status: 422, code: 'invalid_peer' };
+  if (Number(resolved.user.id) === Number(ownerId)) {
+    return { error: 'Vous ne pouvez pas ouvrir une conversation avec vous-même.', status: 422, code: 'self_conversation' };
+  }
+  const { data: target } = await admin
+    .from('users')
+    .select(PEER_FIELDS)
+    .eq('id', Number(resolved.user.id))
+    .eq('active', 1)
+    .maybeSingle();
+  if (!target) return { error: 'Ce compte est introuvable ou désactivé.', status: 404, code: 'account_not_found' };
+  return { user: target, contact: null };
+}
+
+/** GET me/conversations — liste des fils privés du compte. */
+async function handleConversations(req, admin, url) {
+  const auth = await authenticate(req, admin);
+  if (auth.error) return auth.error;
+  const me = Number(auth.user.id);
+  const limit = Math.min(Math.max(num(url.searchParams.get('limit')) ?? 30, 1), 100);
+  const offset = Math.max(num(url.searchParams.get('offset')) ?? 0, 0);
+
+  const { data, error } = await admin
+    .from('messages')
+    .select(PRIVATE_THREAD_FIELDS)
+    .or(`sender_id.eq.${me},receiver_id.eq.${me}`)
+    .order('created_at', { ascending: false })
+    .limit(1000);
+  if (error) return fail(500, 'conversations_unavailable', 'Lecture des conversations impossible : ' + error.message);
+
+  const lastByPeer = new Map();
+  const unreadByPeer = new Map();
+  ((data || [])).forEach((row) => {
+    const sender = Number(row.sender_id);
+    const receiver = Number(row.receiver_id);
+    const peer = sender === me ? receiver : sender;
+    if (!Number.isFinite(peer) || peer <= 0 || peer === me) return;
+    if (!lastByPeer.has(peer)) lastByPeer.set(peer, row);
+    if (receiver === me && Number(row.is_read ?? 0) === 0) {
+      unreadByPeer.set(peer, Number(unreadByPeer.get(peer) || 0) + 1);
+    }
+  });
+
+  const peerIds = [...lastByPeer.keys()];
+  const users = await usersByIds(admin, peerIds);
+  const all = peerIds
+    .map((peerId) => {
+      const last = lastByPeer.get(peerId) || null;
+      return {
+        conversation_id: Number(peerId),
+        message_url: messageUrlFor(peerId),
+        peer: peerUserView(users.get(Number(peerId))),
+        last_message: last ? privateMessageView(last, me) : null,
+        unread: Number(unreadByPeer.get(peerId) || 0),
+        endpoints: {
+          messages: `me/conversations/${Number(peerId)}/messages`,
+          send: `POST me/conversations/${Number(peerId)}/messages`,
+          add_contact: 'POST me/contacts',
+        },
+      };
+    })
+    .sort((a, b) => {
+      const da = a.last_message && a.last_message.created_at ? new Date(String(a.last_message.created_at)).getTime() : 0;
+      const db = b.last_message && b.last_message.created_at ? new Date(String(b.last_message.created_at)).getTime() : 0;
+      return db - da;
+    });
+
+  const conversations = all.slice(offset, offset + limit);
+  return json({
+    success: true,
+    data: {
+      conversations,
+      total: all.length,
+      unread_total: conversations.reduce((sum, row) => sum + row.unread, 0),
+      endpoints: {
+        open: 'POST me/conversations',
+        messages: 'me/conversations/{id}/messages',
+        send: 'POST me/conversations/{id}/messages',
+        send_points: 'POST me/points/send',
+        contacts: 'me/contacts',
+      },
+    },
+    meta: {
+      version: API_VERSION,
+      source: 'messages + users',
+      rule: 'conversation_id = identifiant du compte interlocuteur : le fil est la paire de comptes, identique à celui du site.',
+    },
+  });
+}
+
+/** POST me/conversations — ouvre (ou retrouve) le fil d’un contact. */
+async function handleOpenConversation(req, admin) {
+  const auth = await authenticate(req, admin);
+  if (auth.error) return auth.error;
+  const me = Number(auth.user.id);
+  const body = (await req.json().catch(() => undefined)) || {};
+
+  const resolved = await resolvePrivatePeer(admin, me, body);
+  if (resolved.error) return fail(resolved.status || 422, resolved.code || 'invalid_peer', resolved.error);
+  const peerId = Number(resolved.user.id);
+
+  const { count } = await admin
+    .from('messages')
+    .select('id', { count: 'exact', head: true })
+    .or(privateThreadFilter(me, peerId));
+
+  return json({
+    success: true,
+    data: {
+      conversation_id: peerId,
+      message_url: messageUrlFor(peerId),
+      peer: peerUserView(resolved.user),
+      contact_id: resolved.contact ? Number(resolved.contact.id) : null,
+      messages_count: count ?? 0,
+      endpoints: {
+        messages: `me/conversations/${peerId}/messages`,
+        send: `POST me/conversations/${peerId}/messages`,
+      },
+    },
+    meta: {
+      version: API_VERSION,
+      source: 'messages + users + zifek_contacts',
+      rule: 'Le fil existe dès le premier message : cette route ne crée aucune ligne vide, elle renvoie son identifiant.',
+    },
+  });
+}
+
+/** GET me/conversations/{id}/messages — messages du fil + lecture. */
+async function handleConversationMessages(req, admin, url, rawPeerId) {
+  const auth = await authenticate(req, admin);
+  if (auth.error) return auth.error;
+  const me = Number(auth.user.id);
+  const peerId = num(rawPeerId);
+  if (peerId == null || peerId <= 0) return fail(422, 'invalid_conversation', 'Identifiant de conversation invalide.');
+  if (peerId === me) return fail(422, 'self_conversation', 'Vous ne pouvez pas ouvrir une conversation avec vous-même.');
+
+  const { data: peerRow } = await admin.from('users').select(PEER_FIELDS).eq('id', peerId).maybeSingle();
+  if (!peerRow) return fail(404, 'account_not_found', 'Ce compte n’existe pas.');
+
+  const limit = Math.min(Math.max(num(url.searchParams.get('limit')) ?? 50, 1), 100);
+  const offset = Math.max(num(url.searchParams.get('offset')) ?? 0, 0);
+
+  const { data, error } = await admin
+    .from('messages')
+    .select(PRIVATE_THREAD_FIELDS)
+    .or(privateThreadFilter(me, peerId))
+    .order('created_at', { ascending: false })
+    .range(offset, offset + limit - 1);
+  if (error) return fail(500, 'conversation_unavailable', 'Lecture de la conversation impossible : ' + error.message);
+
+  await admin
+    .from('messages')
+    .update({ is_read: 1 })
+    .eq('receiver_id', me)
+    .eq('sender_id', peerId)
+    .eq('is_read', 0);
+
+  const messages = ((data || [])).slice().reverse().map((row) => privateMessageView(row, me));
+
+  return json({
+    success: true,
+    data: {
+      conversation_id: peerId,
+      message_url: messageUrlFor(peerId),
+      peer: peerUserView(peerRow),
+      messages,
+      returned: messages.length,
+      limit,
+      offset,
+      max_attachment_bytes: MAX_MESSAGE_ATTACHMENT_BYTES,
+      endpoints: {
+        send: `POST me/conversations/${peerId}/messages`,
+        list: 'me/conversations',
+        upload: 'POST me/files',
+      },
+    },
+    meta: {
+      version: API_VERSION,
+      source: 'messages + users',
+      rule: 'Les messages reçus sont marqués lus après lecture ; l’application n’écrit jamais is_read elle-même.',
+    },
+  });
+}
+
+/** POST me/conversations/{id}/messages — texte et/ou pièce jointe (40 Mo). */
+async function handleSendConversationMessage(req, admin, rawPeerId) {
+  const auth = await authenticate(req, admin);
+  if (auth.error) return auth.error;
+  const user = auth.user;
+  const me = Number(user.id);
+  const peerId = num(rawPeerId);
+  if (peerId == null || peerId <= 0) return fail(422, 'invalid_conversation', 'Identifiant de conversation invalide.');
+  if (peerId === me) return fail(422, 'self_conversation', 'Vous ne pouvez pas vous écrire à vous-même.');
+
+  const { data: peerRow } = await admin.from('users').select(PEER_FIELDS).eq('id', peerId).eq('active', 1).maybeSingle();
+  if (!peerRow) return fail(404, 'account_not_found', 'Ce compte n’existe pas ou n’est plus actif.');
+
+  const body = (await req.json().catch(() => undefined)) || {};
+  const text = str(body.message) || str(body.text) || str(body.body);
+  if (text.length > MAX_MESSAGE_TEXT) {
+    return fail(422, 'message_too_long', `Le message ne doit pas dépasser ${MAX_MESSAGE_TEXT} caractères.`);
+  }
+  const attachment = body.attachment && typeof body.attachment === 'object' ? body.attachment : {};
+  const rawData =
+    str(body.base64) || str(body.dataUrl) || str(body.data_url) || str(attachment.base64) || str(attachment.data);
+  const existingUrl = str(body.attachment_url) || str(attachment.url);
+  const filename =
+    str(body.filename) || str(body.file_name) || str(attachment.name) || str(attachment.filename);
+
+  if (!text && !rawData && !existingUrl) {
+    return fail(422, 'empty_message', 'Écrivez un message ou joignez un fichier.');
+  }
+
+  let attachmentUrl = null;
+  let attachmentName = null;
+  let attachmentType = null;
+  if (rawData) {
+    if (!filename) return fail(422, 'missing_filename', 'Le nom du fichier joint est obligatoire (avec son extension).');
+    const stored = await storePhoneFile(user, rawData, filename, 'messages', MAX_MESSAGE_ATTACHMENT_BYTES);
+    if (stored.error) return fail(413, 'attachment_rejected', stored.error);
+    attachmentUrl = stored.url;
+    attachmentName = filename;
+    attachmentType = stored.contentType;
+  } else if (existingUrl) {
+    attachmentUrl = existingUrl;
+    attachmentName = filename || null;
+    attachmentType = str(body.attachment_type) || str(attachment.type) || null;
+  }
+
+  const bodyText = text || (filename ? `Pièce jointe : ${filename}` : 'Pièce jointe');
+  const { data: created, error } = await admin
+    .from('messages')
+    .insert({
+      sender_id: me,
+      receiver_id: peerId,
+      message: bodyText.slice(0, MAX_MESSAGE_TEXT),
+      is_read: 0,
+      attachment_url: attachmentUrl,
+      attachment_name: attachmentName,
+      attachment_type: attachmentType,
+    })
+    .select(PRIVATE_THREAD_FIELDS);
+
+  if (error || !created || created.length === 0) {
+    return fail(500, 'message_failed', 'Envoi du message impossible : ' + ((error && error.message) || 'erreur inconnue'));
+  }
+
+  try {
+    await admin.from('notifications').insert({
+      user_id: peerId,
+      sender_id: me,
+      publication_id: me,
+      type: 'message',
+      message: `${merchantDisplayName(user) || 'Un contact Zifek'} vous a écrit : ${bodyText}`.slice(0, 480),
+      is_read: 0,
+    });
+  } catch {
+    /* la cloche est best-effort : le message est déjà enregistré */
+  }
+
+  return json({
+    success: true,
+    data: {
+      conversation_id: peerId,
+      message_url: messageUrlFor(peerId),
+      message: privateMessageView(created[0], me),
+      peer: peerUserView(peerRow),
+      max_attachment_bytes: MAX_MESSAGE_ATTACHMENT_BYTES,
+      endpoints: {
+        messages: `me/conversations/${peerId}/messages`,
+        list: 'me/conversations',
+      },
+    },
+    meta: {
+      version: API_VERSION,
+      source: 'messages + product-media',
+      rule: 'Le fichier joint est écrit dans le stockage média (40 Mo maximum) et l’URL HTTPS renvoyée est celle de la pièce jointe.',
+    },
+  }, 201);
+}
+
+/** GET me/study — espace d’étude : volumes réels par application. */
+async function handleStudySpace(req, admin) {
+  const auth = await authenticate(req, admin);
+  if (auth.error) return auth.error;
+  const user = auth.user;
+  const userId = Number(user.id);
+
+  const [apps, portal] = await Promise.all([
+    navigationItemsFor(admin, user.typecompte),
+    admin
+      .from('zifek_app_user_data')
+      .select('app_slug, collection, updated_at')
+      .eq('user_id', userId)
+      .order('updated_at', { ascending: false })
+      .limit(500)
+      .then((res) => res.data || [], () => []),
+  ]);
+
+  const appSlugs = new Set(
+    apps.filter((item) => item.kind === 'app' && item.app_slug).map((item) => item.app_slug),
+  );
+  const counts = new Map();
+  const lastByApp = new Map();
+  portal.forEach((row) => {
+    const slug = str(row.app_slug);
+    if (!slug) return;
+    counts.set(slug, (counts.get(slug) || 0) + 1);
+    if (!lastByApp.has(slug)) lastByApp.set(slug, row.updated_at ?? null);
+  });
+
+  const documents = await admin
+    .from('documents')
+    .select('id', { count: 'exact', head: true })
+    .eq('user_id', String(userId))
+    .then((res) => res.count ?? 0, () => 0);
+
+  const formations = await admin
+    .from('formations')
+    .select('id, titre, description, product_image')
+    .limit(6)
+    .then((res) => res.data || [], () => []);
+
+  return json({
+    success: true,
+    data: {
+      apps: [...appSlugs].map((slug) => ({
+        slug,
+        records: counts.get(slug) || 0,
+        last_activity: lastByApp.get(slug) || null,
+        endpoint: `apps/${slug}/data`,
+      })),
+      documents: { total: documents, endpoint: 'me/documents' },
+      formations: formations.map((row) => ({
+        id: Number(row.id),
+        titre: row.titre ?? null,
+        description: stripHtml(row.description) || null,
+        image: row.product_image ?? null,
+      })),
+      endpoints: {
+        study_ai: 'POST me/study-ai',
+        notes: 'apps/{slug}/data',
+        flashcards: 'apps/{slug}/data',
+        tasks: 'apps/{slug}/data',
+      },
+    },
+    meta: {
+      version: API_VERSION,
+      source: 'zifek_app_user_data + documents + formations',
+      scope: 'compte',
+      rule: 'Les volumes affichés sont ceux réellement stockés pour ce compte. Aucun score ni progression inventés.',
+    },
+  });
+}
+
+/** POST me/study-ai — relais vers le moteur d’étude du site. */
+async function handleStudyAi(req, admin) {
+  const auth = await authenticate(req, admin);
+  if (auth.error) return auth.error;
+  const body = (await req.json().catch(() => undefined)) || {};
+
+  const base = str(Deno.env.get('SUPABASE_URL')).replace(/\/+$/, '');
+  const key = str(Deno.env.get('SUPABASE_SERVICE_ROLE_KEY'));
+  if (!base || !key) return fail(500, 'backend_not_configured', 'Le backend Zifek n’est pas configuré.');
+
+  let response = null;
+  try {
+    response = await fetch(base + '/functions/v1/zifek-study-ai', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key, apikey: key },
+      body: JSON.stringify({ ...body, user_id: Number(auth.user.id) }),
+    });
+  } catch {
+    return fail(502, 'study_ai_unreachable', 'Le moteur d’étude est momentanément injoignable. Réessayez.');
+  }
+
+  const payload = await response.json().catch(() => null);
+  if (!response.ok || !payload) {
+    const message = payload && (payload.error || payload.message) ? String(payload.error || payload.message) : 'La réponse du moteur d’étude est inexploitable.';
+    return fail(response.status === 200 ? 502 : response.status, 'study_ai_failed', message);
+  }
+  return json({
+    success: true,
+    data: payload,
+    meta: { version: API_VERSION, source: 'zifek-study-ai', scope: 'compte' },
+  });
+}
+
+/* ══ POINTS DE FIDÉLITÉ ══════════════════════════════════════════
+ *
+ * Le registre officiel est `pointtransactions` (type earn | redeem |
+ * transfer). `pointfidelite` n’est qu’un cache de solde par commerce.
+ *
+ * RÈGLES APPLIQUÉES (aucune n’est décidée par le téléphone) :
+ *   • gain    : à chaque commande, floor(montant payé × points_per_currency) ;
+ *   • usage   : remise sur une commande, revérifiée côté serveur ;
+ *   • taux    : valeur d’un point en devise (redeem_rate) ;
+ *   • minimum : seuil de points pour utiliser la remise ;
+ *   • plafond : la remise ne dépasse jamais 50 % du panier.
+ * Chaque commerce peut régler `loyalty_settings` ; à défaut, les valeurs
+ * par défaut ci-dessous s’appliquent.
+ */
+
+const LOYALTY_DEFAULTS = {
+  points_per_currency: 1,
+  redeem_rate: 0.01,
+  min_redeem_points: 100,
+  max_redeem_percent: 50,
+};
+
+function loyaltyMoney(value) {
+  return Math.round((Number(value) || 0) * 100) / 100;
+}
+
+/** Réglages réels de chaque commerce (Map idcommerce → règle). */
+async function loyaltySettingsFor(admin, commerceIds) {
+  const ids = [...new Set((commerceIds || []).map(Number).filter((id) => Number.isFinite(id) && id > 0))];
+  const map = new Map();
+  if (ids.length === 0) return map;
+  const { data } = await admin
+    .from('loyalty_settings')
+    .select('idcommerce, enabled, points_per_currency, redeem_rate, welcome_points')
+    .in('idcommerce', ids);
+  ((data || [])).forEach((row) => {
+    const pointsPerCurrency = Number(row.points_per_currency);
+    const redeemRate = Number(row.redeem_rate);
+    map.set(Number(row.idcommerce), {
+      enabled: row.enabled !== false,
+      points_per_currency: Number.isFinite(pointsPerCurrency) && pointsPerCurrency > 0 ? pointsPerCurrency : LOYALTY_DEFAULTS.points_per_currency,
+      redeem_rate: Number.isFinite(redeemRate) && redeemRate > 0 ? redeemRate : LOYALTY_DEFAULTS.redeem_rate,
+      welcome_points: Number(row.welcome_points ?? 0) || 0,
+    });
+  });
+  return map;
+}
+
+/** Règle effective d’un commerce (ou valeurs par défaut). */
+function loyaltyRuleFor(settingsRow) {
+  const row = settingsRow || {};
+  return {
+    enabled: row.enabled !== false,
+    points_per_currency: row.points_per_currency || LOYALTY_DEFAULTS.points_per_currency,
+    redeem_rate: row.redeem_rate || LOYALTY_DEFAULTS.redeem_rate,
+    min_redeem_points: LOYALTY_DEFAULTS.min_redeem_points,
+    max_redeem_percent: LOYALTY_DEFAULTS.max_redeem_percent,
+  };
+}
+
+/** Mouvements réels du compte, du plus récent au plus ancien. */
+async function loyaltyLedger(admin, userId, limit) {
+  const max = Math.min(Math.max(Number(limit) || 1000, 1), 2000);
+  const { data } = await admin
+    .from('pointtransactions')
+    .select('id, idcommerce, type, points, description, created_at')
+    .eq('user_id', Number(userId))
+    .order('created_at', { ascending: false })
+    .limit(max);
+  return data || [];
+}
+
+/** Solde par commerce, calculé depuis le registre (jamais estimé). */
+async function loyaltyBalanceByCommerce(admin, userId) {
+  const rows = await loyaltyLedger(admin, userId, 2000);
+  const by = new Map();
+  rows.forEach((row) => {
+    const key = Number(row.idcommerce) || 0;
+    const points = Math.abs(Number(row.points) || 0);
+    const type = String(row.type || '').toLowerCase();
+    const current = by.get(key) || 0;
+    if (type === 'earn') by.set(key, current + points);
+    else if (type === 'redeem' || type === 'transfer') by.set(key, current - points);
+    else by.set(key, current);
+  });
+
+  // Ancien solde agrégé (écrit avant l’existence du registre) : utilisé
+  // uniquement si le compte n’a encore aucun mouvement.
+  if (rows.length === 0) {
+    const { data } = await admin
+      .from('pointfidelite')
+      .select('idcommerce, nombre')
+      .eq('iduser', Number(userId));
+    ((data || [])).forEach((row) => {
+      const value = Number(String(row.nombre ?? '0').replace(',', '.'));
+      const key = Number(row.idcommerce) || 0;
+      by.set(key, (by.get(key) || 0) + Math.max(0, Math.round(Number.isFinite(value) ? value : 0)));
+    });
+  }
+  return by;
+}
+
+/** Total de points réellement disponibles pour le compte. */
+async function loyaltyPointsTotal(admin, userId) {
+  const balances = await loyaltyBalanceByCommerce(admin, userId);
+  let total = 0;
+  balances.forEach((value) => {
+    total += Math.max(0, Math.floor(value));
+  });
+  return total;
+}
+
+/** Cache de solde par commerce : ne doit jamais bloquer une opération. */
+async function syncLoyaltyCache(admin, userId, commerceId, total, raison) {
+  try {
+    const { data: existing } = await admin
+      .from('pointfidelite')
+      .select('id')
+      .eq('idcommerce', Number(commerceId) || 0)
+      .eq('iduser', Number(userId))
+      .order('id', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    const date = new Date().toISOString();
+    const label = String(raison || 'Mise à jour des points').slice(0, 200);
+    if (existing && existing.id) {
+      await admin
+        .from('pointfidelite')
+        .update({ nombre: String(Math.max(0, Math.floor(total))), date, raison: label })
+        .eq('id', existing.id);
+      return;
+    }
+    await admin.from('pointfidelite').insert({
+      iduser: Number(userId),
+      idcommerce: Number(commerceId) || 0,
+      nombre: String(Math.max(0, Math.floor(total))),
+      totalttc: 0,
+      idcommande: 0,
+      typepoint: 1,
+      date,
+      raison: label,
+    });
+  } catch {
+    /* cache best-effort : le registre reste la source de vérité */
+  }
+}
+
+/** Notification du client sur ses points (cloche de l’application). */
+async function notifyLoyalty(admin, userId, message) {
+  if (!message) return;
+  try {
+    await admin.from('notifications').insert({
+      user_id: Number(userId),
+      sender_id: 0,
+      publication_id: 0,
+      type: 'loyalty_points',
+      message: String(message).slice(0, 250),
+      is_read: 0,
+    });
+  } catch {
+    /* notification best-effort */
+  }
+}
+
+/** Écrit un mouvement réel dans le registre, puis met le cache à jour. */
+async function recordLoyaltyMovement(admin, input) {
+  const userId = Number(input.userId);
+  const commerceId = Number(input.commerceId) || 0;
+  const points = Math.floor(Number(input.points) || 0);
+  const type = ['earn', 'redeem', 'transfer'].includes(String(input.type)) ? String(input.type) : 'earn';
+  if (!Number.isFinite(userId) || userId <= 0 || points <= 0) return false;
+
+  const { error } = await admin.from('pointtransactions').insert({
+    user_id: userId,
+    idcommerce: commerceId,
+    type,
+    points,
+    description: String(input.description || '').slice(0, 200),
+  });
+  if (error) return false;
+
+  try {
+    const balances = await loyaltyBalanceByCommerce(admin, userId);
+    await syncLoyaltyCache(admin, userId, commerceId, Math.max(0, balances.get(commerceId) || 0), input.description);
+  } catch {
+    /* cache best-effort */
+  }
+  return true;
+}
+
+/**
+ * Prépare l’usage des points pour une commande : montant réellement
+ * disponible, plafond, minimum, remise exacte. Aucune écriture ici.
+ */
+async function loyaltyPlanForOrder(admin, user, groups, requestedPoints, currency) {
+  const userId = Number(user.id);
+  const sellerIds = [...groups.keys()].map(Number).filter((id) => Number.isFinite(id) && id > 0);
+  const grossTotal = loyaltyMoney(
+    [...groups.values()].reduce(
+      (sum, group) => sum + group.reduce((inner, line) => inner + Number(line.subtotal || 0), 0),
+      0,
+    ),
+  );
+  const singleSeller = groups.size === 1 ? sellerIds[0] ?? null : null;
+  const settings = await loyaltySettingsFor(admin, sellerIds);
+  const balances = await loyaltyBalanceByCommerce(admin, userId);
+  const rule = loyaltyRuleFor(singleSeller != null ? settings.get(singleSeller) : null);
+
+  const available = singleSeller != null ? Math.max(0, Math.floor(balances.get(singleSeller) || 0)) : 0;
+  const maxDiscount = loyaltyMoney(grossTotal * (rule.max_redeem_percent / 100));
+  const maxPoints = rule.redeem_rate > 0 ? Math.floor(maxDiscount / rule.redeem_rate) : 0;
+  const usable = Math.max(0, Math.min(available, maxPoints));
+  const requested = Math.max(0, Math.floor(Number(requestedPoints) || 0));
+  const applied = Math.min(requested, usable);
+  const discount = loyaltyMoney(applied * rule.redeem_rate);
+
+  const preview = {
+    enabled: rule.enabled,
+    single_seller: groups.size === 1,
+    currency: currency,
+    points_per_currency: rule.points_per_currency,
+    redeem_rate: rule.redeem_rate,
+    min_redeem_points: rule.min_redeem_points,
+    max_redeem_percent: rule.max_redeem_percent,
+    available_points: available,
+    usable_points: usable,
+    requested_points: applied,
+    discount: discount,
+    discount_label: priceLabel(discount, currency),
+    max_discount: maxDiscount,
+    max_discount_label: priceLabel(maxDiscount, currency),
+    total_before: grossTotal,
+    total_after: loyaltyMoney(Math.max(0, grossTotal - discount)),
+    earned_points: rule.enabled ? Math.floor(loyaltyMoney(Math.max(0, grossTotal - discount)) * rule.points_per_currency) : 0,
+    rule: 'La remise fidélité est calculée et vérifiée côté serveur. Un point vaut ' + rule.redeem_rate + ' ' + currency + '.',
+  };
+
+  const base = { plan: { points_used: 0, discount: 0, commerce_id: singleSeller, rule, settings }, preview: preview, error: null };
+
+  if (requested <= 0) return base;
+  if (!rule.enabled) return { ...base, error: 'Le programme de fidélité de cette boutique est désactivé.' };
+  if (groups.size !== 1) {
+    return { ...base, error: 'Les points de fidélité s’utilisent sur une commande d’une seule boutique. Validez les boutiques séparément pour en profiter.' };
+  }
+  if (requested < rule.min_redeem_points) {
+    return { ...base, error: `Utilisez au moins ${rule.min_redeem_points} points sur cette commande.` };
+  }
+  if (requested > usable) {
+    return { ...base, error: `Vous pouvez utiliser au maximum ${usable} points sur cette commande (${priceLabel(maxDiscount, currency)} de remise).` };
+  }
+
+  return {
+    plan: { points_used: applied, discount, commerce_id: singleSeller, rule, settings },
+    preview: { ...preview, requested_points: applied, discount, discount_label: priceLabel(discount, currency), total_after: loyaltyMoney(Math.max(0, grossTotal - discount)), earned_points: Math.floor(loyaltyMoney(Math.max(0, grossTotal - discount)) * rule.points_per_currency) },
+    error: null,
+  };
+}
+
+/**
+ * Après création réelle de la commande : consomme les points utilisés puis
+ * attribue les points gagnés selon le montant effectivement payé.
+ */
+async function settleOrderLoyalty(admin, user, opts) {
+  const userId = Number(user.id);
+  const result = { points_used: 0, discount: 0, points_earned: 0, balance: null };
+  try {
+    if (opts.plan && opts.plan.points_used > 0) {
+      const done = await recordLoyaltyMovement(admin, {
+        userId,
+        commerceId: opts.plan.commerce_id,
+        type: 'redeem',
+        points: opts.plan.points_used,
+        description: `Points utilisés sur la commande #${opts.orderId}`,
+      });
+      if (done) {
+        result.points_used = opts.plan.points_used;
+        result.discount = opts.plan.discount;
+      }
+    }
+
+    const settingsMap = (opts.plan && opts.plan.settings) || new Map();
+    const rule = loyaltyRuleFor(settingsMap.get(Number(opts.sellerId)));
+    if (rule.enabled && !opts.deferEarn) {
+      const earned = Math.floor(loyaltyMoney(opts.netTotal) * rule.points_per_currency);
+      if (earned > 0) {
+        const done = await recordLoyaltyMovement(admin, {
+          userId,
+          commerceId: Number(opts.sellerId) || 0,
+          type: 'earn',
+          points: earned,
+          description: `Commande #${opts.orderId} (${loyaltyMoney(opts.netTotal)} ${opts.currency})`,
+        });
+        if (done) {
+          result.points_earned = earned;
+          await notifyLoyalty(admin, userId, `+${earned} points de fidélité (commande #${opts.orderId})`);
+        }
+      }
+    }
+
+    result.balance = await loyaltyPointsTotal(admin, userId);
+  } catch {
+    /* les points ne doivent jamais faire échouer une commande déjà créée */
+  }
+  return result;
+}
+
+/** GET me/loyalty — situation complète des points du compte. */
+async function handleLoyalty(req, admin) {
+  const auth = await authenticate(req, admin);
+  if (auth.error) return auth.error;
+  const user = auth.user;
+  const userId = Number(user.id);
+  const currency = user.monaie || 'MAD';
+
+  const balances = await loyaltyBalanceByCommerce(admin, userId);
+  const commerceIds = [...balances.keys()].map(Number).filter((id) => Number.isFinite(id) && id > 0);
+  const settings = await loyaltySettingsFor(admin, commerceIds);
+
+  const names = new Map();
+  if (commerceIds.length > 0) {
+    const { data } = await admin.from('users').select('id, name, nomcommerce').in('id', commerceIds);
+    ((data || [])).forEach((row) => names.set(Number(row.id), row.nomcommerce || row.name || `Boutique #${row.id}`));
+  }
+
+  const ledger = await loyaltyLedger(admin, userId, 2000);
+  let earned = 0;
+  let redeemed = 0;
+  let transferred = 0;
+  ledger.forEach((row) => {
+    const points = Math.abs(Number(row.points) || 0);
+    const type = String(row.type || '').toLowerCase();
+    if (type === 'earn') earned += points;
+    else if (type === 'redeem') redeemed += points;
+    else if (type === 'transfer') transferred += points;
+  });
+
+  let totalPoints = 0;
+  const byCommerce = [...balances.entries()]
+    .map(([id, value]) => {
+      const points = Math.max(0, Math.floor(value));
+      totalPoints += points;
+      const rule = loyaltyRuleFor(Number(id) > 0 ? settings.get(Number(id)) : null);
+      const worth = loyaltyMoney(points * rule.redeem_rate);
+      return {
+        commerce_id: Number(id) > 0 ? Number(id) : null,
+        name: Number(id) > 0 ? names.get(Number(id)) || null : 'Plateforme Zifek',
+        points,
+        enabled: rule.enabled,
+        redeem_rate: rule.redeem_rate,
+        points_per_currency: rule.points_per_currency,
+        value: worth,
+        value_label: priceLabel(worth, currency),
+      };
+    })
+    .sort((a, b) => b.points - a.points);
+
+  const worth = loyaltyMoney(totalPoints * LOYALTY_DEFAULTS.redeem_rate);
+  return json({
+    success: true,
+    data: {
+      currency,
+      points: {
+        total: totalPoints,
+        earned,
+        redeemed,
+        transferred,
+        value: worth,
+        value_label: priceLabel(worth, currency),
+      },
+      rules: {
+        points_per_currency: LOYALTY_DEFAULTS.points_per_currency,
+        redeem_rate: LOYALTY_DEFAULTS.redeem_rate,
+        min_redeem_points: LOYALTY_DEFAULTS.min_redeem_points,
+        max_redeem_percent: LOYALTY_DEFAULTS.max_redeem_percent,
+        explanation: 'Chaque commande rapporte 1 point par unité payée ; 1 point vaut ' + LOYALTY_DEFAULTS.redeem_rate + ' ' + currency + ' de remise. Remise maximale : 50 % du panier, à partir de 100 points.',
+      },
+      by_commerce: byCommerce,
+      merchants: byCommerce.length,
+      how_to_use: {
+        step_1: 'POST me/orders/quote avec { items, loyalty_points } pour voir la remise exacte.',
+        step_2: 'POST me/orders avec le même loyalty_points : le serveur revérifie le solde et applique la remise.',
+        rule: 'Les points s’utilisent sur une commande d’une seule boutique. Le solde n’est jamais calculé par l’application.',
+      },
+      endpoints: {
+        history: 'me/loyalty/history',
+        balance: 'me/store-balance',
+        quote: 'POST me/orders/quote',
+        order: 'POST me/orders',
+      },
+    },
+    meta: {
+      version: API_VERSION,
+      source: 'pointtransactions + loyalty_settings',
+      scope: 'compte',
+      rule: 'Le solde affiché est la somme réelle du registre des mouvements. Aucun point n’est inventé ni estimé.',
+    },
+  });
+}
+
+/** GET me/loyalty/history — mouvements de points du compte. */
+async function handleLoyaltyHistory(req, admin, url) {
+  const auth = await authenticate(req, admin);
+  if (auth.error) return auth.error;
+  const userId = Number(auth.user.id);
+  const limit = Math.min(Math.max(num(url.searchParams.get('limit')) ?? 50, 1), 100);
+  const offset = Math.max(num(url.searchParams.get('offset')) ?? 0, 0);
+
+  const { data, error } = await admin
+    .from('pointtransactions')
+    .select('id, idcommerce, type, points, description, created_at')
+    .eq('user_id', userId)
+    .order('created_at', { ascending: false })
+    .range(offset, offset + limit - 1);
+  if (error) return fail(500, 'loyalty_unavailable', 'Lecture des points impossible : ' + error.message);
+
+  const commerceIds = [...new Set(((data || [])).map((row) => Number(row.idcommerce)).filter((id) => Number.isFinite(id) && id > 0))];
+  const names = new Map();
+  if (commerceIds.length > 0) {
+    const { data: sellers } = await admin.from('users').select('id, name, nomcommerce').in('id', commerceIds);
+    ((sellers || [])).forEach((row) => names.set(Number(row.id), row.nomcommerce || row.name || null));
+  }
+
+  const total = await loyaltyPointsTotal(admin, userId);
+  return json({
+    success: true,
+    data: {
+      movements: ((data || [])).map((row) => {
+        const type = String(row.type || '').toLowerCase();
+        const points = Math.abs(Number(row.points) || 0);
+        return {
+          id: Number(row.id),
+          commerce_id: row.idcommerce == null ? null : Number(row.idcommerce),
+          merchant: row.idcommerce == null ? null : names.get(Number(row.idcommerce)) || null,
+          type,
+          direction: type === 'earn' ? 'in' : 'out',
+          points,
+          label: row.description ?? null,
+          date: row.created_at ?? null,
+        };
+      }),
+      balance: total,
+      pagination: { limit, offset, returned: ((data || [])).length },
+      endpoints: { loyalty: 'me/loyalty', balance: 'me/store-balance' },
+    },
+    meta: { version: API_VERSION, source: 'pointtransactions', scope: 'compte' },
+  });
+}
+
+/** GET me/store-balance — solde magasin + derniers mouvements. */
+async function handleStoreBalance(req, admin) {
+  const auth = await authenticate(req, admin);
+  if (auth.error) return auth.error;
+  const user = auth.user;
+  const userId = Number(user.id);
+
+  const [walletRow, soldeRow, transfers, loyaltyPoints] = await Promise.all([
+    admin.from('wallet').select('id, solde, id_user').eq('id_user', String(userId)).maybeSingle().then((r) => r.data || null, () => null),
+    admin.from('solde').select('id, montant, id_user').eq('id_user', userId).maybeSingle().then((r) => r.data || null, () => null),
+    admin
+      .from('transfertwallet')
+      .select('id, id_sender, id_receiver, somme, cashback, date')
+      .or(`id_sender.eq.${userId},id_receiver.eq.${userId}`)
+      .order('date', { ascending: false })
+      .limit(20)
+      .then((r) => r.data || [], () => []),
+    loyaltyPointsTotal(admin, userId).then((value) => value, () => 0),
+  ]);
+
+  const walletBalance = walletRow ? Number(walletRow.solde) : null;
+  const accountBalance = Number(user.solde ?? 0);
+  const soldeTable = soldeRow ? Number(soldeRow.montant) : null;
+
+  return json({
+    success: true,
+    data: {
+      currency: user.monaie || 'MAD',
+      balance: {
+        wallet: Number.isFinite(walletBalance) ? walletBalance : accountBalance,
+        account: accountBalance,
+        store: Number.isFinite(soldeTable) ? soldeTable : null,
+        label: priceLabel(Number.isFinite(walletBalance) ? walletBalance : accountBalance, user.monaie || 'MAD'),
+      },
+      loyalty_points: Number(loyaltyPoints || 0),
+      loyalty_value: loyaltyMoney(Number(loyaltyPoints || 0) * LOYALTY_DEFAULTS.redeem_rate),
+      loyalty_value_label: priceLabel(loyaltyMoney(Number(loyaltyPoints || 0) * LOYALTY_DEFAULTS.redeem_rate), user.monaie || 'MAD'),
+      movements: transfers.map((row) => ({
+        id: Number(row.id),
+        direction: Number(row.id_receiver) === userId ? 'in' : 'out',
+        amount: Number(row.somme) || 0,
+        amount_label: priceLabel(Number(row.somme) || 0, user.monaie || 'MAD'),
+        cashback: row.cashback == null ? null : Number(row.cashback),
+        date: row.date ?? null,
+      })),
+      endpoints: { summary: 'me/summary', orders: 'me/orders', loyalty: 'me/loyalty', loyalty_history: 'me/loyalty/history' },
+    },
+    meta: {
+      version: API_VERSION,
+      source: 'wallet + solde + transfertwallet + pointtransactions',
+      scope: 'compte',
+      rule: 'Le solde affiché est celui réellement enregistré pour ce compte, jamais un montant calculé par l’application.',
+    },
+  });
+}
+
+/** GET me/packs — packs réellement souscrits par le compte. */
+async function handlePacks(req, admin) {
+  const auth = await authenticate(req, admin);
+  if (auth.error) return auth.error;
+  const userId = Number(auth.user.id);
+
+  const { data: rows, error } = await admin
+    .from('user_packs')
+    .select('id, pack_id, date_debut, date_fin, statut')
+    .eq('user_id', userId)
+    .order('date_debut', { ascending: false })
+    .limit(50);
+  if (error) return fail(500, 'packs_unavailable', 'Lecture des packs impossible : ' + error.message);
+
+  const packIds = [...new Set(((rows || [])).map((row) => Number(row.pack_id)).filter((id) => Number.isFinite(id) && id > 0))];
+  const catalog = new Map();
+  if (packIds.length > 0) {
+    const { data: packs } = await admin.from('package').select('*').in('id', packIds);
+    ((packs || [])).forEach((pack) => catalog.set(Number(pack.id), pack));
+  }
+
+  return json({
+    success: true,
+    data: {
+      packs: ((rows || [])).map((row) => {
+        const pack = catalog.get(Number(row.pack_id)) || {};
+        return {
+          id: Number(row.id),
+          pack_id: Number(row.pack_id),
+          name: pack.nom || pack.titre || pack.name || `Pack #${row.pack_id}`,
+          description: stripHtml(pack.description) || null,
+          image: pack.image || pack.photo || null,
+          price: pack.prix == null ? null : Number(pack.prix),
+          start: row.date_debut ?? null,
+          end: row.date_fin ?? null,
+          status: row.statut ?? null,
+          active: String(row.statut || '').toLowerCase() === 'actif' || String(row.statut || '').toLowerCase() === 'active',
+        };
+      }),
+      total: ((rows || [])).length,
+      endpoints: { subscription: 'me/summary', plans: 'reference/typecomptes' },
+    },
+    meta: { version: API_VERSION, source: 'user_packs + package', scope: 'compte' },
+  });
+}
+
+/** GET/POST me/besoins — besoins publiés par le compte. */
+async function handleBesoinsMobile(req, admin, url) {
+  const auth = await authenticate(req, admin);
+  if (auth.error) return auth.error;
+  const user = auth.user;
+  const userId = Number(user.id);
+
+  const besoinView = (row) => ({
+    id: Number(row.id),
+    title: row.titre ?? null,
+    description: stripHtml(row.description) || null,
+    category: row.categorie ?? null,
+    category_id: row.categorie_id == null ? null : Number(row.categorie_id),
+    city: row.ville ?? null,
+    country: row.pays ?? null,
+    budget: row.budget == null ? null : Number(row.budget),
+    budget_label: priceLabel(row.budget, row.monaie),
+    currency: row.monaie ?? null,
+    status: row.statut ?? null,
+    published_at: row.annonce_le ?? row.created_at ?? null,
+    author: row.auteur_nom ?? null,
+    mine: Number(row.user_id) === userId,
+  });
+
+  if (req.method === 'GET') {
+    const scope = str(url.searchParams.get('scope')) || 'mine';
+    const limit = Math.min(Math.max(num(url.searchParams.get('limit')) ?? 30, 1), 100);
+    const base = admin.from('besoins').select('*').order('created_at', { ascending: false }).limit(limit);
+    const request = scope === 'public' ? base.neq('user_id', userId) : base.eq('user_id', userId);
+    const { data, error } = await request;
+    if (error) return fail(500, 'besoins_unavailable', 'Lecture des besoins impossible : ' + error.message);
+    return json({
+      success: true,
+      data: { besoins: ((data || [])).map(besoinView), scope },
+      meta: { version: API_VERSION, source: 'besoins', scope: scope === 'public' ? 'public' : 'compte' },
+    });
+  }
+
+  const body = (await req.json().catch(() => undefined)) || {};
+  const titre = str(body.title) || str(body.titre);
+  if (!titre) return fail(422, 'missing_title', 'Le titre du besoin est obligatoire.');
+
+  const payload = {
+    user_id: userId,
+    auteur_nom: str(body.author) || user.name || user.nomcommerce || null,
+    titre,
+    description: str(body.description) || null,
+    categorie: str(body.category) || str(body.categorie) || null,
+    categorie_id: num(body.category_id),
+    ville: str(body.city) || str(body.ville) || user.Ville || null,
+    pays: str(body.country) || str(body.pays) || user.Pays || null,
+    budget: num(body.budget),
+    monaie: str(body.currency) || user.monaie || 'MAD',
+    statut: 'publie',
+    annonce_le: new Date().toISOString(),
+  };
+
+  const { data, error } = await admin.from('besoins').insert(payload).select('*');
+  if (error || !data || data.length === 0) {
+    return fail(500, 'besoin_create_failed', 'Publication du besoin impossible : ' + ((error && error.message) || 'erreur inconnue'));
+  }
+  return json({ success: true, data: { besoin: besoinView(data[0]) } }, 201);
+}
+
+/* ══ DRESSING & ARMOIRE ══════════════════════════════════════════ */
+
+function closetView(row) {
+  const photos = Array.isArray(row.photos) ? row.photos : [];
+  const first = photos.length > 0 ? photos[0] : null;
+  return {
+    id: Number(row.id),
+    name: row.name ?? null,
+    category: row.category ?? null,
+    description: stripHtml(row.description) || null,
+    brand: row.marque ?? null,
+    color: row.couleur ?? null,
+    size: row.taille ?? null,
+    occasion: row.occasion ?? null,
+    photos,
+    image: typeof first === 'string' ? first : first && first.url ? String(first.url) : null,
+    created_at: row.created_at ?? null,
+  };
+}
+
+/** GET/POST me/closet · PATCH/DELETE me/closet/{id} */
+async function handleCloset(req, admin, url, rawId) {
+  const auth = await authenticate(req, admin);
+  if (auth.error) return auth.error;
+  const userId = Number(auth.user.id);
+  const select = 'id, user_id, name, category, photos, description, marque, couleur, taille, occasion, created_at, updated_at';
+
+  if (req.method === 'GET') {
+    const limit = Math.min(Math.max(num(url.searchParams.get('limit')) ?? 60, 1), 200);
+    const { data, error } = await admin
+      .from('user_closet')
+      .select(select)
+      .eq('user_id', userId)
+      .order('created_at', { ascending: false })
+      .limit(limit);
+    if (error) return fail(500, 'closet_unavailable', 'Lecture du dressing impossible : ' + error.message);
+    return json({
+      success: true,
+      data: { items: ((data || [])).map(closetView), total: ((data || [])).length },
+      meta: { version: API_VERSION, source: 'user_closet', scope: 'compte' },
+    });
+  }
+
+  const body = (await req.json().catch(() => undefined)) || {};
+
+  if (!rawId && req.method === 'POST') {
+    const name = str(body.name);
+    if (!name) return fail(422, 'missing_name', 'Le nom du vêtement est obligatoire.');
+    const photos = Array.isArray(body.photos) ? body.photos.filter(Boolean) : (str(body.image) ? [str(body.image)] : []);
+    const { data, error } = await admin
+      .from('user_closet')
+      .insert({
+        user_id: userId,
+        name,
+        category: str(body.category) || null,
+        photos,
+        description: str(body.description) || null,
+        marque: str(body.brand) || str(body.marque) || null,
+        couleur: str(body.color) || str(body.couleur) || null,
+        taille: str(body.size) || str(body.taille) || null,
+        occasion: str(body.occasion) || null,
+      })
+      .select(select);
+    if (error || !data || data.length === 0) {
+      return fail(500, 'closet_create_failed', 'Ajout impossible : ' + ((error && error.message) || 'erreur inconnue'));
+    }
+    return json({ success: true, data: { item: closetView(data[0]) } }, 201);
+  }
+
+  const id = num(rawId);
+  if (id == null || id <= 0) return fail(422, 'invalid_item', 'Identifiant de vêtement invalide.');
+  const { data: existing } = await admin.from('user_closet').select('id, user_id').eq('id', id).maybeSingle();
+  if (!existing) return fail(404, 'item_not_found', 'Ce vêtement n’existe pas.');
+  if (Number(existing.user_id) !== userId) return fail(403, 'item_not_owned', 'Ce vêtement appartient à un autre compte.');
+
+  if (req.method === 'DELETE') {
+    const { error } = await admin.from('user_closet').delete().eq('id', id);
+    if (error) return fail(500, 'closet_delete_failed', 'Suppression impossible : ' + error.message);
+    return json({ success: true, data: { deleted: true, id } });
+  }
+
+  if (req.method === 'PATCH' || req.method === 'PUT') {
+    const patch = {};
+    const map = { name: 'name', category: 'category', description: 'description', marque: 'marque', brand: 'marque', couleur: 'couleur', color: 'couleur', taille: 'taille', size: 'taille', occasion: 'occasion' };
+    Object.keys(map).forEach((key) => {
+      if (body[key] === undefined) return;
+      const column = map[key];
+      patch[column] = str(body[key]) || null;
+    });
+    if (Array.isArray(body.photos)) patch.photos = body.photos.filter(Boolean);
+    if (Object.keys(patch).length === 0) return fail(422, 'nothing_to_update', 'Aucun champ modifiable fourni.');
+    patch.updated_at = new Date().toISOString();
+    const { data, error } = await admin.from('user_closet').update(patch).eq('id', id).select(select);
+    if (error || !data || data.length === 0) {
+      return fail(500, 'closet_update_failed', 'Mise à jour impossible : ' + ((error && error.message) || 'erreur inconnue'));
+    }
+    return json({ success: true, data: { item: closetView(data[0]) } });
+  }
+
+  return fail(405, 'method_not_allowed', 'Utilisez GET ou POST sur me/closet, PATCH ou DELETE sur me/closet/{id}.');
+}
+
+/** GET/POST me/wardrobe · DELETE me/wardrobe/{id} — tenues (armoire). */
+async function handleWardrobe(req, admin, url, rawId) {
+  const auth = await authenticate(req, admin);
+  if (auth.error) return auth.error;
+  const userId = Number(auth.user.id);
+
+  if (req.method === 'GET') {
+    const { data: outfits, error } = await admin
+      .from('user_outfits')
+      .select('id, user_id, name, top_id, bottom_id, shoes_id, accessory_ids, occasion, is_public, created_at')
+      .eq('user_id', userId)
+      .order('created_at', { ascending: false })
+      .limit(60);
+    if (error) return fail(500, 'wardrobe_unavailable', 'Lecture de l’armoire impossible : ' + error.message);
+
+    const ids = new Set();
+    ((outfits || [])).forEach((row) => {
+      [row.top_id, row.bottom_id, row.shoes_id].forEach((value) => {
+        const id = num(value);
+        if (id != null && id > 0) ids.add(id);
+      });
+      (Array.isArray(row.accessory_ids) ? row.accessory_ids : []).forEach((value) => {
+        const id = num(value);
+        if (id != null && id > 0) ids.add(id);
+      });
+    });
+
+    const closetRows = new Map();
+    if (ids.size > 0) {
+      const { data } = await admin.from('user_closet').select('id, name, category, photos, couleur, marque').in('id', [...ids]);
+      ((data || [])).forEach((row) => closetRows.set(Number(row.id), closetView(row)));
+    }
+    const piece = (value) => {
+      const id = num(value);
+      return id != null && closetRows.has(id) ? closetRows.get(id) : null;
+    };
+
+    return json({
+      success: true,
+      data: {
+        outfits: ((outfits || [])).map((row) => ({
+          id: Number(row.id),
+          name: row.name ?? null,
+          occasion: row.occasion ?? null,
+          is_public: row.is_public === true,
+          pieces: {
+            top: piece(row.top_id),
+            bottom: piece(row.bottom_id),
+            shoes: piece(row.shoes_id),
+            accessories: (Array.isArray(row.accessory_ids) ? row.accessory_ids : []).map(piece).filter(Boolean),
+          },
+          created_at: row.created_at ?? null,
+        })),
+        total: ((outfits || [])).length,
+        endpoints: { closet: 'me/closet', lookbook: 'lookbook/{outfitId}' },
+      },
+      meta: { version: API_VERSION, source: 'user_outfits + user_closet', scope: 'compte' },
+    });
+  }
+
+  const body = (await req.json().catch(() => undefined)) || {};
+
+  if (!rawId && req.method === 'POST') {
+    const name = str(body.name);
+    if (!name) return fail(422, 'missing_name', 'Le nom de la tenue est obligatoire.');
+    const { data, error } = await admin
+      .from('user_outfits')
+      .insert({
+        user_id: userId,
+        name,
+        top_id: num(body.top_id),
+        bottom_id: num(body.bottom_id),
+        shoes_id: num(body.shoes_id),
+        accessory_ids: Array.isArray(body.accessory_ids) ? body.accessory_ids : [],
+        occasion: str(body.occasion) || null,
+        is_public: body.is_public === true,
+      })
+      .select('id, name, occasion, is_public, created_at');
+    if (error || !data || data.length === 0) {
+      return fail(500, 'outfit_create_failed', 'Création de la tenue impossible : ' + ((error && error.message) || 'erreur inconnue'));
+    }
+    return json({ success: true, data: { outfit: data[0] } }, 201);
+  }
+
+  const id = num(rawId);
+  if (id == null || id <= 0) return fail(422, 'invalid_outfit', 'Identifiant de tenue invalide.');
+  const { data: existing } = await admin.from('user_outfits').select('id, user_id').eq('id', id).maybeSingle();
+  if (!existing) return fail(404, 'outfit_not_found', 'Cette tenue n’existe pas.');
+  if (Number(existing.user_id) !== userId) return fail(403, 'outfit_not_owned', 'Cette tenue appartient à un autre compte.');
+
+  if (req.method === 'DELETE') {
+    const { error } = await admin.from('user_outfits').delete().eq('id', id);
+    if (error) return fail(500, 'outfit_delete_failed', 'Suppression impossible : ' + error.message);
+    return json({ success: true, data: { deleted: true, id } });
+  }
+
+  return fail(405, 'method_not_allowed', 'Utilisez GET ou POST sur me/wardrobe, DELETE sur me/wardrobe/{id}.');
+}
+
+/* ══ DOCUMENTS DU COMPTE ═════════════════════════════════════════ */
+
+function documentView(row) {
+  return {
+    id: Number(row.id),
+    name: row.name ?? null,
+    doc_type: row.doc_type ?? null,
+    category: row.category ?? null,
+    folder_id: row.folder_id == null ? null : Number(row.folder_id),
+    updated_at: row.updated_at ?? row.created_at ?? null,
+    created_at: row.created_at ?? null,
+    preview: stripHtml(JSON.stringify(row.content || '')).slice(0, 180) || null,
+    content: row.content ?? null,
+  };
+}
+
+/** GET/POST me/documents · DELETE me/documents/{id} */
+async function handleDocumentsMobile(req, admin, url, rawId) {
+  const auth = await authenticate(req, admin);
+  if (auth.error) return auth.error;
+  const userId = Number(auth.user.id);
+  const select = 'id, user_id, name, doc_type, category, folder_id, content, created_at, updated_at';
+
+  if (req.method === 'GET') {
+    const limit = Math.min(Math.max(num(url.searchParams.get('limit')) ?? 50, 1), 200);
+    const { data, error } = await admin
+      .from('documents')
+      .select(select)
+      .eq('user_id', String(userId))
+      .order('updated_at', { ascending: false, nullsFirst: false })
+      .limit(limit);
+    if (error) return fail(500, 'documents_unavailable', 'Lecture des documents impossible : ' + error.message);
+    return json({
+      success: true,
+      data: { documents: ((data || [])).map(documentView), total: ((data || [])).length },
+      meta: { version: API_VERSION, source: 'documents', scope: 'compte' },
+    });
+  }
+
+  const body = (await req.json().catch(() => undefined)) || {};
+
+  if (!rawId && req.method === 'POST') {
+    const name = str(body.name) || str(body.title);
+    if (!name) return fail(422, 'missing_name', 'Le nom du document est obligatoire.');
+    const content = body.content && typeof body.content === 'object' ? body.content : { text: str(body.content) || '' };
+    const { data, error } = await admin
+      .from('documents')
+      .insert({
+        user_id: String(userId),
+        owner: userId,
+        name,
+        doc_type: str(body.doc_type) || 'doc',
+        category: str(body.category) || null,
+        folder_id: num(body.folder_id),
+        content,
+        visibility: 'private',
+      })
+      .select(select);
+    if (error || !data || data.length === 0) {
+      return fail(500, 'document_create_failed', 'Création du document impossible : ' + ((error && error.message) || 'erreur inconnue'));
+    }
+    return json({ success: true, data: { document: documentView(data[0]) } }, 201);
+  }
+
+  const id = num(rawId);
+  if (id == null || id <= 0) return fail(422, 'invalid_document', 'Identifiant de document invalide.');
+  const { data: existing } = await admin.from('documents').select('id, user_id').eq('id', id).maybeSingle();
+  if (!existing) return fail(404, 'document_not_found', 'Ce document n’existe pas.');
+  if (String(existing.user_id) !== String(userId)) return fail(403, 'document_not_owned', 'Ce document appartient à un autre compte.');
+
+  if (req.method === 'DELETE') {
+    const { error } = await admin.from('documents').delete().eq('id', id);
+    if (error) return fail(500, 'document_delete_failed', 'Suppression impossible : ' + error.message);
+    return json({ success: true, data: { deleted: true, id } });
+  }
+
+  return fail(405, 'method_not_allowed', 'Utilisez GET ou POST sur me/documents, DELETE sur me/documents/{id}.');
+}
+
+/* ══ MOT DE PASSE : RÉCUPÉRATION DEPUIS L’APPLICATION ════════════
+ *
+ * Deux routes PUBLIQUES (un utilisateur qui a oublié son mot de passe
+ * n’a évidemment pas de jeton) :
+ *   POST auth/forgot-password  { email }
+ *   POST auth/reset-password   { token, password }
+ * Même table `password_resets` que le site, même hachage bcrypt.
+ */
+
+const RESET_TTL_MINUTES = 60;
+
+async function handleForgotPassword(req, admin) {
+  const body = (await req.json().catch(() => undefined)) || {};
+  const email = str(body.email || body.identifier).toLowerCase();
+  if (!email) return fail(422, 'missing_email', 'Renseignez l’adresse e-mail du compte.');
+
+  // Réponse volontairement identique si le compte n’existe pas : on ne
+  // révèle jamais quels e-mails sont enregistrés sur la plateforme.
+  const generic = {
+    success: true,
+    data: { sent: true },
+    meta: { version: API_VERSION, source: 'password_resets', rule: 'Aucune information n’est révélée sur l’existence du compte.' },
+  };
+
+  const { data: found } = await admin
+    .from('users')
+    .select('id, email, name, nomcommerce, active')
+    .ilike('email', email)
+    .limit(1);
+  const user = ((found || []))[0];
+  if (!user || Number(user.active ?? 1) === 0) return json(generic);
+
+  // Trois demandes maximum par heure pour un même compte.
+  const hourAgo = new Date(Date.now() - 3600000).toISOString();
+  const { count } = await admin
+    .from('password_resets')
+    .select('id', { count: 'exact', head: true })
+    .eq('email', email)
+    .gte('created_at', hourAgo);
+  if ((count || 0) >= 3) {
+    return fail(429, 'too_many_requests', 'Trop de demandes en peu de temps. Réessayez dans une heure ou contactez le support.');
+  }
+
+  const token = randomToken(16).toUpperCase();
+  const expiresAt = new Date(Date.now() + RESET_TTL_MINUTES * 60000).toISOString();
+  const { error } = await admin.from('password_resets').insert({
+    user_id: Number(user.id),
+    email,
+    token,
+    expires_at: expiresAt,
+    used: false,
+  });
+  if (error) return fail(500, 'reset_unavailable', 'Création du code impossible : ' + error.message);
+
+  // Envoi best-effort par le service d’e-mail du site.
+  let delivered = false;
+  try {
+    const base = str(Deno.env.get('SUPABASE_URL')).replace(/\/+$/, '');
+    const key = str(Deno.env.get('SUPABASE_SERVICE_ROLE_KEY'));
+    if (base && key) {
+      const response = await fetch(base + '/functions/v1/send-password-reset', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key, apikey: key },
+        body: JSON.stringify({
+          email,
+          name: user.name || user.nomcommerce || null,
+          token,
+          code: token,
+          source: 'zifek_mobile_api',
+        }),
+      });
+      delivered = response.ok;
+    }
+  } catch {
+    delivered = false;
+  }
+
+  return json({
+    success: true,
+    data: {
+      sent: true,
+      delivery: delivered ? 'email' : 'manual',
+      channel_hint: delivered
+        ? 'Le code a été envoyé par e-mail.'
+        : 'Le service d’e-mail n’a pas confirmé l’envoi : transmettez le code affiché au client.',
+      code: delivered ? null : token,
+      expires_at: expiresAt,
+      expires_in_minutes: RESET_TTL_MINUTES,
+      next_step: 'POST auth/reset-password avec { token, password }',
+    },
+    meta: {
+      version: API_VERSION,
+      source: 'password_resets + send-password-reset',
+      rule: 'Le code n’est renvoyé en clair que si l’e-mail n’a pas pu être envoyé, pour ne jamais bloquer le client.',
+    },
+  });
+}
+
+async function handleResetPassword(req, admin) {
+  const body = (await req.json().catch(() => undefined)) || {};
+  const token = str(body.token || body.code).toUpperCase();
+  const password = str(body.password);
+  if (!token) return fail(422, 'missing_token', 'Le code reçu est obligatoire.');
+  const passwordError = checkPassword(password);
+  if (passwordError) return fail(422, 'invalid_password', passwordError);
+
+  const { data: rows } = await admin
+    .from('password_resets')
+    .select('id, user_id, email, token, expires_at, used')
+    .eq('token', token)
+    .order('created_at', { ascending: false })
+    .limit(1);
+  const reset = ((rows || []))[0];
+  if (!reset) return fail(404, 'invalid_token', 'Ce code n’est pas valide. Demandez-en un nouveau.');
+  if (reset.used === true) return fail(409, 'token_used', 'Ce code a déjà été utilisé. Demandez-en un nouveau.');
+  if (new Date(reset.expires_at).getTime() < Date.now()) {
+    return fail(410, 'token_expired', 'Ce code a expiré. Demandez-en un nouveau.');
+  }
+
+  const hash = bcrypt.hashSync(password, 10);
+  const { error } = await admin.from('users').update({ password: hash }).eq('id', Number(reset.user_id));
+  if (error) return fail(500, 'reset_failed', 'Mise à jour du mot de passe impossible : ' + error.message);
+
+  await admin.from('password_resets').update({ used: true }).eq('id', Number(reset.id));
+  await admin
+    .from('zifek_mobile_sessions')
+    .update({ revoked_at: new Date().toISOString() })
+    .eq('user_id', Number(reset.user_id))
+    .is('revoked_at', null);
+
+  return json({
+    success: true,
+    data: { reset: true, email: reset.email },
+    meta: {
+      version: API_VERSION,
+      source: 'password_resets + users',
+      rule: 'Toutes les sessions mobiles du compte sont fermées : il faut se reconnecter avec le nouveau mot de passe.',
+    },
+  });
+}
+
+/* ══ PLATS DE RESTAURANT : SUPPLÉMENTS & SPÉCIFICITÉS ═══════════
+ *
+ * Une seule route suffit pour dessiner l’écran de commande :
+ *   GET catalog/products/{id}/options
+ * Elle renvoie les groupes de suppléments/compléments du plat, leur prix,
+ * et les spécificités réelles du produit (champs personnalisés).
+ * Le prix est TOUJOURS recalculé côté serveur à la commande.
+ */
+
+function supplementPrice(raw) {
+  const value = Number(String(raw == null ? '' : raw).replace(',', '.'));
+  return Number.isFinite(value) ? value : 0;
+}
+
+function uniqueSupplementIds(rows, column) {
+  const set = new Set();
+  ((rows || [])).forEach((row) => {
+    const id = num(row && row[column]);
+    if (id != null && id > 0) set.add(id);
+  });
+  return [...set];
+}
+
+/**
+ * Niveau de rattachement des suppléments d'un plat, du plus précis au plus
+ * large : plat → catégorie → commerce. Le premier niveau non vide gagne.
+ * Le classement est donc enfin « par plat » et non plus « par commerce ».
+ */
+async function supplementScopeFor(admin, product) {
+  const productId = num(product && product.id);
+  const categoryId = num(product && product.category_id);
+
+  if (productId != null && productId > 0) {
+    const { data } = await admin
+      .from('supplementproduit')
+      .select('idsupplement')
+      .eq('idproduit', productId)
+      .limit(200);
+    const ids = uniqueSupplementIds(data, 'idsupplement');
+    if (ids.length > 0) return { scope: 'product', ids };
+  }
+
+  if (categoryId != null && categoryId > 0) {
+    const { data } = await admin
+      .from('supplementproduit')
+      .select('idsupplement')
+      .eq('idcategoriesupplement', categoryId)
+      .is('idproduit', null)
+      .limit(200);
+    const ids = uniqueSupplementIds(data, 'idsupplement');
+    if (ids.length > 0) return { scope: 'category', ids };
+  }
+
+  return { scope: 'commerce', ids: [] };
+}
+
+async function supplementsForProduct(admin, product) {
+  const sellerId = num(product.idcommerce ?? product.owner);
+  if (sellerId == null) return { scope: 'commerce', groups: [] };
+
+  const scopeInfo = await supplementScopeFor(admin, product);
+  const supplementIds = scopeInfo.ids;
+
+  let request = admin
+    .from('supplement')
+    .select('id, nom, prix, image_couverture, categoriesupplement, idcommerce')
+    .eq('idcommerce', sellerId)
+    .limit(200);
+  if (supplementIds.length > 0) request = request.in('id', supplementIds);
+  const { data: rows } = await request;
+  const supplements = rows || [];
+  if (supplements.length === 0) return { scope: scopeInfo.scope, groups: [] };
+
+  const categoryIds = [...new Set(supplements.map((row) => Number(row.categoriesupplement)).filter((id) => Number.isFinite(id) && id > 0))];
+  const categories = new Map();
+  if (categoryIds.length > 0) {
+    const { data: cats } = await admin
+      .from('categoriesupplement')
+      .select('id, nom, image_couverture, idcommerce')
+      .in('id', categoryIds);
+    ((cats || [])).forEach((cat) => categories.set(Number(cat.id), cat));
+  }
+
+  const groups = new Map();
+  supplements.forEach((row) => {
+    const key = Number(row.categoriesupplement) || 0;
+    const category = categories.get(key) || null;
+    if (!groups.has(key)) {
+      groups.set(key, {
+        id: key,
+        name: category && category.nom ? String(category.nom) : 'Suppléments',
+        image: category ? category.image_couverture ?? null : null,
+        selection: 'multiple',
+        required: false,
+        items: [],
+      });
+    }
+    groups.get(key).items.push({
+      id: Number(row.id),
+      name: row.nom ?? null,
+      price: supplementPrice(row.prix),
+      price_label: priceLabel(supplementPrice(row.prix), 'MAD'),
+      image: row.image_couverture ?? null,
+    });
+  });
+
+  return { scope: scopeInfo.scope, groups: [...groups.values()] };
+}
+
+async function productSpecificities(admin, productId) {
+  const { data: values } = await admin
+    .from('product_custom_values')
+    .select('field_id, value')
+    .eq('product_id', productId);
+  if (!values || values.length === 0) return [];
+  const fieldIds = [...new Set(values.map((row) => Number(row.field_id)).filter((id) => Number.isFinite(id) && id > 0))];
+  if (fieldIds.length === 0) return [];
+  const { data: fields } = await admin
+    .from('product_custom_fields')
+    .select('id, name, field_type, options, required')
+    .in('id', fieldIds);
+  const byId = new Map(((fields || [])).map((row) => [Number(row.id), row]));
+  return values
+    .map((row) => {
+      const field = byId.get(Number(row.field_id));
+      if (!field) return null;
+      return {
+        field_id: Number(field.id),
+        name: field.name ?? null,
+        type: field.field_type ?? 'text',
+        required: field.required === true,
+        options: Array.isArray(field.options) ? field.options : [],
+        value: row.value ?? null,
+      };
+    })
+    .filter(Boolean);
+}
+
+async function handleProductOptions(req, admin, rawId) {
+  const id = num(rawId);
+  if (id == null || id <= 0) return fail(422, 'invalid_product', 'Identifiant produit invalide.');
+
+  const { data: product, error } = await admin
+    .from('product_items')
+    .select('id, name, price, currency, category_id, idcommerce, owner, stock, description')
+    .eq('id', id)
+    .maybeSingle();
+  if (error) return fail(500, 'product_unavailable', 'Lecture du plat impossible : ' + error.message);
+  if (!product) return fail(404, 'product_not_found', 'Ce produit n’existe plus.');
+
+  const [supplementResult, specificities] = await Promise.all([
+    supplementsForProduct(admin, product),
+    productSpecificities(admin, id),
+  ]);
+  const groups = supplementResult.groups;
+
+  const currency = product.currency || 'MAD';
+  return json({
+    success: true,
+    data: {
+      product: {
+        id: Number(product.id),
+        name: product.name ?? null,
+        price: product.price == null ? null : Number(product.price),
+        price_label: priceLabel(product.price, currency),
+        currency,
+        stock: product.stock == null ? null : Number(product.stock),
+        description: stripHtml(product.description) || null,
+      },
+      supplement_groups: groups.map((group) => ({
+        ...group,
+        items: group.items.map((item) => ({ ...item, price_label: priceLabel(item.price, currency) })),
+      })),
+      specificities,
+      supplement_scope: supplementResult.scope,
+      rules: {
+        supplement_selection: 'multiple',
+        price_recalculated: true,
+        note: 'Envoyez les identifiants choisis dans POST me/orders → items[].supplements. Le serveur revérifie chaque supplément et recalcule le total.',
+      },
+    },
+    meta: {
+      version: API_VERSION,
+      source: 'supplement + categoriesupplement + supplementproduit + product_custom_values',
+      rule: 'Priorité au rattachement direct du plat (supplementproduit.idproduit), puis à sa catégorie, puis aux suppléments du commerce.',
+    },
+  });
+}
+
+/** Vérifie les suppléments choisis et renvoie leur prix total. */
+async function resolveSupplementSelection(admin, productId, rawIds) {
+  const ids = (Array.isArray(rawIds) ? rawIds : [])
+    .map((value) => num(value))
+    .filter((value) => value != null && value > 0);
+  if (ids.length === 0) return { total: 0, items: [] };
+
+  const { data: product } = await admin
+    .from('product_items')
+    .select('id, category_id, idcommerce, owner')
+    .eq('id', productId)
+    .maybeSingle();
+  if (!product) return { error: 'Le produit n’existe plus.' };
+
+  const sellerId = num(product.idcommerce ?? product.owner);
+  const { data: rows } = await admin
+    .from('supplement')
+    .select('id, nom, prix, idcommerce')
+    .in('id', ids);
+
+  // Un supplément doit appartenir au commerce ET être réellement proposé
+  // pour ce plat (rattachement direct, sinon sa catégorie, sinon le commerce).
+  const scopeInfo = await supplementScopeFor(admin, product);
+  const allowed = ((rows || [])).filter((row) => {
+    if (sellerId != null && Number(row.idcommerce) !== sellerId) return false;
+    if (scopeInfo.ids.length > 0 && !scopeInfo.ids.includes(Number(row.id))) return false;
+    return true;
+  });
+  if (allowed.length !== ids.length) {
+    return {
+      error: scopeInfo.scope === 'commerce'
+        ? 'Un supplément choisi n’est pas proposé par ce commerce.'
+        : 'Un supplément choisi n’est pas proposé pour ce plat.',
+    };
+  }
+
+  const items = allowed.map((row) => ({
+    id: Number(row.id),
+    name: row.nom ?? null,
+    price: supplementPrice(row.prix),
+  }));
+  return { total: items.reduce((sum, item) => sum + item.price, 0), items };
+}
+
+/* ══ SUPPLÉMENTS D’UN PLAT (côté commerçant) ═════════════════════
+ *
+ * GET  me/products/{id}/supplements → tous les suppléments du commerce,
+ *      avec linked=true pour ceux réellement proposés sur ce plat.
+ * PUT  me/products/{id}/supplements → remplace ce rattachement.
+ * Corps : {supplement_ids: [12, 15]}. Une liste vide retire le
+ * rattachement direct : le plat hérite alors de sa catégorie, puis du
+ * commerce. L’application n’a donc plus rien à deviner.
+ */
+
+async function handleProductSupplements(req, admin, url, rawId) {
+  const auth = await authenticate(req, admin);
+  if (auth.error) return auth.error;
+  const rights = await merchantRights(admin, auth.user);
+  if (!rights.isStore) return fail(403, 'not_a_store', 'Ce compte client ne gère pas de plats.');
+  if (!rights.canProducts) return fail(403, 'capability_missing', 'Ce type de compte ne gère pas de produits.');
+
+  const commerce = rights.commerce;
+  const id = num(rawId);
+  if (id == null || id <= 0) return fail(422, 'invalid_product', 'Identifiant produit invalide.');
+
+  const { data: product } = await admin
+    .from('product_items')
+    .select('id, name, category_id, idcommerce, currency')
+    .eq('id', id)
+    .maybeSingle();
+  if (!product) return fail(404, 'product_not_found', 'Produit introuvable.');
+  if (Number(product.idcommerce) !== commerce) {
+    return fail(403, 'product_not_owned', 'Ce produit appartient à un autre commerce.');
+  }
+
+  const currency = product.currency || auth.user.monaie || 'MAD';
+
+  if (req.method === 'GET') {
+    const [allRes, linkRes] = await Promise.all([
+      admin
+        .from('supplement')
+        .select('id, nom, prix, image_couverture, categoriesupplement, idcommerce')
+        .eq('idcommerce', commerce)
+        .order('nom', { ascending: true })
+        .limit(300),
+      admin.from('supplementproduit').select('idsupplement').eq('idproduit', id).limit(300),
+    ]);
+    const linkedIds = uniqueSupplementIds(linkRes && linkRes.data, 'idsupplement');
+    const scope = await supplementScopeFor(admin, product);
+    const supplements = ((allRes && allRes.data) || []).map((row) => ({
+      id: Number(row.id),
+      name: row.nom ?? null,
+      price: supplementPrice(row.prix),
+      price_label: priceLabel(supplementPrice(row.prix), currency),
+      image: row.image_couverture ?? null,
+      group_id: row.categoriesupplement == null ? null : Number(row.categoriesupplement),
+      linked: linkedIds.includes(Number(row.id)),
+    }));
+    return json({
+      success: true,
+      data: {
+        product_id: id,
+        product_name: product.name ?? null,
+        linked_supplement_ids: linkedIds,
+        effective_scope: scope.scope,
+        supplements,
+      },
+      meta: {
+        version: API_VERSION,
+        source: 'supplement + supplementproduit',
+        rule: 'linked = rattaché à ce plat. Sans rattachement direct, le plat hérite des suppléments de sa catégorie, puis de ceux du commerce.',
+      },
+    });
+  }
+
+  if (!['PUT', 'PATCH', 'POST'].includes(req.method)) {
+    return fail(405, 'method_not_allowed', 'Utilisez GET ou PUT sur me/products/{id}/supplements.');
+  }
+
+  const body = (await req.json().catch(() => undefined)) || {};
+  const raw = Array.isArray(body.supplement_ids)
+    ? body.supplement_ids
+    : (Array.isArray(body.supplements) ? body.supplements : []);
+  const wanted = [...new Set(raw.map((value) => num(value)).filter((value) => value != null && value > 0))];
+
+  if (wanted.length > 0) {
+    const { data: rows } = await admin.from('supplement').select('id, idcommerce').in('id', wanted);
+    const owned = ((rows || []))
+      .filter((row) => Number(row.idcommerce) === commerce)
+      .map((row) => Number(row.id));
+    if (owned.length !== wanted.length) {
+      return fail(422, 'invalid_supplement', 'Un supplément choisi n’appartient pas à ce commerce.');
+    }
+  }
+
+  const { error: clearError } = await admin.from('supplementproduit').delete().eq('idproduit', id);
+  if (clearError) return fail(500, 'supplement_link_failed', 'Mise à jour impossible : ' + clearError.message);
+
+  if (wanted.length > 0) {
+    const { error: insertError } = await admin
+      .from('supplementproduit')
+      .insert(wanted.map((supplementId) => ({
+        idsupplement: supplementId,
+        idproduit: id,
+        idcategoriesupplement: null,
+      })));
+    if (insertError) return fail(500, 'supplement_link_failed', 'Mise à jour impossible : ' + insertError.message);
+  }
+
+  const scope = await supplementScopeFor(admin, product);
+  return json({
+    success: true,
+    data: {
+      product_id: id,
+      linked_supplement_ids: wanted,
+      effective_scope: scope.scope,
+      effective_supplement_ids: scope.ids,
+    },
+    meta: {
+      version: API_VERSION,
+      source: 'supplementproduit',
+      rule: 'Rattachement direct prioritaire sur la catégorie. Liste vide = le plat hérite de sa catégorie.',
+    },
+  });
 }
 
 /* ── Envoi direct d'une photo (route dédiée) ───────────────────── */
@@ -2690,7 +6031,7 @@ function fileExtensionOf(filename, contentType) {
 }
 
 /** Écrit un fichier du compte dans le stockage média de la plateforme. */
-async function storePhoneFile(user, raw, filename, folder) {
+async function storePhoneFile(user, raw, filename, folder, maxBytes) {
   let base64 = String(raw || '').trim();
   let contentType = '';
   const match = base64.match(/^data:([^;]+);base64,(.*)$/s);
@@ -2713,7 +6054,10 @@ async function storePhoneFile(user, raw, filename, folder) {
   } catch {
     return { error: 'Fichier illisible (encodage base64 invalide).' };
   }
-  if (binary.length > MAX_FILE_BYTES) return { error: 'Fichier trop volumineux (15 Mo maximum).' };
+  const limitBytes = Number(maxBytes) > 0 ? Math.floor(Number(maxBytes)) : MAX_FILE_BYTES;
+  if (binary.length > limitBytes) {
+    return { error: `Fichier trop volumineux (${Math.max(1, Math.round(limitBytes / (1024 * 1024)))} Mo maximum).` };
+  }
 
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
@@ -4650,6 +7994,14 @@ async function handleChatSend(req, admin, rawThreadId, url) {
   const finalThread = refreshed || thread;
   const mobileCards = (answer.cards || []).map(cardFromStored).filter(Boolean);
 
+  // Zifek Ads : une seule campagne pertinente, collée APRÈS la réponse.
+  // Elle n’est jamais affichée sur le site web, uniquement dans l’application.
+  const sponsoredAd = await pickSponsoredAd(admin, {
+    text: `${message} ${mobileCards.map((card) => card.title || '').join(' ')}`,
+    categoryIds: mobileCards.map((card) => card.category_id).filter((id) => id != null),
+  });
+  if (sponsoredAd) await countAdEvent(admin, sponsoredAd.id, 'impression', Number(userId));
+
   return json({
     success: true,
     data: {
@@ -4657,8 +8009,9 @@ async function handleChatSend(req, admin, rawThreadId, url) {
       thread_id: conversationId,
       conversation_id: conversationId,
       message: answer.reply,
-      reply: { role: 'assistant', content: answer.reply, cards: mobileCards },
+      reply: { role: 'assistant', content: answer.reply, cards: mobileCards, ad: sponsoredAd },
       cards: mobileCards,
+      ad: sponsoredAd,
       messages,
     },
     meta: {
@@ -5594,6 +8947,7 @@ async function handleCartCheckout(req, admin) {
         data: {
           orders: created.orders,
           total: created.total,
+          loyalty: created.loyalty || null,
           item_count: items.reduce((sum, item) => sum + item.quantity, 0),
           payment: {
             step: 'merchant_confirmation',
@@ -5992,6 +9346,16 @@ async function handleReservationCreate(req, admin) {
         return { status: 500, body: failBody(500, 'reservation_failed', 'Réservation impossible : ' + ((error && error.message) || 'erreur inconnue')) };
       }
 
+      // 💰 Commission plateforme Zifek sur la réservation.
+      await recordPlatformCommission(admin, {
+        sourceType: 'reservation',
+        sourceId: Number(created.id),
+        sellerId: merchantId,
+        sellerName: '',
+        baseAmount: Number(created.total) || 0,
+        currency: created.currency || 'MAD',
+      });
+
       return {
         status: 201,
         body: {
@@ -6048,6 +9412,16 @@ async function handleReservationCreate(req, admin) {
     if (error || !created) {
       return { status: 500, body: failBody(500, 'reservation_failed', 'Réservation impossible : ' + ((error && error.message) || 'erreur inconnue')) };
     }
+
+    // 💰 Commission plateforme Zifek sur le rendez-vous / la prestation.
+    await recordPlatformCommission(admin, {
+      sourceType: 'reservation',
+      sourceId: Number(created.id),
+      sellerId: Number(offre.owner ?? offre.idvendeur ?? 0),
+      sellerName: str(offre.service_name),
+      baseAmount: Number(created.amount) || 0,
+      currency: created.currency || 'MAD',
+    });
 
     return {
       status: 201,
@@ -6369,6 +9743,108 @@ async function handleChangePassword(req, admin) {
   });
 }
 
+/* ── Mes candidatures aux missions (écran dédié) ─────────────────
+ *
+ * La notification « candidature retenue » (type `mission_candidature`)
+ * ouvre un écran distinct de l’activité du commerçant. Cet écran lit
+ * ici les candidatures RÉELLEMENT déposées par le compte connecté,
+ * avec leur mission, leur statut et le montant dû enregistré.
+ */
+
+const CANDIDATURE_STATUS_LABELS = {
+  en_attente: 'En attente de sélection',
+  acceptee: 'Retenu — à publier',
+  refusee: 'Non retenu',
+  livree: 'Publication en vérification',
+  validee: 'Validée — payée',
+  rejetee: 'Publication rejetée',
+};
+
+async function handleMyApplications(req, admin, url) {
+  const auth = await authenticate(req, admin);
+  if (auth.error) return auth.error;
+  const userId = Number(auth.user.id);
+  const limit = Math.min(Math.max(num(url.searchParams.get('limit')) ?? 50, 1), 100);
+  const missionId = num(url.searchParams.get('mission_id') ?? url.searchParams.get('mission'));
+
+  let request = admin
+    .from('mission_candidatures')
+    .select('id, mission_id, user_id, auteur_nom, liens, abonnes, message, statut, lien_publication, vues_declarees, vues_validees, montant_du, created_at, updated_at')
+    .eq('user_id', userId)
+    .order('created_at', { ascending: false })
+    .limit(limit);
+  if (missionId != null && missionId > 0) request = request.eq('mission_id', missionId);
+
+  const { data, error } = await request;
+  if (error) return fail(500, 'applications_unavailable', 'Lecture des candidatures impossible : ' + error.message);
+
+  const rows = data || [];
+  const missionsById = new Map();
+  const missionIds = [...new Set(rows.map((row) => Number(row.mission_id)).filter((id) => Number.isFinite(id) && id > 0))];
+  if (missionIds.length > 0) {
+    const { data: missions } = await admin
+      .from('missions')
+      .select('id, user_id, auteur_nom, titre, plateformes, type_contenu, media, tarif_1000_vues, monaie, vues_cibles, ville, pays, date_limite, statut, created_at')
+      .in('id', missionIds);
+    ((missions || [])).forEach((mission) => missionsById.set(Number(mission.id), mission));
+  }
+
+  const applications = rows.map((row) => {
+    const mission = missionsById.get(Number(row.mission_id)) || null;
+    const statut = str(row.statut) || 'en_attente';
+    return {
+      candidature_id: Number(row.id),
+      mission_id: Number(row.mission_id),
+      mission_titre: mission ? mission.titre ?? null : null,
+      mission_media: mission ? normalizedMedia(mission.media) : null,
+      mission_statut: mission ? mission.statut ?? null : null,
+      monaie: mission ? mission.monaie ?? null : null,
+      tarif_1000_vues: mission ? Number(mission.tarif_1000_vues || 0) : null,
+      date_limite: mission ? mission.date_limite ?? null : null,
+      statut,
+      statut_label: CANDIDATURE_STATUS_LABELS[statut] || statut,
+      retained: ['acceptee', 'livree', 'validee'].includes(statut),
+      needs_publication: statut === 'acceptee',
+      lien_publication: row.lien_publication ?? null,
+      vues_declarees: row.vues_declarees == null ? null : Number(row.vues_declarees),
+      vues_validees: row.vues_validees == null ? null : Number(row.vues_validees),
+      montant_du: row.montant_du == null ? null : Number(row.montant_du),
+      created_at: row.created_at ?? null,
+      updated_at: row.updated_at ?? null,
+    };
+  });
+
+  const counts = applications.reduce((acc, item) => {
+    acc.total += 1;
+    if (item.statut === 'en_attente') acc.pending += 1;
+    if (item.retained) acc.retained += 1;
+    if (item.statut === 'livree') acc.pending_review += 1;
+    if (item.statut === 'validee') acc.validated += 1;
+    return acc;
+  }, { total: 0, pending: 0, retained: 0, pending_review: 0, validated: 0 });
+
+  return json({
+    success: true,
+    data: {
+      applications,
+      counts,
+      total_due: loyaltyMoney(applications.reduce((sum, item) => sum + Number(item.montant_du || 0), 0)),
+      notification_type: 'mission_candidature',
+      screen: {
+        key: 'my_applications',
+        route: 'me/missions/applications',
+        web_path: '/mon-compte/missions/{mission_id}',
+      },
+      endpoints: { notifications: 'me/notifications', activity: 'me/activity' },
+    },
+    meta: {
+      version: API_VERSION,
+      source: 'mission_candidatures + missions',
+      rule: 'Seules les candidatures réellement déposées par ce compte sont renvoyées, avec le statut et le montant dus enregistrés. Aucune candidature inventée.',
+    },
+  });
+}
+
 /* ── Notifications du compte (cloche) ─────────────────────────── */
 
 /* Écran à ouvrir au clic sur une notification.
@@ -6404,6 +9880,16 @@ function notificationTarget(type, publicationId) {
       id > 0 ? `me/reservations/${id}` : 'me/reservations',
       '/mon-compte/reservations',
       id > 0 ? { reservation_id: id } : {},
+    );
+  }
+  // Candidature (retenue, refusée, validée, rejetée) : écran dédié au
+  // candidat, distinct de l’activité du commerçant.
+  if (['mission_candidature', 'candidature'].includes(key)) {
+    return make(
+      'my_applications',
+      id > 0 ? `me/missions/applications?mission_id=${id}` : 'me/missions/applications',
+      id > 0 ? `/mon-compte/missions/${id}` : '/missions',
+      id > 0 ? { mission_id: id } : {},
     );
   }
   if (['message', 'contact', 'chat'].includes(key)) {
@@ -7895,6 +11381,883 @@ function scheduleAutoDrain(admin, options) {
   }
 }
 
+/* ══ FICHES COMMERÇANTS (logo, bannière, services, hébergement) ══
+ *
+ * L’application affiche le commerce tel qu’il existe réellement dans le
+ * backend : même table `users` que le site, même logo (`image`), même
+ * bannière (`imageaboutus`), mêmes services, mêmes logements, mêmes
+ * disponibilités de réservation.
+ */
+
+function merchantKindOf(capacites, hasStay) {
+  const cap = String(capacites || '').toLowerCase();
+  if (hasStay || cap.includes('heberg') || cap.includes('logement') || cap.includes('hotel') || cap.includes('hôtel')) return 'stay';
+  if (cap.includes('restauration') || cap.includes('restaurant')) return 'restaurant';
+  if (cap.includes('service')) return 'service';
+  return 'shop';
+}
+
+function merchantBadgeLabel(kind) {
+  const labels = {
+    shop: 'Boutique',
+    service: 'Prestataire de services',
+    restaurant: 'Restaurant',
+    stay: 'Hébergement',
+  };
+  return labels[kind] || 'Commerce';
+}
+
+async function accountTypeIndex(admin) {
+  const map = new Map();
+  const { data } = await admin.from('typecompte').select('id, nom, capacites, page');
+  ((data || [])).forEach((row) => map.set(Number(row.id), row));
+  return map;
+}
+
+async function sitesByUserId(admin, ids) {
+  const map = new Map();
+  const clean = (ids || []).filter((id) => Number.isFinite(id) && id > 0);
+  if (clean.length === 0) return map;
+  const { data } = await admin
+    .from('referencement_sites')
+    .select('id, user_id, site_name, site_url, domain, logo, description, default_city, categories, keywords, status')
+    .in('user_id', clean);
+  ((data || [])).forEach((row) => map.set(Number(row.user_id), row));
+  return map;
+}
+
+function mediaCover(row) {
+  const media = Array.isArray(row && row.media) ? row.media : [];
+  const first = media[0];
+  if (first && typeof first === 'object' && typeof first.url === 'string') return first.url;
+  if (typeof first === 'string') return first;
+  return null;
+}
+
+function merchantCardView(row, typeRow, site) {
+  const kind = merchantKindOf(typeRow && typeRow.capacites, false);
+  return {
+    id: Number(row.id),
+    name: row.nomcommerce || row.name || `Commerce #${row.id}`,
+    owner_name: row.name ?? null,
+    logo: (site && site.logo) || row.image || null,
+    banner: row.imageaboutus || null,
+    kind,
+    badge: merchantBadgeLabel(kind),
+    city: row.Ville ?? null,
+    country: row.Pays ?? null,
+    description: (site && site.description) || row.description || null,
+    phone: row.telephone ?? null,
+    horaires: row.horaires ?? null,
+    typecompte: Number(row.typecompte ?? 0),
+    account_type_name: (typeRow && typeRow.nom) || null,
+    site_url: (site && site.site_url) || null,
+    detail_route: `merchants/${Number(row.id)}`,
+    endpoints: {
+      detail: `merchants/${Number(row.id)}`,
+      calendar: `merchants/${Number(row.id)}/calendar`,
+      seller: `catalog/seller?id=${Number(row.id)}`,
+      items: `catalog/seller/items?seller_id=${Number(row.id)}`,
+    },
+  };
+}
+
+/** GET merchants — annuaire réel des commerces et prestataires. */
+async function handleMerchants(req, admin, url) {
+  const limit = Math.min(Math.max(num(url.searchParams.get('limit')) ?? 30, 1), 60);
+  const rawQuery = str(url.searchParams.get('q') || url.searchParams.get('query'));
+  const query = rawQuery.replace(/[%,()]/g, ' ').trim();
+  const city = str(url.searchParams.get('city') || url.searchParams.get('ville'));
+  const kind = str(url.searchParams.get('kind')).toLowerCase();
+
+  let request = admin
+    .from('users')
+    .select('id, name, nomcommerce, image, imageaboutus, description, Ville, Pays, typecompte, telephone, horaires, active')
+    .eq('active', 1)
+    .neq('typecompte', CLIENT_TYPE_COMPTE)
+    .order('id', { ascending: false })
+    .limit(limit);
+  if (query) request = request.or(`nomcommerce.ilike.%${query}%,name.ilike.%${query}%`);
+  if (city) request = request.ilike('Ville', city);
+
+  const { data, error } = await request;
+  if (error) return fail(500, 'merchants_unavailable', 'Annuaire des commerces indisponible : ' + error.message);
+
+  const rows = data || [];
+  const types = await accountTypeIndex(admin);
+  const sites = await sitesByUserId(admin, rows.map((row) => Number(row.id)));
+  const merchants = rows
+    .map((row) => merchantCardView(row, types.get(Number(row.typecompte)) || null, sites.get(Number(row.id)) || null))
+    .filter((row) => !kind || row.kind === kind);
+
+  return json({
+    success: true,
+    data: {
+      merchants,
+      total: merchants.length,
+      kinds: [
+        { key: 'shop', label: 'Boutiques' },
+        { key: 'service', label: 'Prestataires de services' },
+        { key: 'restaurant', label: 'Restaurants' },
+        { key: 'stay', label: 'Hébergements' },
+      ],
+      endpoints: { detail: 'merchants/{id}', calendar: 'merchants/{id}/calendar' },
+    },
+    meta: {
+      version: API_VERSION,
+      source: 'users + typecompte + referencement_sites',
+      rule: 'Aucune fiche n’est inventée : logo, bannière et type sortent des tables du site.',
+    },
+  });
+}
+
+/** GET merchants/{id} — fiche complète : logo, bannière, services, logements, calendrier. */
+async function handleMerchantDetail(req, admin, rawId) {
+  const id = num(rawId);
+  if (id == null || id <= 0) return fail(422, 'invalid_merchant', 'Identifiant de commerce invalide.');
+
+  const { data: merchant } = await admin
+    .from('users')
+    .select('id, name, nomcommerce, image, imageaboutus, description, aboutus, Ville, Pays, Quartier, adresse, telephone, horaires, horaires_json, typecompte, monaie, lienfacebook, lieninstagram, lientiktok, lientwitter, lienlinkedin, lienyoutube')
+    .eq('id', id)
+    .eq('active', 1)
+    .maybeSingle();
+  if (!merchant) return fail(404, 'merchant_not_found', 'Ce commerce n’existe pas ou n’est plus actif.');
+
+  const account = await accountInfo(admin, merchant);
+  const types = await accountTypeIndex(admin);
+  const typeRow = types.get(Number(merchant.typecompte)) || null;
+  const sites = await sitesByUserId(admin, [id]);
+  const site = sites.get(id) || null;
+
+  const [productsRes, servicesRes, propertiesRes, bookingRes] = await Promise.all([
+    admin
+      .from('product_items')
+      .select('id, name, description, price, currency, stock, discount_enabled, discount_price, media, status')
+      .eq('idcommerce', id)
+      .eq('status', 'active')
+      .order('created_at', { ascending: false })
+      .limit(12),
+    admin
+      .from('services')
+      .select('id, titre, description, detailssup, prix, product_image, ville, pays, categorie_id, typeservice, owner, idvendeur')
+      .or(`owner.eq.${id},idvendeur.eq.${id}`)
+      .order('id', { ascending: false })
+      .limit(20),
+    admin
+      .from('hebergement_properties')
+      .select('id, name, description, city, country, price, currency, cover_image, capacity, bed_count, bathroom_count, published, status')
+      .or(`merchant_id.eq.${id},owner_id.eq.${id}`)
+      .eq('published', true)
+      .limit(12),
+    admin
+      .from('booking_services')
+      .select('id, service_name, description, duration, price, currency, image, location, calendly_link, statut')
+      .eq('owner', id)
+      .limit(20),
+  ]);
+
+  const products = ((productsRes && productsRes.data) || []).map((row) => ({
+    id: Number(row.id),
+    name: row.name ?? null,
+    price: row.price == null ? null : Number(row.price),
+    price_final: row.discount_enabled === true && row.discount_price != null ? Number(row.discount_price) : (row.price == null ? null : Number(row.price)),
+    currency: row.currency ?? null,
+    image: mediaCover(row),
+    in_stock: row.stock == null ? true : Number(row.stock) > 0,
+  }));
+
+  const services = ((servicesRes && servicesRes.data) || []).map((row) => ({
+    id: Number(row.id),
+    title: row.titre ?? null,
+    description: row.description ?? null,
+    details: row.detailssup ?? null,
+    price: row.prix == null ? null : Number(row.prix),
+    image: row.product_image ?? null,
+    city: row.ville ?? null,
+    category_id: row.categorie_id == null ? null : Number(row.categorie_id),
+    type: row.typeservice ?? null,
+    bookable: true,
+    book_endpoint: 'POST reservations',
+  }));
+
+  const properties = ((propertiesRes && propertiesRes.data) || []).map((row) => ({
+    id: Number(row.id),
+    name: row.name ?? null,
+    description: row.description ?? null,
+    city: row.city ?? null,
+    country: row.country ?? null,
+    price: row.price == null ? null : Number(row.price),
+    currency: row.currency ?? null,
+    image: row.cover_image ?? null,
+    capacity: row.capacity == null ? null : Number(row.capacity),
+    beds: row.bed_count == null ? null : Number(row.bed_count),
+    bathrooms: row.bathroom_count == null ? null : Number(row.bathroom_count),
+    bookable: true,
+    book_endpoint: 'POST reservations',
+    availability_endpoint: `catalog/availability?type=hebergement&id=${Number(row.id)}`,
+  }));
+
+  const bookingServices = ((bookingRes && bookingRes.data) || []).map((row) => ({
+    id: Number(row.id),
+    name: row.service_name ?? null,
+    description: row.description ?? null,
+    duration: row.duration == null ? null : Number(row.duration),
+    price: row.price == null ? null : Number(row.price),
+    currency: row.currency ?? null,
+    image: row.image ?? null,
+    location: row.location ?? null,
+    calendly_link: row.calendly_link ?? null,
+    active: Number(row.statut ?? 1) !== 0,
+  }));
+
+  const kind = merchantKindOf(account.capacites, properties.length > 0);
+
+  return json({
+    success: true,
+    data: {
+      merchant: {
+        ...merchantCardView(merchant, typeRow, site),
+        aboutus: merchant.aboutus ?? null,
+        address: merchant.adresse ?? null,
+        district: merchant.Quartier ?? null,
+        hours_json: merchant.horaires_json ?? null,
+        currency: merchant.monaie ?? null,
+        socials: {
+          facebook: merchant.lienfacebook ?? null,
+          instagram: merchant.lieninstagram ?? null,
+          tiktok: merchant.lientiktok ?? null,
+          twitter: merchant.lientwitter ?? null,
+          linkedin: merchant.lienlinkedin ?? null,
+          youtube: merchant.lienyoutube ?? null,
+        },
+        keywords: site ? site.keywords ?? null : null,
+        categories: site ? site.categories ?? null : null,
+        kind,
+        badge: merchantBadgeLabel(kind),
+      },
+      account,
+      products,
+      services,
+      properties,
+      booking_services: bookingServices,
+      can_book: properties.length > 0 || services.length > 0 || bookingServices.length > 0,
+      endpoints: {
+        calendar: `merchants/${id}/calendar`,
+        items: `catalog/seller/items?seller_id=${id}`,
+        seller: `catalog/seller?id=${id}`,
+        reserve: 'POST reservations',
+        quote: 'POST reservations/quote',
+        availability: 'catalog/availability',
+      },
+    },
+    meta: {
+      version: API_VERSION,
+      source: 'users + referencement_sites + product_items + services + hebergement_properties + booking_services',
+      rule: 'Logo = users.image (ou referencement_sites.logo), bannière = users.imageaboutus. Les services et logements affichés sont réellement rattachés à ce commerce.',
+    },
+  });
+}
+
+/** GET merchants/{id}/calendar — le calendrier réel de réservation (ZCalendar). */
+async function handleMerchantCalendar(req, admin, rawId, url) {
+  const id = num(rawId);
+  if (id == null || id <= 0) return fail(422, 'invalid_merchant', 'Identifiant de commerce invalide.');
+  const serviceFilter = num(url.searchParams.get('service_id'));
+  const today = new Date().toISOString().slice(0, 10);
+
+  const [merchantRes, bookingRes, siteRes] = await Promise.all([
+    admin.from('users').select('id, name, nomcommerce, image, Ville, horaires').eq('id', id).maybeSingle(),
+    admin
+      .from('booking_services')
+      .select('id, owner, service_name, description, duration, price, currency, image, location, calendly_link, statut')
+      .eq('owner', id),
+    admin.from('referencement_sites').select('id, user_id, site_name, logo, site_url').eq('user_id', id).maybeSingle(),
+  ]);
+  if (!merchantRes || !merchantRes.data) return fail(404, 'merchant_not_found', 'Ce commerce n’existe pas.');
+
+  const services = ((bookingRes && bookingRes.data) || [])
+    .filter((row) => Number(row.statut ?? 1) !== 0)
+    .filter((row) => serviceFilter == null || Number(row.id) === serviceFilter);
+  const serviceIds = services.map((row) => Number(row.id)).filter((n) => Number.isFinite(n) && n > 0);
+
+  const [availRes, apptRes] = await Promise.all([
+    serviceIds.length > 0
+      ? admin
+        .from('booking_availabilities')
+        .select('id, service_id, day_of_week, start_time, end_time')
+        .in('service_id', serviceIds)
+      : Promise.resolve({ data: [] }),
+    serviceIds.length > 0
+      ? admin
+        .from('booking_appointments')
+        .select('id, service_id, date, time, status')
+        .in('service_id', serviceIds)
+        .order('date', { ascending: true })
+        .limit(300)
+      : Promise.resolve({ data: [] }),
+  ]);
+
+  const byService = new Map();
+  ((availRes && availRes.data) || []).forEach((row) => {
+    const key = Number(row.service_id);
+    const list = byService.get(key) || [];
+    list.push({
+      day: row.day_of_week ?? null,
+      start: row.start_time ?? null,
+      end: row.end_time ?? null,
+    });
+    byService.set(key, list);
+  });
+
+  const BOOKABLE_TAKEN = ['confirmed', 'confirm', 'confirmé', 'confirme', 'validated', 'validé', 'valide', 'pending', 'en attente'];
+  const taken = ((apptRes && apptRes.data) || []).filter((row) => {
+    const day = row.date == null ? '' : String(row.date).slice(0, 10);
+    if (!day || day < today) return false;
+    const status = str(row.status).toLowerCase();
+    return status === '' || BOOKABLE_TAKEN.includes(status);
+  });
+
+  // Créneaux publics (sites partenaires) : même calendrier que le site.
+  let slots = [];
+  const site = siteRes && siteRes.data ? siteRes.data : null;
+  if (site) {
+    const { data: slotRows } = await admin
+      .from('referencement_calendar_slots')
+      .select('id, resource, resource_title, slot_date, start_time, end_time, capacity, booked, status')
+      .eq('site_id', Number(site.id))
+      .order('slot_date', { ascending: true })
+      .limit(300);
+    slots = ((slotRows || []))
+      .filter((row) => String(row.slot_date || '') >= today)
+      .map((row) => ({
+        id: Number(row.id),
+        resource: row.resource_title || row.resource || null,
+        date: row.slot_date ?? null,
+        start: row.start_time ?? null,
+        end: row.end_time ?? null,
+        capacity: row.capacity == null ? null : Number(row.capacity),
+        booked: row.booked == null ? 0 : Number(row.booked),
+        remaining: row.capacity == null ? null : Math.max(0, Number(row.capacity) - Number(row.booked || 0)),
+        status: row.status ?? null,
+      }));
+  }
+
+  return json({
+    success: true,
+    data: {
+      merchant: {
+        id: Number(merchantRes.data.id),
+        name: merchantRes.data.nomcommerce || merchantRes.data.name || null,
+        logo: merchantRes.data.image || null,
+        city: merchantRes.data.Ville ?? null,
+        hours: merchantRes.data.horaires ?? null,
+        site: site ? { id: Number(site.id), name: site.site_name ?? null, url: site.site_url ?? null, logo: site.logo ?? null } : null,
+      },
+      services: services.map((row) => ({
+        id: Number(row.id),
+        name: row.service_name ?? null,
+        description: row.description ?? null,
+        duration: row.duration == null ? null : Number(row.duration),
+        price: row.price == null ? null : Number(row.price),
+        currency: row.currency ?? null,
+        image: row.image ?? null,
+        location: row.location ?? null,
+        calendly_link: row.calendly_link ?? null,
+        availability: byService.get(Number(row.id)) || [],
+        taken: taken.filter((appt) => Number(appt.service_id) === Number(row.id)).map((appt) => ({
+          date: appt.date ?? null,
+          time: appt.time ?? null,
+          status: appt.status ?? null,
+        })),
+      })),
+      slots,
+      can_book: services.length > 0 || slots.length > 0,
+      endpoints: {
+        reserve: 'POST reservations',
+        quote: 'POST reservations/quote',
+        detail: `merchants/${id}`,
+        availability: 'catalog/availability',
+      },
+    },
+    meta: {
+      version: API_VERSION,
+      source: 'booking_services + booking_availabilities + booking_appointments + referencement_calendar_slots',
+      rule: 'Les créneaux occupés ne contiennent aucune donnée personnelle : seulement date, heure et statut.',
+    },
+  });
+}
+
+/* ══ QR PERSONNEL, CARNET DE CONTACTS ET POINTS PAR MESSAGE ══════
+ *
+ * Le QR personnel d’un compte contient son identifiant Zifek et son code
+ * de parrainage. Le scanner de l’application lit ce QR, appelle
+ * `me/contacts/lookup` puis ajoute le contact dans `zifek_contacts`.
+ * Depuis la messagerie, on peut joindre des points de fidélité : ils
+ * restent utilisables UNIQUEMENT dans le commerce d’origine.
+ */
+
+function profileQrPayload(user) {
+  const code = str(user.referral_code).toUpperCase();
+  const base = `zifek://user/${Number(user.id)}`;
+  return code ? `${base}?code=${encodeURIComponent(code)}` : base;
+}
+
+function parseZifekQr(raw) {
+  const text = decodeURIComponent(str(raw));
+  const out = { user_id: null, code: null, url: null };
+  if (!text) return out;
+  const idMatch = text.match(/(?:zifek:\/\/(?:user|contact)\/|\/u\/|user_id=)(\d+)/i);
+  if (idMatch) out.user_id = Number(idMatch[1]);
+  const codeMatch = text.match(/[?&](?:code|ref|u)=([A-Za-z0-9_-]+)/);
+  if (codeMatch) out.code = codeMatch[1].toUpperCase();
+  if (/^https?:\/\//i.test(text)) out.url = text;
+  if (out.user_id == null && /^\d+$/.test(text)) out.user_id = Number(text);
+  if (!out.code && /^[A-Za-z0-9_-]{4,30}$/.test(text)) out.code = text.toUpperCase();
+  return out;
+}
+
+function merchantDisplayName(row) {
+  if (!row) return null;
+  return row.nomcommerce || row.name || `Compte #${row.id}`;
+}
+
+async function usersByIds(admin, ids) {
+  const map = new Map();
+  const clean = [...new Set((ids || []).filter((id) => Number.isFinite(id) && id > 0))];
+  if (clean.length === 0) return map;
+  const { data } = await admin
+    .from('users')
+    .select('id, name, nomcommerce, image, Ville, telephone, email, typecompte')
+    .in('id', clean);
+  ((data || [])).forEach((row) => map.set(Number(row.id), row));
+  return map;
+}
+
+/** GET me/qr — le QR personnel à afficher, partager et faire scanner. */
+async function handleMyQr(req, admin) {
+  const auth = await authenticate(req, admin);
+  if (auth.error) return auth.error;
+  const user = auth.user;
+  const code = str(user.referral_code).toUpperCase();
+  const displayName = merchantDisplayName(user);
+  const payload = profileQrPayload(user);
+  const shareUrl = code ? `https://zifek.fr/?ref=${encodeURIComponent(code)}` : null;
+  const vcardLines = [
+    'BEGIN:VCARD',
+    'VERSION:3.0',
+    `N:;${displayName || 'Contact Zifek'};;;`,
+    `FN:${displayName || 'Contact Zifek'}`,
+    ...(user.nomcommerce ? [`ORG:${user.nomcommerce}`] : []),
+    ...(user.telephone ? [`TEL;TYPE=CELL:${user.telephone}`] : []),
+    ...(user.email ? [`EMAIL:${user.email}`] : []),
+    ...(shareUrl ? [`URL:${shareUrl}`] : []),
+    'END:VCARD',
+  ];
+
+  const { count: contactCount } = await admin
+    .from('zifek_contacts')
+    .select('id', { count: 'exact', head: true })
+    .eq('owner_id', Number(user.id));
+
+  return json({
+    success: true,
+    data: {
+      user_id: Number(user.id),
+      display_name: displayName,
+      logo: user.image ?? null,
+      city: user.Ville ?? null,
+      code,
+      qr_payload: payload,
+      share_url: shareUrl,
+      vcard: vcardLines.join('\n'),
+      contacts_count: contactCount ?? 0,
+      endpoints: {
+        contacts: 'me/contacts',
+        lookup: 'me/contacts/lookup?code={qr}',
+        add_contact: 'POST me/contacts',
+        loyalty: 'me/loyalty',
+        merchants: 'me/loyalty/merchants',
+        transfer: 'POST me/loyalty/transfer',
+      },
+    },
+    meta: {
+      version: API_VERSION,
+      source: 'users.referral_code + zifek_contacts',
+      rule: 'Le QR ne contient aucun secret : identifiant public + code de parrainage. Le téléphone génère l’image du QR à partir de qr_payload.',
+    },
+  });
+}
+
+/** GET me/contacts — carnet Zifek du compte. */
+async function handleContacts(req, admin, url, rawId) {
+  const auth = await authenticate(req, admin);
+  if (auth.error) return auth.error;
+  const user = auth.user;
+  const ownerId = Number(user.id);
+
+  if (req.method === 'GET') {
+    const search = str(url.searchParams.get('q') || url.searchParams.get('query')).toLowerCase();
+    const { data, error } = await admin
+      .from('zifek_contacts')
+      .select('id, owner_id, contact_user_id, alias, note, source, created_at, updated_at')
+      .eq('owner_id', ownerId)
+      .order('created_at', { ascending: false })
+      .limit(300);
+    if (error) return fail(500, 'contacts_unavailable', 'Lecture du carnet impossible : ' + error.message);
+
+    const rows = data || [];
+    const users = await usersByIds(admin, rows.map((row) => Number(row.contact_user_id)));
+    const contacts = rows.map((row) => {
+      const target = users.get(Number(row.contact_user_id)) || null;
+      return {
+        id: Number(row.id),
+        user_id: Number(row.contact_user_id),
+        name: merchantDisplayName(target),
+        alias: row.alias ?? null,
+        note: row.note ?? null,
+        logo: target ? target.image ?? null : null,
+        city: target ? target.Ville ?? null : null,
+        phone: target ? target.telephone ?? null : null,
+        source: row.source ?? null,
+        since: row.created_at ?? null,
+        message_url: messageUrlFor(row.contact_user_id),
+        endpoints: {
+          update: `PATCH me/contacts/${Number(row.id)}`,
+          remove: `DELETE me/contacts/${Number(row.id)}`,
+          send_points: 'POST me/points/send',
+        },
+      };
+    }).filter((row) => {
+      if (!search) return true;
+      const hay = `${row.name || ''} ${row.alias || ''} ${row.note || ''}`.toLowerCase();
+      return hay.includes(search);
+    });
+
+    return json({
+      success: true,
+      data: {
+        contacts,
+        total: contacts.length,
+        endpoints: {
+          add: 'POST me/contacts',
+          lookup: 'me/contacts/lookup?code={qr}',
+          my_qr: 'me/qr',
+          send_points: 'POST me/points/send',
+          merchants: 'me/loyalty/merchants',
+        },
+      },
+      meta: { version: API_VERSION, source: 'zifek_contacts + users', scope: 'compte' },
+    });
+  }
+
+  if (req.method === 'POST') {
+    const body = (await req.json().catch(() => undefined)) || {};
+    const parsed = parseZifekQr(str(body.qr) || str(body.code_qr) || str(body.raw));
+    const payload = {
+      receiver_user_id: num(body.user_id) ?? parsed.user_id,
+      receiver: str(body.receiver) || str(body.email) || str(body.user_name),
+      receiver_code: parsed.code || str(body.code) || str(body.referral_code),
+    };
+    const resolved = await resolveTransferReceiver(admin, payload);
+    if (resolved.error) return fail(422, 'contact_not_found', resolved.error);
+    const targetId = Number(resolved.user.id);
+    if (targetId === ownerId) return fail(422, 'self_contact', 'Ce QR est le vôtre : impossible de vous ajouter vous-même.');
+
+    const alias = str(body.alias) || null;
+    const note = str(body.note) || null;
+    const source = ['qr', 'search', 'manual', 'message'].includes(str(body.source)) ? str(body.source) : 'qr';
+    const { data: existing } = await admin
+      .from('zifek_contacts')
+      .select('id')
+      .eq('owner_id', ownerId)
+      .eq('contact_user_id', targetId)
+      .maybeSingle();
+
+    if (existing) {
+      const patch = { updated_at: new Date().toISOString() };
+      if (alias) patch.alias = alias;
+      if (note) patch.note = note;
+      await admin.from('zifek_contacts').update(patch).eq('id', existing.id);
+      return json({
+        success: true,
+        data: {
+          contact_id: Number(existing.id),
+          user_id: targetId,
+          already: true,
+          name: merchantDisplayName(resolved.user),
+          message_url: messageUrlFor(targetId),
+        },
+        meta: { version: API_VERSION, source: 'zifek_contacts', rule: 'Le contact était déjà dans le carnet : son surnom a été mis à jour.' },
+      });
+    }
+
+    const { data: created, error } = await admin
+      .from('zifek_contacts')
+      .insert({ owner_id: ownerId, contact_user_id: targetId, alias, note, source })
+      .select('id');
+    if (error || !created || created.length === 0) {
+      return fail(500, 'contact_create_failed', 'Ajout du contact impossible : ' + ((error && error.message) || 'erreur inconnue'));
+    }
+
+    return json({
+      success: true,
+      data: {
+        contact_id: Number(created[0].id),
+        user_id: targetId,
+        name: merchantDisplayName(resolved.user),
+        alias,
+        note,
+        already: false,
+        message_url: messageUrlFor(targetId),
+        endpoints: {
+          send_points: 'POST me/points/send',
+          contacts: 'me/contacts',
+          conversation: 'POST me/conversations',
+          messages: `me/conversations/${targetId}/messages`,
+        },
+      },
+    }, 201);
+  }
+
+  const id = num(rawId);
+  if (id == null || id <= 0) return fail(422, 'invalid_contact', 'Identifiant de contact invalide.');
+  const { data: contact } = await admin
+    .from('zifek_contacts')
+    .select('id, owner_id, contact_user_id')
+    .eq('id', id)
+    .maybeSingle();
+  if (!contact) return fail(404, 'contact_not_found', 'Ce contact n’existe pas.');
+  if (Number(contact.owner_id) !== ownerId) return fail(403, 'contact_not_owned', 'Ce contact appartient à un autre carnet.');
+
+  if (req.method === 'DELETE') {
+    const { error } = await admin.from('zifek_contacts').delete().eq('id', id);
+    if (error) return fail(500, 'contact_delete_failed', 'Suppression impossible : ' + error.message);
+    return json({ success: true, data: { deleted: true, id } });
+  }
+
+  if (req.method === 'PATCH' || req.method === 'PUT') {
+    const body = (await req.json().catch(() => undefined)) || {};
+    const patch = { updated_at: new Date().toISOString() };
+    if (body.alias !== undefined) patch.alias = str(body.alias) || null;
+    if (body.note !== undefined) patch.note = str(body.note) || null;
+    if (Object.keys(patch).length === 1) return fail(422, 'nothing_to_update', 'Indiquez un surnom (alias) ou une note.');
+    const { data, error } = await admin.from('zifek_contacts').update(patch).eq('id', id).select('id, alias, note, updated_at');
+    if (error || !data || data.length === 0) {
+      return fail(500, 'contact_update_failed', 'Mise à jour impossible : ' + ((error && error.message) || 'erreur inconnue'));
+    }
+    return json({ success: true, data: { contact: data[0] } });
+  }
+
+  return fail(405, 'method_not_allowed', 'Utilisez PATCH ou DELETE sur me/contacts/{id}.');
+}
+
+/** GET me/contacts/lookup?code=… — lecture d’un QR scanné avant ajout. */
+async function handleContactLookup(req, admin, url) {
+  const auth = await authenticate(req, admin);
+  if (auth.error) return auth.error;
+  const raw = str(url.searchParams.get('code') || url.searchParams.get('qr') || url.searchParams.get('id'));
+  const parsed = parseZifekQr(raw);
+  if (parsed.user_id == null && !parsed.code) {
+    return fail(422, 'invalid_qr', 'Ce QR ne correspond à aucun compte Zifek.');
+  }
+  const resolved = await resolveTransferReceiver(admin, {
+    receiver_user_id: parsed.user_id,
+    receiver_code: parsed.code,
+  });
+  if (resolved.error) return fail(404, 'account_not_found', 'Aucun compte Zifek ne correspond à ce QR.');
+
+  const targetId = Number(resolved.user.id);
+  const { data: targetRow } = await admin
+    .from('users')
+    .select('id, name, nomcommerce, image, Ville, referral_code, telephone')
+    .eq('id', targetId)
+    .maybeSingle();
+  const target = targetRow || resolved.user;
+  const { data: existing } = await admin
+    .from('zifek_contacts')
+    .select('id, alias, note')
+    .eq('owner_id', Number(auth.user.id))
+    .eq('contact_user_id', targetId)
+    .maybeSingle();
+
+  const balances = await loyaltyBalanceByCommerce(admin, targetId);
+  const total = [...balances.values()].reduce((sum, value) => sum + Math.max(0, Math.floor(value || 0)), 0);
+
+  return json({
+    success: true,
+    data: {
+      user_id: targetId,
+      name: merchantDisplayName(target),
+      logo: target.image ?? null,
+      city: target.Ville ?? null,
+      code: parsed.code || str(target.referral_code).toUpperCase() || null,
+      self: targetId === Number(auth.user.id),
+      already_contact: Boolean(existing),
+      contact_id: existing ? Number(existing.id) : null,
+      loyalty_points_total: total,
+      qr_payload: profileQrPayload(target),
+      message_url: messageUrlFor(targetId),
+      endpoints: {
+        add: 'POST me/contacts',
+        send_points: 'POST me/points/send',
+        conversation: 'POST me/conversations',
+        messages: `me/conversations/${targetId}/messages`,
+      },
+    },
+    meta: { version: API_VERSION, source: 'users + zifek_contacts + pointtransactions' },
+  });
+}
+
+/** POST me/points/send — joindre des points de fidélité à un message. */
+async function handleSendPointsMessage(req, admin) {
+  const auth = await authenticate(req, admin);
+  if (auth.error) return auth.error;
+  const user = auth.user;
+  const senderId = Number(user.id);
+  const body = (await req.json().catch(() => undefined)) || {};
+  const points = Math.floor(Number(body.points ?? body.amount) || 0);
+  const commerceId = num(body.commerce_id ?? body.idcommerce ?? body.shop_id);
+  if (commerceId == null || commerceId <= 0) {
+    return fail(422, 'missing_commerce', 'Choisissez le commerce : les points restent utilisables uniquement chez lui.');
+  }
+  if (points <= 0) return fail(422, 'invalid_points', 'Indiquez un nombre de points supérieur à zéro.');
+
+  let receiver = null;
+  const contactId = num(body.contact_id);
+  if (contactId != null && contactId > 0) {
+    const { data: contact } = await admin
+      .from('zifek_contacts')
+      .select('id, owner_id, contact_user_id, alias')
+      .eq('id', contactId)
+      .eq('owner_id', senderId)
+      .maybeSingle();
+    if (!contact) return fail(404, 'contact_not_found', 'Ce contact n’est pas dans votre carnet.');
+    const { data: target } = await admin
+      .from('users')
+      .select('id, name, nomcommerce, image, Ville, referral_code, email')
+      .eq('id', Number(contact.contact_user_id))
+      .eq('active', 1)
+      .maybeSingle();
+    if (!target) return fail(404, 'account_not_found', 'Le compte de ce contact n’est plus actif.');
+    receiver = target;
+  } else {
+    const parsed = parseZifekQr(str(body.qr) || str(body.receiver_qr));
+    const resolved = await resolveTransferReceiver(admin, {
+      ...body,
+      receiver_user_id: num(body.receiver_user_id) ?? parsed.user_id,
+      receiver_code: parsed.code || str(body.receiver_code),
+    });
+    if (resolved.error) return fail(422, 'invalid_receiver', resolved.error);
+    receiver = resolved.user;
+  }
+
+  const receiverId = Number(receiver.id);
+  if (receiverId === senderId) return fail(422, 'self_transfer', 'Vous ne pouvez pas vous envoyer vos propres points.');
+
+  const balances = await loyaltyBalanceByCommerce(admin, senderId);
+  const available = Math.max(0, Math.floor(balances.get(Number(commerceId)) || 0));
+  if (points > available) {
+    return fail(422, 'insufficient_points', `Solde insuffisant chez ce commerce (${available} point(s) disponible(s)).`);
+  }
+
+  const { data: commerce } = await admin
+    .from('users')
+    .select('id, name, nomcommerce, image')
+    .eq('id', Number(commerceId))
+    .maybeSingle();
+  const commerceName = merchantDisplayName(commerce) || `Commerce #${commerceId}`;
+  const rawMessage = str(body.message ?? body.text).slice(0, 500);
+  const note = rawMessage || `Points de fidélité envoyés chez ${commerceName}`;
+
+  const debited = await recordLoyaltyMovement(admin, {
+    userId: senderId,
+    commerceId: Number(commerceId),
+    type: 'transfer',
+    points,
+    description: note.slice(0, 200),
+  });
+  if (!debited) return fail(500, 'transfer_failed', 'Le transfert n’a pas pu être enregistré.');
+
+  const credited = await recordLoyaltyMovement(admin, {
+    userId: receiverId,
+    commerceId: Number(commerceId),
+    type: 'earn',
+    points,
+    description: `Points reçus de ${merchantDisplayName(user) || `#${senderId}`} — ${commerceName}`.slice(0, 200),
+  });
+  if (!credited) {
+    await recordLoyaltyMovement(admin, {
+      userId: senderId,
+      commerceId: Number(commerceId),
+      type: 'earn',
+      points,
+      description: 'Annulation : envoi de points impossible',
+    });
+    return fail(500, 'transfer_failed', 'Le destinataire n’a pas pu être crédité. L’envoi a été annulé.');
+  }
+
+  let transferId = null;
+  try {
+    const { data: transfer } = await admin
+      .from('pointtransfers')
+      .insert({
+        sender_id: senderId,
+        receiver_id: receiverId,
+        points,
+        raison: note.slice(0, 180),
+        idcommerce: Number(commerceId),
+      })
+      .select('id');
+    transferId = transfer && transfer[0] ? Number(transfer[0].id) : null;
+  } catch {
+    /* le registre des mouvements suffit */
+  }
+
+  const receiverMessage = `${merchantDisplayName(user) || 'Un contact Zifek'} vous a envoyé ${points} point(s) chez ${commerceName}${rawMessage ? ' : ' + rawMessage : ''}`.slice(0, 480);
+  const senderMessage = `Points envoyés à ${merchantDisplayName(receiver) || 'un contact'} : ${points} point(s), chez ${commerceName}`.slice(0, 480);
+  try {
+    await admin.from('notifications').insert({
+      user_id: receiverId,
+      sender_id: senderId,
+      publication_id: Number(commerceId),
+      type: 'message',
+      message: receiverMessage,
+      is_read: 0,
+    });
+    await admin.from('notifications').insert({
+      user_id: senderId,
+      sender_id: receiverId,
+      publication_id: Number(commerceId),
+      type: 'loyalty',
+      message: senderMessage,
+      is_read: 1,
+    });
+  } catch {
+    /* la cloche est best-effort : les points sont déjà écrits */
+  }
+
+  const after = await loyaltyBalanceByCommerce(admin, senderId);
+  return json({
+    success: true,
+    data: {
+      transfer_id: transferId,
+      points,
+      commerce: { id: Number(commerceId), name: commerceName, logo: commerce ? commerce.image ?? null : null },
+      receiver: { id: receiverId, name: merchantDisplayName(receiver), logo: receiver.image ?? null },
+      message: rawMessage || null,
+      notification: receiverMessage,
+      balance: Math.max(0, Math.floor(after.get(Number(commerceId)) || 0)),
+      endpoints: { contacts: 'me/contacts', messages: 'me/messages', loyalty: 'me/loyalty', merchants: 'me/loyalty/merchants' },
+    },
+    meta: {
+      version: API_VERSION,
+      source: 'pointtransactions + pointtransfers + notifications',
+      rule: 'Les points envoyés dans un message restent utilisables uniquement dans le commerce d’origine ; le message est visible dans la messagerie du destinataire.',
+    },
+  });
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS_HEADERS });
 
@@ -7952,6 +12315,10 @@ Deno.serve(async (req) => {
     if (route === 'me/reservations' && req.method === 'GET') return await handleReservations(req, admin, url);
     if (route.startsWith('me/reservations/') && req.method === 'GET') {
       return await handleReservationDetail(req, admin, route.split('/')[2] || '');
+    }
+    if (route.startsWith('catalog/products/') && route.endsWith('/options') && req.method === 'GET') {
+      const parts = route.split('/').filter(Boolean);
+      return await handleProductOptions(req, admin, parts[2] || '');
     }
     if (route === 'catalog/products' && req.method === 'GET') return await handleProducts(admin, url);
     if (route === 'catalog/search' && req.method === 'GET') return await handleCatalogSearch(admin, url);
@@ -8051,6 +12418,9 @@ Deno.serve(async (req) => {
     if (route === 'me/products' && (req.method === 'GET' || req.method === 'POST')) {
       return await handleMyProducts(req, admin, url, '');
     }
+    if (route.startsWith('me/products/') && route.endsWith('/supplements')) {
+      return await handleProductSupplements(req, admin, url, route.split('/')[2] || '');
+    }
     if (route.startsWith('me/products/') && ['PATCH', 'PUT', 'DELETE'].includes(req.method)) {
       return await handleMyProducts(req, admin, url, route.split('/')[2] || '');
     }
@@ -8104,6 +12474,77 @@ Deno.serve(async (req) => {
     if (route === 'admin/push/status' && req.method === 'GET') return await handleAdminPushStatus(req, admin);
     if (route === 'admin/push/test' && req.method === 'POST') return await handleAdminPushTest(req, admin);
 
+    // ── Écrans de l’application, messagerie, étude, solde, packs,
+    //    besoins, dressing, armoire, documents, publicités ──
+    if (route === 'auth/forgot-password' && req.method === 'POST') return await handleForgotPassword(req, admin);
+    if (route === 'auth/reset-password' && req.method === 'POST') return await handleResetPassword(req, admin);
+    if (route === 'me/screens' && req.method === 'GET') return await handleMobileScreens(req, admin);
+    if (route === 'me/messages' && req.method === 'GET') return await handleMessages(req, admin, url);
+    if (route === 'me/conversations' && req.method === 'GET') return await handleConversations(req, admin, url);
+    if (route === 'me/conversations' && req.method === 'POST') return await handleOpenConversation(req, admin);
+    if (route.startsWith('me/conversations/') && route.endsWith('/messages')) {
+      const peerId = route.split('/')[2] || '';
+      if (req.method === 'GET') return await handleConversationMessages(req, admin, url, peerId);
+      if (req.method === 'POST') return await handleSendConversationMessage(req, admin, peerId);
+    }
+    if (route === 'me/study' && req.method === 'GET') return await handleStudySpace(req, admin);
+    if (route === 'me/study-ai' && req.method === 'POST') return await handleStudyAi(req, admin);
+    if (route === 'me/store-balance' && req.method === 'GET') return await handleStoreBalance(req, admin);
+    if (route === 'me/loyalty' && req.method === 'GET') return await handleLoyalty(req, admin);
+    if (route === 'me/loyalty/history' && req.method === 'GET') return await handleLoyaltyHistory(req, admin, url);
+    if (route === 'me/loyalty/merchants' && req.method === 'GET') return await handleLoyaltyMerchants(req, admin);
+
+    // ── Fiches commerçants, calendrier ZCalendar, QR et contacts ──
+    if (route === 'merchants' && req.method === 'GET') return await handleMerchants(req, admin, url);
+    if (route.startsWith('merchants/') && route.endsWith('/calendar') && req.method === 'GET') {
+      return await handleMerchantCalendar(req, admin, route.split('/')[1] || '', url);
+    }
+    if (route.startsWith('merchants/') && req.method === 'GET') {
+      return await handleMerchantDetail(req, admin, route.split('/')[1] || '');
+    }
+    if (route === 'me/qr' && req.method === 'GET') return await handleMyQr(req, admin);
+    if (route === 'me/contacts/lookup' && req.method === 'GET') return await handleContactLookup(req, admin, url);
+    if (route === 'me/contacts' && (req.method === 'GET' || req.method === 'POST')) {
+      return await handleContacts(req, admin, url, '');
+    }
+    if (route.startsWith('me/contacts/') && ['PATCH', 'PUT', 'DELETE'].includes(req.method)) {
+      return await handleContacts(req, admin, url, route.split('/')[2] || '');
+    }
+    if (route === 'me/points/send' && req.method === 'POST') return await handleSendPointsMessage(req, admin);
+    if (route === 'me/missions/applications' && req.method === 'GET') {
+      return await handleMyApplications(req, admin, url);
+    }
+    if (route === 'me/packs' && req.method === 'GET') return await handlePacks(req, admin);
+    if (route === 'me/besoins' && (req.method === 'GET' || req.method === 'POST')) {
+      return await handleBesoinsMobile(req, admin, url);
+    }
+    if (route === 'me/closet' && (req.method === 'GET' || req.method === 'POST')) {
+      return await handleCloset(req, admin, url, '');
+    }
+    if (route.startsWith('me/closet/') && ['PATCH', 'PUT', 'DELETE'].includes(req.method)) {
+      return await handleCloset(req, admin, url, route.split('/')[2] || '');
+    }
+    if (route === 'me/wardrobe' && (req.method === 'GET' || req.method === 'POST')) {
+      return await handleWardrobe(req, admin, url, '');
+    }
+    if (route.startsWith('me/wardrobe/') && req.method === 'DELETE') {
+      return await handleWardrobe(req, admin, url, route.split('/')[2] || '');
+    }
+    if (route === 'me/documents' && (req.method === 'GET' || req.method === 'POST')) {
+      return await handleDocumentsMobile(req, admin, url, '');
+    }
+    if (route.startsWith('me/documents/') && req.method === 'DELETE') {
+      return await handleDocumentsMobile(req, admin, url, route.split('/')[2] || '');
+    }
+    if (route === 'ads/serve' && req.method === 'GET') return await handleAdsServe(req, admin, url);
+    if (route === 'ads/events' && req.method === 'POST') return await handleAdsEvent(req, admin);
+
+    if (route === 'promo/validate' && req.method === 'POST') return await handlePromoValidate(req, admin);
+    if (route === 'me/loyalty/transfer' && req.method === 'POST') return await handleLoyaltyTransfer(req, admin);
+    if (route === 'me/my-code' && req.method === 'GET') return await handleMyCode(req, admin);
+    if (route.startsWith('me/orders/') && route.endsWith('/deliver') && req.method === 'POST') {
+      return await handleDeliverOrder(req, admin, route.split('/')[2] || '');
+    }
     if (route === 'me/orders/quote' && req.method === 'POST') return await handleOrderQuote(req, admin);
     if (route === 'me/orders' && req.method === 'POST') return await handleCreateOrder(req, admin);
 

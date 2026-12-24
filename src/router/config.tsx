@@ -11,6 +11,7 @@ import RegisterClientPage from "../pages/auth/register-client/page";
 import ForgotPasswordPage from "../pages/auth/forgot-password/page";
 import ResetPasswordPage from "../pages/auth/reset-password/page";
 import ClientDashboardPage from "../pages/client/dashboard/page";
+import MyCodePage from "../pages/client/code/page";
 import ClientScanPage from "../pages/client/scan/page";
 import ClientDocumentDetailPage from "../pages/client/documents/detail/page";
 import ClientMissionDetailPage from "../pages/client/dashboard/missions/detail/page";
@@ -133,6 +134,14 @@ import ZStudioQrPage from "../pages/dashboard/apps/zstudio/qr/page";
 import ZStudioProjectsPage from "../pages/dashboard/apps/zstudio/projects/page";
 import ZStudioCampaignsPage from "../pages/dashboard/apps/zstudio/campaigns/page";
 import MarketplaceAdminPage from "../pages/dashboard/marketplace/page";
+import ZifekAdsPage from "../pages/dashboard/zifek-ads/page";
+import ReferencementRegisterPage from "../pages/referencement/register/page";
+import ReferencementLayout from "../pages/referencement/ReferencementLayout";
+import ReferencementDashboardPage from "../pages/referencement/dashboard/page";
+import ReferencementOrdersPage from "../pages/referencement/orders/page";
+import ReferencementSettingsPage from "../pages/referencement/settings/page";
+import ReferencementApiPage from "../pages/referencement/api/page";
+import SuperAdminReferencement from "../pages/superadmin/referencement/page";
 import RevendeurPage from "../pages/dashboard/revendeur/page";
 import DashboardAbonnementPage from "../pages/dashboard/abonnement/page";
 import DashboardBesoinsPage from "../pages/dashboard/besoins/page";
@@ -350,6 +359,21 @@ const routes: RouteObject[] = [
     path: "/reservation",
     element: <Navigate to="/booking" replace />,
   },
+  // ── Référencement des sites partenaires (espace séparé) ──
+  {
+    path: "/referencement",
+    element: <ReferencementRegisterPage />,
+  },
+  {
+    path: "/referencement",
+    element: <ReferencementLayout />,
+    children: [
+      { path: "tableau-de-bord", element: <ReferencementDashboardPage /> },
+      { path: "commandes", element: <ReferencementOrdersPage /> },
+      { path: "api", element: <ReferencementApiPage /> },
+      { path: "parametres", element: <ReferencementSettingsPage /> },
+    ],
+  },
   {
     path: "/login",
     element: <LoginPage />,
@@ -381,6 +405,10 @@ const routes: RouteObject[] = [
   {
     path: "/mon-compte/:tab",
     element: <ClientDashboardPage />,
+  },
+  {
+    path: "/mon-code",
+    element: <MyCodePage />,
   },
   {
     path: "/mon-compte/apps/:slug",
@@ -821,6 +849,7 @@ const routes: RouteObject[] = [
       { path: "zstudio/projects", element: <ZStudioProjectsPage /> },
       { path: "zstudio/campaigns", element: <ZStudioCampaignsPage /> },
       { path: "marketplace", element: <MarketplaceAdminPage /> },
+      { path: "zifek-ads", element: <ZifekAdsPage /> },
       { path: "*", element: <DynamicAppPage /> },
     ],
   },
@@ -852,6 +881,7 @@ const routes: RouteObject[] = [
       { path: "apps/:id", element: <AppBuilderPage /> },
       { path: "logs", element: <SuperAdminLogs /> },
       { path: "account-types", element: <SuperAdminAccountTypes /> },
+      { path: "referencement", element: <SuperAdminReferencement /> },
       { path: "reseaux", element: <SuperAdminReseaux /> },
       { path: "parrainage", element: <SuperAdminParrainage /> },
       { path: "partenaire", element: <SuperAdminPartner /> },

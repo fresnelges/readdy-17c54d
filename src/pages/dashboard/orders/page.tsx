@@ -11,6 +11,7 @@ import { grantDigitalAccess, searchZifekClients, type ZifekClient } from '@/lib/
 import { attributeOrderToEmployee, getOrganizationByCommerce, listOrganizationEmployees, type CoreEmployee } from '@/lib/zifekCore';
 import { listCoreStatuses, statusColorClass, type CoreStatus } from '@/lib/coreSystem';
 import { computeCommission } from '@/lib/coreCatalog';
+import { creditOrderLoyaltyPoints } from '@/lib/loyalty';
 import { useCompanyProfile } from '@/hooks/useCompanyProfile';
 import { printInvoice } from '@/lib/invoiceShare';
 import type { FinanceInvoiceItem } from '@/lib/finance';
@@ -314,6 +315,13 @@ export default function OrdersPage() {
       fetchOrders();
       // Met à jour tout de suite le badge « Commandes » du menu latéral.
       window.dispatchEvent(new Event('orders-changed'));
+      // Points de fidélité : crédités UNIQUEMENT à la confirmation de livraison.
+      if (newStatus === 'Livrée') {
+        const points = await creditOrderLoyaltyPoints(orderId, { merchantId: commerceId });
+        if (points.credited > 0) {
+          setActionMsg(`Commande #${orderId} livrée — ${points.credited} point(s) de fidélité crédités au client.`);
+        }
+      }
       // Journalise le changement de statut — une annulation est tracée comme
       // une « suppression » pour une traçabilité complète côté marchand.
       const isCancel = /annul/i.test(newStatus);
@@ -489,6 +497,10 @@ export default function OrdersPage() {
         .eq('id', order.id);
       if (updError) throw updError;
 
+      // La validation marque la commande comme LIVRÉE : on crédite donc les
+      // points de fidélité gagnés (une seule fois grâce au contrôle anti-doublon).
+      const deliveredPoints = await creditOrderLoyaltyPoints(order.id, { merchantId: commerceId });
+
       const digital = (Array.isArray(order.items_json) ? order.items_json : [])
         .filter((it) => (it.product_type || 'physical') === 'digital');
       const rawUser = String(order.user_id ?? '').trim();
@@ -517,6 +529,9 @@ export default function OrdersPage() {
         setActionMsg(`Paiement validé — accès à ${granted} produit(s) digital(aux) accordé(s) automatiquement.`);
       } else {
         setActionMsg('Paiement validé.');
+      }
+      if (deliveredPoints.credited > 0) {
+        setActionMsg((prev) => `${prev} ${deliveredPoints.credited} point(s) de fidélité crédités au client.`);
       }
 
       // ── Facture générée automatiquement à la validation du paiement ──

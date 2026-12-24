@@ -5,6 +5,7 @@ import { useAuth } from '@/hooks/useAuth';
 import EntityActivityTabs from '@/components/feature/EntityActivityTabs';
 import ClientBalanceCards from '@/components/feature/ClientBalanceCards';
 import StoreTransferHistory from '@/components/feature/StoreTransferHistory';
+import LoyaltyTransferHistory from '@/components/feature/LoyaltyTransferHistory';
 import CustomerContextPanel from '@/pages/dashboard/apps/customers-manager/detail/components/CustomerContextPanel';
 import ClientZifekActions from '@/pages/dashboard/apps/customers-manager/detail/components/ClientZifekActions';
 import ClientInvoiceLinkModal from '@/pages/dashboard/apps/customers-manager/detail/components/ClientInvoiceLinkModal';
@@ -801,7 +802,14 @@ export default function CustomerDetailPage({ initialTab = 'orders' }: { initialT
           <ContactsTab messages={contactMessages} formatDate={formatDate} />
         )}
         {activeTab === 'fidelite' && (
-          <FideliteTab points={fidelitePoints} transactions={fideliteTrans} formatDate={formatDate} />
+          <FideliteTab
+            points={fidelitePoints}
+            transactions={fideliteTrans}
+            formatDate={formatDate}
+            merchantId={user?.id ?? null}
+            clientUserId={clientUserId}
+            refreshKey={balanceKey}
+          />
         )}
         {activeTab === 'downloads' && (
           <DownloadsTab downloads={digitalDownloads} formatDate={formatDate} />
@@ -1062,7 +1070,21 @@ function ContactsTab({ messages, formatDate }: { messages: ContactMessage[]; for
 }
 
 /* ──────────────── Fidélité Tab ──────────────── */
-function FideliteTab({ points, transactions, formatDate }: { points: number; transactions: FideliteTransaction[]; formatDate: (d: string) => string }) {
+function FideliteTab({
+  points,
+  transactions,
+  formatDate,
+  merchantId,
+  clientUserId,
+  refreshKey = 0,
+}: {
+  points: number;
+  transactions: FideliteTransaction[];
+  formatDate: (d: string) => string;
+  merchantId: number | null;
+  clientUserId: number | null;
+  refreshKey?: number;
+}) {
   return (
     <div className="divide-y divide-background-200/70">
       <div className="p-4 flex items-center gap-4">
@@ -1106,6 +1128,15 @@ function FideliteTab({ points, transactions, formatDate }: { points: number; tra
             </table>
           </div>
         )}
+      </div>
+
+      {/* Points envoyés / reçus entre clients, dans le périmètre de ce commerce */}
+      <div className="p-4">
+        <LoyaltyTransferHistory
+          merchantId={merchantId}
+          clientUserId={clientUserId}
+          refreshKey={refreshKey}
+        />
       </div>
     </div>
   );

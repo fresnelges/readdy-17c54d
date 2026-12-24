@@ -21,6 +21,7 @@ import {
 } from '@/lib/platformPayments';
 import ShopPaymentModal from '@/components/feature/ShopPaymentModal';
 import { notifyVendor } from '@/lib/marketplaceCatalog';
+import { commitSitePromo, readSitePromo, sitePromoDiscount } from '@/lib/sitePromo';
 
 export default function CommandePublic() {
   const navigate = useNavigate();
@@ -197,7 +198,13 @@ export default function CommandePublic() {
   // TVA : uniquement si le marchand a renseigné son numéro d'inscription à la taxe.
   const vatEnabled = chargesVat(tenant?.tva);
   const vat = computeVat(subtotal, tenant?.tva);
-  const grandTotal = subtotal + vat;
+  // Code de réduction vérifié dans le registre réel : le montant payé est
+  // exactement celui affiché dans le panier, code compris.
+  const sitePromo = readSitePromo();
+  const promoDiscount = sitePromo && sitePromo.kind === 'discount'
+    ? sitePromoDiscount(subtotal, sitePromo.percent)
+    : 0;
+  const grandTotal = Math.max(0, subtotal + vat - promoDiscount);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -296,6 +303,7 @@ export default function CommandePublic() {
             whatsapp: cleanPhone,
             details: `${details}${partnerSuffix}`,
             user_id: accountUserId,
+            parrainage: sitePromo ? sitePromo.code : null,
             monaie: currency,
             methodepayment: payMode === 'online' ? 'Zifek en ligne' : 'A convenir',
             totalht: String(subtotal),
@@ -371,6 +379,10 @@ export default function CommandePublic() {
       }
       idemKeyRef.current = '';
       const createdId = actionResult.entityId ? Number(actionResult.entityId) : null;
+
+      // Compteur d'utilisation du code (site) : une seule fois, après la
+      // création réelle de la commande.
+      void commitSitePromo(promoDiscount);
 
       // E-mail + WhatsApp au marchand (best-effort, en plus du push interne).
       void notifyMerchantNewOrder({

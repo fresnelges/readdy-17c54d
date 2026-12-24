@@ -46,6 +46,8 @@ const EMPTY_FORM: CodeParrainageInput = {
   moisGratuits: 0,
   actif: true,
   description: '',
+  kind: 'referral',
+  validUntil: null,
 };
 
 export default function SuperAdminParrainagePage() {
@@ -175,6 +177,8 @@ export default function SuperAdminParrainagePage() {
       moisGratuits: c.moisGratuits,
       actif: c.actif,
       description: c.description,
+      kind: c.kind,
+      validUntil: c.validUntil ? c.validUntil.slice(0, 10) : null,
     });
     setFormError('');
     setUserQuery('');
@@ -382,6 +386,24 @@ export default function SuperAdminParrainagePage() {
                   <i className="ri-gift-line"></i>
                   {c.moisGratuits} mois gratuit{c.moisGratuits > 1 ? 's' : ''}
                 </span>
+                <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap ${c.kind === 'discount' ? 'bg-primary-100 text-primary-800' : 'bg-background-100 text-foreground-700'}`}>
+                  <i className={c.kind === 'discount' ? 'ri-coupon-3-line' : 'ri-user-shared-line'}></i>
+                  {c.kind === 'discount' ? 'Réduction' : 'Parrainage'}
+                </span>
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-background-100 text-foreground-700">
+                  <i className="ri-shopping-bag-3-line"></i>
+                  {c.usageCount} utilisation{c.usageCount > 1 ? 's' : ''}
+                </span>
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-background-100 text-foreground-700">
+                  <i className="ri-scissors-cut-line"></i>
+                  {c.totalDiscount.toLocaleString('fr-FR')} de remise
+                </span>
+                {c.validUntil && (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-secondary-100 text-secondary-900">
+                    <i className="ri-calendar-close-line"></i>
+                    Expire le {new Date(c.validUntil).toLocaleDateString('fr-FR')}
+                  </span>
+                )}
               </div>
 
               {c.description && <p className="text-xs text-foreground-600 leading-relaxed mb-3 line-clamp-2">{c.description}</p>}
@@ -452,6 +474,34 @@ export default function SuperAdminParrainagePage() {
                       <option key={t.value} value={t.value}>{t.label}</option>
                     ))}
                   </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-medium text-foreground-500 mb-1.5">Nature du code</label>
+                  <select
+                    value={form.kind || 'referral'}
+                    onChange={(e) => setForm({ ...form, kind: e.target.value === 'discount' ? 'discount' : 'referral' })}
+                    className="w-full px-3 py-2.5 bg-background-100 border border-background-200/70 rounded-lg text-sm text-foreground-900 focus:outline-none focus:border-primary-300 cursor-pointer"
+                  >
+                    <option value="referral">Parrainage (ne bloque jamais une commande)</option>
+                    <option value="discount">Réduction (bloque si invalide)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-foreground-500 mb-1.5">Expire le (facultatif)</label>
+                  <input
+                    type="date"
+                    value={form.validUntil || ''}
+                    onChange={(e) => setForm({ ...form, validUntil: e.target.value || null })}
+                    className="w-full px-3 py-2.5 bg-background-100 border border-background-200/70 rounded-lg text-sm text-foreground-900 focus:outline-none focus:border-primary-300"
+                  />
+                  {form.validUntil && (
+                    <p className="text-[11px] text-foreground-500 mt-1">
+                      Après cette date, le client verra « ce code a expiré ».
+                    </p>
+                  )}
                 </div>
               </div>
 

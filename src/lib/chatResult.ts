@@ -46,6 +46,15 @@ export interface ChatSearchResult {
   resource_type?: string;
   /** Lien réel de la fiche, fourni par le backend (jamais fabriqué). */
   href?: string | null;
+  /** 🌐 Site partenaire référencé (offre, projet réalisé ou créneau). */
+  site_name?: string | null;
+  site_url?: string | null;
+  external_id?: number | string | null;
+  /** Créneau de réservation ouvert chez un site partenaire. */
+  slot_id?: number | null;
+  slot_date?: string | null;
+  slot_time?: string | null;
+  resource_title?: string | null;
   /** Capacité maximale vérifiée (hébergements). */
   capacity?: number | null;
   /** Un prix nul n'est pas un prix : il est marqué non configuré. */

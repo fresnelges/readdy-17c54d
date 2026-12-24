@@ -49,6 +49,14 @@ export interface CodeParrainage {
   moisGratuits: number;
   actif: boolean;
   description: string;
+  /** Nature du code : parrainage (n'empêche jamais une commande) ou réduction (bloquant si invalide). */
+  kind: 'referral' | 'discount';
+  /** Date d'expiration éventuelle (le code expiré n'applique plus rien). */
+  validUntil: string | null;
+  /** Nombre réel d'utilisations sur des commandes. */
+  usageCount: number;
+  /** Remise totale réellement accordée avec ce code. */
+  totalDiscount: number;
   createdAt: string | null;
   updatedAt: string | null;
 }
@@ -62,6 +70,8 @@ export interface CodeParrainageInput {
   moisGratuits?: number;
   actif?: boolean;
   description?: string;
+  kind?: 'referral' | 'discount';
+  validUntil?: string | null;
 }
 
 export interface CommissionParrainage {
@@ -81,7 +91,7 @@ export interface CommissionParrainage {
   createdAt: string | null;
 }
 
-const CODE_COLUMNS = 'id, code, type_partenaire, owner_id, partner_name, pourcentage, mois_gratuits, actif, description, created_at, updated_at';
+const CODE_COLUMNS = 'id, code, type_partenaire, owner_id, partner_name, pourcentage, mois_gratuits, actif, description, code_kind, valid_until, usage_count, total_discount, created_at, updated_at';
 
 function mapCode(row: Record<string, unknown>): CodeParrainage {
   return {
@@ -94,6 +104,10 @@ function mapCode(row: Record<string, unknown>): CodeParrainage {
     moisGratuits: Number(row.mois_gratuits) || 0,
     actif: row.actif !== false,
     description: (row.description as string) || '',
+    kind: row.code_kind === 'discount' ? 'discount' : 'referral',
+    validUntil: row.valid_until ? String(row.valid_until) : null,
+    usageCount: Number(row.usage_count) || 0,
+    totalDiscount: Number(row.total_discount) || 0,
     createdAt: (row.created_at as string) || null,
     updatedAt: (row.updated_at as string) || null,
   };
@@ -138,6 +152,8 @@ export async function createCodeParrainage(input: CodeParrainageInput): Promise<
     mois_gratuits: Number(input.moisGratuits) || 0,
     actif: input.actif !== false,
     description: (input.description || '').trim(),
+    code_kind: input.kind === 'discount' ? 'discount' : 'referral',
+    valid_until: input.validUntil || null,
   });
   if (error) {
     if (/duplicate|unique/i.test(error.message)) throw new Error('Ce code existe déjà.');
@@ -155,8 +171,41 @@ export async function updateCodeParrainage(id: number, patch: Partial<CodeParrai
   if (patch.moisGratuits !== undefined) row.mois_gratuits = Number(patch.moisGratuits) || 0;
   if (patch.actif !== undefined) row.actif = patch.actif;
   if (patch.description !== undefined) row.description = patch.description.trim();
+  if (patch.kind !== undefined) row.code_kind = patch.kind === 'discount' ? 'discount' : 'referral';
+  if (patch.validUntil !== undefined) row.valid_until = patch.validUntil || null;
   const { error } = await supabase.from('parrainage_codes').update(row).eq('id', id);
   if (error) throw error;
+}
+
+/**
+ * Enregistre RÉELLEMENT l’utilisation d’un code sur une commande du site :
+ * nombre d’utilisations + remise totale accordée. Best-effort : un échec ne
+ * doit jamais bloquer la commande déjà créée.
+ */
+export async function registerCodeUsage(rawCode: string, discountAmount = 0): Promise<void> {
+  const code = normalizeCode(rawCode);
+  if (!code) return;
+  try {
+    const { data } = await supabase
+      .from('parrainage_codes')
+      .select('id, usage_count, total_discount')
+      .ilike('code', code)
+      .limit(1)
+      .maybeSingle();
+    const row = data as { id: number; usage_count: number | null; total_discount: number | null } | null;
+    if (!row?.id) return;
+    const discount = Math.max(0, Math.round((Number(discountAmount) || 0) * 100) / 100);
+    await supabase
+      .from('parrainage_codes')
+      .update({
+        usage_count: Number(row.usage_count || 0) + 1,
+        total_discount: Math.round((Number(row.total_discount || 0) + discount) * 100) / 100,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', row.id);
+  } catch {
+    /* le suivi d’usage ne doit jamais faire échouer une commande */
+  }
 }
 
 export async function deleteCodeParrainage(id: number): Promise<void> {
