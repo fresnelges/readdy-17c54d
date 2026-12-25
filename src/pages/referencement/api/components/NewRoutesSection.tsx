@@ -1,6 +1,6 @@
 import CodeBlock from '@/pages/referencement/api/components/CodeBlock';
 
-const MOBILE_API_BASE = `${import.meta.env.VITE_PUBLIC_SUPABASE_URL}/functions/v1/zifek-mobile-api`;
+const MOBILE_API_BASE = `${String(import.meta.env.VITE_PUBLIC_SUPABASE_URL || '').replace(/\/+$/, '')}/functions/v1/zifek-mobile-api`;
 
 type RouteItem = {
   method: 'GET' | 'POST';

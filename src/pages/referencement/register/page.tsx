@@ -161,6 +161,13 @@ export default function ReferencementRegisterPage() {
                 <li>3 · Zifek vous envoie un code unique à saisir dans vos paramètres.</li>
                 <li>4 · L’équipe Zifek contrôle le site, puis valide le badge de vérification.</li>
               </ol>
+              <Link
+                to="/referencement-ia"
+                className="inline-flex items-center gap-1.5 mt-4 text-xs font-semibold text-primary-700 hover:text-primary-800 transition-colors"
+              >
+                Comprendre le référencement en détail
+                <i className="ri-arrow-right-line"></i>
+              </Link>
             </div>
           </section>
 

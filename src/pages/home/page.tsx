@@ -4,6 +4,7 @@ import Stats from './components/Stats';
 import TrustMarquee from './components/TrustMarquee';
 import Features from './components/Features';
 import HowItWorks from './components/HowItWorks';
+import ReferencementTeaser from './components/ReferencementTeaser';
 import Testimonials from './components/Testimonials';
 import ZifekBlogSection from '@/components/feature/ZifekBlogSection';
 import Pricing from './components/Pricing';
@@ -21,6 +22,7 @@ export default function Home() {
       <TrustMarquee />
       <Features />
       <HowItWorks />
+      <ReferencementTeaser />
       <ZifekBlogSection limit={3} />
       <Testimonials />
       <Pricing />

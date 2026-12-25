@@ -136,6 +136,7 @@ import ZStudioCampaignsPage from "../pages/dashboard/apps/zstudio/campaigns/page
 import MarketplaceAdminPage from "../pages/dashboard/marketplace/page";
 import ZifekAdsPage from "../pages/dashboard/zifek-ads/page";
 import ReferencementRegisterPage from "../pages/referencement/register/page";
+import ReferencementPresentationPage from "../pages/referencement/presentation/page";
 import ReferencementLayout from "../pages/referencement/ReferencementLayout";
 import ReferencementDashboardPage from "../pages/referencement/dashboard/page";
 import ReferencementOrdersPage from "../pages/referencement/orders/page";
@@ -360,6 +361,63 @@ const routes: RouteObject[] = [
     element: <Navigate to="/booking" replace />,
   },
   // ── Référencement des sites partenaires (espace séparé) ──
+  // Page publique d'explication : /referencement-ia
+  // Création de compte référenceur : /referencement
+  {
+    path: "/referencement-ia",
+    element: <ReferencementPresentationPage />,
+  },
+  {
+    path: "/referencement-sites",
+    element: <ReferencementPresentationPage />,
+  },
+  // ── Adresses courtes / anciennes : on ne laisse JAMAIS un 404 ──
+  // /reference et /reference-ia sont les formes les plus souvent tapées.
+  {
+    path: "/reference",
+    element: <Navigate to="/referencement" replace />,
+  },
+  {
+    path: "/reference/inscription",
+    element: <Navigate to="/referencement" replace />,
+  },
+  {
+    path: "/reference/register",
+    element: <Navigate to="/referencement" replace />,
+  },
+  {
+    path: "/reference/tableau-de-bord",
+    element: <Navigate to="/referencement/tableau-de-bord" replace />,
+  },
+  {
+    path: "/reference/dashboard",
+    element: <Navigate to="/referencement/tableau-de-bord" replace />,
+  },
+  {
+    path: "/reference/commandes",
+    element: <Navigate to="/referencement/commandes" replace />,
+  },
+  {
+    path: "/reference/api",
+    element: <Navigate to="/referencement/api" replace />,
+  },
+  {
+    path: "/reference/parametres",
+    element: <Navigate to="/referencement/parametres" replace />,
+  },
+  {
+    path: "/reference-ia",
+    element: <ReferencementPresentationPage />,
+  },
+  {
+    path: "/reference/*",
+    element: <Navigate to="/referencement" replace />,
+  },
+  // Adresse explicite d'inscription (même page que /referencement).
+  {
+    path: "/referencement/inscription",
+    element: <ReferencementRegisterPage />,
+  },
   {
     path: "/referencement",
     element: <ReferencementRegisterPage />,

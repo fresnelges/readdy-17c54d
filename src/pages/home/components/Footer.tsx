@@ -248,6 +248,9 @@ export default function Footer() {
 
         {/* Liens éditoriaux (maillage interne) */}
         <nav aria-label="Ressources" className="mt-6 pt-6 border-t border-background-50/10 flex flex-wrap items-center gap-x-5 gap-y-2">
+          <Link to="/referencement-ia" className="text-xs text-background-50/40 hover:text-background-50 transition-colors no-underline">
+            Référencement des sites
+          </Link>
           <Link to="/blog" className="text-xs text-background-50/40 hover:text-background-50 transition-colors no-underline">
             Blog
           </Link>

@@ -15,6 +15,7 @@ const NAV_LINKS = [
 ];
 
 const RESOURCE_LINKS = [
+  { label: 'Référencement des sites', to: '/referencement-ia', icon: 'ri-radar-line' },
   { label: 'Campagnes créateurs', to: '/missions-campagnes', icon: 'ri-megaphone-line' },
   { label: 'Blog', to: '/blog', icon: 'ri-article-line' },
   { label: 'Documentation', to: '/documentation', icon: 'ri-book-open-line' },

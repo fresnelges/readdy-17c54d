@@ -127,7 +127,7 @@ export default function SuperAdminMcpPage() {
   const [creating, setCreating] = useState(false);
   const [secret, setSecret] = useState<{ token: string; url: string; merchant: string } | null>(null);
 
-  const mcpUrl = `${import.meta.env.VITE_PUBLIC_SUPABASE_URL}/functions/v1/zifek-mcp`;
+  const mcpUrl = `${String(import.meta.env.VITE_PUBLIC_SUPABASE_URL || '').replace(/\/+$/, '')}/functions/v1/zifek-mcp`;
 
   const call = useCallback(async (body: Record<string, unknown>) => {
     const { data, error: fnError } = await supabase.functions.invoke('mcp-admin', {

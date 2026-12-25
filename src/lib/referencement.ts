@@ -7,7 +7,12 @@
 // ─────────────────────────────────────────────────────────────
 import { supabase } from '@/lib/supabase';
 
-export const REFERENCEMENT_API_BASE = `${import.meta.env.VITE_PUBLIC_SUPABASE_URL}/functions/v1/referencement-api`;
+// ⚠️ L'URL du Backend peut se terminer par « / » : on la nettoie AVANT de
+// coller « /functions/v1/... », sinon l'adresse devient
+// « https://…//functions/v1/referencement-api » et la passerelle répond 404.
+const BACKEND_BASE = String(import.meta.env.VITE_PUBLIC_SUPABASE_URL || '').replace(/\/+$/, '');
+
+export const REFERENCEMENT_API_BASE = `${BACKEND_BASE}/functions/v1/referencement-api`;
 
 export type ReferencementStatus =
   | 'pending'
@@ -181,7 +186,8 @@ interface CallOptions {
 }
 
 async function call<T>(path: string, options: CallOptions = {}): Promise<T> {
-  const url = new URL(`${REFERENCEMENT_API_BASE}/${path}`);
+  const cleanPath = String(path || '').replace(/^\/+/, '');
+  const url = new URL(`${REFERENCEMENT_API_BASE}/${cleanPath}`);
   Object.entries(options.query || {}).forEach(([key, value]) => {
     if (value !== undefined && value !== null && value !== '') url.searchParams.set(key, String(value));
   });
@@ -203,7 +209,20 @@ async function call<T>(path: string, options: CallOptions = {}): Promise<T> {
     payload = null;
   }
   if (!response.ok) {
-    throw new Error(String(payload?.error || `Erreur ${response.status}`));
+    const serverMessage = String(payload?.error ?? payload?.message ?? '').trim();
+    // « Route inconnue » / « Not Found » = le service n'a pas reconnu l'adresse :
+    // on affiche une consigne claire, jamais un code technique brut.
+    const technical = /not found|route inconnue|404/i.test(serverMessage);
+    if (serverMessage && !technical) throw new Error(serverMessage);
+    if (response.status === 404 || technical) {
+      throw new Error(
+        'Le service de référencement ne répond pas pour le moment. Réessayez dans un instant ; si cela persiste, contactez le support Zifek.',
+      );
+    }
+    if (response.status >= 500) {
+      throw new Error('Le service de référencement est momentanément indisponible. Réessayez dans un instant.');
+    }
+    throw new Error('Le référencement a refusé cette opération. Vérifiez les informations saisies, puis réessayez.');
   }
   if (payload && payload.ok === false) {
     throw new Error(String(payload.error || 'Opération refusée.'));
