@@ -1362,7 +1362,14 @@ Deno.serve(async (req: Request) => {
   const url = new URL(req.url);
   const segments = url.pathname.split("/").filter(Boolean);
   const marker = segments.indexOf("referencement-api");
-  const route = marker >= 0 ? segments.slice(marker + 1).join("/") : segments.join("/");
+  const pathRoute = marker >= 0 ? segments.slice(marker + 1).join("/") : segments.join("/");
+  // La passerelle peut refuser un sous-chemin apres le nom de la fonction.
+  // La route logique est donc AUSSI acceptee dans le parametre `route`
+  // (?route=account). Les deux formes fonctionnent, sans exception.
+  const queryRoute = String(url.searchParams.get("route") || "")
+    .replace(/^\/+/, "")
+    .replace(/\/+$/, "");
+  const route = (queryRoute || pathRoute).replace(/\/+$/, "");
   const supabase = admin();
 
   try {
@@ -2154,7 +2161,7 @@ Deno.serve(async (req: Request) => {
           name: "zifek-referencement",
           transport: "http",
           protocol: "mcp-jsonrpc-2.0",
-          endpoint: `${url.origin}${url.pathname.replace(/\/mcp$/, "")}/mcp`,
+          endpoint: `${url.origin}${url.pathname}?route=mcp`,
           tools: MCP_TOOLS,
         });
       }

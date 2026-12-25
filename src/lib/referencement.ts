@@ -185,12 +185,31 @@ interface CallOptions {
   query?: Record<string, string | number | undefined>;
 }
 
-async function call<T>(path: string, options: CallOptions = {}): Promise<T> {
-  const cleanPath = String(path || '').replace(/^\/+/, '');
-  const url = new URL(`${REFERENCEMENT_API_BASE}/${cleanPath}`);
+/** Construit l'adresse d'appel d'une route du service. */
+function buildUrl(path: string, options: CallOptions, viaQuery: boolean): URL {
+  const url = viaQuery
+    ? new URL(REFERENCEMENT_API_BASE)
+    : new URL(`${REFERENCEMENT_API_BASE}/${path}`);
+  // La route logique voyage soit en sous-chemin, soit dans `?route=`.
+  // Certaines passerelles refusent les sous-chemins apres le nom de la
+  // fonction : la seconde forme est alors la seule acceptee.
+  if (viaQuery) url.searchParams.set('route', path);
   Object.entries(options.query || {}).forEach(([key, value]) => {
     if (value !== undefined && value !== null && value !== '') url.searchParams.set(key, String(value));
   });
+  return url;
+}
+
+interface CallAttempt {
+  ok: boolean;
+  status: number;
+  payload: Record<string, unknown> | null;
+  /** Vrai si l'adresse elle-meme n'a pas ete reconnue (rien a voir avec les donnees). */
+  addressRejected: boolean;
+}
+
+async function send(path: string, options: CallOptions, viaQuery: boolean): Promise<CallAttempt> {
+  const url = buildUrl(path, options, viaQuery);
   const anon = import.meta.env.VITE_PUBLIC_SUPABASE_ANON_KEY as string;
   const response = await fetch(url.toString(), {
     method: options.method || (options.body ? 'POST' : 'GET'),
@@ -208,26 +227,40 @@ async function call<T>(path: string, options: CallOptions = {}): Promise<T> {
   } catch {
     payload = null;
   }
-  if (!response.ok) {
-    const serverMessage = String(payload?.error ?? payload?.message ?? '').trim();
-    // « Route inconnue » / « Not Found » = le service n'a pas reconnu l'adresse :
-    // on affiche une consigne claire, jamais un code technique brut.
-    const technical = /not found|route inconnue|404/i.test(serverMessage);
-    if (serverMessage && !technical) throw new Error(serverMessage);
-    if (response.status === 404 || technical) {
+  const message = String(payload?.error ?? payload?.message ?? '').trim();
+  // Une reponse 404 sans corps lisible = page d'erreur de la passerelle :
+  // l'adresse n'a pas ete reconnue, jamais une erreur de donnees.
+  const addressRejected =
+    (!payload && response.status === 404) || /route inconnue|not found/i.test(message);
+  return { ok: response.ok, status: response.status, payload, addressRejected };
+}
+
+async function call<T>(path: string, options: CallOptions = {}): Promise<T> {
+  const cleanPath = String(path || '').replace(/^\/+/, '');
+  let attempt = await send(cleanPath, options, false);
+  // Si la passerelle n'accepte pas le sous-chemin, on rejoue une seule fois
+  // avec la route en parametre : l'appel aboutit dans les deux cas.
+  if (!attempt.ok && attempt.addressRejected) {
+    attempt = await send(cleanPath, options, true);
+  }
+
+  if (!attempt.ok) {
+    const message = String(attempt.payload?.error ?? attempt.payload?.message ?? '').trim();
+    if (message && !/route inconnue|not found/i.test(message)) throw new Error(message);
+    if (attempt.status === 404) {
       throw new Error(
         'Le service de référencement ne répond pas pour le moment. Réessayez dans un instant ; si cela persiste, contactez le support Zifek.',
       );
     }
-    if (response.status >= 500) {
+    if (attempt.status >= 500) {
       throw new Error('Le service de référencement est momentanément indisponible. Réessayez dans un instant.');
     }
     throw new Error('Le référencement a refusé cette opération. Vérifiez les informations saisies, puis réessayez.');
   }
-  if (payload && payload.ok === false) {
-    throw new Error(String(payload.error || 'Opération refusée.'));
+  if (attempt.payload && attempt.payload.ok === false) {
+    throw new Error(String(attempt.payload.error || 'Opération refusée.'));
   }
-  return (payload || {}) as T;
+  return (attempt.payload || {}) as T;
 }
 
 // ── Comptes & types ──────────────────────────────────────────
