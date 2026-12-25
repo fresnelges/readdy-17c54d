@@ -1,11 +1,10 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
-import { md5 } from '@/lib/md5';
 import { isValidEmail } from '@/lib/passwordPolicy';
 import {
-  createReferencementAccount,
-  listSiteTypeOptions,
+  listAllTypeOptions,
+  signupReferenceur,
   type SiteTypeOption,
 } from '@/lib/referencement';
 
@@ -37,8 +36,8 @@ export default function ReferencementRegisterPage() {
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
-    listSiteTypeOptions()
-      .then(setTypes)
+    listAllTypeOptions()
+      .then((all) => setTypes(all.filter((t) => t.actif !== false)))
       .catch(() => setTypes([]));
   }, []);
 
@@ -59,7 +58,6 @@ export default function ReferencementRegisterPage() {
     if (!form.owner_name.trim()) return setError('Indiquez le nom du propriétaire du site.');
     if (!form.site_name.trim()) return setError('Indiquez le nom de votre site.');
     if (!normalizeUrl(form.site_url)) return setError('Indiquez l’adresse internet de votre site.');
-    if (!form.typecompte_id) return setError('Choisissez le type de votre site.');
     if (!isValidEmail(form.email)) return setError('Cette adresse e-mail n’est pas valide.');
     if (form.password.length < 8) return setError('Le mot de passe doit contenir au moins 8 caractères.');
     if (form.password !== form.confirm) return setError('Les deux mots de passe ne correspondent pas.');
@@ -68,7 +66,7 @@ export default function ReferencementRegisterPage() {
 
     setSubmitting(true);
     try {
-      await createReferencementAccount({
+      await signupReferenceur({
         owner_name: form.owner_name.trim(),
         site_name: form.site_name.trim(),
         site_url: normalizeUrl(form.site_url),
@@ -76,7 +74,7 @@ export default function ReferencementRegisterPage() {
         type_label: selectedType ? selectedType.nom : '',
         email: form.email.trim().toLowerCase(),
         phone: form.phone.trim(),
-        password_hash: md5(form.password),
+        password: form.password,
       });
 
       const result = await login(form.email.trim().toLowerCase(), form.password);
@@ -229,7 +227,7 @@ export default function ReferencementRegisterPage() {
                 </div>
 
                 <div>
-                  <label htmlFor="typecompte_id" className={LABEL}>Type de site</label>
+                  <label htmlFor="typecompte_id" className={LABEL}>Type de site <span className="text-foreground-400 font-normal">(facultatif)</span></label>
                   <select
                     id="typecompte_id"
                     name="typecompte_id"
@@ -242,11 +240,9 @@ export default function ReferencementRegisterPage() {
                       <option key={type.id} value={type.id}>{type.nom}</option>
                     ))}
                   </select>
-                  {types.length === 0 && (
-                    <p className="text-[11px] text-foreground-400 mt-1">
-                      Aucun type n’est encore ouvert au référencement par Zifek.
-                    </p>
-                  )}
+                  <p className="text-[11px] text-foreground-400 mt-1">
+                    Indiquez ce que vous vendez. Vous pourrez le préciser plus tard.
+                  </p>
                 </div>
 
                 <div>

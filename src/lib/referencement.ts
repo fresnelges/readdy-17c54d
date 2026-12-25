@@ -316,6 +316,153 @@ export async function createReferencementAccount(payload: ReferencementSignupPay
   return call('account', { body: { ...payload } });
 }
 
+/** Identifiant de type de compte « Référenceur » (table typecompte). */
+export const TYPE_COMPTE_REFERENCEUR_ID = 112;
+
+/** Domaine lisible extrait d'une adresse de site saisie par l'utilisateur. */
+export function siteDomainOf(value: string): string {
+  const raw = String(value || '').trim().toLowerCase();
+  if (!raw) return '';
+  const withoutProtocol = raw.replace(/^https?:\/\//, '').replace(/^www\./, '');
+  return withoutProtocol.split('/')[0].split('?')[0].trim();
+}
+
+function randomApiKey(): string {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return `zref_${Array.from(bytes).map((b) => b.toString(16).padStart(2, '0')).join('')}`;
+}
+
+export interface ReferencementSignupInput {
+  owner_name: string;
+  site_name: string;
+  site_url: string;
+  typecompte_id: number | null;
+  type_label: string;
+  email: string;
+  phone: string;
+  password: string;
+}
+
+/**
+ * Création d'un compte référenceur sur le MÊME modèle qu'un compte
+ * commerçant : le compte est inscrit dans la table des utilisateurs (mot de
+ * passe chiffré), puis son site est déclaré. Le type de compte est toujours
+ * « Référenceur », ce qui ouvre l'accès à l'espace de référencement.
+ */
+export async function signupReferenceur(input: ReferencementSignupInput): Promise<{
+  userId: number;
+  site: ReferencementSite | null;
+}> {
+  const email = input.email.trim().toLowerCase();
+  const siteUrl = input.site_url.trim();
+  const domain = siteDomainOf(siteUrl);
+  if (!domain) throw new Error('Adresse du site invalide.');
+
+  // 1 · Unicité de l'adresse e-mail.
+  const { data: sameEmail } = await supabase
+    .from('users')
+    .select('id')
+    .eq('email', email)
+    .limit(1);
+  if (sameEmail && sameEmail.length > 0) {
+    throw new Error('Cet email est deja utilise.');
+  }
+
+  // 2 · Nom d'utilisateur dérivé du domaine, rendu unique si besoin.
+  const baseSlug =
+    (domain.split('.')[0] || 'site').toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 20) || 'site';
+  let userName = baseSlug;
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    const { data: clash } = await supabase
+      .from('users')
+      .select('id')
+      .ilike('user_name', userName)
+      .limit(1);
+    if (!clash || clash.length === 0) break;
+    userName = `${baseSlug}${Math.floor(1000 + Math.random() * 9000)}`;
+  }
+
+  // 3 · Type de compte « Référenceur » (jamais un autre type).
+  const typeId = (await getReferenceurTypeId()) || TYPE_COMPTE_REFERENCEUR_ID;
+
+  // 4 · Mot de passe chiffré, comme pour un compte commerçant.
+  const { default: bcrypt } = await import('bcryptjs');
+  const salt = bcrypt.genSaltSync(10);
+  const hashedPassword = bcrypt.hashSync(input.password, salt);
+
+  const { data: createdUser, error: userError } = await supabase
+    .from('users')
+    .insert({
+      user_name: userName,
+      email,
+      password: hashedPassword,
+      name: input.owner_name.trim() || input.site_name.trim() || domain,
+      nomcommerce: input.site_name.trim() || domain,
+      telephone: input.phone.trim() || '',
+      type: 'Référenceur',
+      typecompte: typeId,
+      monaie: 'MAD',
+      langue: 'fr',
+      active: 1,
+      package: 0,
+      payant: 1,
+      description: '',
+    })
+    .select('id')
+    .maybeSingle();
+
+  if (userError || !createdUser) {
+    throw new Error(userError?.message || "Erreur lors de l'inscription. Veuillez réessayer.");
+  }
+  const userId = Number((createdUser as { id: number }).id);
+
+  // 5 · Déclaration du site (aucun contenu publié avant vérification).
+  const sitePayload = {
+    user_id: userId,
+    owner_name: input.owner_name.trim() || null,
+    site_name: input.site_name.trim() || domain,
+    site_url: siteUrl.startsWith('http') ? siteUrl : `https://${siteUrl}`,
+    domain,
+    typecompte_id: input.typecompte_id ?? null,
+    type_label: input.type_label || null,
+    email,
+    phone: input.phone.trim() || null,
+    status: 'pending',
+    api_key: randomApiKey(),
+  };
+
+  const { data: createdSite, error: siteError } = await supabase
+    .from('referencement_sites')
+    .insert(sitePayload)
+    .select('*')
+    .maybeSingle();
+
+  if (!siteError && createdSite) {
+    return { userId, site: createdSite as ReferencementSite };
+  }
+
+  // Repli : le service de référencement enregistre le site pour ce compte.
+  try {
+    await call('register', {
+      body: {
+        user_id: userId,
+        owner_name: sitePayload.owner_name,
+        site_name: sitePayload.site_name,
+        site_url: sitePayload.site_url,
+        typecompte_id: sitePayload.typecompte_id,
+        type_label: sitePayload.type_label,
+        email,
+        phone: sitePayload.phone,
+      },
+    });
+  } catch {
+    /* le compte existe déjà : l'espace référenceur proposera de finaliser */
+  }
+
+  return { userId, site: await fetchSiteByUser(userId) };
+}
+
 // ── Site ────────────────────────────────────────────────────
 export async function fetchSiteByUser(userId: number): Promise<ReferencementSite | null> {
   const { data } = await supabase

@@ -3,6 +3,7 @@ import {
   TYPE_COMPTE_CREATEUR,
   TYPE_COMPTE_ASSOCIATION,
   TYPE_COMPTE_DEVELOPPEUR,
+  TYPE_COMPTE_REFERENCEUR,
 } from '@/lib/accountType';
 
 // ─────────────────────────────────────────────────────────────
@@ -35,6 +36,9 @@ export function accountEntryPath(typecompte: number | null | undefined): string 
       return '/createur';
     case TYPE_COMPTE_ASSOCIATION:
       return '/association';
+    case TYPE_COMPTE_REFERENCEUR:
+      // Compte référenceur : son espace est dédié, jamais le tableau de bord marchand.
+      return '/referencement/tableau-de-bord';
     default:
       // Revendeur, marchand, mixte, marketplace… : /dashboard choisit lui-même
       // l'accueil adapté (DashboardHome).

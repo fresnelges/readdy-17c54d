@@ -39,6 +39,12 @@ export const TYPE_COMPTE_REVENDEUR = 47;
 /** Id du type de compte « Developers » (table typecompte). */
 export const TYPE_COMPTE_DEVELOPPEUR = 8;
 
+/**
+ * Id du type de compte « Référenceur » (table typecompte).
+ * Ce compte n'a pas de boutique publique : son espace est /referencement.
+ */
+export const TYPE_COMPTE_REFERENCEUR = 112;
+
 /** Vrai si le compte n'a pas de boutique marchande classique. */
 export function isSpecialAccount(typecompte: number | null | undefined): boolean {
   const id = Number(typecompte);
